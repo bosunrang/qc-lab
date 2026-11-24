@@ -920,17 +920,19 @@ export type MethodDecision = 'pass' | 'fail' | 'inconclusive';
 export interface MethodLevelPlan {
   material: string; lot: string; supplier: string; sampleCode: string;
   claimKind: 'sd' | 'cv'; repeatClaim: string; labClaim: string; precisionSource: string;
-  target: string; targetSource: string; uncertaintyKind: 'standard' | 'expanded' | 'unsupported';
-  uncertainty: string; coverage: string; biasKind: 'absolute' | 'percent'; biasLimit: string; biasSource: string;
+  target: string; targetSource: string; uncertaintyKind: 'standard' | 'expanded' | 'peer' | 'unsupported';
+  /** `peer`: `uncertainty` là SD nhóm, `peerCount` là số phòng xét nghiệm của nhóm. */
+  uncertainty: string; coverage: string; peerCount?: string; biasKind: 'absolute' | 'percent'; biasLimit: string; biasSource: string;
 }
 export interface MethodPlan {
   scope: string; specimen: string; principle: string; reagent: string; reagentLot: string;
   calibration: string; ifu: string; sop: string; plannedDate: string;
   statisticalException: boolean; approvePlan: boolean; independentReviewer: boolean;
-  levels: [MethodLevelPlan, MethodLevelPlan];
+  /** 2–3 mức; số phần tử của `MethodRun.values` luôn bằng số mức. */
+  levels: MethodLevelPlan[];
 }
 export interface MethodRun {
-  date: string; qc: '' | 'pass' | 'fail'; note: string; values: [string[], string[]];
+  date: string; qc: '' | 'pass' | 'fail'; note: string; values: string[][];
 }
 export interface MethodPrecision {
   observed: number; claim: number; uvl: number; df: number; decision: 'claim' | 'uvl' | 'fail';
@@ -939,14 +941,21 @@ export interface MethodLevelResult {
   level: number; n: number; mean: number; runMeans: number[];
   ssWithin: number; ssBetween: number; msWithin: number; msBetween: number;
   betweenVariance: number; truncatedBetween: boolean; sdRepeat: number; sdLab: number;
-  cvRepeat: number; cvLab: number; repeat: MethodPrecision; lab: MethodPrecision;
-  bias: number; biasPercent: number; biasLimit: number; biasWithinLimit: boolean;
+  /** `null` khi giá trị ấn định hoặc trung bình không dương, CV không có nghĩa. */
+  cvRepeat: number | null; cvLab: number | null; repeat: MethodPrecision; lab: MethodPrecision;
+  bias: number; biasPercent: number | null; biasLimit: number; biasWithinLimit: boolean;
   biasInterval: { lower: number; upper: number; halfWidth: number; seMean: number; seTarget: number; df: number | null; detected: boolean; sensitive: boolean } | null;
   flaggedRuns: number[]; decision: MethodDecision; needsRationale: boolean;
 }
 export interface MethodCalculation {
   version: string; validRuns: number; issues: string[]; levels: MethodLevelResult[];
   decision: MethodDecision; needsRationale: boolean;
+  /** Cảnh báo không chặn kết luận, cần giải trình khi gửi xem xét. Bản tính trước 1.1 không có trường này. */
+  notices?: string[];
+}
+/** Quy định SOP cấp phòng xét nghiệm, người có quyền `method.approve` đặt. */
+export interface MethodPolicy {
+  approvePlan: boolean; independentSigner: boolean;
 }
 export interface MethodCandidate {
   id: string; test_name: string; instrument_id: string; instrument_name: string; unit: string; principle: string; reagent: string;
@@ -986,11 +995,12 @@ export type MethodCommand =
       | { action: 'release'; effectiveDate: string; evidence: string }
     ));
 export interface QcApi {
-  listMethodStudies(): Promise<{ studies: MethodSummary[]; candidates: MethodCandidate[] }>;
+  listMethodStudies(): Promise<{ studies: MethodSummary[]; candidates: MethodCandidate[]; policy: MethodPolicy }>;
   getMethodStudy(id: string): Promise<MethodDetail | null>;
   previewMethodWorkbook(input: { id: string; content: string }): Promise<IpcResult<{ runs: MethodRun[]; replaced: number; added: number }>>;
   getMethodEvidence(input: { id: string; eventId: string }): Promise<IpcResult<{ name: string; content: string }>>;
   saveMethodStudy(input: MethodCommand): Promise<IpcResult<MethodDetail>>;
+  saveMethodPolicy(input: { policy: MethodPolicy }): Promise<IpcResult<MethodPolicy>>;
   getLicenseStatus(): Promise<SoftwareLicenseStatus>;
   activateSoftware(input: { data: { activationCode: string } }): Promise<IpcResult<SoftwareLicenseStatus>>;
   getSoftwareUpdateStatus(): Promise<SoftwareUpdateStatus>;

@@ -128,3 +128,39 @@ Trước khi chạy thử tại đơn vị, người phụ trách nghiệp vụ 
 | 4 | Hồ sơ thẩm định nhiều nghiên cứu cho phương pháp tự phát triển, sửa đổi hoặc ngoài phạm vi. Mỗi đặc tính có kế hoạch, dữ liệu, tiêu chí và bằng chứng riêng trước khi ký kết luận cho mục đích sử dụng | [CLSI EP19](https://clsi.org/shop/standards/ep19/) · [CLSI EP05 Plus](https://clsi.org/shop/standards/ep05-plus/) |
 
 Mỗi loại nghiên cứu có phiên bản giao thức và bộ kiểm thử riêng. Hồ sơ đã ký tiếp tục đọc được bằng bản chụp, kể cả sau khi cập nhật giao thức hoặc thuật toán.
+
+## 8. Mở rộng EP15 cho nhiều xét nghiệm
+
+Cập nhật 24/11/2026. Phân hệ chuyển từ hồ sơ thử Natri sang dùng cho sinh hoá, điện giải và khí máu. Thuật toán đổi phiên bản thành `EP15-A3 · QC Lab 1.1`. Hồ sơ đã ký giữ nguyên kết quả trong bản chụp. Hồ sơ đang chờ xem xét giữ bản tính đã lưu lúc gửi.
+
+### Giai đoạn A · Sửa quy tắc kết luận
+
+| Nội dung | Quyết định | Căn cứ |
+| --- | --- | --- |
+| Độ nhạy của khoảng xác minh | Nửa độ rộng khoảng lớn hơn giới hạn Bias chỉ là cảnh báo “Chưa đủ độ nhạy”, không chuyển kết luận sang chưa kết luận. Trung bình nằm trong khoảng xác minh và Bias trong giới hạn thì độ chệch được xác minh | EP15-A3: trung bình nằm trong khoảng xác minh là đã xác minh độ chệch |
+| Giá trị ấn định từ ngoại kiểm hoặc nhóm đồng đẳng | Thêm nguồn **Nhóm đồng đẳng / ngoại kiểm** với SD nhóm và số phòng xét nghiệm `n`. `u = SD nhóm / √n`, bậc tự do `n − 1` đưa vào công thức Satterthwaite cùng sai số chuẩn của trung bình (4 bậc tự do). Vật liệu chuẩn có chứng chỉ giữ bậc tự do vô hạn | EP15-A3, xác minh độ chệch với vật liệu có giá trị từ khảo sát liên phòng. Đối chiếu workbook đã đính chính trước khi dùng hồ sơ để quyết định |
+| Quy định SOP cấp phòng xét nghiệm | “Duyệt khi chốt kế hoạch” và “Người ký độc lập” do người có quyền `method.approve` đặt một lần cho cả phân hệ. Kế hoạch lưu bản chụp quy định tại thời điểm chốt. Khi ký, áp quy định chặt hơn giữa bản chụp và quy định hiện hành | ISO 15189:2022 mục 7.3.2 và 8.3 về kiểm soát và phê duyệt |
+| Ngày chạy trước ngày chốt kế hoạch | Không chặn nhập, nhưng hồ sơ hiện cảnh báo và bắt buộc giải trình khi gửi xem xét. Người duyệt đọc cảnh báo trên kết quả và báo cáo | Tiêu chí phải xác định trước khi thực nghiệm |
+
+### Giai đoạn B · Tổng quát cho mọi xét nghiệm định lượng
+
+- Danh sách lập hồ sơ gồm mọi xét nghiệm đang hoạt động trên máy đang hoạt động. Xét nghiệm không có đơn vị, như pH, vẫn lập được.
+- Số đo và giá trị ấn định nhận số âm và số 0, ví dụ kiềm dư (BE). Tuyên bố độ chụm và giới hạn Bias vẫn phải dương.
+- CV và giới hạn Bias theo phần trăm chỉ dùng khi giá trị ấn định dương. Với pH và các đại lượng thang log, chọn SD và Bias theo đơn vị gốc theo SOP. Bias % hiển thị “—” khi giá trị ấn định bằng 0.
+- Mỗi hồ sơ có 2 hoặc 3 mức. Hệ số UVL dùng phân vị `1 − 0,05/L` của χ², khoảng xác minh Bias dùng phân vị `1 − 0,05/(2L)` của Student, với `L` là số mức đã chốt. Các mức phải khác nhau về mã mẫu và giá trị ấn định.
+
+### Giai đoạn C · Hồ sơ theo bảng xét nghiệm (chưa triển khai)
+
+Điện giải và khí máu đo nhiều xét nghiệm trong cùng lần chạy. Hồ sơ theo bảng dùng chung lịch phiên, trạng thái QC phiên, vật liệu và tệp Excel. Mỗi xét nghiệm vẫn có tiêu chí, kết quả và kết luận riêng. Người duyệt ký theo từng xét nghiệm hoặc ký cả bảng khi mọi xét nghiệm đã có kết luận. Thiết kế dữ liệu cần chốt trước khi làm: bảng con theo xét nghiệm, cách tạo phiên bản khi chỉ một xét nghiệm cần làm lại, và mẫu báo cáo nhiều xét nghiệm.
+
+### Giai đoạn D · So sánh phương pháp EP09 (chưa triển khai)
+
+Dùng khi thay máy hoặc khi một xét nghiệm chạy trên nhiều máy. Đây là ưu tiên 1 của lộ trình ở mục 7.
+
+### Nghiệm thu giai đoạn A và B
+
+- Ca Natri cũ cho cùng ANOVA, UVL và khoảng xác minh.
+- Ca thiếu độ nhạy cho kết luận đạt kèm cảnh báo. Ca nhóm đồng đẳng khớp phép tính Satterthwaite độc lập.
+- Ca 3 mức dùng phân vị Bonferroni theo 3 mức. Ca BE âm và pH không đơn vị lập, chốt và tính được.
+- Kỹ thuật viên không bỏ được quy định duyệt kế hoạch hoặc người ký độc lập bằng nội dung kế hoạch.
+- Ngày chạy trước ngày chốt bắt buộc giải trình khi gửi xem xét.

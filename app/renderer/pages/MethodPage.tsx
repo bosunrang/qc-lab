@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { MethodStatus, MethodSummary } from '../../shared/qc-api';
+import type { MethodPolicy, MethodStatus, MethodSummary } from '../../shared/qc-api';
 import { EmptyState } from '../components/EmptyState';
 import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/PageHeader';
@@ -11,7 +11,7 @@ import { MethodStudy } from './method/MethodStudy';
 import { methodDay, MethodPanel, methodStatus, MethodStatusTag } from './method/method-ui';
 
 type MethodList = Awaited<ReturnType<typeof window.qcApi.listMethodStudies>>;
-const emptyList: MethodList = { studies: [], candidates: [] };
+const emptyList: MethodList = { studies: [], candidates: [], policy: { approvePlan: false, independentSigner: false } };
 
 export function MethodPage() {
   const [params, setParams] = useSearchParams();
@@ -31,6 +31,8 @@ export function MethodPage() {
   const [year, setYear] = useState('');
   const [owner, setOwner] = useState('');
   const [search, setSearch] = useState('');
+  const [policyDraft, setPolicyDraft] = useState<MethodPolicy | null>(null);
+  const [policyError, setPolicyError] = useState('');
 
   const refresh = useCallback(async () => {
     try {
@@ -68,6 +70,22 @@ export function MethodPage() {
     }
   }
 
+  async function savePolicy() {
+    if (!policyDraft || busy) return;
+    setBusy(true);
+    setPolicyError('');
+    try {
+      const result = await window.qcApi.saveMethodPolicy({ policy: policyDraft });
+      if (!result.ok) { setPolicyError(result.error.message); return; }
+      setData((current) => ({ ...current, policy: result.data }));
+      setPolicyDraft(null);
+    } catch {
+      setPolicyError('Không lưu được quy định. Vui lòng thử lại.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const searchText = search.trim().toLocaleLowerCase('vi');
   const studies = data.studies.filter((study) =>
     (!status || study.status === status) && (!machine || study.instrument_id === machine)
@@ -79,10 +97,15 @@ export function MethodPage() {
   const newer = (study: MethodSummary) => data.studies.some((entry) => entry.study_code === study.study_code && entry.revision > study.revision);
 
   return <div className="method-page">
-    <PageHeader title="Xác minh & thẩm định" subtitle="Xác minh độ chụm và độ chệch của Natri theo EP15 trên từng máy" />
-    {id ? <MethodStudy key={id} id={id} writable={writable} approver={approver} open={open} hasNewer={newer} />
-      : <MethodPanel title="Hồ sơ xác minh phương pháp" tools={writable &&
-          <button type="button" className="btn teal" disabled={loading || Boolean(loadError)} onClick={begin}>+ Lập hồ sơ EP15</button>}>
+    <PageHeader title="Xác minh & thẩm định" subtitle="Xác minh độ chụm và độ chệch theo EP15 trên từng máy" />
+    {id ? <MethodStudy key={id} id={id} writable={writable} approver={approver} policy={data.policy} open={open} hasNewer={newer} />
+      : <MethodPanel title="Hồ sơ xác minh phương pháp" tools={writable && <div className="method-toolbar">
+          {approver && <button type="button" className="btn ghost" disabled={loading || Boolean(loadError)} onClick={() => {
+            setPolicyError('');
+            setPolicyDraft(data.policy);
+          }}>Quy định SOP</button>}
+          <button type="button" className="btn teal" disabled={loading || Boolean(loadError)} onClick={begin}>+ Lập hồ sơ EP15</button>
+        </div>}>
         {loadError ? <div className="method-error" role="alert">
           <p>{loadError}</p><button type="button" className="btn ghost sm" onClick={() => void refresh()}>Tải lại</button>
         </div> : <>
@@ -108,18 +131,32 @@ export function MethodPage() {
           </div> : <EmptyState size="compact" title={data.studies.length ? 'Không có hồ sơ phù hợp' : 'Chưa có hồ sơ EP15'} />}
         </>}
       </MethodPanel>}
-    {create && <Modal title="Lập hồ sơ xác minh Natri" onClose={() => setCreate(false)} busy={busy} footer={<>
+    {create && <Modal title="Lập hồ sơ xác minh EP15" onClose={() => setCreate(false)} busy={busy} footer={<>
       <button type="button" className="btn ghost" disabled={busy} onClick={() => setCreate(false)}>Huỷ</button>
       <button type="button" className="btn teal" disabled={busy || !testId} onClick={() => void createStudy()}>Lập hồ sơ</button>
     </>}>
       {data.candidates.length ? <>
         <label className="field"><span>Xét nghiệm · máy</span><select value={testId} onChange={(e) => setTestId(e.target.value)}>
-          <option value="">Chọn Natri trên một máy</option>
-          {data.candidates.map((test) => <option value={test.id} key={test.id}>{test.test_name} · {test.instrument_name} ({test.unit})</option>)}
+          <option value="">Chọn xét nghiệm trên một máy</option>
+          {data.candidates.map((test) => <option value={test.id} key={test.id}>{test.test_name} · {test.instrument_name}{test.unit && ' (' + test.unit + ')'}</option>)}
         </select></label>
-        <p className="hint">Thiết kế EP15-A3 gồm 5 ngày, 5 lần lặp mỗi ngày, ở hai mức nồng độ.</p>
-      </> : <p className="hint">Cần cấu hình xét nghiệm Natri có đơn vị trên một máy đang hoạt động.</p>}
+        <p className="hint">Thiết kế EP15-A3 gồm 5 ngày, 5 lần lặp mỗi ngày, ở 2 hoặc 3 mức nồng độ.</p>
+      </> : <p className="hint">Cần cấu hình xét nghiệm trên một máy đang hoạt động.</p>}
       {error && <p className="method-error" role="alert">{error}</p>}
+    </Modal>}
+    {policyDraft && <Modal title="Quy định SOP xác minh phương pháp" onClose={() => setPolicyDraft(null)} busy={busy} footer={<>
+      <button type="button" className="btn ghost" disabled={busy} onClick={() => setPolicyDraft(null)}>Đóng</button>
+      <button type="button" className="btn teal" disabled={busy} onClick={() => void savePolicy()}>Lưu quy định</button>
+    </>}>
+      <label className="method-check"><input type="checkbox" checked={policyDraft.approvePlan} disabled={busy}
+        onChange={(event) => setPolicyDraft({ ...policyDraft, approvePlan: event.target.checked })} />
+        Người có quyền duyệt chốt kế hoạch
+      </label>
+      <label className="method-check"><input type="checkbox" checked={policyDraft.independentSigner} disabled={busy}
+        onChange={(event) => setPolicyDraft({ ...policyDraft, independentSigner: event.target.checked })} />
+        Người ký độc lập với người lập và người nhập số đo
+      </label>
+      {policyError && <p className="method-error" role="alert">{policyError}</p>}
     </Modal>}
   </div>;
 }

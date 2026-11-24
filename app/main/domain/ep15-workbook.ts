@@ -90,7 +90,8 @@ export async function parseEp15Workbook(content: string, plan: MethodPlan, unit:
     !EP15_HEADERS.every((header, index) => sheet.getRow(1).getCell(index + 1).value === header)) {
     throw new Ep15InputError('Dùng đúng trang tính và tiêu đề trong mẫu ' + EP15_SHEET + '.');
   }
-  const runs = blankEp15Runs();
+  const levelCount = plan.levels.length;
+  const runs = blankEp15Runs(levelCount);
   const cells = new Set<string>();
   const errors: string[] = [];
   sheet.eachRow((row, rowIndex) => {
@@ -103,9 +104,9 @@ export async function parseEp15Workbook(content: string, plan: MethodPlan, unit:
       const [date, runNumber, levelNumber, sample, repeat, value, rowUnit, qc, note] = fields;
       if (!value && !date && !qc && !note) return;
       const run = Number(runNumber) - 1;
-      const level = Number(levelNumber) === 1 ? 0 : Number(levelNumber) === 2 ? 1 : undefined;
+      const level = Number(levelNumber) - 1;
       const col = Number(repeat) - 1;
-      if (!Number.isInteger(run) || run < 0 || run >= EP15_RUNS || level === undefined || !Number.isInteger(col) || col < 0 || col >= EP15_REPS) {
+      if (!Number.isInteger(run) || run < 0 || run >= EP15_RUNS || !Number.isInteger(level) || level < 0 || level >= levelCount || !Number.isInteger(col) || col < 0 || col >= EP15_REPS) {
         throw new Ep15InputError('Phiên, mức hoặc lần lặp không hợp lệ.');
       }
       if (!isEp15Date(date)) throw new Ep15InputError('Ngày chạy phải có dạng YYYY-MM-DD hoặc ngày Excel.');
@@ -129,5 +130,5 @@ export async function parseEp15Workbook(content: string, plan: MethodPlan, unit:
   });
   if (errors.length) throw new Ep15InputError(errors.join('\n'));
   if (!cells.size) throw new Ep15InputError('Tệp chưa có phiên nhập.');
-  return parseEp15Runs(runs);
+  return parseEp15Runs(runs, levelCount);
 }

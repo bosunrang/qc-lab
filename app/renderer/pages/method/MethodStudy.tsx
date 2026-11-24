@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MethodCommand, MethodDetail, MethodPlan, MethodReview, MethodRun, MethodSummary } from '../../../shared/qc-api';
+import type { MethodCommand, MethodDetail, MethodPlan, MethodPolicy, MethodReview, MethodRun, MethodSummary } from '../../../shared/qc-api';
 import { EP15_RUNS, EP15_REPS } from '../../../main/domain/ep15';
 import { EP15_EVIDENCE_MAX } from '../../../main/domain/ep15-input';
 import { EP15_HEADERS, EP15_SHEET, EP15_WORKBOOK_MAX } from '../../../main/domain/ep15-workbook';
@@ -42,8 +42,15 @@ async function fileBase64(file: File): Promise<string> {
   return btoa(chars);
 }
 
-export function MethodStudy({ id, writable, approver, open, hasNewer }: {
-  id: string; writable: boolean; approver: boolean; open: (id: string) => void; hasNewer: (study: MethodSummary) => boolean;
+// Chọn nhanh mức vật liệu; số mức lấy từ chính bảng số đo đang hiển thị.
+function LevelSwitch({ count, value, onChange, label }: { count: number; value: number; onChange: (level: number) => void; label: string }) {
+  return <div className="dayseg" role="group" aria-label={label}>
+    {Array.from({ length: count }, (_, i) => <button type="button" key={i} aria-pressed={value === i} className={value === i ? 'on' : ''} onClick={() => onChange(i)}>Mức {i + 1}</button>)}
+  </div>;
+}
+
+export function MethodStudy({ id, writable, approver, policy, open, hasNewer }: {
+  id: string; writable: boolean; approver: boolean; policy: MethodPolicy; open: (id: string) => void; hasNewer: (study: MethodSummary) => boolean;
 }) {
   const [detail, setDetail] = useState<MethodDetail | null>(null);
   const [tab, setTab] = useState<Tab>('plan');
@@ -57,11 +64,11 @@ export function MethodStudy({ id, writable, approver, open, hasNewer }: {
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [level, setLevel] = useState<0 | 1>(0);
+  const [level, setLevel] = useState(0);
   const [reasonAction, setReasonAction] = useState<ReasonAction | null>(null);
   const [actionNote, setActionNote] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [previewLevel, setPreviewLevel] = useState<0 | 1>(0);
+  const [previewLevel, setPreviewLevel] = useState(0);
   const [importReason, setImportReason] = useState('');
   const [modalError, setModalError] = useState('');
   const [report, setReport] = useState<string | null>(null);
@@ -237,6 +244,8 @@ export function MethodStudy({ id, writable, approver, open, hasNewer }: {
   const { study, calculation, signed, release } = detail;
   const plan = planDraft ?? detail.plan;
   const runs = runDraft ?? detail.runs;
+  const levelCount = runs[0]?.values.length ?? detail.plan.levels.length;
+  const shownLevel = Math.min(level, levelCount - 1);
   const editPlan = writable && study.status === 'draft';
   const editRuns = writable && study.status === 'collecting';
   const signable = approver && study.status === 'review';
@@ -262,7 +271,7 @@ export function MethodStudy({ id, writable, approver, open, hasNewer }: {
     </div>
     <div className="panel method-summary">
       <div><span>Xét nghiệm · máy</span><b>{study.test_name} · {study.instrument_name}</b></div>
-      <div><span>Thiết kế</span><b>5 ngày × 5 lần lặp · 2 mức</b></div>
+      <div><span>Thiết kế</span><b>5 ngày × 5 lần lặp · {detail.plan.levels.length} mức</b></div>
       <div><span>Phiên hợp lệ đã lưu</span><b>{study.valid_runs}/5</b></div>
       <div><span>SOP</span><b>{detail.plan.sop || 'Chưa điền'}</b></div>
     </div>
@@ -277,7 +286,7 @@ export function MethodStudy({ id, writable, approver, open, hasNewer }: {
       onChange={(next) => setPlanDraft(JSON.stringify(next) === JSON.stringify(detail.plan) ? null : next)}
       actions={editPlan && <div className="method-toolbar">
         <button type="button" className="btn ghost" disabled={buttonsDisabled || !planDraft} onClick={() => void save({ action: 'save-plan', plan })}>Lưu nháp</button>
-        <button type="button" className="btn teal" disabled={buttonsDisabled || (plan.approvePlan && !approver)} title={plan.approvePlan && !approver ? 'Cần người có quyền duyệt theo SOP' : undefined} onClick={async () => {
+        <button type="button" className="btn teal" disabled={buttonsDisabled || (policy.approvePlan && !approver)} title={policy.approvePlan && !approver ? 'Cần người có quyền duyệt theo SOP' : undefined} onClick={async () => {
           if (await confirmDialog('Chốt kế hoạch và các tiêu chí cho phiên bản này?', { confirmLabel: 'Chốt kế hoạch' })) void save({ action: 'freeze', plan });
         }}>Chốt kế hoạch</button>
       </div>} />
@@ -303,13 +312,11 @@ export function MethodStudy({ id, writable, approver, open, hasNewer }: {
     </div>}>
       <div className="method-stack">
         <div className="method-toolbar">
-          <div className="dayseg" role="group" aria-label="Mức vật liệu">
-            {([0, 1] as const).map((i) => <button type="button" key={i} aria-pressed={level === i} className={level === i ? 'on' : ''} onClick={() => setLevel(i)}>Mức {i + 1}</button>)}
-          </div>
-          <span className="hint">{[detail.plan.levels[level].sampleCode, study.unit].filter(Boolean).join(' · ')}</span>
+          <LevelSwitch count={levelCount} value={shownLevel} onChange={setLevel} label="Mức vật liệu" />
+          <span className="hint">{[detail.plan.levels[shownLevel]?.sampleCode, study.unit].filter(Boolean).join(' · ')}</span>
         </div>
         {study.status === 'draft' && <p className="hint">Chốt kế hoạch để nhập số đo.</p>}
-        <MethodRunTable runs={runs} level={level} disabled={!editRuns || buttonsDisabled}
+        <MethodRunTable runs={runs} level={shownLevel} disabled={!editRuns || buttonsDisabled}
           onChange={(next) => setRunDraft(JSON.stringify(next) === JSON.stringify(detail.runs) ? null : next)} />
         {editRuns && <>
           <MethodText label="Lý do sửa dữ liệu hoặc giải trình khi gửi xem xét" value={reason} onChange={setReason} disabled={buttonsDisabled} multiline maxLength={1000} />
@@ -380,7 +387,7 @@ export function MethodStudy({ id, writable, approver, open, hasNewer }: {
             {event.note && <p>{event.note}</p>}
             {event.source && <button type="button" className="btn ghost sm" onClick={() => downloadSource(event.id)}>{event.source.name}</button>}
             {event.previous_runs && <details className="method-disclosure"><summary>Xem số đo trước khi thay đổi</summary>
-              <div className="method-stack">{([0, 1] as const).map((i) => <div key={i}><h3>Mức {i + 1}</h3><MethodRunTable runs={event.previous_runs!} level={i} disabled tight /></div>)}</div>
+              <div className="method-stack">{event.previous_runs[0]?.values.map((_, i) => <div key={i}><h3>Mức {i + 1}</h3><MethodRunTable runs={event.previous_runs!} level={i} disabled tight /></div>)}</div>
             </details>}
           </li>)}
         </ol>
@@ -422,9 +429,7 @@ export function MethodStudy({ id, writable, approver, open, hasNewer }: {
     </>}>
       <div className="method-stack">
         <p>{preview.name} · Thêm {preview.added} phiên · Thay {preview.replaced} phiên</p>
-        <div className="method-toolbar"><div className="dayseg" role="group" aria-label="Mức trong tệp Excel">
-          {([0, 1] as const).map((i) => <button type="button" key={i} className={i === previewLevel ? 'on' : ''} aria-pressed={i === previewLevel} onClick={() => setPreviewLevel(i)}>Mức {i + 1}</button>)}
-        </div></div>
+        <div className="method-toolbar"><LevelSwitch count={preview.runs[0]?.values.length ?? 0} value={previewLevel} onChange={setPreviewLevel} label="Mức trong tệp Excel" /></div>
         <MethodRunTable runs={preview.runs} level={previewLevel} disabled tight />
         {preview.replaced > 0 && <MethodText label="Lý do thay phiên đã lưu" value={importReason} onChange={setImportReason} disabled={buttonsDisabled} multiline maxLength={1000} />}
         {modalError && <p className="method-error" role="alert">{modalError}</p>}

@@ -3,7 +3,7 @@ import { DateField } from '../../components/DateField';
 import { methodDay } from './method-ui';
 
 export function MethodRunTable({ runs, level, onChange, disabled, tight = false }: {
-  runs: MethodRun[]; level: 0 | 1; onChange?: (runs: MethodRun[]) => void; disabled?: boolean; tight?: boolean;
+  runs: MethodRun[]; level: number; onChange?: (runs: MethodRun[]) => void; disabled?: boolean; tight?: boolean;
 }) {
   function change(index: number, run: MethodRun) {
     onChange?.(runs.map((entry, i) => i === index ? run : entry));
@@ -25,8 +25,7 @@ export function MethodRunTable({ runs, level, onChange, disabled, tight = false 
           {run.values[level].map((value, col) => <td key={col}>
             {disabled ? value || '—' : <input aria-label={prefix + ' mức ' + (level + 1) + ' lần ' + (col + 1)} value={value} inputMode="decimal" maxLength={24}
               onChange={(event) => {
-                const values: MethodRun['values'] = [...run.values];
-                values[level] = values[level].map((cell, i) => i === col ? event.target.value : cell);
+                const values = run.values.map((cells, n) => n === level ? cells.map((cell, i) => i === col ? event.target.value : cell) : cells);
                 change(index, { ...run, values });
               }} />}
           </td>)}

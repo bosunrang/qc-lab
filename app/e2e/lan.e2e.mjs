@@ -69,6 +69,8 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     assert.equal(sodium.ok, true, JSON.stringify(sodium));
     await openPage(station, 'Xác minh & thẩm định');
     await station.getByRole('button', { name: '+ Lập hồ sơ EP15', exact: true }).click();
+    // Danh sách gồm mọi xét nghiệm đang hoạt động nên chọn rõ Natri.
+    await station.getByRole('dialog').getByLabel('Xét nghiệm · máy').selectOption(sodium.data.id);
     await station.getByRole('dialog').getByRole('button', { name: 'Lập hồ sơ', exact: true }).click();
     await station.getByRole('heading', { name: 'Phương pháp và phạm vi' }).waitFor();
     const ep15 = await station.evaluate(async () => {
@@ -83,9 +85,17 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     ]);
     assert.equal([stationSave, desktopSave].filter((result) => result.ok).length, 1);
     assert.equal([stationSave, desktopSave].find((result) => !result.ok).error.code, 'stale');
+    // Quy định SOP chỉ đặt trên máy chính; nội dung kế hoạch gửi từ máy trạm không tắt được.
+    const policy = await page.evaluate(() => window.qcApi.saveMethodPolicy({ policy: { approvePlan: true, independentSigner: false } }));
+    assert.equal(policy.ok, true, JSON.stringify(policy));
+    const stationPolicy = await station.evaluate(async () => {
+      try { return await window.qcApi.saveMethodPolicy({ policy: { approvePlan: false, independentSigner: false } }); }
+      catch (error) { return { ok: false, thrown: String(error) }; }
+    });
+    assert.notEqual(stationPolicy.ok, true, JSON.stringify(stationPolicy));
     const denyFreeze = await station.evaluate(async (studyId) => {
       const current = await window.qcApi.getMethodStudy(studyId);
-      return window.qcApi.saveMethodStudy({ id: studyId, rowVersion: current.study.row_version, action: 'freeze', plan: { ...current.plan, approvePlan: true } });
+      return window.qcApi.saveMethodStudy({ id: studyId, rowVersion: current.study.row_version, action: 'freeze', plan: { ...current.plan, approvePlan: false } });
     }, ep15.study.id);
     assert.equal(denyFreeze.error.code, 'forbidden');
 

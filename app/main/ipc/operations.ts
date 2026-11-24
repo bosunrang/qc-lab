@@ -287,6 +287,7 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     previewMethodWorkbook: { channel: 'method:previewWorkbook', lan: true, run: (ctx, input) => method.preview(input, ctx.actor()) },
     getMethodEvidence: { channel: 'method:getEvidence', lan: true, run: (ctx, input) => { ctx.actor(); return method.getEvidence(input); } },
     saveMethodStudy: { channel: 'method:save', lan: true, run: (ctx, input) => method.save(input, ctx.actor()) },
+    saveMethodPolicy: { channel: 'method:savePolicy', lan: false, run: (ctx, input) => method.savePolicy(input, ctx.actor()) },
     getEqaReport: { channel: 'eqa:getReport', lan: true, run: (ctx, scope, reviewId) => { ctx.actor(); return eqa.getEqaReport(scope, reviewId); } },
     reviewEqaReport: { channel: 'eqa:reviewReport', lan: true, run: (ctx, input) => eqa.reviewEqaReport(input, ctx.actor()) },
     getEqaSeries: { channel: 'eqa:getSeries', lan: true, run: (ctx, testId) => { ctx.actor(); return eqa.getEqaSeries(testId); } },

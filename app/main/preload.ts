@@ -110,6 +110,7 @@ const api = {
   previewMethodWorkbook: (input: unknown) => ipcRenderer.invoke('method:previewWorkbook', input),
   getMethodEvidence: (input: unknown) => ipcRenderer.invoke('method:getEvidence', input),
   saveMethodStudy: (input: unknown) => ipcRenderer.invoke('method:save', input),
+  saveMethodPolicy: (input: unknown) => ipcRenderer.invoke('method:savePolicy', input),
   getEqaReport: (scope: unknown, reviewId?: unknown) => ipcRenderer.invoke('eqa:getReport', scope, reviewId),
   reviewEqaReport: (input: unknown) => ipcRenderer.invoke('eqa:reviewReport', input),
   getEqaSeries: (testId: string) => ipcRenderer.invoke('eqa:getSeries', testId),

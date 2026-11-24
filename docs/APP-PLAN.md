@@ -17,8 +17,9 @@ rộng hoặc chỉnh sửa mã nguồn.
 - Bản xem trước chạy bằng Vite và sql.js/WASM. Bản Electron dùng `node:sqlite`.
 - Renderer chỉ gọi API đã công bố qua preload; không tự thực hiện SQL hoặc
   lặp lại nghiệp vụ của main process.
-- **Xác minh & thẩm định** quản lý hồ sơ EP15-A3 của Natri theo từng máy.
-  Kế hoạch chốt trước khi lưu số đo. Main tính và lưu kết quả lúc gửi xem
+- **Xác minh & thẩm định** quản lý hồ sơ EP15-A3 của mọi xét nghiệm định
+  lượng theo từng máy, 2 hoặc 3 mức. Quy định duyệt kế hoạch và người ký độc
+  lập đặt ở cấp phòng xét nghiệm. Kế hoạch chốt trước khi lưu số đo. Main tính và lưu kết quả lúc gửi xem
   xét, đóng bản chụp khi người được cấp quyền ký và lưu tệp căn cứ cùng hồ
   sơ. Nghiệp vụ phát hành chỉ ghi nhận quyết định đưa vào sử dụng theo SOP.
   Xem phạm vi triển khai và ca nghiệm thu trong

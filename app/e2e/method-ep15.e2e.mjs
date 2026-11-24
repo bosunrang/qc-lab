@@ -73,6 +73,8 @@ test('Natri EP15 chạy trọn luồng trên Electron: tạo, nhập Excel, ký,
       assert.equal(await page.locator('.method-panel td').first().evaluate((element) => getComputedStyle(element).fontSize), '13.5px');
       await page.getByRole('button', { name: 'Dữ liệu', exact: true }).click();
     }
+    // Số liệu mô phỏng chạy trước ngày chốt kế hoạch nên phải giải trình khi gửi.
+    await page.getByLabel('Lý do sửa dữ liệu hoặc giải trình khi gửi xem xét').fill('Số liệu mô phỏng chạy trước ngày chốt');
     await page.getByRole('button', { name: 'Gửi xem xét', exact: true }).click();
     await page.getByRole('heading', { name: 'Xem xét và phê duyệt' }).waitFor();
     await page.getByRole('button', { name: 'Trả về thực hiện', exact: true }).click();

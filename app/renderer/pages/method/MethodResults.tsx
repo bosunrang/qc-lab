@@ -7,7 +7,9 @@ export function MethodResults({ detail }: { detail: MethodDetail }) {
   const { study, plan, calculation } = detail;
   return <MethodPanel title="Kết quả xác minh" tools={<MethodDecisionTag decision={calculation.decision} />}>
     <div className="method-stack">
-      {calculation.issues.length > 0 && <ul className="method-issues">{calculation.issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>}
+      {calculation.issues.length + (calculation.notices?.length ?? 0) > 0 && <ul className="method-issues">
+        {[...calculation.issues, ...(calculation.notices ?? [])].map((issue) => <li key={issue}>{issue}</li>)}
+      </ul>}
       {calculation.levels.map((result, index) => {
         const level = plan.levels[index];
         const unit = level.claimKind === 'cv' ? '%' : study.unit;
@@ -23,7 +25,7 @@ export function MethodResults({ detail }: { detail: MethodDetail }) {
           </table></div>
           <div className="method-table"><table className="method-centered">
             <thead><tr>{['Độ chệch', 'Giá trị', 'Tiêu chí', 'Nhận định'].map((header) => <th scope="col" key={header}>{header}</th>)}</tr></thead>
-            <tbody><tr><td>Bias quan sát</td><td>{n(result.bias)} {study.unit} ({n(result.biasPercent)}%)</td>
+            <tbody><tr><td>Bias quan sát</td><td>{n(result.bias)} {study.unit}{result.biasPercent != null && ' (' + n(result.biasPercent) + '%)'}</td>
               <td>±{n(result.biasLimit)} {study.unit}</td><td>{result.biasWithinLimit ? 'Trong giới hạn' : 'Vượt giới hạn'}</td></tr>
               <tr><td>Khoảng xác minh</td><td>TB {n(result.mean)} {study.unit}</td>
                 <td>{interval ? n(interval.lower) + ' – ' + n(interval.upper) + ' ' + study.unit : '—'}</td>

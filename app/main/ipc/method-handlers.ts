@@ -1,6 +1,6 @@
 import type { Db } from '../db/sqlite-like';
 import type {
-  IpcResult, MethodCalculation, MethodCandidate, MethodDetail, MethodEvent, MethodPlan,
+  IpcResult, MethodCalculation, MethodCandidate, MethodDetail, MethodEvent, MethodPlan, MethodPolicy,
   MethodRelease, MethodReview, MethodRun, MethodSnapshot, MethodStatus, MethodSummary,
 } from '../../shared/qc-api';
 import { hasUserCapability, parseUserCapabilities } from '../domain/capabilities';
@@ -9,7 +9,7 @@ import { EP15_EVIDENCE_MAX, Ep15InputError, ep15Object, ep15Text, isEp15Date, pa
 import { parseEp15Workbook } from '../domain/ep15-workbook';
 import { isoLocalDate } from '../domain/local-date';
 import { sha256Hex } from '../domain/sha256';
-import { cleanId, textKey, uid } from '../domain/text-utils';
+import { cleanId, uid } from '../domain/text-utils';
 import { type Actor, requireWrite } from './shared';
 import { writeCommandAsync } from './write-command';
 
@@ -56,6 +56,15 @@ const actionLabels: Record<Action | 'create', string> = {
   'save-runs': 'Lưu phiên', import: 'Nhập Excel', attach: 'Thêm căn cứ PDF', submit: 'Gửi xem xét', return: 'Trả về',
   sign: 'Ký kết luận', release: 'Ghi nhận đưa vào sử dụng', cancel: 'Huỷ hồ sơ', revise: 'Tạo phiên bản mới',
 };
+const policyKey = 'methodPolicy';
+const policyLabel = 'Quy định SOP xác minh phương pháp';
+
+/** Ngày địa phương của lần chốt kế hoạch gần nhất trong lịch sử hồ sơ. */
+function frozenOn(history: MethodEvent[]): string {
+  const event = [...history].reverse().find((item) => item.kind === actionLabels.freeze);
+  return event ? isoLocalDate(new Date(event.created_at)) : '';
+}
+
 const stateActions: Record<MethodStatus, readonly Action[]> = {
   draft: ['save-plan', 'freeze', 'attach', 'cancel'],
   collecting: ['save-runs', 'import', 'attach', 'submit', 'cancel'],
@@ -66,20 +75,27 @@ const stateActions: Record<MethodStatus, readonly Action[]> = {
 
 export function createMethodHandlers(db: Db) {
   function candidates(): MethodCandidate[] {
-    const rows = db.prepare(`SELECT t.id,t.name,t.standard_name,t.abbreviation,t.display_name,t.analyte_id,t.unit,t.method AS principle,t.reagent,
+    // Mọi xét nghiệm đang hoạt động trên máy đang hoạt động; đơn vị có thể trống (pH).
+    const rows = db.prepare(`SELECT t.id,t.name,t.display_name,t.unit,t.method AS principle,t.reagent,
       t.instrument_id,i.name AS instrument_name FROM tests t JOIN instruments i ON i.id=t.instrument_id
       WHERE t.active<>0 AND i.active<>0 ORDER BY i.name,t.name,t.id`).all() as
-      (Omit<MethodCandidate, 'test_name'> & { name: string; standard_name: string; abbreviation: string; display_name: string; analyte_id: string })[];
-    return rows.filter((row) => [row.name, row.display_name, row.standard_name, row.abbreviation, row.analyte_id].some((name) =>
-      /^(?:na\+?|sodium|natri)(?:\s|\(|$)/.test(textKey(name))) && row.unit.trim())
-      .map(({ id, name, display_name, instrument_id, instrument_name, unit, principle, reagent }) =>
-        ({ id, test_name: display_name || name, instrument_id, instrument_name, unit: unit.trim(), principle, reagent }));
+      (Omit<MethodCandidate, 'test_name'> & { name: string; display_name: string })[];
+    return rows.map(({ id, name, display_name, instrument_id, instrument_name, unit, principle, reagent }) =>
+      ({ id, test_name: display_name || name, instrument_id, instrument_name, unit: unit.trim(), principle, reagent }));
+  }
+
+  function policy(): MethodPolicy {
+    const row = db.prepare('SELECT value FROM app_meta WHERE key=?').get(policyKey) as { value: string } | undefined;
+    let stored: Record<string, unknown> = {};
+    try { stored = ep15Object(row ? JSON.parse(row.value) : {}); } catch { stored = {}; }
+    return { approvePlan: stored.approvePlan === true, independentSigner: stored.independentSigner === true };
   }
 
   function list() {
     return {
       candidates: candidates(),
       studies: db.prepare(`SELECT ${summaryColumns} FROM method_studies ORDER BY created_at DESC, study_code, revision DESC`).all() as MethodSummary[],
+      policy: policy(),
     };
   }
 
@@ -103,8 +119,9 @@ export function createMethodHandlers(db: Db) {
     const plan = signed?.plan ?? parseJson<MethodPlan>(row.plan_json);
     const runs = signed?.runs ?? parseJson<MethodRun[]>(row.runs_json);
     const history = events(row.id);
+    const frozenDate = frozenOn(history);
     const calculation = signed?.calculation ?? (row.review_calc_json ? parseJson<MethodCalculation>(row.review_calc_json)
-      : calculateEp15(plan, runs, history.some((event) => event.kind === actionLabels.freeze)));
+      : calculateEp15(plan, runs, Boolean(frozenDate), frozenDate));
     return { study: summary(row), plan, runs, calculation, events: history, signed,
       release: row.release_json ? parseJson<MethodRelease>(row.release_json) : null };
   }
@@ -117,7 +134,8 @@ export function createMethodHandlers(db: Db) {
 
   async function workbook(row: StoredStudy, content: string) {
     const current = parseJson<MethodRun[]>(row.runs_json);
-    const incoming = await parseEp15Workbook(content, parseJson<MethodPlan>(row.plan_json), row.unit);
+    const plan = parseJson<MethodPlan>(row.plan_json);
+    const incoming = await parseEp15Workbook(content, plan, row.unit);
     if (incoming.some((run) => run.date > isoLocalDate())) throw new Ep15InputError('Ngày chạy không thể nằm trong tương lai.');
     let replaced = 0;
     let added = 0;
@@ -126,14 +144,14 @@ export function createMethodHandlers(db: Db) {
       if (!occupied(next)) return run;
       if (run.date === next.date) {
         next.note ||= run.note;
-        next.values = next.values.map((level, n) => level.map((value, col) => value || run.values[n][col])) as MethodRun['values'];
+        next.values = next.values.map((level, n) => level.map((value, col) => value || run.values[n][col]));
       }
       if (JSON.stringify(run) === JSON.stringify(next)) return run;
       if (occupied(run)) replaced++;
       else added++;
       return next;
     });
-    return { runs: parseEp15Runs(runs), replaced, added };
+    return { runs: parseEp15Runs(runs, plan.levels.length), replaced, added };
   }
 
   async function preview(input: unknown, actor: Actor): Promise<IpcResult<Awaited<ReturnType<typeof workbook>>>> {
@@ -179,7 +197,7 @@ export function createMethodHandlers(db: Db) {
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
           id, code || 'EP15-' + stamp.slice(0, 4) + '-' + id.toUpperCase(), revision, previousId, testId,
           target.test_name, target.instrument_id, target.instrument_name, target.unit, target.principle, target.reagent,
-          actorName, 'draft', stamp, stamp, 0, 1, JSON.stringify(plan), JSON.stringify(blankEp15Runs()),
+          actorName, 'draft', stamp, stamp, 0, 1, JSON.stringify(plan), JSON.stringify(blankEp15Runs(plan.levels.length)),
         );
         recordEvent(id, 1, note);
         tx.audit(actionLabels[action] + ' EP15', note || target.test_name + ' · ' + target.instrument_name, id);
@@ -197,7 +215,8 @@ export function createMethodHandlers(db: Db) {
     if (!row) return fail('not-found', 'Không tìm thấy hồ sơ xác minh.');
     if (payload.rowVersion !== row.row_version) return conflict();
     if (!stateActions[row.status].includes(action)) return fail('state', 'Thao tác không phù hợp với trạng thái hồ sơ hiện tại.');
-    const requiresReviewer = action === 'freeze' && ep15Object(payload.plan).approvePlan === true;
+    const rules = policy();
+    const requiresReviewer = action === 'freeze' && rules.approvePlan;
     if ((requiresReviewer || action === 'sign' || action === 'return' || action === 'release' || (action === 'cancel' && row.status === 'review')) && !approve(actor)) {
       return fail('forbidden', 'Cần quyền duyệt hồ sơ xác minh phương pháp.');
     }
@@ -221,7 +240,13 @@ export function createMethodHandlers(db: Db) {
         }
         case 'save-plan':
         case 'freeze':
-          plan = parseEp15Plan(payload.plan, action === 'freeze');
+          // Quy định SOP lấy từ cấu hình cấp phòng, không lấy từ nội dung kế hoạch do người lập gửi.
+          plan = {
+            ...parseEp15Plan(payload.plan, action === 'freeze'),
+            approvePlan: rules.approvePlan, independentReviewer: rules.independentSigner,
+          };
+          // Bản nháp chưa có số đo nên bảng phiên dựng lại theo số mức của kế hoạch.
+          if (!runs.some(occupied)) runs = blankEp15Runs(plan.levels.length);
           if (action === 'freeze') status = 'collecting';
           break;
         case 'attach': {
@@ -261,7 +286,7 @@ export function createMethodHandlers(db: Db) {
             if (imported.replaced && !reason) return fail('reason', 'Ghi lý do để thay thế phiên đã lưu từ Excel.');
             source = { name, content, hash: sha256Hex(Uint8Array.from(atob(content), (character) => character.charCodeAt(0))) };
           } else {
-            next = parseEp15Runs(payload.runs);
+            next = parseEp15Runs(payload.runs, plan.levels.length);
           }
           if (next.some((run) => run.date > isoLocalDate())) return fail('invalid', 'Ngày chạy không thể nằm trong tương lai.');
           if (runs.some((run, i) => changedRecordedData(run, next[i])) && !reason) {
@@ -273,8 +298,10 @@ export function createMethodHandlers(db: Db) {
           runs = next;
           if (action === 'submit') {
             if (!runs.some((run) => run.values.some((level) => level.some(Boolean)))) return fail('invalid', 'Nhập ít nhất một số đo trước khi gửi xem xét.');
-            const calculation = calculateEp15(plan, runs, true);
-            if (calculation.issues.length && !reason) return fail('reason', 'Ghi lý do gửi xem xét khi dữ liệu còn thiếu hoặc có sai lệch.');
+            const calculation = calculateEp15(plan, runs, true, frozenOn(events(row.id)));
+            if ((calculation.issues.length || calculation.notices?.length) && !reason) {
+              return fail('reason', 'Ghi lý do gửi xem xét khi dữ liệu còn thiếu, có sai lệch hoặc có phiên chạy trước ngày chốt kế hoạch.');
+            }
             reviewCalc = JSON.stringify(calculation);
             status = 'review';
           }
@@ -287,7 +314,8 @@ export function createMethodHandlers(db: Db) {
           if (action === 'return') reviewCalc = null;
           break;
         case 'sign': {
-          if (plan.independentReviewer && db.prepare(`SELECT 1 FROM method_study_events
+          // Áp quy định chặt hơn giữa bản chụp lúc chốt và quy định hiện hành.
+          if ((plan.independentReviewer || rules.independentSigner) && db.prepare(`SELECT 1 FROM method_study_events
             WHERE study_id=? AND (actor_id=? OR (actor_id='' AND actor_name=?)) AND kind IN (?,?,?,?,?,?)`).get(row.id, actor.userId, actorName,
             actionLabels.create, actionLabels.revise, actionLabels['save-plan'], actionLabels['save-runs'], actionLabels.import, actionLabels.submit)) {
             return fail('independence', 'SOP yêu cầu người ký độc lập với người lập và người nhập số đo.');
@@ -339,7 +367,7 @@ export function createMethodHandlers(db: Db) {
     return write.commit((tx) => {
       const changed = db.prepare(`UPDATE method_studies SET status=?,updated_at=?,row_version=row_version+1,valid_runs=?,
         plan_json=?,runs_json=?,review_calc_json=?,signed_json=?,release_json=? WHERE id=? AND row_version=?`)
-        .run(status, stamp, runs.filter(validEp15Run).length, JSON.stringify(plan), JSON.stringify(runs), reviewCalc, signed, release, row.id, row.row_version);
+        .run(status, stamp, runs.filter((run) => validEp15Run(run, plan.levels.length)).length, JSON.stringify(plan), JSON.stringify(runs), reviewCalc, signed, release, row.id, row.row_version);
       if (!Number(changed.changes)) throw new Error('Phiên bản hồ sơ EP15 vừa thay đổi.');
       recordEvent(row.id, row.row_version + 1, reason, priorRuns, source);
       tx.audit(actionLabels[action] + ' EP15', [row.study_code, 'v' + row.revision, reason, source?.name].filter(Boolean).join(' · '), row.id);
@@ -348,5 +376,22 @@ export function createMethodHandlers(db: Db) {
     });
   });
 
-  return { list, get, preview, getEvidence, save };
+  const savePolicy = writeCommandAsync(db, 'saveMethodPolicy', 'write', async (write, input: unknown): Promise<IpcResult<MethodPolicy>> => {
+    if (!approve(write.actor)) return fail('forbidden', 'Cần quyền duyệt hồ sơ xác minh phương pháp.');
+    const item = ep15Object(ep15Object(input).policy);
+    const next: MethodPolicy = { approvePlan: item.approvePlan === true, independentSigner: item.independentSigner === true };
+    const current = policy();
+    if (next.approvePlan === current.approvePlan && next.independentSigner === current.independentSigner) return write.noChange(current);
+    const describe = (value: MethodPolicy) => 'Duyệt khi chốt kế hoạch: ' + (value.approvePlan ? 'có' : 'không') +
+      ' · Người ký độc lập: ' + (value.independentSigner ? 'có' : 'không');
+    return write.commit((tx) => {
+      db.prepare('INSERT INTO app_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+        .run(policyKey, JSON.stringify(next));
+      tx.audit(policyLabel, describe(current) + ' → ' + describe(next), policyKey);
+      tx.changed(['method_studies']);
+      return { ok: true as const, data: next };
+    });
+  });
+
+  return { list, get, preview, getEvidence, save, savePolicy };
 }

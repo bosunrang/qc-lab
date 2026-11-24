@@ -99,8 +99,10 @@ test('EP15 tách vượt UVL, Bias ý nghĩa thống kê, thiếu độ nhạy, 
   assert.equal(calculateEp15(plan, sodiumRuns, true).decision, 'fail');
   plan.levels[0].target = '140';
   result = calculateEp15(plan, sodiumRuns, true);
+  // Khoảng xác minh rộng hơn giới hạn chỉ cảnh báo; EP15-A3 vẫn xác minh được độ chệch.
   assert.equal(result.levels[0].biasInterval.sensitive, false);
-  assert.equal(result.decision, 'inconclusive');
+  assert.equal(result.levels[0].biasInterval.detected, false);
+  assert.equal(result.decision, 'pass');
   plan.levels[0].repeatClaim = '0.2';
   assert.equal(calculateEp15(plan, sodiumRuns, true).levels[0].repeat.decision, 'fail');
   plan.levels[0].uncertaintyKind = 'unsupported';
@@ -115,9 +117,64 @@ test('EP15 tách vượt UVL, Bias ý nghĩa thống kê, thiếu độ nhạy, 
   const flatBetween = sodiumRuns.map((run) => ({ ...run, values: structuredClone(sodiumRuns[0].values) }));
   assert.equal(calculateEp15(sodiumPlan, flatBetween, true).levels[0].truncatedBetween, true);
   runs[1].date = runs[0].date;
-  assert.throws(() => parseEp15Runs(runs), /trùng/);
+  assert.throws(() => parseEp15Runs(runs, 2), /trùng/);
   const flat = sodiumRuns.map((run) => ({ ...run, values: [['140', '140', '140', '140', '140'], run.values[1]] }));
   assert.equal(calculateEp15(sodiumPlan, flat, true).decision, 'inconclusive');
+});
+
+test('EP15 1.1: nhóm đồng đẳng, ba mức, số âm, CV và phiên trước ngày chốt', () => {
+  // Đối chiếu bằng tích phân Simpson độc lập (thư viện chuẩn Python), khớp SciPy ở các ca cũ.
+  const peer = structuredClone(sodiumPlan);
+  Object.assign(peer.levels[0], { uncertaintyKind: 'peer', uncertainty: '0,6', peerCount: '9' });
+  const parsedPeer = parseEp15Plan(peer, true);
+  assert.equal(parsedPeer.levels[0].peerCount, '9');
+  let level = calculateEp15(parsedPeer, sodiumRuns, true).levels[0];
+  near(level.biasInterval.seTarget, .2);
+  near(level.biasInterval.df, 4.650717703349282);
+  near(level.biasInterval.halfWidth, 2.3939991650621995);
+  assert.throws(() => parseEp15Plan({ ...peer, levels: [{ ...peer.levels[0], peerCount: '1' }, peer.levels[1]] }, true), /số phòng/);
+
+  const three = structuredClone(sodiumPlan);
+  three.levels.push({ ...structuredClone(sodiumPlan.levels[0]), sampleCode: 'NA-3', lot: 'LOT-NA-3', target: '161' });
+  const threeRuns = sodiumRuns.map((run, index) => ({
+    ...run, values: [...run.values, [-1, -0.5, 0, 0.5, 1].map((offset) => String(160 + index + offset))],
+  }));
+  const result = calculateEp15(parseEp15Plan(three, true), threeRuns, true);
+  assert.equal(result.levels.length, 3);
+  level = result.levels[2];
+  near(level.repeat.uvl, .9352596031164481);
+  near(level.biasInterval.halfWidth, 2.6815176172299715);
+  assert.equal(result.decision, 'pass');
+  assert.throws(() => parseEp15Plan({ ...three, levels: [...three.levels, three.levels[0]] }, true), /2 hoặc 3 mức/);
+  assert.throws(() => parseEp15Runs(sodiumRuns, 3), /3 mức/);
+  assert.equal(blankEp15Runs(3)[0].values.length, 3);
+
+  // Kiềm dư (BE) có giá trị âm và giá trị ấn định gần 0, dùng SD và Bias tuyệt đối.
+  const be = structuredClone(sodiumPlan);
+  be.levels = [
+    { ...be.levels[0], sampleCode: 'BE-1', target: '−2,2', claimKind: 'sd', biasKind: 'absolute', biasLimit: '1,5' },
+    { ...be.levels[0], sampleCode: 'BE-2', target: '3,1', claimKind: 'sd', biasKind: 'absolute', biasLimit: '1,5' },
+  ];
+  const beRuns = sodiumRuns.map((run, index) => ({
+    ...run, values: [-4 + index, 1 + index].map((center) => [-1, -0.5, 0, 0.5, 1].map((offset) => String(center + offset).replace('.', ','))),
+  }));
+  assert.deepEqual(parseEp15Runs(beRuns, 2), beRuns);
+  const beResult = calculateEp15(parseEp15Plan(be, true), beRuns, true);
+  near(beResult.levels[0].mean, -2);
+  near(beResult.levels[0].bias, .2);
+  near(beResult.levels[0].biasPercent, 100 * .2 / -2.2);
+  assert.equal(beResult.levels[0].cvRepeat, null);
+  assert.equal(beResult.levels[0].biasInterval.sensitive, false);
+  assert.equal(beResult.decision, 'pass');
+  be.levels[0].claimKind = 'cv';
+  assert.throws(() => parseEp15Plan(be, true), /CV và Bias theo phần trăm/);
+  be.levels[0] = { ...be.levels[0], claimKind: 'sd', target: '0' };
+  assert.equal(calculateEp15(parseEp15Plan(be, true), beRuns, true).levels[0].biasPercent, null);
+
+  const early = calculateEp15(sodiumPlan, sodiumRuns, true, '2025-06-03');
+  assert.deepEqual(early.notices, ['Phiên 1, 2 chạy trước ngày chốt kế hoạch 03/06/2025.']);
+  assert.equal(early.decision, 'pass');
+  assert.deepEqual(calculateEp15(sodiumPlan, sodiumRuns, true, '2025-06-01').notices, []);
 });
 
 test('Excel EP15 chỉ đọc đúng mẫu, vật liệu, đơn vị và số đo tĩnh', async () => {
@@ -137,7 +194,7 @@ test('EP15 lưu đúng bản ký, dữ liệu gốc, lý do sửa, quyền duy�
   try {
     db.exec(`INSERT INTO instruments(id,name) VALUES ('na-analyzer','Máy Natri mô phỏng');
       INSERT INTO tests(id,name,instrument_id,unit) VALUES
-        ('na','Sodium (Na)','na-analyzer','mmol/L'), ('k','Potassium (K)','na-analyzer','mmol/L');
+        ('na','Sodium (Na)','na-analyzer','mmol/L'), ('k','Potassium (K)','na-analyzer','mmol/L'), ('ph','pH','na-analyzer','');
       INSERT INTO users(id,username,name,role,capabilities_json) VALUES
         ('operator','operator','KTV','technician','[]'), ('approver','approver','Người duyệt','technician','["method.approve"]'),
         ('reader','reader','Người đọc','viewer','[]');
@@ -147,8 +204,10 @@ test('EP15 lưu đúng bản ký, dữ liệu gốc, lý do sửa, quyền duy�
     const viewer = { ...tech, username: 'reader', userId: 'reader', role: 'viewer' };
     const api = createMethodHandlers(db);
     const empty = dumpAllTables(db);
-    assert.deepEqual(api.list().candidates.map((item) => item.id), ['na']);
-    assert.equal((await api.save({ action: 'create', testId: 'k' }, tech)).error.code, 'invalid');
+    assert.deepEqual(api.list().candidates.map((item) => item.id), ['k', 'na', 'ph']);
+    assert.deepEqual(api.list().policy, { approvePlan: false, independentSigner: false });
+    assert.equal((await api.save({ action: 'create', testId: 'missing' }, tech)).error.code, 'invalid');
+    assert.equal(must(await api.save({ action: 'create', testId: 'ph' }, tech)).study.unit, '');
     assert.equal((await api.save({ action: 'create', testId: 'na' }, viewer)).error.code, 'forbidden');
     let view = must(await api.save({ action: 'create', testId: 'na' }, tech));
     const id = view.study.id;
@@ -159,10 +218,17 @@ test('EP15 lưu đúng bản ký, dữ liệu gốc, lý do sửa, quyền duy�
     assert.equal(must(api.getEvidence({ id, eventId: certificate.id })).content, pdf);
     assert.equal(must(await call('attach', { name: 'chung-chi.pdf', content: pdf, reason: 'Chứng chỉ mô phỏng v1' })).study.row_version, 2);
     assert.equal((await call('freeze', { plan: view.plan })).error.code, 'invalid');
-    const lockedPlan = { ...sodiumPlan, approvePlan: true, independentReviewer: true };
-    assert.equal((await call('freeze', { plan: lockedPlan })).error.code, 'forbidden');
-    view = must(await call('freeze', { plan: lockedPlan }, reviewer));
+    // Quy định SOP đặt ở cấp phòng; nội dung kế hoạch do người lập gửi không tắt được.
+    const rules = { approvePlan: true, independentSigner: true };
+    assert.equal((await api.savePolicy({ policy: rules }, tech)).error.code, 'forbidden');
+    assert.deepEqual(must(await api.savePolicy({ policy: rules }, reviewer)), rules);
+    assert.deepEqual(api.list().policy, rules);
+    const unlockedPlan = { ...sodiumPlan, approvePlan: false, independentReviewer: false };
+    assert.equal((await call('freeze', { plan: unlockedPlan })).error.code, 'forbidden');
+    view = must(await call('freeze', { plan: unlockedPlan }, reviewer));
     assert.equal(view.study.status, 'collecting');
+    assert.equal(view.plan.approvePlan, true);
+    assert.equal(view.plan.independentReviewer, true);
     assert.equal((await call('save-plan', { plan: sodiumPlan })).error.code, 'state');
     assert.equal((await call('save-runs', { rowVersion: 1, runs: sodiumRuns })).error.code, 'stale');
     const content = await xlsx(sodiumWorkbookRows());
@@ -174,7 +240,10 @@ test('EP15 lưu đúng bản ký, dữ liệu gốc, lý do sửa, quyền duy�
     const event = view.events.find((entry) => entry.source?.name === 'na.xlsx');
     assert.equal(event.source.hash, createHash('sha256').update(Buffer.from(content, 'base64')).digest('hex'));
     assert.equal(must(api.getEvidence({ id, eventId: event.id })).content, content);
-    view = must(await call('submit', { runs: sodiumRuns }));
+    // Số đo mô phỏng chạy năm 2025, trước ngày chốt kế hoạch hôm nay: bắt buộc giải trình.
+    assert.equal(view.calculation.notices.length, 1);
+    assert.equal((await call('submit', { runs: sodiumRuns })).error.code, 'reason');
+    view = must(await call('submit', { runs: sodiumRuns, reason: 'Nhập lại số liệu mô phỏng đã chạy' }));
     const sign = { decision: 'pass', rationale: 'Đối chiếu hồ sơ chuẩn mô phỏng', action: '', nceRef: '' };
     assert.equal((await call('sign', { review: sign })).error.code, 'forbidden');
     db.prepare("UPDATE users SET capabilities_json='[\"method.approve\"]' WHERE id=?").run(tech.userId);
@@ -185,7 +254,7 @@ test('EP15 lưu đúng bản ký, dữ liệu gốc, lý do sửa, quyền duy�
     assert.equal((await call('save-runs', { runs: revised })).error.code, 'reason');
     view = must(await call('save-runs', { runs: revised, reason: 'Đối chiếu phiếu máy mô phỏng' }));
     assert.deepEqual(view.events.at(-1).previous_runs, sodiumRuns);
-    view = must(await call('submit', { runs: revised }));
+    view = must(await call('submit', { runs: revised, reason: 'Nhập lại số liệu mô phỏng đã chạy' }));
     view = must(await call('sign', { review: sign }, reviewer));
     assert.equal(view.study.status, 'signed');
     assert.equal(view.signed.signer, 'Người duyệt');
