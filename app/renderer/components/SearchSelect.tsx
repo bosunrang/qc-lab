@@ -11,7 +11,11 @@ export function SearchClearButton({ onClear, onEscape, ariaLabel = 'Xoá nội d
     onMouseDown={event => event.preventDefault()} onClick={onClear}
     onKeyDown={event => {
       if (event.key === 'Escape' && onEscape) { event.preventDefault(); event.stopPropagation(); onEscape(); }
-    }}><span aria-hidden="true">×</span></button>;
+    }}>
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+      <path d="m4.5 4.5 7 7m0-7-7 7" />
+    </svg>
+  </button>;
 }
 
 export function SearchSelect({ id, value, options, suggestedValues = NO_SUGGESTIONS, onChange, ariaLabel, placeholder = 'Gõ để tìm kiếm…' }: {
