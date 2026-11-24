@@ -355,7 +355,7 @@ CREATE INDEX IF NOT EXISTS idx_actions_test ON actions(test_id);
 CREATE INDEX IF NOT EXISTS idx_actions_approval ON actions(approval_status);
 CREATE INDEX IF NOT EXISTS idx_actions_due ON actions(due_date);
 
--- Hồ sơ NCE protocol 4 (docs/NCE-REDESIGN-2026-10-12.md mục 6). Bảng
+-- Hồ sơ NCE protocol 4 (docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md mục 6). Bảng
 -- actions ở trên giữ nguyên để migration đọc và để phục hồi được backup cũ;
 -- mã nghiệp vụ không đọc/ghi nó nữa. test_id cố ý không khoá ngoại, cùng lý
 -- do với actions.test_id: xoá xét nghiệm không được xoá hồ sơ NCE.
@@ -482,7 +482,7 @@ CREATE TABLE IF NOT EXISTS nce_cuts (
 );
 CREATE INDEX IF NOT EXISTS idx_nce_cuts_test ON nce_cuts(test_id);
 
--- Ngoại kiểm (docs/EQA-PLAN-2026-10-28.md). Chương trình của một đơn vị tổ chức;
+-- Ngoại kiểm (docs/Nghiệp vụ/EQA-PLAN-2026-10-28.md). Chương trình của một đơn vị tổ chức;
 -- ánh xạ mã thông số × tên máy của chương trình sang xét nghiệm trong danh
 -- mục, dùng lại cho các kỳ sau.
 CREATE TABLE IF NOT EXISTS eqa_programs (

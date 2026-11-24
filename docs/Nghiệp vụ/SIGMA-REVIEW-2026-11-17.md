@@ -1,7 +1,7 @@
 # Rà soát Six Sigma — Bias từ ngoại kiểm — 17/11/2026
 
-Đợt rà soát chốt E-09 (`docs/EQA-PLAN-2026-10-28.md`) và N-15
-(`docs/EQA-REVIEW-2026-10-28.md`): cách lấy Bias cho Sigma từ kết quả ngoại
+Đợt rà soát chốt E-09 (`docs/Nghiệp vụ/EQA-PLAN-2026-10-28.md`) và N-15
+(`docs/Nghiệp vụ/EQA-REVIEW-2026-10-28.md`): cách lấy Bias cho Sigma từ kết quả ngoại
 kiểm đã nhập trong app. Người phụ trách quyết định đổi SG21 của đợt
 `SIGMA-REVIEW-2026-09-22-lan2` (Sigma dùng Bias RMS) sang trung bình có dấu
 theo nghiệp vụ chuẩn (yêu cầu ngày 17/11/2026).

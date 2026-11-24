@@ -1,4 +1,4 @@
-// Bias cho Six Sigma lấy từ ngoại kiểm (docs/SIGMA-REVIEW-2026-11-17.md SB-1..SB-7).
+// Bias cho Six Sigma lấy từ ngoại kiểm (docs/Nghiệp vụ/SIGMA-REVIEW-2026-11-17.md SB-1..SB-7).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';

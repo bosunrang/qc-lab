@@ -330,7 +330,7 @@ test('header mức QC có tooltip nhưng không giả làm liên kết', () => {
     'giữ dấu hiệu trợ giúp, không gạch chân tên Mức/Lô');
 });
 
-// U10 (docs/APP-REVIEW-2026-10-31.md): bố cục cửa sổ nhỏ.
+// U10 (docs/Lịch sử/APP-REVIEW-2026-10-31.md): bố cục cửa sổ nhỏ.
 test('bảng Nhập QC: sàn bề rộng không đổi theo cửa sổ, chiều cao bám cửa sổ', () => {
   const entry = readFileSync(join(STYLE_DIR, 'pages', 'entry.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   // Sàn đặt theo từng media query từng làm 1366px cuộn ngang nhiều hơn 1280px.

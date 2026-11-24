@@ -1,4 +1,4 @@
-// Đánh giá kết quả ngoại kiểm định lượng (docs/EQA-PLAN-2026-10-28.md).
+// Đánh giá kết quả ngoại kiểm định lượng (docs/Nghiệp vụ/EQA-PLAN-2026-10-28.md).
 //
 // Hàm thuần, không phụ thuộc SQLite: điểm z, xếp loại theo ISO 13528, đối
 // chiếu z do nhà cung cấp báo và so sánh nhóm đồng đẳng. Main gọi các hàm này

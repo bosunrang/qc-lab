@@ -1,5 +1,5 @@
 // Kiểu và hằng số nghiệp vụ của hồ sơ NCE (protocol 4) — xem
-// `docs/NCE-REDESIGN-2026-10-12.md`. Đây là mô hình miền dùng chung cho các
+// `docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md`. Đây là mô hình miền dùng chung cho các
 // hàm thuần trong `domain/nce/`; hợp đồng IPC (dòng đọc từ SQLite) sẽ khai ở
 // `app/shared/qc-api.d.ts` khi làm handler, không khai lại ở đây.
 import type { RuleVerdict } from '../westgard-engine';

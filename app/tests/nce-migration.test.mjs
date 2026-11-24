@@ -1,5 +1,5 @@
 // Migration schema 3: chuyển hồ sơ NCE protocol 3 (bảng `actions`) sang các
-// bảng `nce_*` (docs/NCE-REDESIGN-2026-10-12.md mục 6.1). Ca nghiệm thu 18.
+// bảng `nce_*` (docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md mục 6.1). Ca nghiệm thu 18.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';

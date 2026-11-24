@@ -18,7 +18,7 @@ npm start         # Electron thật, dùng SQLite trên đĩa
 ## Thử nhận QC từ LIS trên Electron
 
 Phần nền Gateway có SQLite, API nhận QC chuẩn hoá, phân quyền token, ánh xạ,
-nhật ký và sao lưu. Xem [hướng dẫn Gateway](docs/LIS-GATEWAY.md) để khởi tạo
+nhật ký và sao lưu. Xem [hướng dẫn Gateway](<docs/Vận hành/LIS-GATEWAY.md>) để khởi tạo
 và vận hành. Bộ kết nối theo tài liệu từng LIS sẽ được bổ sung riêng.
 
 Chạy tại thư mục dự án:
@@ -78,7 +78,7 @@ ghi token vào repository.
 Từ 1.1.0, bản cài yêu cầu mã kích hoạt offline theo máy trước khi đăng nhập
 hoặc khởi tạo tài khoản admin. Bản EXE tự nhận diện và tải bản mới từ GitHub
 trong nền, sau đó hỏi khởi động lại để cập nhật. Xem
-[hướng dẫn cấp mã và phát hành](docs/SOFTWARE-LICENSE-AND-UPDATES.md).
+[hướng dẫn cấp mã và phát hành](<docs/Vận hành/SOFTWARE-LICENSE-AND-UPDATES.md>).
 Bản chạy từ mã nguồn không yêu cầu kích hoạt và không tự cập nhật.
 
 Công cụ cấp key có giao diện riêng cho bên phát hành: `npm run license:gui`
@@ -88,6 +88,6 @@ Người sử dụng EXE chỉ cần nhập mã máy, tên đơn vị rồi bấ
 Dữ liệu được lưu trong SQLite ở thư mục user-data của ứng dụng; sử dụng
 chức năng Sao lưu & phục hồi trước khi can thiệp dữ liệu.
 
-Tài liệu trạng thái nằm tại [`docs/APP-PLAN.md`](docs/APP-PLAN.md). Các đợt rà
-soát nghiệp vụ Westgard và Six Sigma cùng quyết định đã chốt nằm ở
-`docs/WESTGARD-REVIEW-*.md` và `docs/SIGMA-REVIEW-*.md`.
+Xem [mục lục tài liệu QC Lab](docs/README.md) để tìm hướng dẫn vận hành, quyết
+định nghiệp vụ và các đợt rà soát. Hiện trạng ứng dụng nằm trong
+[APP-PLAN.md](docs/APP-PLAN.md).

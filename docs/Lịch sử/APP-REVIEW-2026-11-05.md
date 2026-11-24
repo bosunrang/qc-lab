@@ -2,7 +2,7 @@
 
 Phạm vi: toàn bộ `app/` ở nhánh `feat/nce-redesign` (HEAD `a96b15e` cộng 58 tệp
 sửa và 13 tệp mới chưa commit, chủ yếu EQA). Đây là đợt tiếp theo của
-`docs/APP-REVIEW-2026-10-31.md`: bốn mảng — nghiệp vụ, hiệu năng, mã & bảo mật,
+`docs/Lịch sử/APP-REVIEW-2026-10-31.md`: bốn mảng — nghiệp vụ, hiệu năng, mã & bảo mật,
 giao diện — được rà song song, vừa kiểm trạng thái các mục cũ vừa tìm lỗi mới.
 
 Ký hiệu cột "Kiểm": **✔** đã đọc lại mã trong đợt tổng hợp; **○** người rà mảng

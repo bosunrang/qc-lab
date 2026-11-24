@@ -1,4 +1,4 @@
-// Handler NCE protocol 4 trên SQLite thật (docs/NCE-REDESIGN-2026-10-12.md).
+// Handler NCE protocol 4 trên SQLite thật (docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md).
 // Ca nghiệm thu cần CSDL: 1, 2, 3, 5, 8, 9, 10, 11, 12, 13, 14, 15, 19.
 // Logic thuần của từng cổng có test riêng ở `nce-domain-*.test.mjs`.
 import assert from 'node:assert/strict';

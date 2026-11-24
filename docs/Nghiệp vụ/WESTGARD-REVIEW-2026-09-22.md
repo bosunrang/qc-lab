@@ -36,7 +36,7 @@ trong cùng ngày (DB chưa lưu tới run/giờ), và giao diện/export trên 
 
 ## Quyết định 12/10/2026 — mốc bắt đầu lại chuỗi sau sự cố (thay phần WG-07)
 
-Chốt cùng kế hoạch làm lại NCE (`docs/NCE-REDESIGN-2026-10-12.md`, D-03).
+Chốt cùng kế hoạch làm lại NCE (`docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md`, D-03).
 Đã triển khai ở giai đoạn 2 của kế hoạch đó: mốc cắt lưu ở bảng `nce_cuts`,
 đọc qua `qcCuts()` (`db/westgard-evaluation.ts`) và so bằng `qcEpochOf()`
 (`domain/qc-cuts.ts`) cho cả luật nhiều lần chạy lẫn CUSUM. Kiểm thử:

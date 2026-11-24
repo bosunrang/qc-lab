@@ -33,8 +33,7 @@ Electron uses `node:sqlite` and excludes the WASM asset.
   transaction, `writeAudit()` và `notifyChanged()`.
 - Không xoá cứng điểm QC; dùng quy trình huỷ điểm hiện có.
 - Chạy `npm test`, `npm run typecheck` và `npm run build` khi sửa mã nguồn.
-- `docs/WESTGARD-REVIEW-*.md` và `docs/SIGMA-REVIEW-*.md` lưu các đợt rà soát
-  nghiệp vụ cùng quyết định đã chốt. Đọc tài liệu phù hợp trước khi sửa logic
-  Westgard hoặc Six Sigma. Các tệp `*-probes-*.cjs` ghi lại trạng thái trước khi
-  sửa nên được phép thất bại; hồi quy chính thức nằm trong `app/tests/` và chạy
-  qua `npm test`.
+- Xem [mục lục tài liệu](docs/README.md) để tìm tài liệu theo phạm vi.
+  Đọc tài liệu phù hợp trong `docs/Nghiệp vụ/` trước khi sửa logic Westgard
+  hoặc Six Sigma. Hồi quy chính thức nằm trong `app/tests/` và chạy qua
+  `npm test`. Các script tái hiện lỗi trước sửa được lưu trong lịch sử Git.

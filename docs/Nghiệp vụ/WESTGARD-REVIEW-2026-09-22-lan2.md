@@ -130,8 +130,7 @@ trú idempotent đối chiếu `normalizeErrorClass()`, ba cổng ghi thật qua
 và các chỗ hiển thị).
 
 Xác minh sau sửa: **156/156 test đạt**, `npm run typecheck`, `npm run build`,
-`npm run app:css-parity` đều đạt. `docs/westgard-review-probes-2026-09-22-lan2.cjs`
-nay PHẢI fail (nó khẳng định trạng thái lỗi), đúng như thiết kế.
+`npm run app:css-parity` đều đạt.
 
 Tiếp nối `WESTGARD-REVIEW-2026-09-22.md` (WG-01…WG-14, đã sửa). Lần này rà
 phần **cấu hình luật, phân giải phạm vi, tập accepted và đường NCE** — những
@@ -146,9 +145,9 @@ chỗ lần 1 chưa chạm tới. Đánh số tiếp từ **WG-15** để không
   `entry-handlers.ts`, `sigma-cohort.ts`, `WestgardPage.tsx`,
   `ActionsPage.tsx`, `manage/TestsTab.tsx`.
 - Chạy `npm test`: **139/139 đạt**. Không test nào phủ các ca dưới đây.
-- Mọi phát hiện đều **chạy thật** trên `app-dist` vừa build từ mã hiện tại,
-  không suy đoán từ đọc mã. Script tái hiện:
-  `docs/westgard-review-probes-2026-09-22-lan2.cjs`.
+- Mọi phát hiện đều **chạy thật** trên `app-dist` vừa build tại thời điểm
+  rà soát. Script tái hiện `westgard-review-probes-2026-09-22-lan2.cjs` ghi
+  hành vi trước khi sửa. [Tra cứu script gốc trong Git](../README.md#tra-cứu-tệp-đã-bỏ).
 
 P1: có thể làm sai kết luận QC hoặc làm luật không còn hiệu lực. P2: sai biểu
 diễn, sai dữ liệu ghi vào hồ sơ, hoặc mất nhất quán giữa các màn hình.

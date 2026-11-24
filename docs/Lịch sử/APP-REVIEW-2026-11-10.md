@@ -74,7 +74,7 @@ lịch sử phiên bản, nhưng không còn tham gia chuỗi và cảnh báo hi
 
 Nguyên nhân: thay theo máy, không phân biệt mẫu. Giao diện cũng chặn hai tệp
 cùng máy trong cùng đợt, nên không giải quyết được bằng cách chọn cả hai tệp.
-Quyết định N-16 trong `docs/EQA-REVIEW-2026-10-28.md` đã nêu một đợt VEQAS có
+Quyết định N-16 trong `docs/Nghiệp vụ/EQA-REVIEW-2026-10-28.md` đã nêu một đợt VEQAS có
 thể gồm nhiều mẫu.
 
 Đề xuất: phân biệt bổ sung mẫu mới với sửa mẫu đã có; xác định phạm vi thay
@@ -205,14 +205,9 @@ Sau sửa, chuyển từng ca sang hồi quy chính thức trong `app/tests/`, c
 toàn bộ cổng phát hành và thẩm định nghiệp vụ liên quan. Chưa cần làm lại toàn
 bộ ứng dụng để xử lý những vấn đề đã xác nhận này.
 
-Ca quan sát được lưu tại `docs/app-review-probes-2026-11-10.cjs`:
-
-```powershell
-npm run build
-node docs/app-review-probes-2026-11-10.cjs
-```
-
-Script in sáu dòng bằng chứng JSON, chỉ dùng CSDL trong bộ nhớ. Nó ghi nhận
-hành vi hiện tại, không phải bộ test tuyên bố hành vi đó là đúng. Biên bản
-thẩm định số học sinh ở
+Script quan sát `app-review-probes-2026-11-10.cjs` đã ghi sáu dòng bằng chứng
+JSON trên CSDL trong bộ nhớ. Các ca hiện hành nằm trong
+[`review-2026-11-10.test.mjs`](../../app/tests/review-2026-11-10.test.mjs).
+Có thể [tra cứu script gốc trong Git](../README.md#tra-cứu-tệp-đã-bỏ).
+Biên bản thẩm định số học được tạo tại
 `validation-output/QC-Lab-tham-dinh-1.0.9-2026-11-10.xlsx`.

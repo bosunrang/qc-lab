@@ -1,4 +1,4 @@
-/* Phân tích ngoại kiểm (docs/EQA-PLAN-2026-10-28.md). Bố cục theo trang Khắc
+/* Phân tích ngoại kiểm (docs/Nghiệp vụ/EQA-PLAN-2026-10-28.md). Bố cục theo trang Khắc
    phục sự cố: dải tổng hợp rồi các panel. Màu, cỡ chữ, khoảng cách chỉ dùng token (docs/DESIGN-SYSTEM.md). */
 
 .eqa-page,.eqa-overview,.eqa-round{min-width:0;}

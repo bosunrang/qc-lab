@@ -1,4 +1,4 @@
-// Cổng từng bước của hồ sơ NCE mới (docs/NCE-REDESIGN-2026-10-12.md mục 5),
+// Cổng từng bước của hồ sơ NCE mới (docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md mục 5),
 // phân tầng (D-06), hành động và đánh giá hiệu lực (D-02, D-08).
 // Ca nghiệm thu 2, 5, 8, 11, 15.
 import assert from 'node:assert/strict';

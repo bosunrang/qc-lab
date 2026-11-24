@@ -1,4 +1,4 @@
-// Nhập báo cáo PDF của trung tâm ngoại kiểm (docs/EQA-PLAN-2026-10-28.md, E-11
+// Nhập báo cáo PDF của trung tâm ngoại kiểm (docs/Nghiệp vụ/EQA-PLAN-2026-10-28.md, E-11
 // đến E-13). Mỗi bước một modal có chân modal chuẩn:
 //   1. Chọn file: mỗi file là một máy (nhóm thiết bị) của một đợt; người dùng
 //      chọn máy của PXN và kiểm năm cho từng file (VEQAS không ghi năm). File

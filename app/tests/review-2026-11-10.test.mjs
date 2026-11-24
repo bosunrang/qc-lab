@@ -1,6 +1,6 @@
 // Hồi quy cho sáu vấn đề nghiệp vụ của đợt rà soát 10/11/2026
-// (`docs/APP-REVIEW-2026-11-10.md`, R01–R06). Ca thử dựng lại từ
-// `docs/app-review-probes-2026-11-10.cjs`, nay khẳng định hành vi đúng.
+// (`docs/Lịch sử/APP-REVIEW-2026-11-10.md`, R01–R06). Các ca này giữ hành vi
+// đã chốt sau khi tái hiện lỗi và khắc phục.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';

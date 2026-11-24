@@ -1,4 +1,4 @@
-// IPC handler cho hồ sơ NCE protocol 4 (docs/NCE-REDESIGN-2026-10-12.md).
+// IPC handler cho hồ sơ NCE protocol 4 (docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md).
 // Nghiệp vụ (trạng thái, cổng, quyền, rerun) nằm ở `domain/nce/`; đọc/ghi
 // bảng ở `db/nce-repository.ts`; đánh giá Westgard cho snapshot lần chạy ở
 // `db/nce-evaluation.ts`. Tệp này chỉ ghép các bước theo khuôn

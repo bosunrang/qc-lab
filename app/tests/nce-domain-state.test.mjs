@@ -1,4 +1,4 @@
-// Máy trạng thái và quyền của hồ sơ NCE mới (docs/NCE-REDESIGN-2026-10-12.md
+// Máy trạng thái và quyền của hồ sơ NCE mới (docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md
 // mục 4, D-09, D-10). Ca nghiệm thu 9, 10, 12.
 import assert from 'node:assert/strict';
 import test from 'node:test';

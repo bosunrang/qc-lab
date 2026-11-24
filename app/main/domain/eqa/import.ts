@@ -1,4 +1,4 @@
-// Dạng chuẩn và kiểm tra một lần nhập kỳ ngoại kiểm (docs/EQA-PLAN-2026-10-28.md).
+// Dạng chuẩn và kiểm tra một lần nhập kỳ ngoại kiểm (docs/Nghiệp vụ/EQA-PLAN-2026-10-28.md).
 //
 // Nguồn duy nhất là báo cáo PDF của trung tâm ngoại kiểm (`pdf-report.ts`):
 // mỗi file một máy, nhiều file của cùng đợt được gộp bằng `mergeEqaSources`.

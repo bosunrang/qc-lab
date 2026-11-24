@@ -1,4 +1,4 @@
-// Handler phân hệ Ngoại kiểm (docs/EQA-PLAN-2026-10-28.md): xem trước và nhập
+// Handler phân hệ Ngoại kiểm (docs/Nghiệp vụ/EQA-PLAN-2026-10-28.md): xem trước và nhập
 // một kỳ, huỷ kỳ, đọc danh sách, chi tiết và chuỗi theo xét nghiệm. Mọi phép
 // tính (z, xếp loại, đối chiếu nhà cung cấp, tín hiệu chuỗi) chạy lại ở đây
 // bằng `domain/eqa/*`; renderer chỉ gửi dữ liệu thô đã đọc từ báo cáo PDF.
@@ -77,7 +77,7 @@ export function createEqaHandlers(db: Db) {
 
   /** Khoá thay kết quả trong một kỳ: máy + mẫu (R02 rà soát 10/11/2026). Một
    * đợt VEQAS gồm nhiều mẫu, mỗi mẫu một tệp PDF (N-16 trong
-   * `docs/EQA-REVIEW-2026-10-28.md`): nhập mẫu khác của cùng máy là bổ sung,
+   * `docs/Nghiệp vụ/EQA-REVIEW-2026-10-28.md`): nhập mẫu khác của cùng máy là bổ sung,
    * chỉ nhập lại đúng mẫu đã có mới là thay. */
   const slotKey = (instrumentId: string, sample: unknown) => `${instrumentId}\u0000${eqaNormalize(sample)}`;
 

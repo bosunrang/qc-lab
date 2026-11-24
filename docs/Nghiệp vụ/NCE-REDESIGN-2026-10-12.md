@@ -2,7 +2,7 @@
 
 Lập ngày 2026-10-12, sau đợt rà soát nghiệp vụ và mã nguồn khu vực **Khắc
 phục sự cố**. Tài liệu này thay phần mô hình dữ liệu, trạng thái và lộ trình
-(mục 8, 9, 12, 13) của `docs/NCE-PLAN-2026-09-27.md`. Phần căn cứ pháp lý,
+(mục 8, 9, 12, 13) của `docs/Nghiệp vụ/NCE-PLAN-2026-09-27.md`. Phần căn cứ pháp lý,
 tiêu chuẩn, thuật ngữ và nguyên tắc (mục 2–7, 10, 11 của tài liệu đó) vẫn là
 căn cứ của kế hoạch này.
 

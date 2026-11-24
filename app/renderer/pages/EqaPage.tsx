@@ -1,4 +1,4 @@
-// Trang Phân tích ngoại kiểm (docs/EQA-PLAN-2026-10-28.md).
+// Trang Phân tích ngoại kiểm (docs/Nghiệp vụ/EQA-PLAN-2026-10-28.md).
 // `#/eqa` là tổng quan; `#/eqa?view=lich&schedule=…` định vị một lịch theo hạn nộp;
 // `#/eqa?id=…` là một kỳ; `#/eqa?test=…` là chuỗi của một xét nghiệm. Dùng tham số truy vấn như
 // trang Khắc phục sự cố để không phải đổi bảng route dùng chung `PAGE_DEFS`.

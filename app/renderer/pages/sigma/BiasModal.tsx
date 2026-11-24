@@ -1,4 +1,4 @@
-// Hộp thoại Bias% cho Six Sigma (docs/SIGMA-REVIEW-2026-11-17.md): nhập tay
+// Hộp thoại Bias% cho Six Sigma (docs/Nghiệp vụ/SIGMA-REVIEW-2026-11-17.md): nhập tay
 // từng vòng EQA/EQC hoặc lấy từ kết quả ngoại kiểm đã nhập trong app. Sigma
 // dùng trung bình có dấu; RMS chỉ hiện để tham khảo cho ngân sách MU.
 import { useRef, useState } from 'react';

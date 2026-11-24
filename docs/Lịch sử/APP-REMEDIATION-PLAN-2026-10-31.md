@@ -1,6 +1,6 @@
 # Kế hoạch khắc phục sau đánh giá tổng thể — 31/10/2026
 
-Đi kèm `docs/APP-REVIEW-2026-10-31.md`; mã phát hiện (N1, A2, U1…) lấy theo
+Đi kèm `docs/Lịch sử/APP-REVIEW-2026-10-31.md`; mã phát hiện (N1, A2, U1…) lấy theo
 tài liệu đó. Kế hoạch chia thành **gói việc** (GV), mỗi gói là một thay đổi có
 thể review và commit riêng, kèm test hồi quy trong `app/tests/`.
 
@@ -105,7 +105,7 @@ GV2 và GV4 cùng chạm luồng Westgard/nhập điểm với GV1 nên đi sau 
   không bị chạm. Điều này chỉ đúng khi đổi LUẬT. Đổi DỮ LIỆU (huỷ điểm, nhập lùi
   ngày) vẫn đổi được kết luận lần chạy khác, nên ngày 09/11/2026 đã thêm cổng
   riêng: chặn khi chạm kỳ đã khoá, đòi lý do khi đổi trạng thái loại bỏ (N26–N28,
-  `docs/APP-REVIEW-2026-11-09.md`).
+  `docs/Lịch sử/APP-REVIEW-2026-11-09.md`).
 - `evaluateQcSets()` vẫn là nguồn duy nhất, không lưu kết luận: với mỗi phiên bản,
   engine chạy trên chuỗi tới lần chạy cuối của phiên bản đó và chỉ lấy kết luận cho
   lần chạy thuộc phiên bản. Không đổi chữ ký `isOn`/`actionOf` của engine như dự

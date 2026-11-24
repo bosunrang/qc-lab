@@ -1,4 +1,4 @@
-// Chọn mẫu ngoại kiểm làm Bias cho Six Sigma (docs/SIGMA-REVIEW-2026-11-17.md,
+// Chọn mẫu ngoại kiểm làm Bias cho Six Sigma (docs/Nghiệp vụ/SIGMA-REVIEW-2026-11-17.md,
 // SB-2..SB-6). Hàm thuần: main gom dữ liệu, hàm này chỉ lọc và tính.
 import { eqaRoundsStats } from './sigma-metrics';
 

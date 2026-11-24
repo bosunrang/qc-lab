@@ -7,7 +7,7 @@
 // - Chỉ số Sigma = (TEa − |Bias|) / CV (theo Westgard, "Six Sigma quality design").
 // - DPMO theo quy ước dịch chuyển 1,5σ: (1 − Φ(σ − 1,5)) × 10^6.
 // - Bias nhiều vòng EQA cho Sigma: trung bình có dấu; RMS chỉ cho ngân sách MU,
-//   theo quyết định SB-1 ở docs/SIGMA-REVIEW-2026-11-17.md.
+//   theo quyết định SB-1 ở docs/Nghiệp vụ/SIGMA-REVIEW-2026-11-17.md.
 // - TEa CLIA dạng tuyệt đối: TEa% = |giới hạn / Mean| × 100; tiêu chí "lớn hơn
 //   giữa" lấy số lớn hơn của giới hạn % và giới hạn tuyệt đối đã quy đổi.
 // - Độ không đảm bảo đo theo Nordtest TR 537: u(bias) = √(Bias_RMS² + u(Cref)²),

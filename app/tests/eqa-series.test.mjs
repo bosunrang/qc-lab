@@ -1,4 +1,4 @@
-// Theo dõi ngoại kiểm qua nhiều đợt (docs/EQA-REVIEW-2026-10-28.md, N-05..N-07):
+// Theo dõi ngoại kiểm qua nhiều đợt (docs/Nghiệp vụ/EQA-REVIEW-2026-10-28.md, N-05..N-07):
 // tín hiệu chuỗi, điểm J, "không thành công" và độ tin cậy của giá trị ấn định.
 import assert from 'node:assert/strict';
 import test from 'node:test';

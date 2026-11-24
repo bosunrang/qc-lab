@@ -103,7 +103,7 @@ function enterRuns(ctx, item, created, inputs) {
 
 /** Hồ sơ NCE cho phép hoạt động trở lại bằng một lần chạy QC xác minh — đúng
  * cổng mà trang Khắc phục sự cố đi qua. Mốc bắt đầu lại chuỗi Westgard/CUSUM
- * là chính lần chạy đó (D-03, docs/NCE-REDESIGN-2026-10-12.md). Nguồn
+ * là chính lần chạy đó (D-03, docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md). Nguồn
  * "hiệu chuẩn" vì tín hiệu CUSUM không loại lần chạy nào để làm lần khởi đầu. */
 function releaseNceAt(nce, testId, date, runId) {
   const record = must(nce.createNce({ data: {

@@ -1,5 +1,5 @@
 // Hồi quy đợt rà soát nghiệp vụ Khắc phục sự cố IQC ngày 17/11/2026
-// (docs/NCE-REDESIGN-2026-10-12.md, mục "Rà soát 17/11/2026"). Dữ liệu giả lập
+// (docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md, mục "Rà soát 17/11/2026"). Dữ liệu giả lập
 // trên SQLite bộ nhớ.
 import assert from 'node:assert/strict';
 import test from 'node:test';

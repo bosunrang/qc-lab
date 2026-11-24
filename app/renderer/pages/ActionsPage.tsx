@@ -1,4 +1,4 @@
-// Trang Khắc phục sự cố (hồ sơ NCE protocol 4, docs/NCE-REDESIGN-2026-10-12.md).
+// Trang Khắc phục sự cố (hồ sơ NCE protocol 4, docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md).
 // `#/actions` là tổng quan (hàng chờ + danh sách); `#/actions?id=…` là một hồ
 // sơ. Dùng tham số truy vấn thay vì route con để không phải đổi bảng route
 // dùng chung `PAGE_DEFS`.

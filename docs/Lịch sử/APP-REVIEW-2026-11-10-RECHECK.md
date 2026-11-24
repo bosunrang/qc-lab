@@ -124,19 +124,11 @@ Các hồi quy mới hiện chỉ thử R03 bằng nhánh đơn máy và thử R
 cả hai mức, khiến nhóm cũ dừng hoàn toàn. Vì vậy việc chúng đạt không bác bỏ
 các biến thể ở trên. Không chạy lại hai bài hiệu năng trong đợt này.
 
-Ca bổ sung được lưu trong
-`docs/app-review-recheck-probes-2026-11-10.cjs`:
-
-```powershell
-npm run build
-node docs/app-review-recheck-probes-2026-11-10.cjs
-```
-
-Script chỉ dùng SQLite trong bộ nhớ; in 5 dòng bằng chứng, gồm một ca đối
-chứng dừng toàn bộ nhóm đã được sửa đúng. Script quan sát không có nghĩa
-`ok=true` là hành vi mong muốn. Script của đợt trước có thể dừng giữa chừng
-vì những thao tác nay được chặn đúng; không dùng mã thoát của nó để kết luận
-hồi quy chính thức thất bại.
+Script quan sát `app-review-recheck-probes-2026-11-10.cjs` đã ghi năm dòng
+bằng chứng trên SQLite trong bộ nhớ, gồm một ca đối chứng dừng toàn bộ nhóm.
+Các ca hiện hành nằm trong
+[`review-2026-11-10.test.mjs`](../../app/tests/review-2026-11-10.test.mjs).
+Có thể [tra cứu script gốc trong Git](../README.md#tra-cứu-tệp-đã-bỏ).
 
 ## Khắc phục sau kiểm tra lại
 

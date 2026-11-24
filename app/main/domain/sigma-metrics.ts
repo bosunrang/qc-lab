@@ -128,7 +128,7 @@ export function eqaRoundBias(lab: number, target: number): number {
 
 export interface EqaRoundsStats { rms: number; mean: number; n: number; biasSem: number | null; mixedSigns: boolean }
 
-/** Bias% từ nhiều vòng EQA/EQC (docs/SIGMA-REVIEW-2026-11-17.md SB-1):
+/** Bias% từ nhiều vòng EQA/EQC (docs/Nghiệp vụ/SIGMA-REVIEW-2026-11-17.md SB-1):
  * `mean` — trung bình có dấu — là Bias dùng tính Sigma, vì Sigma cần sai số
  * hệ thống còn phần dao động giữa các vòng đã nằm trong CV. `rms` gộp cả độ
  * phân tán nên CHỈ dùng cho ngân sách MU (Nordtest TR 537). `mixedSigns` báo

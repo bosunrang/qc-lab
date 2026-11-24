@@ -1,5 +1,5 @@
 // Theo dõi ngoại kiểm qua nhiều đợt của MỘT xét nghiệm (thông số trên một
-// máy) — docs/EQA-REVIEW-2026-10-28.md, N-05..N-07. Hàm thuần, main gọi để
+// máy) — docs/Nghiệp vụ/EQA-REVIEW-2026-10-28.md, N-05..N-07. Hàm thuần, main gọi để
 // dựng chuỗi; renderer chỉ trình bày.
 //
 // Tín hiệu là "cần xem xét", không tự gán kiểu sai số (H-04). Bộ tín hiệu thu

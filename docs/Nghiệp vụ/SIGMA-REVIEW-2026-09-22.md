@@ -25,9 +25,9 @@ Các mô tả lỗi và kết quả probe ở phần bên dưới là **ghi nh�
 
 Kiểm thử chính thức mới: `app/tests/sigma-review-regressions.test.mjs` (gồm
 handler SQLite thật, các hàm renderer/store thực tế và render React SVG/modal).
-Script `docs/sigma-review-probes-2026-09-22.cjs` chỉ lưu các ca tái hiện **trước
-sửa**, không còn là tiêu chí pass trên bản đã sửa. Chạy `npm test` để xác minh
-bản hiện tại. Không sửa hay xóa QC thật trong quá trình kiểm thử.
+Script `sigma-review-probes-2026-09-22.cjs` ghi nhận các ca tái hiện trước
+sửa. Chạy `npm test` để xác minh bản hiện hành.
+[Tra cứu script gốc trong Git](../README.md#tra-cứu-tệp-đã-bỏ).
 
 Kết quả xác minh sau sửa: **139/139 test đạt** (17 ca hồi quy mới),
 `npm run typecheck` và `npm run build` đạt. Build vẫn có cảnh báo kích thước
@@ -47,7 +47,7 @@ Phạm vi: trang `SigmaPage`, store, biểu đồ, IPC, phép tính Sigma/Bias/M
 ## Kiểm chứng
 
 - `npm test`: **122/122 đạt** trên mã hiện tại.
-- `node docs/sigma-review-probes-2026-09-22.cjs`: **11 tình huống được tái hiện**, kết thúc exit code 0.
+- Script quan sát ban đầu tái hiện **11 tình huống** tại thời điểm rà soát.
 - Script dùng SQLite `:memory:`, handler thật đã build bởi bộ test, và trích các hàm/biểu thức không chứa JSX từ renderer hiện tại. Không thao tác database người dùng.
 - SG01/05/06 tái hiện payload của giao diện qua handler; SG02/03/08/09/11 thực thi các hàm hoặc đoạn tính toán trích trực tiếp; SG04 thực thi biểu thức chọn TEa của MDC. Đây không phải kiểm thử click trên Electron/DOM thực tế.
 - Chỉ tạo báo cáo và script kiểm chứng; **không sửa mã sản phẩm**. Script cố ý xác nhận hành vi lỗi hiện tại, không được coi là bộ regression test yêu cầu hành vi đúng. Sau khi sửa phải đảo kỳ vọng và đưa test phù hợp vào bộ chính.

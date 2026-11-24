@@ -46,7 +46,7 @@ hiển thị.
 - Ca Westgard dựng sao cho đáp án hiển nhiên theo định nghĩa: giá trị nhập ghi
   dưới dạng Z-score (giá trị = Mean + Z × SD), ví dụ điểm ở +3,2SD phải ra
   1-3s. Mỗi ca ghi căn cứ (định nghĩa của Westgard, hoặc quyết định nghiệp vụ
-  đã chốt trong `docs/WESTGARD-REVIEW-*.md`, `docs/SIGMA-REVIEW-*.md`).
+  đã chốt trong `docs/Nghiệp vụ/WESTGARD-REVIEW-*.md`, `docs/Nghiệp vụ/SIGMA-REVIEW-*.md`).
 - Đáp án số (Mean, SD, CV, Sigma, DPMO, RMS, TEa CLIA, MU, QGI, CUSUM) ghi tường minh trong
   `app/validation/cases.mjs` và được tính lại bằng bộ tính tham chiếu viết
   riêng từ định nghĩa (`app/validation/reference.mjs`), không dùng mã của app.
@@ -74,7 +74,7 @@ bộ ca cũng báo không đạt.
   cột "Căn cứ đáp án" và xác nhận các quyết định đó phù hợp SOP.
 - Ca MU kiểm cách app cộng các thành phần đã nhập. Ba điểm còn chờ chuyên môn
   của khoa (u(cal) bắt buộc, u(Rw) từ một lô hay dài hạn, tiêu chí U ≤ TEa)
-  ghi ở mục 6 của `docs/SIGMA-REVIEW-2026-11-17.md`.
+  ghi ở mục 6 của `docs/Nghiệp vụ/SIGMA-REVIEW-2026-11-17.md`.
 
 ## Việc của phòng xét nghiệm
 

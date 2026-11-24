@@ -37,7 +37,7 @@ rộng hoặc chỉnh sửa mã nguồn.
   Cổng QC Lab/quản trị chỉ nghe loopback 8787. Có thể bật cổng ingress HTTPS
   riêng, chỉ nhận token nguồn LIS. Không tự thêm dữ liệu mẫu khi chạy thật.
   Bộ chuyển đổi theo giao thức của từng LIS chưa nằm trong phần nền này.
-  Xem `docs/LIS-GATEWAY.md` để vận hành và bàn giao hợp đồng tích hợp.
+  Xem `docs/Vận hành/LIS-GATEWAY.md` để vận hành và bàn giao hợp đồng tích hợp.
 - Bản cài từ 1.1.0 xác minh giấy phép offline Ed25519 gắn với mã máy ở main;
   máy chưa kích hoạt hoặc hết hạn bị chặn cả IPC nghiệp vụ và máy trạm LAN.
   Khoá bí mật cấp mã nằm ngoài repository; bộ cài chỉ có khoá công khai.
@@ -399,7 +399,7 @@ cũ còn hiển thị phải kèm thông báo lỗi làm mới. Quyền ghi và 
 xoá lịch giữ nguyên qua các cách xem.
 
 Quy trình quản lý khoá, cấp mã theo máy và phát hành cập nhật nằm tại
-`docs/SOFTWARE-LICENSE-AND-UPDATES.md`. Giấy phép là cấu hình riêng của máy,
+`docs/Vận hành/SOFTWARE-LICENSE-AND-UPDATES.md`. Giấy phép là cấu hình riêng của máy,
 không đồng bộ đám mây và không bị thay bằng giấy phép trong bản sao lưu.
 
 ## 6. Kiểm chứng thay đổi
@@ -527,19 +527,19 @@ npm run test:performance
 ```
 
 Các quyết định nghiệp vụ chuyên sâu của Westgard và Six Sigma được ghi trong
-`docs/WESTGARD-REVIEW-*.md` và `docs/SIGMA-REVIEW-*.md`. Phải đọc tài liệu
+`docs/Nghiệp vụ/WESTGARD-REVIEW-*.md` và `docs/Nghiệp vụ/SIGMA-REVIEW-*.md`. Phải đọc tài liệu
 phù hợp trước khi thay đổi logic của hai khu vực này, đồng thời cập nhật kiểm
 thử hồi quy khi thay đổi quyết định nghiệp vụ.
 
 Kế hoạch làm lại hồ sơ sự không phù hợp (mô hình, trạng thái, cổng, lộ trình)
-nằm tại `docs/NCE-REDESIGN-2026-10-12.md`; căn cứ tiêu chuẩn, thuật ngữ và
-nguyên tắc vẫn ở `docs/NCE-PLAN-2026-09-27.md`. Phải đọc cả hai và đối chiếu
+nằm tại `docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md`; căn cứ tiêu chuẩn, thuật ngữ và
+nguyên tắc vẫn ở `docs/Nghiệp vụ/NCE-PLAN-2026-09-27.md`. Phải đọc cả hai và đối chiếu
 SOP đã được phòng xét nghiệm phê duyệt trước khi sửa nghiệp vụ NCE.
 
 Kế hoạch phân hệ Ngoại kiểm (EQA) — nhập báo cáo PDF của trung tâm ngoại
 kiểm và làm nguồn Bias cho Six Sigma — nằm tại
-`docs/EQA-PLAN-2026-10-28.md`; nghiệp vụ chuẩn và căn cứ tiêu chuẩn ở
-`docs/EQA-REVIEW-2026-10-28.md`, phải đọc trước khi sửa nghiệp vụ ngoại kiểm.
+`docs/Nghiệp vụ/EQA-PLAN-2026-10-28.md`; nghiệp vụ chuẩn và căn cứ tiêu chuẩn ở
+`docs/Nghiệp vụ/EQA-REVIEW-2026-10-28.md`, phải đọc trước khi sửa nghiệp vụ ngoại kiểm.
 
 ## 7. Quy ước mã nguồn
 

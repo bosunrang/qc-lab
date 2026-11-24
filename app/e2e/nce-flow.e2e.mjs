@@ -1,4 +1,4 @@
-// Vòng đời hồ sơ NCE trên giao diện thật (docs/NCE-REDESIGN-2026-10-12.md,
+// Vòng đời hồ sơ NCE trên giao diện thật (docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md,
 // giai đoạn 3): lập hồ sơ từ hàng chờ, ghi ảnh hưởng bệnh nhân, cho phép hoạt
 // động trở lại bằng lần rerun, phân tầng, checklist, nộp duyệt; người báo cáo
 // không duyệt được, một KTV được cấp quyền duyệt thì đóng hồ sơ.

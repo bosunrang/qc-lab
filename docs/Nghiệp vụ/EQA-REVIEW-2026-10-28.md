@@ -2,7 +2,7 @@
 
 Lập ngày 2026-10-28, theo yêu cầu rà soát, nghiên cứu và đưa ra nghiệp vụ
 chuẩn cho phân hệ Ngoại kiểm. Phạm vi: phần đã làm (giai đoạn 1 và nhập báo
-cáo PDF, `docs/EQA-PLAN-2026-10-28.md`), công cụ HTML cũ của khoa (thẻ điều
+cáo PDF, `docs/Nghiệp vụ/EQA-PLAN-2026-10-28.md`), công cụ HTML cũ của khoa (thẻ điều
 tra nguyên nhân, phiếu BMQL, theo dõi nhiều đợt) và các yêu cầu tiêu chuẩn.
 
 Tài liệu này là căn cứ nghiệp vụ cho giai đoạn 2 trở đi. Quyết định ở mục 4

@@ -1,4 +1,4 @@
-// Handler phân hệ Ngoại kiểm trên SQLite thật (docs/EQA-PLAN-2026-10-28.md,
+// Handler phân hệ Ngoại kiểm trên SQLite thật (docs/Nghiệp vụ/EQA-PLAN-2026-10-28.md,
 // ca nghiệm thu 1, 3, 7, 9). Logic thuần có test riêng ở `eqa-domain.test.mjs`.
 import assert from 'node:assert/strict';
 import test from 'node:test';

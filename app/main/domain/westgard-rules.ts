@@ -4,7 +4,7 @@
 // một luật chỉ cần thêm một dòng, không sửa nhiều nơi.
 //
 // `defaultOn` — luật bật sẵn khi phòng xét nghiệm chưa cấu hình, THEO SỐ MỨC QC
-// đang vận hành (WG-26, docs/WESTGARD-REVIEW-2026-09-22-lan2.md). Theo bảng đa
+// đang vận hành (WG-26, docs/Nghiệp vụ/WESTGARD-REVIEW-2026-09-22-lan2.md). Theo bảng đa
 // quy tắc của Westgard: 1–2 mức dùng 1-3s/2-2s/R4s/4-1s/10x, từ 3 mức dùng
 // 1-3s/2of3-2s/R4s/3-1s/12x; 1-2s là cảnh báo ở mọi số mức. 6x, 8x, 9x, 7T
 // không bật sẵn: 6x làm khoảng 10–15% lần chạy ổn định bị loại giả, chỉ dùng

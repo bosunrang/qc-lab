@@ -1,4 +1,4 @@
-/* Khắc phục sự cố — hồ sơ NCE protocol 4 (docs/NCE-REDESIGN-2026-10-12.md).
+/* Khắc phục sự cố — hồ sơ NCE protocol 4 (docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md).
    Trang chỉ dùng token và component chung (`.panel`, `.field`, `.tag`,
    `.count`, `.step-number`, `EmptyState`); mọi selector riêng mang tiền tố
    `nce-`. */

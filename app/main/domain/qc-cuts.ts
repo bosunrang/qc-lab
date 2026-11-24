@@ -1,5 +1,5 @@
 // Mốc bắt đầu lại chuỗi QC sau sự cố (D-03 trong
-// `docs/NCE-REDESIGN-2026-10-12.md`; phụ lục 12/10/2026 của
+// `docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md`; phụ lục 12/10/2026 của
 // `WESTGARD-REVIEW-2026-09-22.md`). Luật nhiều lần chạy và CUSUM không ghép
 // bằng chứng qua một mốc cắt.
 //

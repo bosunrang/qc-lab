@@ -1,4 +1,4 @@
-// Nghiệp vụ thuần của phân hệ Ngoại kiểm (docs/EQA-PLAN-2026-10-28.md):
+// Nghiệp vụ thuần của phân hệ Ngoại kiểm (docs/Nghiệp vụ/EQA-PLAN-2026-10-28.md):
 // xếp loại theo ISO 13528 (E-01), đối chiếu z với báo cáo (E-03), gộp báo cáo
 // từng máy và kiểm một lần nhập. Bộ đọc PDF có test riêng ở `eqa-pdf.test.mjs`.
 import assert from 'node:assert/strict';

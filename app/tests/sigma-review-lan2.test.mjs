@@ -1,7 +1,6 @@
 // Hồi quy cho lượt rà Six Sigma lần 2 (SG13…SG19) — xem
-// `docs/SIGMA-REVIEW-2026-09-22-lan2.md`. Khác với
-// `docs/sigma-review-probes-2026-09-22-lan2.cjs` (ghi nhận TRẠNG THÁI LỖI),
-// file này khẳng định HÀNH VI ĐÚNG và phải luôn xanh.
+// `docs/Nghiệp vụ/SIGMA-REVIEW-2026-09-22-lan2.md`. Các ca này giữ hành vi
+// đã chốt sau khi khắc phục.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';

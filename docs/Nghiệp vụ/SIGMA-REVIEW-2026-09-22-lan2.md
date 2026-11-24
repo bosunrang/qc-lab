@@ -169,12 +169,11 @@ lập kỳ cho xét nghiệm chưa có dòng `test_levels` nào); `sigma-cohort.
 comment ngay trên nó đã nói là sai.
 
 Xác minh sau sửa: **150/150 test đạt**, `npm run typecheck`, `npm run build` và
-`npm run app:css-parity` đều đạt. `docs/sigma-review-probes-2026-09-22-lan2.cjs`
-nay PHẢI fail (nó khẳng định trạng thái lỗi), đúng như thiết kế.
+`npm run app:css-parity` đều đạt.
 
 ## Quyết định 12/10/2026 — điểm bị loại "đã xử lý" theo NCE mới
 
-Chốt cùng kế hoạch làm lại NCE (`docs/NCE-REDESIGN-2026-10-12.md`, D-11). Đã
+Chốt cùng kế hoạch làm lại NCE (`docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md`, D-11). Đã
 triển khai ở giai đoạn 2 của kế hoạch đó qua `nceResolvedPointIds()`
 (`db/nce-repository.ts`); hồ sơ đóng đặt `qc_resolved = 1`.
 
@@ -212,8 +211,9 @@ và biểu đồ MDC** — những chỗ lượt 1 chưa chạm tới, hoặc m�
 - Chạy `npm test`: **142/142 đạt** trên mã hiện tại (đang trong lượt sửa
   Westgard WG-15…WG-25). Không test nào phủ các ca dưới đây.
 - Mọi phát hiện đều **chạy thật** qua handler IPC trên SQLite `:memory:` hoặc
-  trên hàm thuần đã build, không suy đoán từ đọc mã. Script tái hiện:
-  `docs/sigma-review-probes-2026-09-22-lan2.cjs`.
+  trên hàm thuần đã build. Script tái hiện
+  `sigma-review-probes-2026-09-22-lan2.cjs` ghi hành vi trước khi sửa.
+  [Tra cứu script gốc trong Git](../README.md#tra-cứu-tệp-đã-bỏ).
 
 P1: có thể làm sai kết luận năng lực phương pháp hoặc sai khuyến nghị thiết kế
 QC. P2: sai biểu diễn, mất truy xuất nguồn, hoặc gỡ hiệu lực rà soát ngoài ý.

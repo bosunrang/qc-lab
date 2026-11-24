@@ -475,7 +475,7 @@ export interface SigmaCohortView {
   status: 'insufficient' | 'provisional' | 'eligible' | 'unstable' | 'out-of-control';
 }
 
-/** Hồ sơ NCE protocol 4 (docs/NCE-REDESIGN-2026-10-12.md). Các dòng dưới đây
+/** Hồ sơ NCE protocol 4 (docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md). Các dòng dưới đây
  * là bảng `nce_*` đọc thẳng từ SQLite (snake_case) kèm vài trường main tính. */
 export type NceStatus = 'open' | 'released' | 'pending_approval' | 'closed' | 'cancelled';
 export type NceSource = 'iqc' | 'eqa' | 'instrument' | 'reagent' | 'calibration' | 'other';
@@ -715,7 +715,7 @@ export interface ReportPointRow {
   accepted: boolean; run_rejected_by: number[];
 }
 
-// ── Ngoại kiểm (docs/EQA-PLAN-2026-10-28.md) ──────────────────────────────
+// ── Ngoại kiểm (docs/Nghiệp vụ/EQA-PLAN-2026-10-28.md) ──────────────────────────────
 // Bản nháp nhập (camelCase) là dữ liệu renderer đọc từ báo cáo PDF; main kiểm lại
 // toàn bộ. Dòng đọc từ SQLite giữ snake_case.
 
