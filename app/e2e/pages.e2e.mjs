@@ -33,7 +33,7 @@ test('mọi trang ở thanh điều hướng mở được không lỗi', { time
 
     const nav = page.getByRole('navigation', { name: 'Điều hướng chính' });
     const labels = await nav.getByRole('link').allInnerTexts();
-    assert.equal(labels.length, 12, `quản trị viên thấy đủ 12 trang: ${labels.join(', ')}`);
+    assert.equal(labels.length, 13, `quản trị viên thấy đủ 13 trang: ${labels.join(', ')}`);
     for (const label of labels) {
       await openPage(page, label.trim());
       await page.locator('main .head').first().waitFor();

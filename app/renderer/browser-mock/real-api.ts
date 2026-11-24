@@ -27,6 +27,7 @@ import { createSigmaHandlers } from '../../main/ipc/sigma-handlers';
 import { createNceHandlers } from '../../main/ipc/nce-handlers';
 import { createReagentHandlers } from '../../main/ipc/reagent-handlers';
 import { createEqaHandlers } from '../../main/ipc/eqa-handlers';
+import { createMethodHandlers } from '../../main/ipc/method-handlers';
 import { createAuthHandlers, type PublicUser } from '../../main/ipc/auth-handlers';
 import { createAuditHandlers } from '../../main/ipc/audit-handlers';
 import { createSettingsHandlers } from '../../main/ipc/settings-handlers';
@@ -82,6 +83,7 @@ export async function createRealBrowserApi(): Promise<QcApi> {
   const nce = createNceHandlers(db);
   const reagent = createReagentHandlers(db);
   const eqa = createEqaHandlers(db);
+  const method = createMethodHandlers(db);
   const auth = createAuthHandlers(db);
   const audit = createAuditHandlers(db);
   const settings = createSettingsHandlers(db, PREVIEW_DB_PATH);
@@ -120,7 +122,7 @@ export async function createRealBrowserApi(): Promise<QcApi> {
     };
   }
   const business = bindOperations(
-    createBusinessOperations({ auth, config, audit, entry, westgard, sigma, nce, reagent, eqa, settings, report, lis }),
+    createBusinessOperations({ auth, config, audit, entry, westgard, sigma, nce, reagent, eqa, method, settings, report, lis }),
     sessionContext(() => sessionActor),
     // Cùng cổng quyền với Electron (GV5): khoá tài khoản, quyền theo trang và
     // cờ phải đổi mật khẩu có hiệu lực cả ở bản xem trước.

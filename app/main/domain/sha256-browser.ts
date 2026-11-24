@@ -21,8 +21,8 @@ function rotr(value: number, bits: number): number {
   return (value >>> bits) | (value << (32 - bits));
 }
 
-export function sha256Hex(text: string): string {
-  return toHex(sha256Bytes(new TextEncoder().encode(text)));
+export function sha256Hex(value: string | Uint8Array): string {
+  return toHex(sha256Bytes(typeof value === 'string' ? new TextEncoder().encode(value) : value));
 }
 
 function toHex(bytes: Uint8Array): string {

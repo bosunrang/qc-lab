@@ -13,7 +13,7 @@ import { eqaRoundNumber } from '../domain/eqa/evaluation';
 import { eqaNceSourceKey, type EqaSourceKeyInput } from '../domain/eqa/source-key';
 
 /** Phiên bản schema hiện tại = `version` của bước cuối trong `MIGRATIONS`. */
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 19;
 
 const LIS_IMPORTS_SQL = `
 CREATE TABLE IF NOT EXISTS lis_imports (
@@ -44,6 +44,48 @@ CREATE TABLE IF NOT EXISTS lab (
   brand_sub TEXT NOT NULL DEFAULT 'Nội kiểm xét nghiệm',
   logo_text TEXT NOT NULL DEFAULT 'QC',
   logo_data TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS method_studies (
+  id TEXT PRIMARY KEY,
+  study_code TEXT NOT NULL,
+  revision INTEGER NOT NULL CHECK (revision > 0),
+  previous_id TEXT NOT NULL DEFAULT '',
+  test_id TEXT NOT NULL,
+  test_name TEXT NOT NULL,
+  instrument_id TEXT NOT NULL,
+  instrument_name TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  principle TEXT NOT NULL,
+  reagent TEXT NOT NULL,
+  owner_name TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('draft','collecting','review','signed','cancelled')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  valid_runs INTEGER NOT NULL DEFAULT 0,
+  row_version INTEGER NOT NULL DEFAULT 1,
+  plan_json TEXT NOT NULL,
+  runs_json TEXT NOT NULL,
+  review_calc_json TEXT,
+  signed_json TEXT,
+  release_json TEXT,
+  UNIQUE (study_code, revision)
+);
+
+CREATE TABLE IF NOT EXISTS method_study_events (
+  id TEXT PRIMARY KEY,
+  study_id TEXT NOT NULL REFERENCES method_studies(id),
+  seq INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  actor_id TEXT NOT NULL DEFAULT '',
+  actor_name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  note TEXT NOT NULL,
+  previous_runs_json TEXT,
+  source_name TEXT,
+  source_hash TEXT,
+  source_content TEXT,
+  UNIQUE (study_id, seq)
 );
 
 CREATE TABLE IF NOT EXISTS instruments (
@@ -927,6 +969,19 @@ const MIGRATIONS: Migration[] = [
     version: 17,
     name: 'Luật Westgard bật sẵn theo số mức QC, chốt mặc định cũ cho lần chạy đã có',
     up(db) { freezeLegacyWestgardDefaults(db); },
+  },
+  {
+    version: 18,
+    name: 'Hồ sơ xác minh phương pháp và lịch sử EP15',
+    up() { /* Các bảng EP15 được tạo trong SCHEMA_SQL. */ },
+  },
+  {
+    version: 19,
+    name: 'Định danh người thao tác trong lịch sử EP15',
+    up(db) {
+      // Bản xem trước schema 18 có thể đã lưu lịch sử khi bảng chỉ chứa tên.
+      addColumnIfMissing(db, 'method_study_events', 'actor_id', "TEXT NOT NULL DEFAULT ''");
+    },
   },
 ];
 

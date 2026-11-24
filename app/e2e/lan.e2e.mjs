@@ -64,6 +64,31 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     assert.equal(saved[0].val, 4.95);
     assert.equal(saved[0].operator_username, TECH.username);
 
+    // EP15 dùng đúng quyền ở máy trạm và chặn phiên ghi vào bản cũ.
+    const sodium = await page.evaluate((instrumentId) => window.qcApi.saveTest({ data: { name: 'Natri', instrumentId, unit: 'mmol/L' } }), seeded.instrumentId);
+    assert.equal(sodium.ok, true, JSON.stringify(sodium));
+    await openPage(station, 'Xác minh & thẩm định');
+    await station.getByRole('button', { name: '+ Lập hồ sơ EP15', exact: true }).click();
+    await station.getByRole('dialog').getByRole('button', { name: 'Lập hồ sơ', exact: true }).click();
+    await station.getByRole('heading', { name: 'Phương pháp và phạm vi' }).waitFor();
+    const ep15 = await station.evaluate(async () => {
+      const { studies } = await window.qcApi.listMethodStudies();
+      return window.qcApi.getMethodStudy(studies[0].id);
+    });
+    assert.equal(ep15.study.owner_name, TECH.name);
+    const planBase = { action: 'save-plan', id: ep15.study.id, rowVersion: ep15.study.row_version };
+    const [stationSave, desktopSave] = await Promise.all([
+      station.evaluate((input) => window.qcApi.saveMethodStudy(input), { ...planBase, plan: { ...ep15.plan, scope: 'KTV từ LAN' } }),
+      page.evaluate((input) => window.qcApi.saveMethodStudy(input), { ...planBase, plan: { ...ep15.plan, scope: 'Quản trị từ máy chính' } }),
+    ]);
+    assert.equal([stationSave, desktopSave].filter((result) => result.ok).length, 1);
+    assert.equal([stationSave, desktopSave].find((result) => !result.ok).error.code, 'stale');
+    const denyFreeze = await station.evaluate(async (studyId) => {
+      const current = await window.qcApi.getMethodStudy(studyId);
+      return window.qcApi.saveMethodStudy({ id: studyId, rowVersion: current.study.row_version, action: 'freeze', plan: { ...current.plan, approvePlan: true } });
+    }, ep15.study.id);
+    assert.equal(denyFreeze.error.code, 'forbidden');
+
     // Cấu hình luật Westgard chung chỉ đổi trên máy chính: máy trạm thấy trạng
     // thái từng luật nhưng ô tick bị khoá, không có nút Khôi phục; máy chính
     // (cùng quyền ghi) vẫn đổi được.

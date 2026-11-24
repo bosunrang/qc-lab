@@ -77,7 +77,7 @@ test('quyền theo trang được chặn ở main, không chỉ ẩn menu', () =
   const ktv = ctxOf(actorOf('ktv', 'technician'));
   assert.doesNotThrow(() => gate.guard('entry:addPoint', ktv));
   assert.doesNotThrow(() => gate.guard('config:listTests', ktv), 'danh mục dùng chung mọi trang');
-  for (const channel of ['sigma:listPeriods', 'reagent:saveRows', 'report:queryReport', 'nce:get', 'eqa:listRounds', 'eqa:listAssignees']) {
+  for (const channel of ['sigma:listPeriods', 'reagent:saveRows', 'report:queryReport', 'nce:get', 'eqa:listRounds', 'eqa:listAssignees', 'method:list', 'method:save']) {
     assert.throws(() => gate.guard(channel, ktv), (error) => error instanceof AccessError && error.code === 'forbidden', channel);
   }
   // Tóm tắt NCE vẫn đọc được: Tổng quan và Báo cáo dùng nó.

@@ -59,7 +59,7 @@ test('chuỗi hiển thị không còn backup / app / dữ liệu test', () => {
 test('tiêu đề trang trùng nhãn menu', () => {
   const PAGE_FILES = {
     dash: 'DashboardPage', entry: 'EntryPage', westgard: 'WestgardPage', sigma: 'SigmaPage', reagent: 'ReagentPage',
-    eqa: 'EqaPage', actions: 'ActionsPage', report: 'ReportPage', manage: 'ManagePage', users: 'UsersPage',
+    eqa: 'EqaPage', method: 'MethodPage', actions: 'ActionsPage', report: 'ReportPage', manage: 'ManagePage', users: 'UsersPage',
     audit: 'AuditPage', settings: 'SettingsPage',
   };
   assert.deepEqual(Object.keys(PAGE_FILES).sort(), PAGE_DEFS.map((p) => p.id).sort());

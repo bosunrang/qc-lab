@@ -17,6 +17,12 @@ rộng hoặc chỉnh sửa mã nguồn.
 - Bản xem trước chạy bằng Vite và sql.js/WASM. Bản Electron dùng `node:sqlite`.
 - Renderer chỉ gọi API đã công bố qua preload; không tự thực hiện SQL hoặc
   lặp lại nghiệp vụ của main process.
+- **Xác minh & thẩm định** quản lý hồ sơ EP15-A3 của Natri theo từng máy.
+  Kế hoạch chốt trước khi lưu số đo. Main tính và lưu kết quả lúc gửi xem
+  xét, đóng bản chụp khi người được cấp quyền ký và lưu tệp căn cứ cùng hồ
+  sơ. Nghiệp vụ phát hành chỉ ghi nhận quyết định đưa vào sử dụng theo SOP.
+  Xem phạm vi triển khai và ca nghiệm thu trong
+  [kế hoạch xác minh phương pháp](<Nghiệp vụ/METHOD-VERIFICATION-PLAN-2026-11-24.md>).
 - Phân tích Westgard hiển thị lô hiện hành trước, chỉ đọc phân tích lô đã
   chuyển tiếp khi người dùng mở lô cũ. Nhập QC đọc một lượt điểm thuộc tháng
   của bảng hoặc khoảng ngày của biểu đồ. Main đánh giá trên toàn bộ chuỗi

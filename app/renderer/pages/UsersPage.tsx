@@ -33,6 +33,7 @@ const CAPABILITY_OPTIONS: readonly [string, string][] = [
   ['qc.config', 'Cấu hình tiêu chí QC (lập dải Mean/SD, TEa)'],
   ['nce.release', 'Cho phép hoạt động trở lại sau sự cố'],
   ['nce.approve', 'Duyệt đóng hồ sơ NCE'],
+  ['method.approve', 'Ký và phát hành hồ sơ xác minh phương pháp'],
 ];
 
 const PAGE_SIZE = 12;
@@ -43,6 +44,7 @@ const PAGE_DESCRIPTIONS: Readonly<Record<string, string>> = {
   sigma: 'Đánh giá Sigma từ CV, Bias và TEa.',
   reagent: 'Đối chiếu kết quả giữa hai lô hoá chất.',
   eqa: 'Theo dõi kết quả, lịch và báo cáo ngoại kiểm.',
+  method: 'Lập, thực hiện và xem xét hồ sơ xác minh phương pháp.',
   actions: 'Theo dõi hồ sơ sự cố và việc khắc phục.',
   report: 'Xem và xuất báo cáo, biểu mẫu QC.',
   manage: 'Quản lý máy, xét nghiệm, lô QC và tiêu chí.',

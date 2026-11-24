@@ -144,6 +144,8 @@ const PROTECTED_RECORD_TABLES: readonly { table: string; label: string; version?
   { table: 'eqa_rounds', label: 'đợt ngoại kiểm', version: 'row_version' },
   { table: 'eqa_results', label: 'kết quả ngoại kiểm' },
   { table: 'eqa_decisions', label: 'quyết định ngoại kiểm' },
+  { table: 'method_studies', label: 'hồ sơ xác minh phương pháp', version: 'row_version' },
+  { table: 'method_study_events', label: 'lịch sử và tệp nhập hồ sơ xác minh phương pháp' },
 ];
 
 export interface RestoreLoss { table: string; label: string; count: number }

@@ -56,6 +56,7 @@ const CHANNEL_PAGES: Readonly<Record<string, readonly string[]>> = {
  * nên không thuộc nhóm; các thao tác `config:` khác là việc của Cấu hình chung. */
 const PREFIX_PAGES: readonly (readonly [string, readonly string[]])[] = [
   ['audit:', ['audit']], ['sigma:', ['sigma']], ['reagent:', ['reagent']], ['eqa:', ['eqa']],
+  ['method:', ['method']],
   ['nce:', ['actions']], ['report:', ['report']],
 ];
 

@@ -641,8 +641,8 @@ export interface PublicUser {
   /** Data URL PNG 160×160 (canvas tự resize ở renderer trước khi gửi lên) —
    * chuỗi rỗng = chưa đặt, hiện chữ cái đầu tên/username thay ảnh. */
   avatar: string;
-  /** Quyền nghiệp vụ NCE cấp riêng (`nce.release`, `nce.approve`); quản trị
-   * viên mặc nhiên có cả hai nên mảng có thể rỗng. */
+  /** Quyền nghiệp vụ được cấp riêng. Quản trị viên mặc nhiên có các quyền
+   * có trong danh mục, nên mảng có thể rỗng. */
   capabilities: string[];
 }
 
@@ -915,7 +915,82 @@ export interface SoftwareUpdateStatus {
   percent: number; transferred: number; total: number; message: string;
 }
 
+export type MethodStatus = 'draft' | 'collecting' | 'review' | 'signed' | 'cancelled';
+export type MethodDecision = 'pass' | 'fail' | 'inconclusive';
+export interface MethodLevelPlan {
+  material: string; lot: string; supplier: string; sampleCode: string;
+  claimKind: 'sd' | 'cv'; repeatClaim: string; labClaim: string; precisionSource: string;
+  target: string; targetSource: string; uncertaintyKind: 'standard' | 'expanded' | 'unsupported';
+  uncertainty: string; coverage: string; biasKind: 'absolute' | 'percent'; biasLimit: string; biasSource: string;
+}
+export interface MethodPlan {
+  scope: string; specimen: string; principle: string; reagent: string; reagentLot: string;
+  calibration: string; ifu: string; sop: string; plannedDate: string;
+  statisticalException: boolean; approvePlan: boolean; independentReviewer: boolean;
+  levels: [MethodLevelPlan, MethodLevelPlan];
+}
+export interface MethodRun {
+  date: string; qc: '' | 'pass' | 'fail'; note: string; values: [string[], string[]];
+}
+export interface MethodPrecision {
+  observed: number; claim: number; uvl: number; df: number; decision: 'claim' | 'uvl' | 'fail';
+}
+export interface MethodLevelResult {
+  level: number; n: number; mean: number; runMeans: number[];
+  ssWithin: number; ssBetween: number; msWithin: number; msBetween: number;
+  betweenVariance: number; truncatedBetween: boolean; sdRepeat: number; sdLab: number;
+  cvRepeat: number; cvLab: number; repeat: MethodPrecision; lab: MethodPrecision;
+  bias: number; biasPercent: number; biasLimit: number; biasWithinLimit: boolean;
+  biasInterval: { lower: number; upper: number; halfWidth: number; seMean: number; seTarget: number; df: number | null; detected: boolean; sensitive: boolean } | null;
+  flaggedRuns: number[]; decision: MethodDecision; needsRationale: boolean;
+}
+export interface MethodCalculation {
+  version: string; validRuns: number; issues: string[]; levels: MethodLevelResult[];
+  decision: MethodDecision; needsRationale: boolean;
+}
+export interface MethodCandidate {
+  id: string; test_name: string; instrument_id: string; instrument_name: string; unit: string; principle: string; reagent: string;
+}
+export interface MethodSummary extends MethodCandidate {
+  study_code: string; revision: number; previous_id: string; status: MethodStatus; test_id: string;
+  owner_name: string; created_at: string; updated_at: string; valid_runs: number; row_version: number;
+}
+export interface MethodReview {
+  decision: MethodDecision; rationale: string; action: string; nceRef: string;
+}
+export interface MethodEvent {
+  id: string; kind: string; actor_name: string; created_at: string; note: string;
+  previous_runs?: MethodRun[]; source?: { name: string; hash: string };
+}
+export interface MethodSnapshot {
+  study: MethodSummary; plan: MethodPlan; runs: MethodRun[]; calculation: MethodCalculation;
+  review: MethodReview; events: MethodEvent[]; signedAt: string; signer: string; signerId: string;
+  identity: { name: string; dept: string; address: string; logo_data: string }; template: string; fingerprint: string;
+}
+export interface MethodRelease {
+  effectiveDate: string; evidence: string; by: string; at: string;
+}
+export interface MethodDetail {
+  study: MethodSummary; plan: MethodPlan; runs: MethodRun[]; calculation: MethodCalculation;
+  events: MethodEvent[]; signed: MethodSnapshot | null; release: MethodRelease | null;
+}
+export type MethodCommand =
+  | { action: 'create'; testId: string }
+  | ({ id: string; rowVersion: number } & (
+      | { action: 'save-plan' | 'freeze'; plan: MethodPlan }
+      | { action: 'save-runs' | 'submit'; runs: MethodRun[]; reason: string }
+      | { action: 'import'; name: string; content: string; reason: string }
+      | { action: 'attach'; name: string; content: string; reason: string }
+      | { action: 'sign'; review: MethodReview }
+      | { action: 'return' | 'cancel' | 'revise'; reason: string }
+      | { action: 'release'; effectiveDate: string; evidence: string }
+    ));
 export interface QcApi {
+  listMethodStudies(): Promise<{ studies: MethodSummary[]; candidates: MethodCandidate[] }>;
+  getMethodStudy(id: string): Promise<MethodDetail | null>;
+  previewMethodWorkbook(input: { id: string; content: string }): Promise<IpcResult<{ runs: MethodRun[]; replaced: number; added: number }>>;
+  getMethodEvidence(input: { id: string; eventId: string }): Promise<IpcResult<{ name: string; content: string }>>;
+  saveMethodStudy(input: MethodCommand): Promise<IpcResult<MethodDetail>>;
   getLicenseStatus(): Promise<SoftwareLicenseStatus>;
   activateSoftware(input: { data: { activationCode: string } }): Promise<IpcResult<SoftwareLicenseStatus>>;
   getSoftwareUpdateStatus(): Promise<SoftwareUpdateStatus>;

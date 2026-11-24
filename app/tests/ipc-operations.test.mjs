@@ -19,6 +19,7 @@ const { createWestgardHandlers } = require('../../app-dist/main/ipc/westgard-han
 const { createSigmaHandlers } = require('../../app-dist/main/ipc/sigma-handlers.js');
 const { createNceHandlers } = require('../../app-dist/main/ipc/nce-handlers.js');
 const { createReagentHandlers } = require('../../app-dist/main/ipc/reagent-handlers.js');
+const { createMethodHandlers } = require('../../app-dist/main/ipc/method-handlers.js');
 const { createAuthHandlers } = require('../../app-dist/main/ipc/auth-handlers.js');
 const { createAuditHandlers } = require('../../app-dist/main/ipc/audit-handlers.js');
 const { createSettingsHandlers } = require('../../app-dist/main/ipc/settings-handlers.js');
@@ -43,7 +44,7 @@ function setup({ backup, pickOpen = async () => null } = {}) {
   const business = createBusinessOperations({
     auth, config: createConfigHandlers(db), audit: createAuditHandlers(db), entry: createEntryHandlers(db),
     westgard: createWestgardHandlers(db), sigma: createSigmaHandlers(db), nce: createNceHandlers(db),
-    reagent: createReagentHandlers(db), settings: createSettingsHandlers(db, ':memory:'),
+    reagent: createReagentHandlers(db), method: createMethodHandlers(db), settings: createSettingsHandlers(db, ':memory:'),
     report: createReportHandlers(db), lis: createLisHandlers(db),
   });
   let current = null;
@@ -113,7 +114,7 @@ test('mỗi kênh chỉ đăng ký một lần, và handler IPC chạy bằng ph
   addTech(db);
   const handlers = new Map();
   registerIpcOperations({ handle: (channel, fn) => handlers.set(channel, fn) }, tables, sessionContext(() => session.get()));
-  assert.equal(handlers.size, 170);
+  assert.equal(handlers.size, 175);
 
   const signedOut = await handlers.get('nce:create')({}, NCE_INPUT);
   assert.deepEqual(signedOut, { ok: false, error: { code: 'unauthenticated', message: 'Chưa đăng nhập.' } });
@@ -135,20 +136,20 @@ test('máy trạm LAN chỉ nhập liệu: danh sách mở là tường minh', (
     'addNceAction', 'addPoint', 'addReagentQuickValue', 'analyzeLevel', 'applyLabRange', 'approveNce',
     'attachNceRun', 'backupStatus', 'cancelEqaRound', 'cancelNce', 'cancelNceAction', 'changeOwnPassword', 'clearAvatar',
     'completeNceAction', 'createNce', 'createReagentComparison', 'getEntryWindow', 'getEqaCorrectiveEvidence', 'getEqaInstrumentGrid', 'getEqaReport', 'getEqaRound', 'getEqaSeries', 'getFirebaseSettings', 'getLabProfile',
-    'getLicenseStatus', 'getLisSettings', 'getLoginBrand', 'getNce', 'getNceConfig', 'getQcMonthlyReview', 'getRangeCandidate',
+    'getLicenseStatus', 'getLisSettings', 'getLoginBrand', 'getMethodEvidence', 'getMethodStudy', 'getNce', 'getNceConfig', 'getQcMonthlyReview', 'getRangeCandidate',
     // Ngoại kiểm (2026-10-28): nhập kết quả là nhập liệu của KTV, cùng nhóm với NCE.
     'getReportTemplateSettings', 'getSigmaEqaBias', 'getSoftwareUpdateStatus', 'getStorageInfo', 'getVoidPointAssessment', 'hasAnyUsers', 'importEqaRound', 'importLisResult',
     'listArchivedBlocks', 'listArchivedGroupTests', 'listEntryHistoryPoints', 'listEqaAssignees', 'listEqaAttention', 'listEqaCorrective', 'listEqaPrograms', 'listEqaRounds', 'listEqaSchedule', 'listInstruments',
-    'listLotGroups', 'listLotTransitions', 'listLots', 'listNce', 'listNceQueue', 'listNceUsers',
+    'listLotGroups', 'listLotTransitions', 'listLots', 'listMethodStudies', 'listNce', 'listNceQueue', 'listNceUsers',
     'listPanels', 'listParallelEntryColumns', 'listPeriodLocks', 'listPlannedTargets',
     'listPreviousEntryLotSeries', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listReagentComparisons',
     'listReagentQuickValues', 'listRuleScopes', 'listRuleSettings', 'listSigmaCohorts',
     'listSigmaPeriods', 'listTeaRefs', 'listTestLevels', 'listTestSummaries', 'listTests',
-    'listVoidedEntryPoints', 'markEqaSubmitted', 'previewEqaImport', 'previewLotRename', 'previewNceRelease', 'pullLisQueue', 'queryPoints',
+    'listVoidedEntryPoints', 'markEqaSubmitted', 'previewEqaImport', 'previewLotRename', 'previewMethodWorkbook', 'previewNceRelease', 'pullLisQueue', 'queryPoints',
     'queryReport', 'recordNcePatientImpact', 'recordNceTechnicalAssessment', 'rejectLisResult', 'releaseNce', 'removeEqaSchedule', 'removeReagentQuickValue',
     // Xem xét ngoại kiểm là nghiệp vụ ký có cổng nce.approve ở main, dùng được tại máy trạm.
     'renameSigmaPeriod', 'returnNce', 'revertManufacturerRange', 'reviewEqaReport', 'reviewNceEffectiveness',
-    'saveEqaSchedule', 'saveReagentMetadata', 'saveReagentRows', 'saveSigmaPeriod', 'saveSigmaTeaConfig', 'setAvatar',
+    'saveEqaSchedule', 'saveMethodStudy', 'saveReagentMetadata', 'saveReagentRows', 'saveSigmaPeriod', 'saveSigmaTeaConfig', 'setAvatar',
     'setDayNote', 'submitNce', 'updateNce', 'updateNceAction', 'verifyOwnPassword', 'voidPoint',
   ]);
 });

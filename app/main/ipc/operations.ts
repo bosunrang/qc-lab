@@ -31,6 +31,7 @@ import type { createLisHandlers } from './lis-handlers';
 import type { createNceHandlers } from './nce-handlers';
 import type { createReagentHandlers } from './reagent-handlers';
 import type { createEqaHandlers } from './eqa-handlers';
+import type { createMethodHandlers } from './method-handlers';
 import type { createReportHandlers } from './report-handlers';
 import type { createSettingsHandlers } from './settings-handlers';
 import type { createSigmaHandlers } from './sigma-handlers';
@@ -80,6 +81,7 @@ export interface BusinessHandlers {
   nce: ReturnType<typeof createNceHandlers>;
   reagent: ReturnType<typeof createReagentHandlers>;
   eqa: ReturnType<typeof createEqaHandlers>;
+  method: ReturnType<typeof createMethodHandlers>;
   settings: ReturnType<typeof createSettingsHandlers>;
   report: ReturnType<typeof createReportHandlers>;
   lis: ReturnType<typeof createLisHandlers>;
@@ -133,7 +135,7 @@ const DATA_API_NAMES = [
   'listTeaRefs', 'queryPoints', 'getEntryWindow', 'listEntryHistoryPoints', 'listVoidedEntryPoints', 'listParallelEntryColumns',
   'listPreviousEntryLotSeries', 'listTestSummaries', 'analyzeLevel', 'listRuleSettings', 'listArchivedBlocks',
   'listArchivedGroupTests', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listSigmaPeriods', 'listSigmaCohorts', 'getSigmaEqaBias', 'listNce', 'listNceQueue', 'getNce', 'listNceUsers', 'getNceConfig',
-  'listReagentComparisons', 'listEqaRounds', 'listEqaSchedule', 'listEqaPrograms', 'listEqaAssignees', 'getEqaRound', 'getEqaReport', 'getEqaSeries', 'getEqaInstrumentGrid', 'listEqaAttention', 'listEqaCorrective', 'getEqaCorrectiveEvidence', 'getLabProfile', 'getLoginBrand', 'getStorageInfo', 'getReportTemplateSettings',
+  'listReagentComparisons', 'listEqaRounds', 'listEqaSchedule', 'listEqaPrograms', 'listEqaAssignees', 'getEqaRound', 'getEqaReport', 'getEqaSeries', 'getEqaInstrumentGrid', 'listEqaAttention', 'listEqaCorrective', 'getEqaCorrectiveEvidence', 'listMethodStudies', 'getMethodStudy', 'getLabProfile', 'getLoginBrand', 'getStorageInfo', 'getReportTemplateSettings',
   'getFirebaseSettings', 'listPeriodLocks', 'queryReport', 'getQcMonthlyReview', 'backupStatus', 'getLisSettings',
 ] as const satisfies readonly DataApiName[];
 // Trình biên dịch báo tên còn thiếu nếu `QcApi` có thêm hàm trả thẳng dữ liệu
@@ -168,7 +170,7 @@ async function invokeOperation(name: string, operation: AnyOperation, ctx: CallC
 /** Các thao tác nghiệp vụ chỉ gọi handler của `main/ipc`, giống nhau ở mọi
  * môi trường chạy. */
 export function createBusinessOperations(h: BusinessHandlers): OperationTable<BusinessApiName> {
-  const { auth, config, audit, entry, westgard, sigma, nce, reagent, eqa, settings, report, lis } = h;
+  const { auth, config, audit, entry, westgard, sigma, nce, reagent, eqa, method, settings, report, lis } = h;
   // Bản tóm tắt phục vụ Tổng quan/Báo cáo vẫn mở cho người chỉ xem đã đăng
   // nhập. Hồ sơ chi tiết, hàng chờ và danh sách nhân sự chỉ dành cho NCE.
   const nceReader = (ctx: CallContext) => {
@@ -280,6 +282,11 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     getEqaRound: { channel: 'eqa:getRound', lan: true, run: (ctx, id) => { ctx.actor(); return eqa.getEqaRound(id); } },
     listEqaCorrective: { channel: 'eqa:listCorrective', lan: true, run: (ctx, scope) => { ctx.actor(); return eqa.listEqaCorrective(scope); } },
     getEqaCorrectiveEvidence: { channel: 'eqa:getCorrectiveEvidence', lan: true, run: (ctx, input) => { ctx.actor(); return eqa.getEqaCorrectiveEvidence(input); } },
+    listMethodStudies: { channel: 'method:list', lan: true, run: (ctx) => { ctx.actor(); return method.list(); } },
+    getMethodStudy: { channel: 'method:get', lan: true, run: (ctx, id) => { ctx.actor(); return method.get(id); } },
+    previewMethodWorkbook: { channel: 'method:previewWorkbook', lan: true, run: (ctx, input) => method.preview(input, ctx.actor()) },
+    getMethodEvidence: { channel: 'method:getEvidence', lan: true, run: (ctx, input) => { ctx.actor(); return method.getEvidence(input); } },
+    saveMethodStudy: { channel: 'method:save', lan: true, run: (ctx, input) => method.save(input, ctx.actor()) },
     getEqaReport: { channel: 'eqa:getReport', lan: true, run: (ctx, scope, reviewId) => { ctx.actor(); return eqa.getEqaReport(scope, reviewId); } },
     reviewEqaReport: { channel: 'eqa:reviewReport', lan: true, run: (ctx, input) => eqa.reviewEqaReport(input, ctx.actor()) },
     getEqaSeries: { channel: 'eqa:getSeries', lan: true, run: (ctx, testId) => { ctx.actor(); return eqa.getEqaSeries(testId); } },

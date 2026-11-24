@@ -13,7 +13,7 @@
 import { canWriteRole, roleOf } from './page-roles';
 import { NCE_CAPABILITIES } from './nce/types';
 
-export const USER_CAPABILITIES = [...NCE_CAPABILITIES, 'qc.config'] as const;
+export const USER_CAPABILITIES = [...NCE_CAPABILITIES, 'qc.config', 'method.approve'] as const;
 export type UserCapability = typeof USER_CAPABILITIES[number];
 
 /** Đọc `users.capabilities_json`; mã lạ bị bỏ, JSON hỏng coi như không có quyền. */

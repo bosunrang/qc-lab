@@ -1,0 +1,219 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+import { sodiumPlan, sodiumRuns, sodiumWorkbookRows } from './fixtures/ep15-sodium.mjs';
+
+const require = createRequire(import.meta.url);
+const { Workbook } = require('exceljs');
+const { calculateEp15, ep15ChiSquare, ep15Student, blankEp15Runs } = require('../../app-dist/main/domain/ep15.js');
+const { parseEp15Plan, parseEp15Runs } = require('../../app-dist/main/domain/ep15-input.js');
+const { EP15_SHEET, EP15_HEADERS, parseEp15Workbook } = require('../../app-dist/main/domain/ep15-workbook.js');
+const { openDatabase } = require('../../app-dist/main/db/open-database.js');
+const { applySchema, readSchemaVersion, SCHEMA_VERSION } = require('../../app-dist/main/db/schema.js');
+const { recordsLostByRestore, dumpAllTables, replaceAllTables } = require('../../app-dist/main/db/table-io.js');
+const { createMethodHandlers } = require('../../app-dist/main/ipc/method-handlers.js');
+
+const near = (value, expected) => assert.ok(Math.abs(value - expected) < 1e-7, `${value} ≠ ${expected}`);
+const must = (result) => {
+  assert.equal(result.ok, true, result.error?.message);
+  return result.data;
+};
+
+async function xlsx(rows) {
+  const workbook = new Workbook();
+  const sheet = workbook.addWorksheet(EP15_SHEET);
+  sheet.addRow(EP15_HEADERS);
+  sheet.addRows(rows);
+  return Buffer.from(await workbook.xlsx.writeBuffer()).toString('base64');
+}
+
+test('nâng cấp EP15 từ bản xem trước schema 18 giữ hồ sơ và cho phép ghi tiếp lịch sử', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    db.exec(`INSERT INTO instruments(id,name) VALUES ('na-migration','Máy Natri thử');
+      INSERT INTO tests(id,name,instrument_id,unit) VALUES ('na-migration','Natri','na-migration','mmol/L');`);
+    const actor = { userId: 'ktv-migration', username: 'ktv', name: 'KTV thử', clientId: 't', role: 'technician' };
+    const api = createMethodHandlers(db);
+    const draft = must(await api.save({ action: 'create', testId: 'na-migration' }, actor));
+    db.exec(`ALTER TABLE method_study_events DROP COLUMN actor_id;
+      UPDATE app_meta SET value='18' WHERE key='schemaVersion';`);
+
+    applySchema(db);
+    applySchema(db);
+
+    const id = draft.study.id;
+    assert.equal(readSchemaVersion(db), SCHEMA_VERSION);
+    assert.deepEqual(api.get(id), draft);
+    const saved = must(await api.save({ action: 'save-plan', id, rowVersion: draft.study.row_version, plan: sodiumPlan }, actor));
+    assert.equal(saved.events.length, 2);
+    assert.deepEqual(
+      db.prepare('SELECT actor_id FROM method_study_events WHERE study_id=? ORDER BY seq').all(id).map((event) => event.actor_id),
+      ['', actor.userId],
+    );
+  } finally {
+    db.close();
+  }
+});
+
+test('EP15 Natri: ANOVA, UVL theo hai mức và khoảng xác minh theo bộ số độc lập', () => {
+  // Phân vị và khoảng xác minh đối chiếu độc lập bằng SciPy cho thiết kế này.
+  near(ep15ChiSquare(0.975, 20), 34.16960690283833);
+  near(ep15Student(0.9875, 4), 3.4954059325164417);
+  near(ep15Student(0.9875, Infinity), 2.241402727604947);
+  const result = calculateEp15(parseEp15Plan(sodiumPlan, true), sodiumRuns, true);
+  assert.equal(result.decision, 'pass');
+  const [first, second] = result.levels;
+  near(first.mean, 140);
+  near(first.msWithin, .625);
+  near(first.betweenVariance, 2.375);
+  near(first.sdRepeat, Math.sqrt(.625));
+  near(first.sdLab, Math.sqrt(3));
+  near(first.repeat.uvl, .9149619495473782);
+  near(first.lab.df, 5.814125758764944);
+  near(first.lab.uvl, 2.340336779879308);
+  assert.equal(first.repeat.decision, 'uvl');
+  assert.equal(first.lab.decision, 'uvl');
+  near(first.bias, .5);
+  near(first.biasPercent, 100 * .5 / 139.5);
+  near(first.biasInterval.halfWidth, 2.39076012596066);
+  near(first.biasInterval.df, 4.6656);
+  near(first.biasInterval.seMean, Math.sqrt(.5));
+  near(second.repeat.observed, 100 * first.sdRepeat / 152);
+  near(second.biasInterval.seTarget, .2);
+  near(second.biasInterval.halfWidth, first.biasInterval.halfWidth);
+  near(second.biasLimit, 151.4 * .02);
+});
+
+test('EP15 tách vượt UVL, Bias ý nghĩa thống kê, thiếu độ nhạy, ngoại lai và QC không đạt', () => {
+  const plan = structuredClone(sodiumPlan);
+  plan.levels[0].target = '137';
+  plan.levels[0].biasLimit = '4';
+  let result = calculateEp15(plan, sodiumRuns, true);
+  assert.equal(result.levels[0].biasInterval.detected, true);
+  assert.equal(result.decision, 'inconclusive');
+  plan.statisticalException = true;
+  assert.equal(calculateEp15(plan, sodiumRuns, true).needsRationale, true);
+  assert.equal(calculateEp15(plan, sodiumRuns, true).decision, 'pass');
+  plan.levels[0].biasLimit = '2';
+  assert.equal(calculateEp15(plan, sodiumRuns, true).decision, 'fail');
+  plan.levels[0].target = '140';
+  result = calculateEp15(plan, sodiumRuns, true);
+  assert.equal(result.levels[0].biasInterval.sensitive, false);
+  assert.equal(result.decision, 'inconclusive');
+  plan.levels[0].repeatClaim = '0.2';
+  assert.equal(calculateEp15(plan, sodiumRuns, true).levels[0].repeat.decision, 'fail');
+  plan.levels[0].uncertaintyKind = 'unsupported';
+  assert.equal(calculateEp15(plan, sodiumRuns, true).levels[0].biasInterval, null);
+  const runs = structuredClone(sodiumRuns);
+  runs[0].values[0][0] = '250';
+  assert.deepEqual(calculateEp15(sodiumPlan, runs, true).levels[0].flaggedRuns, [1]);
+  assert.equal(calculateEp15(sodiumPlan, runs, true).decision, 'inconclusive');
+  runs[0].qc = 'fail';
+  assert.equal(calculateEp15(sodiumPlan, runs, true).validRuns, 4);
+  assert.deepEqual(calculateEp15(sodiumPlan, runs, true).levels, []);
+  const flatBetween = sodiumRuns.map((run) => ({ ...run, values: structuredClone(sodiumRuns[0].values) }));
+  assert.equal(calculateEp15(sodiumPlan, flatBetween, true).levels[0].truncatedBetween, true);
+  runs[1].date = runs[0].date;
+  assert.throws(() => parseEp15Runs(runs), /trùng/);
+  const flat = sodiumRuns.map((run) => ({ ...run, values: [['140', '140', '140', '140', '140'], run.values[1]] }));
+  assert.equal(calculateEp15(sodiumPlan, flat, true).decision, 'inconclusive');
+});
+
+test('Excel EP15 chỉ đọc đúng mẫu, vật liệu, đơn vị và số đo tĩnh', async () => {
+  assert.deepEqual(await parseEp15Workbook(await xlsx(sodiumWorkbookRows()), sodiumPlan, 'mmol/L'), sodiumRuns);
+  const rows = sodiumWorkbookRows();
+  const first = rows[0];
+  const wrongUnit = rows.map((row, index) => index ? row : [...row.slice(0, 6), 'mol/L', ...row.slice(7)]);
+  await assert.rejects(parseEp15Workbook(await xlsx(wrongUnit), sodiumPlan, 'mmol/L'), /Dòng 2.*Đơn vị/);
+  const formula = rows.map((row, index) => index ? row : [...row.slice(0, 5), { formula: '1+1', result: 2 }, ...row.slice(6)]);
+  await assert.rejects(parseEp15Workbook(await xlsx(formula), sodiumPlan, 'mmol/L'), /Dòng 2.*giá trị tĩnh/);
+  await assert.rejects(parseEp15Workbook(await xlsx([...rows, first]), sodiumPlan, 'mmol/L'), /Dòng 52.*Trùng/);
+  await assert.rejects(parseEp15Workbook('aGVsbG8=', sodiumPlan, 'mmol/L'), /XLSX/);
+});
+
+test('EP15 lưu đúng bản ký, dữ liệu gốc, lý do sửa, quyền duyệt và lần nhập lặp', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    db.exec(`INSERT INTO instruments(id,name) VALUES ('na-analyzer','Máy Natri mô phỏng');
+      INSERT INTO tests(id,name,instrument_id,unit) VALUES
+        ('na','Sodium (Na)','na-analyzer','mmol/L'), ('k','Potassium (K)','na-analyzer','mmol/L');
+      INSERT INTO users(id,username,name,role,capabilities_json) VALUES
+        ('operator','operator','KTV','technician','[]'), ('approver','approver','Người duyệt','technician','["method.approve"]'),
+        ('reader','reader','Người đọc','viewer','[]');
+      UPDATE lab SET name='Đơn vị tại thời điểm ký' WHERE id=1;`);
+    const tech = { userId: 'operator', username: 'operator', name: 'KTV', clientId: 't', role: 'technician' };
+    const reviewer = { ...tech, username: 'approver', userId: 'approver', name: 'Người duyệt' };
+    const viewer = { ...tech, username: 'reader', userId: 'reader', role: 'viewer' };
+    const api = createMethodHandlers(db);
+    const empty = dumpAllTables(db);
+    assert.deepEqual(api.list().candidates.map((item) => item.id), ['na']);
+    assert.equal((await api.save({ action: 'create', testId: 'k' }, tech)).error.code, 'invalid');
+    assert.equal((await api.save({ action: 'create', testId: 'na' }, viewer)).error.code, 'forbidden');
+    let view = must(await api.save({ action: 'create', testId: 'na' }, tech));
+    const id = view.study.id;
+    const call = (action, payload = {}, actor = tech) => api.save({ id, rowVersion: view.study.row_version, action, ...payload }, actor);
+    const pdf = Buffer.from('%PDF-1.7\n%%EOF\n').toString('base64');
+    view = must(await call('attach', { name: 'chung-chi.pdf', content: pdf, reason: 'Chứng chỉ mô phỏng v1' }));
+    const certificate = view.events.at(-1);
+    assert.equal(must(api.getEvidence({ id, eventId: certificate.id })).content, pdf);
+    assert.equal(must(await call('attach', { name: 'chung-chi.pdf', content: pdf, reason: 'Chứng chỉ mô phỏng v1' })).study.row_version, 2);
+    assert.equal((await call('freeze', { plan: view.plan })).error.code, 'invalid');
+    const lockedPlan = { ...sodiumPlan, approvePlan: true, independentReviewer: true };
+    assert.equal((await call('freeze', { plan: lockedPlan })).error.code, 'forbidden');
+    view = must(await call('freeze', { plan: lockedPlan }, reviewer));
+    assert.equal(view.study.status, 'collecting');
+    assert.equal((await call('save-plan', { plan: sodiumPlan })).error.code, 'state');
+    assert.equal((await call('save-runs', { rowVersion: 1, runs: sodiumRuns })).error.code, 'stale');
+    const content = await xlsx(sodiumWorkbookRows());
+    assert.equal(must(await api.preview({ id, content }, tech)).added, 5);
+    view = must(await call('import', { name: 'na.xlsx', content }));
+    assert.equal(view.study.valid_runs, 5);
+    const version = view.study.row_version;
+    assert.equal(must(await call('import', { name: 'na.xlsx', content })).study.row_version, version);
+    const event = view.events.find((entry) => entry.source?.name === 'na.xlsx');
+    assert.equal(event.source.hash, createHash('sha256').update(Buffer.from(content, 'base64')).digest('hex'));
+    assert.equal(must(api.getEvidence({ id, eventId: event.id })).content, content);
+    view = must(await call('submit', { runs: sodiumRuns }));
+    const sign = { decision: 'pass', rationale: 'Đối chiếu hồ sơ chuẩn mô phỏng', action: '', nceRef: '' };
+    assert.equal((await call('sign', { review: sign })).error.code, 'forbidden');
+    db.prepare("UPDATE users SET capabilities_json='[\"method.approve\"]' WHERE id=?").run(tech.userId);
+    assert.equal((await call('sign', { review: sign })).error.code, 'independence');
+    view = must(await call('return', { reason: 'Rà lại ngày chạy' }, reviewer));
+    const revised = structuredClone(sodiumRuns);
+    revised[0].values[0][0] = '137.1';
+    assert.equal((await call('save-runs', { runs: revised })).error.code, 'reason');
+    view = must(await call('save-runs', { runs: revised, reason: 'Đối chiếu phiếu máy mô phỏng' }));
+    assert.deepEqual(view.events.at(-1).previous_runs, sodiumRuns);
+    view = must(await call('submit', { runs: revised }));
+    view = must(await call('sign', { review: sign }, reviewer));
+    assert.equal(view.study.status, 'signed');
+    assert.equal(view.signed.signer, 'Người duyệt');
+    assert.equal(view.signed.identity.name, 'Đơn vị tại thời điểm ký');
+    assert.equal(view.signed.fingerprint.length, 64);
+    const signed = view.signed;
+    db.exec('UPDATE lab SET name=\'Tên mới\' WHERE id=1');
+    view = must(await call('release', { effectiveDate: '2025-06-15', evidence: 'SOP và hồ sơ mô phỏng' }, reviewer));
+    assert.deepEqual(view.signed, signed);
+    assert.equal(view.release.by, reviewer.name);
+    const next = must(await call('revise', { reason: 'Đổi lô thuốc thử' }));
+    assert.equal(next.study.revision, 2);
+    assert.equal(next.study.previous_id, id);
+    assert.deepEqual(next.runs, blankEp15Runs());
+    assert.equal((await call('revise', { reason: 'Phiên bản không còn mới nhất' })).error.code, 'state');
+    assert.deepEqual(api.get(id).signed, signed);
+    assert.ok(recordsLostByRestore(db, { kind: 'json', data: empty }).some((loss) => loss.table === 'method_studies'));
+    const restored = openDatabase(':memory:');
+    try {
+      replaceAllTables(restored, { kind: 'json', data: dumpAllTables(db) });
+      const afterRestore = createMethodHandlers(restored);
+      assert.deepEqual(afterRestore.get(id).signed, signed);
+      assert.equal(must(afterRestore.getEvidence({ id, eventId: event.id })).content, content);
+    } finally {
+      restored.close();
+    }
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM qc_points').get().count, 0);
+  } finally {
+    db.close();
+  }
+});

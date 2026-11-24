@@ -16,6 +16,7 @@ import { createSigmaHandlers } from './ipc/sigma-handlers';
 import { createNceHandlers } from './ipc/nce-handlers';
 import { createReagentHandlers } from './ipc/reagent-handlers';
 import { createEqaHandlers } from './ipc/eqa-handlers';
+import { createMethodHandlers } from './ipc/method-handlers';
 import { createAuthHandlers, type PublicUser } from './ipc/auth-handlers';
 import { createAuditHandlers } from './ipc/audit-handlers';
 import { createSettingsHandlers } from './ipc/settings-handlers';
@@ -227,6 +228,7 @@ async function createWindow(): Promise<void> {
   const nce = createNceHandlers(db);
   const reagent = createReagentHandlers(db);
   const eqa = createEqaHandlers(db);
+  const method = createMethodHandlers(db);
   const auth = createAuthHandlers(db);
   const audit = createAuditHandlers(db);
   const settings = createSettingsHandlers(db, dbPath);
@@ -369,7 +371,7 @@ async function createWindow(): Promise<void> {
     electronVersion: process.versions.electron,
   });
   const operationTables = [
-    createBusinessOperations({ auth, config, audit, entry, westgard, sigma, nce, reagent, eqa, settings, report, lis }),
+    createBusinessOperations({ auth, config, audit, entry, westgard, sigma, nce, reagent, eqa, method, settings, report, lis }),
     desktopOperations,
     softwareOperations,
   ];
