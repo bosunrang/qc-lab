@@ -91,6 +91,7 @@ test('lịch sử lô xếp mới đến cũ trong từng mức và lọc mức 
 test('chi tiết lô xếp điểm mới nhất trước, cùng ngày lần chạy sau trước, rồi phân trang', { timeout: 180_000 }, async () => {
   const { app, page, errors } = await launchApp();
   try {
+    await page.setViewportSize({ width: 1366, height: 900 });
     await bootstrapAndLogin(page);
     const seeded = await seedOperationalTest(page);
     const added = await page.evaluate(async (testId) => {
@@ -151,6 +152,7 @@ test('chi tiết lô xếp điểm mới nhất trước, cùng ngày lần ch�
 test('chi tiết lịch sử hiện kết luận cả lần chạy từ Westgard, giữ Z và tự cập nhật điểm mới', { timeout: 120_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
   try {
+    await page.setViewportSize({ width: 1366, height: 900 });
     await bootstrapAndLogin(page);
     const seeded = await seedOperationalTest(page);
     await page.evaluate(async (testId) => {

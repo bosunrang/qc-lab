@@ -16,7 +16,8 @@ test('công cụ cấp key: chọn khoá, tạo, sao chép, lưu và đổi thô
   const built = spawnSync(process.execPath, ['app/scripts/build-license-issuer.cjs'], { cwd: root, encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);
   const dir = mkdtempSync(path.join(os.tmpdir(), 'qclab-issuer-gui-'));
-  const fixture = path.join(dir, 'app'), profile = path.join(dir, 'profile'), privatePath = path.join(dir, 'issuer.private.pem');
+  // Giữ dấu ~ như đường dẫn ngắn của runner Windows để kiểm hợp đồng URL của IPC.
+  const fixture = path.join(dir, 'app~fixture'), profile = path.join(dir, 'profile'), privatePath = path.join(dir, 'issuer.private.pem');
   cpSync(path.join(root, '.cache/license-issuer'), fixture, { recursive: true });
   // Cặp khoá chỉ thuộc bài kiểm thử; không đọc/thay khoá thật của bên cấp.
   const keys = generateKeyPairSync('ed25519');

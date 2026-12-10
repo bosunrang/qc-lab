@@ -3,7 +3,7 @@ const { app, BrowserWindow, ipcMain, dialog, clipboard, Menu } = require('electr
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { pathToFileURL } = require('node:url');
+const { fileURLToPath } = require('node:url');
 const { readSigningKey, issueLicense } = require('./license-core.cjs');
 const publicKey = JSON.parse(fs.readFileSync(path.join(__dirname, 'public-key.json'), 'utf8')).publicKey;
 
@@ -17,7 +17,17 @@ try { const saved = JSON.parse(fs.readFileSync(settingsPath, 'utf8')); if (typeo
 let issued = null;
 /** @type {import('electron').BrowserWindow | null} Cửa sổ duy nhất của công cụ. */
 let window = null;
-const entry = pathToFileURL(path.join(__dirname, 'index.html')).href;
+const entry = path.join(__dirname, 'index.html');
+
+/** @param {string} href Địa chỉ của tài liệu gửi yêu cầu. */
+function isIssuerEntry(href) {
+  try {
+    const url = new URL(href);
+    // Chromium có thể giữ dấu ~ trong đường dẫn ngắn của Windows, còn Node
+    // mã hoá thành %7E. Đối chiếu đúng đường dẫn tệp sau khi giải mã URL.
+    return !url.search && !url.hash && fileURLToPath(url) === entry;
+  } catch { return false; }
+}
 
 /** @returns {import('../shared/qc-api').LicenseIssuerStatus} Trạng thái khoá cấp phép. */
 function keyStatus() {
@@ -28,7 +38,7 @@ function keyStatus() {
 /** @param {import('electron').IpcMainInvokeEvent} event Sự kiện cần kiểm tra nguồn gửi. */
 function guard(event) {
   // Chỉ trang chính của công cụ được cấp mã; không nhận iframe/trang ngoài.
-  if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || event.senderFrame.url !== entry) {
+  if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame || !isIssuerEntry(event.senderFrame.url)) {
     throw new Error('Yêu cầu không đến từ công cụ cấp key.');
   }
 }
@@ -88,7 +98,7 @@ async function start() {
     }
     return { path: selected.filePath };
   });
-  await issuerWindow.loadFile(path.join(__dirname, 'index.html'));
+  await issuerWindow.loadFile(entry);
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();

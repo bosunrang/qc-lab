@@ -26,6 +26,7 @@ async function assertInvalidAppearance(control) {
 test('modal: focus, Esc theo lớp, hỏi khi bỏ dữ liệu, chặn lưu trùng', { timeout: 180_000 }, async () => {
   const { app, page, errors } = await launchApp();
   try {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await bootstrapAndLogin(page);
     await openPage(page, 'Cấu hình chung');
 

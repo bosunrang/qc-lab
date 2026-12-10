@@ -7,6 +7,8 @@ import { bootstrapAndLogin, countIpcCalls, launchApp, openPage } from './helpers
 test('TEa tham chiếu: chỉ ghi khi sửa số, bỏ trạng thái sửa giả và khôi phục đúng ô nhập', { timeout: 60_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
   try {
+    // Bảng TEa có chiều rộng tối thiểu; kiểm thao tác nhập ở kích thước desktop cố định.
+    await page.setViewportSize({ width: 1440, height: 900 });
     await bootstrapAndLogin(page);
     // Tái hiện bản ghi mặc định bị lưu thành ghi đè ở bản lỗi, chỉ trong CSDL tạm của bài kiểm thử.
     const db = new DatabaseSync(path.join(userDataDir, 'qclab.sqlite'));

@@ -195,13 +195,17 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
     assert.equal(await assignee.inputValue(), '__saved_name__');
     assert.match(await assignee.locator('option:checked').textContent(), /KTV A.*đã lưu/);
     await assignee.selectOption(seed.assigneeId);
-    const dropdownStyles = await page.getByRole('dialog', { name: 'Sửa đợt ngoại kiểm' }).evaluate(node => {
-      const read = id => {
-        const select = node.querySelector(id), style = getComputedStyle(select), icon = getComputedStyle(select, '::picker-icon');
+    const dropdownStyles = await page.getByRole('dialog', { name: 'Sửa đợt ngoại kiểm' }).evaluate(async node => {
+      const [program, sample, assignee] = ['#eqa-s-program', '#eqa-s-sample', '#eqa-s-assignee'].map(id => node.querySelector(id));
+      // Ô người phụ trách chuyển màu viền khi danh sách tài khoản tải xong.
+      // Chờ các hiệu ứng kết thúc để so đúng kiểu hiển thị của ba ô.
+      await Promise.allSettled([program, sample, assignee].flatMap(select => select.getAnimations().map(animation => animation.finished)));
+      const read = select => {
+        const style = getComputedStyle(select), icon = getComputedStyle(select, '::picker-icon');
         return [style.appearance, style.fontFamily, style.fontSize, style.height, style.borderRadius, style.borderColor,
           style.backgroundColor, icon.width, icon.height, icon.maskImage, icon.backgroundColor];
       };
-      return { program: read('#eqa-s-program'), sample: read('#eqa-s-sample'), assignee: read('#eqa-s-assignee') };
+      return { program: read(program), sample: read(sample), assignee: read(assignee) };
     });
     assert.deepEqual(dropdownStyles.assignee, dropdownStyles.program, 'người phụ trách dùng cùng kiểu dropdown và mũi tên với chương trình');
     assert.deepEqual(dropdownStyles.assignee, dropdownStyles.sample, 'người phụ trách dùng cùng kiểu dropdown và mũi tên với loại mẫu');

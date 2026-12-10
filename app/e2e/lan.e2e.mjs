@@ -42,6 +42,8 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     await redirecting.close();
 
     const station = await openStation(app, secureUrl, { partition: 'station', trustedCaPem: caPem });
+    // Dùng kích thước máy trạm cố định, đủ thấp để kiểm hộp thoại phải cuộn.
+    await station.setViewportSize({ width: 1366, height: 760 });
     await station.locator('#login-username').waitFor();
     // Tài khoản vừa tạo phải đổi mật khẩu ngay ở lần đăng nhập đầu, kể cả trên máy trạm (GV5).
     assert.equal(await login(station, TECH), true, 'KTV mới phải đổi mật khẩu trước khi vào app');
@@ -149,6 +151,7 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     await login(station, ADMIN);
     await openPage(station, 'Cấu hình chung');
     await station.locator('.config-shell-tabs').getByRole('button', { name: /Danh mục xét nghiệm/ }).click();
+    await station.locator('[data-toast-kind="ok"]', { hasText: 'Mức 1' }).waitFor({ state: 'hidden' });
     await station.getByRole('button', { name: 'Sửa Glucose E2E trên Máy E2E', exact: true }).click();
     const testModal = station.locator('.modal[role=dialog]', { hasText: 'Sửa xét nghiệm' });
     await testModal.waitFor();
