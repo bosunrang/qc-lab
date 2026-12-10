@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest, todayIn } from './helpers.mjs';
 
 test('biên bản tháng: gom việc còn tồn, ký và đổi tháng không giữ thông báo cũ', { timeout: 90_000 }, async () => {
@@ -117,6 +118,82 @@ test('biên bản tháng: gom việc còn tồn, ký và đổi tháng không gi
     assert.match(await panel.locator('.monthly-review-status').innerText(), /Chưa ký/);
     await panel.screenshot({ path: path.join(userDataDir, 'monthly-review-narrow-empty.png') });
     console.log(`Ảnh kiểm tra biên bản tháng: ${userDataDir}`);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
+});
+
+test('in PDF theo từng lần ký, giữ đúng số liệu, NCE và biểu mẫu đã chụp', { timeout: 90_000 }, async () => {
+  const { app, page, errors, userDataDir } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const { testId } = await seedOperationalTest(page);
+    const date = await todayIn(page);
+    const ym = date.slice(0, 7);
+    const signed = await page.evaluate(async ({ testId, date, ym }) => {
+      const api = window.qcApi;
+      const must = (result) => { if (!result.ok) throw new Error(JSON.stringify(result.error)); return result.data; };
+      const setForm = async (name, formCode, version) => {
+        must(await api.saveLabProfile({ data: { name } }));
+        must(await api.saveReportTemplateSettings({ data: { kind: 'review', formCode, version } }));
+      };
+      const add = async (run) => must(await api.addPoint({ data: { testId, level: 1, date, runId: `${date}-${run}`, val: 5 } }));
+      await setForm('Đơn vị trước khi ký', 'BM-CU-01', '1.0');
+      await add(1);
+      const first = must(await api.signQcMonthlyReview({ data: { ym, conclusion: 'ok', note: 'Nhận xét của lần ký đầu.' } }));
+
+      await setForm('Đơn vị sau thay đổi', 'BM-MOI-02', '2.0');
+      await add(2);
+      const user = await api.currentUser();
+      const nce = must(await api.createNce({ data: { source: 'instrument', testId, description: 'Sự cố thiết bị ghi nhận sau lần ký đầu', correction: 'Đã ghi lại sự cố và thông báo người phụ trách', holdResults: false, detectedAt: date, ownerUserId: user.id } }));
+      const second = must(await api.signQcMonthlyReview({ data: { ym, conclusion: 'monitor', note: 'Nhận xét của lần ký thứ hai.' } }));
+      return { first, second, nceId: nce.record.nce_id };
+    }, { testId, date, ym });
+
+    await app.evaluate(({ dialog, ipcMain }, directory) => {
+      const join = process.getBuiltinModule('node:path').join;
+      const original = ipcMain._invokeHandlers.get('print:htmlToPdf');
+      globalThis.monthlyReviewPrints = [];
+      ipcMain._invokeHandlers.set('print:htmlToPdf', async (event, input) => {
+        const filePath = join(directory, input.defaultFileName);
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+        const result = await original(event, input);
+        globalThis.monthlyReviewPrints.push({ html: input.html, filePath, result });
+        return result;
+      });
+    }, userDataDir);
+
+    await openPage(page, 'Báo cáo & Biểu mẫu');
+    const panel = page.locator('.panel').filter({ has: page.getByRole('heading', { name: 'Biên bản xem xét QC tháng', exact: true }) });
+    const choices = panel.getByRole('combobox', { name: 'Lần ký để in' });
+    const print = async (index) => {
+      await panel.getByRole('button', { name: 'In bản đã ký', exact: true }).click();
+      const printed = await app.evaluate(async (_, index) => {
+        const deadline = Date.now() + 20_000;
+        while (!globalThis.monthlyReviewPrints[index] && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+        return globalThis.monthlyReviewPrints[index];
+      }, index);
+      assert.equal(printed?.result.ok, true, JSON.stringify(printed?.result));
+      assert.equal(readFileSync(printed.filePath).subarray(0, 5).toString(), '%PDF-');
+      return printed;
+    };
+    await choices.waitFor();
+    assert.equal(await choices.inputValue(), signed.second.id);
+    const latest = await print(0);
+    assert.match(latest.html, /Đơn vị sau thay đổi/);
+    assert.match(latest.html, /Mã biểu mẫu: BM-MOI-02/);
+    assert.match(latest.html, /Nhận xét của lần ký thứ hai/);
+    assert.match(latest.html, /2 kết quả · 2 dùng thống kê/);
+    assert.ok(latest.html.includes(signed.nceId));
+
+    await choices.selectOption(signed.first.id);
+    const older = await print(1);
+    assert.match(older.filePath, /-lan-1\.pdf$/);
+    assert.match(older.html, /Đơn vị trước khi ký/);
+    assert.match(older.html, /Mã biểu mẫu: BM-CU-01/);
+    assert.match(older.html, /Nhận xét của lần ký đầu/);
+    assert.match(older.html, /1 kết quả · 1 dùng thống kê/);
+    assert.doesNotMatch(older.html, /Đơn vị sau thay đổi|BM-MOI-02|Nhận xét của lần ký thứ hai|Cần ký lại|Ngày in:/);
+    assert.ok(!older.html.includes(signed.nceId));
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });

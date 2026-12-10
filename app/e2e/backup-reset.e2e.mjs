@@ -35,7 +35,20 @@ async function closeInfo(page, text) {
 
 const testNames = (page) => page.evaluate(async () => (await window.qcApi.listTests()).map((test) => test.name));
 
-test('xuất backup, xoá sạch dữ liệu rồi phục hồi lại từ tệp vừa xuất', { timeout: 180_000 }, async () => {
+async function restoreFrom(app, page, filePath) {
+  await app.evaluate((_electron, file) => { globalThis.__nextBackupPath = file; }, filePath);
+  await page.getByRole('button', { name: 'Chọn tệp sao lưu' }).click();
+  const confirm = dialogTitled(page, 'Phục hồi từ bản sao lưu');
+  assert.ok((await confirm.innerText()).includes(`${path.basename(filePath)} hợp lệ`), 'Cài đặt chấp nhận đúng tệp đã chọn');
+  await confirmIn(page, 'Phục hồi từ bản sao lưu', 'Giữ tài khoản hiện tại');
+  await reauth(page);
+  const restored = await closeInfo(page, 'Đã phục hồi thành công');
+  const restoreSnapshot = restored.match(/được lưu tại:\s*(.+)$/m)?.[1].trim();
+  assert.ok(restoreSnapshot && existsSync(restoreSnapshot), 'main chốt bản an toàn trước khi phục hồi');
+  return restoreSnapshot;
+}
+
+test('xuất bản sao lưu, xoá dữ liệu thử và phục hồi từ bản tự động hoặc bản xuất tay', { timeout: 180_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
   const backupPath = path.join(userDataDir, 'e2e-backup.sqlite');
   try {
@@ -49,7 +62,11 @@ test('xuất backup, xoá sạch dữ liệu rồi phục hồi lại từ tệp
         if (globalThis.__cancelNext) { globalThis.__cancelNext = false; return { canceled: true, filePath: '' }; }
         return { canceled: false, filePath: file };
       };
-      dialog.showOpenDialog = async () => { globalThis.__dialogs.open.push(file); return { canceled: false, filePaths: [file] }; };
+      dialog.showOpenDialog = async () => {
+        const selected = globalThis.__nextBackupPath;
+        globalThis.__dialogs.open.push(selected);
+        return { canceled: false, filePaths: [selected] };
+      };
     }, backupPath);
     await openPage(page, 'Cài đặt & Kết nối');
 
@@ -75,15 +92,14 @@ test('xuất backup, xoá sạch dữ liệu rồi phục hồi lại từ tệp
     assert.ok(resetSnapshot && existsSync(resetSnapshot), 'main chốt bản an toàn trước khi xoá');
     assert.deepEqual(await testNames(page), [], 'xét nghiệm đã bị xoá');
 
-    await page.getByRole('button', { name: 'Chọn tệp sao lưu' }).click();
-    const confirm = dialogTitled(page, 'Phục hồi từ bản sao lưu');
-    assert.match(await confirm.innerText(), /e2e-backup\.sqlite hợp lệ/);
-    await confirmIn(page, 'Phục hồi từ bản sao lưu', 'Giữ tài khoản hiện tại');
-    await reauth(page);
-    const restored = await closeInfo(page, 'Đã phục hồi thành công');
-    const restoreSnapshot = restored.match(/được lưu tại:\s*(.+)$/m)?.[1].trim();
-    assert.ok(restoreSnapshot && existsSync(restoreSnapshot), 'main chốt bản an toàn trước khi phục hồi');
-    assert.deepEqual(await testNames(page), [testName], 'dữ liệu trở lại đúng như lúc xuất');
+    const restoreSnapshot = await restoreFrom(app, page, resetSnapshot);
+    assert.deepEqual(await testNames(page), [testName], 'phục hồi bản an toàn trước khi xoá lấy lại đúng dữ liệu gốc');
+
+    await restoreFrom(app, page, restoreSnapshot);
+    assert.deepEqual(await testNames(page), [], 'bản an toàn trước khi phục hồi giữ đúng trạng thái sau khi xoá');
+
+    await restoreFrom(app, page, backupPath);
+    assert.deepEqual(await testNames(page), [testName], 'bản xuất tay vẫn phục hồi được dữ liệu');
 
     // Phiên vẫn dùng được sau phục hồi: mở trang khác không lỗi.
     await openPage(page, 'Nhập QC & Biểu đồ');

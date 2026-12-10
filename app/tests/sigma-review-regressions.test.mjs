@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { makeOperationalQc } from './helpers/operational-fixture.mjs';
 import { readSigmaPageSources } from './helpers/page-source.mjs';
 const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
@@ -18,6 +19,8 @@ const muModalSource = readFileSync(new URL('../renderer/pages/sigma/MuModal.tsx'
 const workflow = readFileSync(new URL('../renderer/lib/sigma-workflow.ts', import.meta.url), 'utf8');
 function evaluate(source, context = {}) { return vm.runInNewContext(stripTypeScriptTypes(source.replace(/^import .*;\r?$/gm, '').replace(/export /g, '')), context); }
 const helpers = evaluate(workflow + '\n({parseEqaDraft, mdcRatios, governingSigmaLevel})');
+// Thang bậc Sigma dùng chung, bơm vào biểu đồ khi dựng SigmaCharts.tsx đã bỏ import.
+const sigmaScale = evaluate(readFileSync(new URL('../renderer/lib/sigma-scale.ts', import.meta.url), 'utf8') + '\n({SIGMA_BOUND_LINES, sigmaLineColor})');
 function section(source, start, end) {
   const a = source.indexOf(start), b = source.indexOf(end, a);
   assert.ok(a >= 0 && b > a, start);
@@ -36,6 +39,7 @@ function scenario(t) {
   const save = (levels, extra = {}) => sigma.savePeriod({ testId: assay.id, period: '2026-08', teaSource: 'clia', tea: 4 / 140 * 100, levels, ...extra }, actor);
   const insert = db.prepare('INSERT INTO qc_points(id,test_id,level,date,run_id,val,lot,qc_mean,qc_sd,voided) VALUES (?,?,?,?,?,?,?,?,?,0)');
   function seed(lot = 'L1', mean = 100, count = 30) {
+    makeOperationalQc(db, { testId: assay.id, instrumentId: instrument.id, assignments: [{ level: 1, lotNo: lot }, { level: 2 }] });
     for (let i = 0; i < count; i++) insert.run(`${lot}-${i}`, assay.id, 1, `2026-08-${String(i % 28 + 1).padStart(2, '0')}`, String(i), mean + (i % 5 - 2) * 0.4, lot, mean, 2);
   }
   return { db, sigma, assay, save, seed };
@@ -48,12 +52,13 @@ test('SG01: actual Add period sends an enum for each TEa source, with per-level 
     const fn = evaluate(add + '\naddPeriod', {
       teaSource, teaResolution: { criterion: 'Descriptive source, not an enum' }, periods: [], testId: 'A', currentTest: { current: 'A' },
       configuredTea: 4, operationalLevels: [1, 2], teaForLevel: level => 4 / level, targetMeanForLevel: level => 100 * level,
-      savePeriod: async (...args) => { payload = args; return { ok: true, data: { id: 'A:2026-08' } }; }, setSelectedPeriodId() {},
+      savePeriod: async (input) => { payload = input; return { ok: true, data: { id: 'A:2026-08' } }; }, setSelectedPeriodId() {},
     });
     assert.equal((await fn('2026-08')).ok, true);
-    assert.equal(payload[3], teaSource);
-    assert.equal(payload[4][1].tea, 2);
-    assert.equal(payload[5], true);
+    assert.equal(payload.teaSource, teaSource);
+    assert.equal(payload.levels[1].tea, 2);
+    assert.equal(payload.createOnly, true);
+    assert.equal(payload.expectedRevision, undefined);
   }
 });
 
@@ -67,15 +72,17 @@ test('SG01b: sửa kỳ dùng nguồn TEa hiện hành nếu mã snapshot không
     teaSource: 'eflm',
     currentTest: { current: 'A' },
     useSigmaStore: { getState: () => ({ loading: false }) },
-    savePeriod: async (...args) => { payload = args; return { ok: true }; },
+    savePeriod: async (input) => { payload = input; return { ok: true }; },
   });
-  await save({ testId: 'A', period: '2026-08', tea: 5, teaSource: 'nguon-cu' }, []);
-  assert.equal(payload[3], 'eflm', 'mã nguồn cũ không được gửi qua ranh giới IPC');
-  await save({ testId: 'A', period: '2026-08', tea: 5, teaSource: 'clia' }, []);
-  assert.equal(payload[3], 'clia', 'snapshot nguồn hợp lệ phải được giữ nguyên');
-  await save({ testId: 'A', period: '2026-08', tea: null, teaSource: 'clia', savedTea: { tea: 0.73, source: 'ricos' } }, []);
-  assert.equal(payload[2], 0.73, 'sửa CV/Bias trong màn tính hiện hành giữ TEa gốc');
-  assert.equal(payload[3], 'ricos', 'nguồn hiện hành không bị ghi đè vào nguồn lịch sử');
+  const selected = { testId: 'A', period: '2026-08', tea: 5, revision: 'ky-da-doc' };
+  await save({ ...selected, teaSource: 'nguon-cu' }, []);
+  assert.equal(payload.teaSource, 'eflm', 'mã nguồn cũ không được gửi qua ranh giới IPC');
+  await save({ ...selected, teaSource: 'clia' }, []);
+  assert.equal(payload.teaSource, 'clia', 'snapshot nguồn hợp lệ phải được giữ nguyên');
+  await save({ ...selected, tea: null, teaSource: 'clia', savedTea: { tea: 0.73, source: 'ricos' } }, []);
+  assert.equal(payload.tea, 0.73, 'sửa CV/Bias trong màn tính hiện hành giữ TEa gốc');
+  assert.equal(payload.teaSource, 'ricos', 'nguồn hiện hành không bị ghi đè vào nguồn lịch sử');
+  assert.equal(payload.expectedRevision, selected.revision, 'gửi đúng phiên bản kỳ người dùng đã đọc');
 });
 
 test('SG01c: nạp CV theo lô xác nhận rà soát bằng hộp trung tâm và ghi audit', () => {
@@ -119,9 +126,10 @@ test('SG03: blank EQA is not zero; actual zero stays valid; partial objects cann
   }
   const zero = helpers.parseEqaDraft([{ lab: '0', target: '100' }]);
   assert.equal(zero.hasIncompleteRound, false);
-  assert.equal(save([{ level: 1, cv: 1, eqaRounds: zero.parsedRounds }]).data.levels[0].biasEqa, -100);
-  assert.equal(save([{ level: 1, eqaRounds: [{ lab: '', target: 100, bias: 0 }] }]).ok, false);
-  assert.equal(save([{ level: 1, eqaRounds: [{ lab: null, target: null, bias: -2 }] }]).ok, false);
+  const stored = save([{ level: 1, cv: 1, eqaRounds: zero.parsedRounds }]).data;
+  assert.equal(stored.levels[0].biasEqa, -100);
+  assert.equal(save([{ level: 1, eqaRounds: [{ lab: '', target: 100, bias: 0 }] }], { expectedRevision: stored.revision }).ok, false);
+  assert.equal(save([{ level: 1, eqaRounds: [{ lab: null, target: null, bias: -2 }] }], { expectedRevision: stored.revision }).ok, false);
 });
 
 test('SG03c (đổi theo SIGMA-REVIEW-2026-11-17 SB-1): Sigma dùng Bias trung bình có dấu, RMS chỉ cho MU', t => {
@@ -175,16 +183,16 @@ test('SG06: lot changes rescale saved criterion, independent of current catalog;
   const initial = save([{ level: 1, tea: 4 / 140 * 100, targetMean: 140, cv: 1, biasEqa: 0 }]).data;
   seed('L1', 100);
   db.prepare("INSERT INTO tea_refs(id,name,clia_rule,clia_absolute,clia_absolute_unit) VALUES ('override','Sodium (Na)','absolute',8,'mmol/L')").run();
-  const changed = save([{ ...initial.levels[0], cvSource: 'iqc-cohort', sourceLot: 'L1', refreshCohort: true }]);
+  const changed = save([{ ...initial.levels[0], cvSource: 'iqc-cohort', sourceLot: 'L1', refreshCohort: true }], { expectedRevision: initial.revision });
   assert.equal(changed.ok, true, changed.error?.message);
   assert.equal(changed.data.levels[0].targetMean, 100);
   assert.equal(changed.data.levels[0].tea, 4, 'original ±4 criterion, not new ±8 or old TEa%');
   const cv = changed.data.levels[0].cv;
   db.prepare('UPDATE qc_points SET val=val+0.2 WHERE id=?').run('L1-0');
-  const biasEdit = save([{ ...changed.data.levels[0], biasEqa: 1 }]);
+  const biasEdit = save([{ ...changed.data.levels[0], biasEqa: 1 }], { expectedRevision: changed.data.revision });
   assert.equal(biasEdit.data.levels[0].cv, cv, 'editing bias does not refresh CV');
   assert.equal(biasEdit.data.levels[0].cohortStale, true);
-  assert.equal(sigma.renamePeriod({ id: initial.id, period: '2026-07' }, actor).error.code, 'cohort-period-fixed');
+  assert.equal(sigma.renamePeriod({ id: initial.id, period: '2026-07', expectedRevision: biasEdit.data.revision }, actor).error.code, 'cohort-period-fixed');
   db.prepare('UPDATE test_levels SET mean=200 WHERE test_id=?').run(assay.id);
   assert.equal(sigma.listPeriods(assay.id)[0].levels[0].tea, 4);
 });
@@ -195,8 +203,8 @@ test('SG07: enough points alone cannot unlock QC; review has attribution and inv
   assert.equal(result.levels[0].cohortStatus, 'eligible');
   assert.equal(result.levels[0].cohortReviewed, false); assert.equal(result.levels[0].qualityDesign, null);
   const cohort = sigma.listCohorts(assay.id, '2026-08', [1])[0];
-  assert.equal(save([{ ...result.levels[0], refreshCohort: true, cohortReviewed: true, cohortFingerprint: 'stale' }]).error.code, 'cohort-changed');
-  result = save([{ ...result.levels[0], refreshCohort: true, cohortReviewed: true, cohortFingerprint: cohort.fingerprint }]).data;
+  assert.equal(save([{ ...result.levels[0], refreshCohort: true, cohortReviewed: true, cohortFingerprint: 'stale' }], { expectedRevision: result.revision }).error.code, 'cohort-changed');
+  result = save([{ ...result.levels[0], refreshCohort: true, cohortReviewed: true, cohortFingerprint: cohort.fingerprint }], { expectedRevision: result.revision }).data;
   assert.equal(result.levels[0].cohortReviewed, true);
   assert.equal(result.levels[0].cohortReviewBy, actor.name);
   assert.ok(result.levels[0].qualityDesign);
@@ -210,14 +218,15 @@ test('SG06: missing historical criterion is not guessed from the current catalog
   const { db, save, seed } = scenario(t);
   const period = save([{ level: 1, tea: 3, targetMean: 140, cv: 1, biasEqa: 0 }]).data;
   seed('OLD', 100);
-  const result = save([{ ...period.levels[0], cvSource: 'iqc-cohort', sourceLot: 'OLD', refreshCohort: true }]);
+  const result = save([{ ...period.levels[0], cvSource: 'iqc-cohort', sourceLot: 'OLD', refreshCohort: true }], { expectedRevision: period.revision });
   assert.equal(result.ok, false); assert.equal(result.error.code, 'cohort-tea-unresolved');
   const unchanged = JSON.parse(db.prepare('SELECT lv_json FROM sigma_data WHERE id=?').get(period.id).lv_json)[0];
   assert.equal(unchanged.tea, 3); assert.equal(unchanged.targetMean, 140);
 });
 
 test('SG07: missing targets cannot be approved by client, shifted series needs explicit human review', t => {
-  const { db, sigma, assay, seed } = scenario(t); seed();
+  // Cùng Mean với mức đang vận hành để chỉ kiểm việc thiếu snapshot.
+  const { db, sigma, assay, seed } = scenario(t); seed('L1', 140);
   db.prepare('UPDATE qc_points SET qc_sd=NULL WHERE id=?').run('L1-0');
   const c = sigma.listCohorts(assay.id, '2026-08', [1])[0];
   assert.equal(c.status, 'unstable');
@@ -255,10 +264,10 @@ test('SG10: every Sigma write rolls back when audit fails, including rename', t 
   const configBefore = JSON.stringify(db.prepare('SELECT * FROM tests WHERE id=?').get(assay.id));
   db.exec("CREATE TRIGGER review_fail_audit BEFORE INSERT ON activity BEGIN SELECT RAISE(ABORT,'review-audit-fail'); END");
   const writes = [
-    () => save([{ level: 1, cv: 2 }]),
+    () => save([{ level: 1, cv: 2 }], { expectedRevision: existing.revision }),
     () => save([{ level: 1, cv: 2 }], { period: '2026-07' }),
-    () => sigma.renamePeriod({ id: existing.id, period: '2026-06' }, actor),
-    () => sigma.removePeriod({ data: { id: existing.id } }, actor),
+    () => sigma.renamePeriod({ id: existing.id, period: '2026-06', expectedRevision: existing.revision }, actor),
+    () => sigma.removePeriod({ data: { id: existing.id, expectedRevision: existing.revision } }, actor),
     () => sigma.saveTeaConfig({ testId: assay.id, source: 'eflm', tea: 3 }, actor),
   ];
   for (const write of writes) {
@@ -281,7 +290,7 @@ test('SG11: delayed and failed requests cannot replace newest test, including re
   pending.B.resolve([{ testId: 'B' }]); await b;
   pending.A.resolve([{ testId: 'A' }]); await a;
   assert.equal(state.periods[0].testId, 'B');
-  const write = state.savePeriod('A', '2026-08', 1, 'clia', []);
+  const write = state.savePeriod({ testId: 'A', period: '2026-08', tea: 1, teaSource: 'clia', levels: [], expectedRevision: 'ky-da-doc' });
   finishSave({ ok: true }); await write;
   assert.equal(state.testId, 'B'); assert.equal(state.periods[0].testId, 'B');
   const failure = state.loadPeriods('C'); pending.C.reject(new Error('offline')); await failure;
@@ -314,11 +323,14 @@ test('new writes freeze resolved TEa; uppercase source behaves like lowercase', 
 
 test('actual React SVG: MDC levels have distinct correct positions; trend retains negative and >8 Sigma', async () => {
   const { transformWithOxc } = await import('vite');
+  const chartColors = await import('../renderer/lib/chart-colors.ts');
   const React = require('react');
   const { renderToStaticMarkup } = require('react-dom/server');
   const source = readFileSync(new URL('../renderer/components/SigmaCharts.tsx', import.meta.url), 'utf8').replace(/^import .*;\r?$/gm, '');
   const transformed = await transformWithOxc(source, 'SigmaCharts.tsx', { jsx: { runtime: 'classic' } });
-  const components = vm.runInNewContext(transformed.code.replace(/export /g, '') + '\n({SigmaMdcChart,SigmaTrendChart})', { React, useMemo: React.useMemo, useState: React.useState, mdcRatios: helpers.mdcRatios });
+  const components = vm.runInNewContext(transformed.code.replace(/export /g, '') + '\n({SigmaMdcChart,SigmaTrendChart})', {
+    React, useMemo: React.useMemo, useState: React.useState, mdcRatios: helpers.mdcRatios, ...sigmaScale, ...chartColors,
+  });
   const levels = [2, 8].map((tea, index) => ({ level: index + 1, tea, cv: 1, biasEqa: 0.5, sigma: { tea, sigma: tea - 0.5 } }));
   const mdc = renderToStaticMarkup(React.createElement(components.SigmaMdcChart, { periods: [{ id: 'p', period: '2026-08', tea: 4, levels }] }));
   const x = [...mdc.matchAll(/<circle[^>]*cx="([^"]+)"/g)].map(match => Number(match[1]));

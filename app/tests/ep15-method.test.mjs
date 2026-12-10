@@ -13,12 +13,76 @@ const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { applySchema, readSchemaVersion, SCHEMA_VERSION } = require('../../app-dist/main/db/schema.js');
 const { recordsLostByRestore, dumpAllTables, replaceAllTables } = require('../../app-dist/main/db/table-io.js');
 const { createMethodHandlers } = require('../../app-dist/main/ipc/method-handlers.js');
+const { createReportHandlers } = require('../../app-dist/main/ipc/report-handlers.js');
 
 const near = (value, expected) => assert.ok(Math.abs(value - expected) < 1e-7, `${value} ≠ ${expected}`);
 const must = (result) => {
   assert.equal(result.ok, true, result.error?.message);
   return result.data;
 };
+
+test('EP15 chốt đủ thông tin biểu mẫu lúc ký và giữ nguyên bản ký cũ khi đổi cấu hình, sao lưu', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    db.exec(`INSERT INTO instruments(id,name) VALUES ('form-machine','Máy kiểm thử biểu mẫu');
+      INSERT INTO tests(id,name,instrument_id,unit) VALUES ('form-na','Sodium (Na)','form-machine','mmol/L');
+      INSERT INTO users(id,username,name,role) VALUES ('form-admin','form-admin','Quản trị thử nghiệm','admin');`);
+    const actor = { userId: 'form-admin', username: 'form-admin', name: 'Quản trị thử nghiệm', role: 'admin', clientId: 'test' };
+    const api = createMethodHandlers(db);
+    const reports = createReportHandlers(db);
+    const first = { formCode: 'BM-TD-01', version: '2.0', effectiveDate: '2026-10-01' };
+    const atSigning = { formCode: 'BM-TD-02', version: '2.1', effectiveDate: '2026-11-01' };
+    const later = { formCode: 'BM-TD-03', version: '3.0', effectiveDate: '2026-11-25' };
+    const configure = (form) => must(reports.saveReportTemplateSettings({ data: { kind: 'method', ...form } }, actor));
+    configure(first);
+    let view = must(await api.save({ action: 'create', testId: 'form-na' }, actor));
+    const id = view.study.id;
+    const save = async (command) => { view = must(await api.save({ ...command, id, rowVersion: view.study.row_version }, actor)); };
+    assert.deepEqual(view.form, first);
+    await save({ action: 'freeze', plan: sodiumPlan });
+    await save({ action: 'submit', runs: sodiumRuns, reason: 'Dữ liệu mô phỏng chạy trước ngày chốt kế hoạch' });
+    const rowVersion = view.study.row_version;
+    configure(atSigning);
+    view = api.get(id);
+    assert.equal(view.study.row_version, rowVersion, 'đổi cấu hình không sửa hồ sơ đang mở');
+    assert.deepEqual(view.form, atSigning);
+    await save({ action: 'sign', review: { decision: 'pass', rationale: 'Đối chiếu dữ liệu mô phỏng', action: '', nceRef: '' } });
+    assert.deepEqual(view.signed.form, atSigning);
+    assert.deepEqual(view.form, atSigning);
+    assert.equal(view.signed.template, 'BM-TD-02 v2.1');
+    const signedJson = db.prepare('SELECT signed_json FROM method_studies WHERE id=?').get(id).signed_json;
+    configure(later);
+    assert.deepEqual(api.get(id).form, atSigning);
+    assert.equal(db.prepare('SELECT signed_json FROM method_studies WHERE id=?').get(id).signed_json, signedJson);
+    assert.deepEqual(must(await api.save({ action: 'create', testId: 'form-na' }, actor)).form, later);
+    const restored = openDatabase(':memory:');
+    try {
+      replaceAllTables(restored, { kind: 'json', data: dumpAllTables(db) });
+      assert.deepEqual(createMethodHandlers(restored).get(id).form, atSigning);
+      assert.deepEqual(createMethodHandlers(restored).get(id).signed, view.signed);
+    } finally { restored.close(); }
+    // Thông tin biểu mẫu nằm trong dấu vân tay, không thể sửa sau ký mà không bị phát hiện.
+    const tampered = JSON.parse(signedJson);
+    tampered.form.effectiveDate = '2026-12-01';
+    db.prepare('UPDATE method_studies SET signed_json=? WHERE id=?').run(JSON.stringify(tampered), id);
+    assert.throws(() => api.get(id), /Dấu vân tay/);
+    // Mô phỏng đúng cấu trúc bản ký trước khi có trường form, không đưa cấu hình hiện hành vào bản cũ.
+    const legacyContent = JSON.parse(signedJson);
+    delete legacyContent.form;
+    delete legacyContent.fingerprint;
+    legacyContent.template = 'QC-EP15 v1.0';
+    const legacy = { ...legacyContent, fingerprint: createHash('sha256').update(JSON.stringify(legacyContent)).digest('hex') };
+    const legacyJson = JSON.stringify(legacy);
+    db.prepare('UPDATE method_studies SET signed_json=? WHERE id=?').run(legacyJson, id);
+    const old = api.get(id);
+    assert.deepEqual(old.form, { formCode: 'QC-EP15', version: '1.0', effectiveDate: '' });
+    assert.deepEqual(old.signed, legacy);
+    assert.equal(db.prepare('SELECT signed_json FROM method_studies WHERE id=?').get(id).signed_json, legacyJson);
+    configure({ formCode: 'BM-TD-MOI', version: '4', effectiveDate: '2026-12-01' });
+    assert.deepEqual(api.get(id).form, old.form);
+    assert.equal(api.get(id).signed.fingerprint, legacy.fingerprint);
+  } finally { db.close(); }
+});
 
 async function xlsx(rows) {
   const workbook = new Workbook();
@@ -187,6 +251,39 @@ test('Excel EP15 chỉ đọc đúng mẫu, vật liệu, đơn vị và số đ
   await assert.rejects(parseEp15Workbook(await xlsx(formula), sodiumPlan, 'mmol/L'), /Dòng 2.*giá trị tĩnh/);
   await assert.rejects(parseEp15Workbook(await xlsx([...rows, first]), sodiumPlan, 'mmol/L'), /Dòng 52.*Trùng/);
   await assert.rejects(parseEp15Workbook('aGVsbG8=', sodiumPlan, 'mmol/L'), /XLSX/);
+});
+
+test('EP15 chọn xét nghiệm tham chiếu và máy riêng, kể cả khi chưa cấu hình nội kiểm', async () => {
+  const db = openDatabase(':memory:');
+  try {
+    db.exec(`INSERT INTO instruments(id,name,active) VALUES ('ready','Máy A',1), ('another','Máy B',1), ('inactive','Máy ngừng',0);
+      INSERT INTO tests(id,name,instrument_id,unit,tea_ref_key,method,reagent) VALUES
+        ('na','Tên Natri nội bộ','another','mmol/L','qclab-sodium','ISE','Thuốc thử A');
+      INSERT INTO tea_refs(id,analyte_id,name,abbreviation,unit,section) VALUES
+        ('tea-local','custom-assay','Xét nghiệm bổ sung','XNBS','U/L','Hoá sinh');`);
+    const api = createMethodHandlers(db);
+    const actor = { userId: 'operator', username: 'operator', name: 'KTV', clientId: 't', role: 'technician' };
+    const { assays, instruments } = api.list();
+    assert.deepEqual(instruments.map((machine) => machine.id), ['ready', 'another']);
+    assert.equal(assays.find((assay) => assay.tea_ref_key === 'custom-assay')?.name, 'Xét nghiệm bổ sung (XNBS)');
+    const create = (teaRefKey, instrumentId, unit) => api.save({ action: 'create', teaRefKey, instrumentId, unit }, actor);
+    assert.equal((await create('unknown', 'ready')).error.code, 'invalid');
+    assert.equal((await create('qclab-sodium', 'inactive')).error.code, 'invalid');
+    assert.equal((await create('qclab-sodium', 'ready', 42)).error.code, 'invalid');
+    const newStudy = must(await create('qclab-sodium', 'ready'));
+    assert.equal(newStudy.study.test_name, 'Sodium (Na)');
+    assert.equal(newStudy.study.instrument_name, 'Máy A');
+    assert.equal(newStudy.study.unit, 'mmol/L');
+    assert.equal(newStudy.study.test_id, '');
+    assert.equal(newStudy.plan.principle, '');
+    const linked = must(await create('qclab-sodium', 'another'));
+    assert.equal(linked.study.test_id, 'na');
+    assert.equal(linked.plan.principle, 'ISE');
+    assert.equal(linked.plan.reagent, 'Thuốc thử A');
+    assert.equal(must(await create('custom-assay', 'ready', 'IU/L')).study.unit, 'IU/L');
+    assert.equal(must(await create('qclab-blood-gas-ph', 'ready')).study.unit, '');
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM tests').get().count, 1);
+  } finally { db.close(); }
 });
 
 test('EP15 lưu đúng bản ký, dữ liệu gốc, lý do sửa, quyền duyệt và lần nhập lặp', async () => {

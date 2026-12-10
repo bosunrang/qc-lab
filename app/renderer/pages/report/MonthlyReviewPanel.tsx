@@ -9,12 +9,13 @@ import { useStoreInvalidation } from '../../lib/useStoreInvalidation';
 import { hasUserCapability } from '../../../main/domain/capabilities';
 import { REVIEW_CONCLUSIONS, REVIEW_CONCLUSION_LABELS } from '../../../main/domain/monthly-review';
 import { isoLocalDate } from '../../../main/domain/local-date';
-import { buildMonthlyReviewPrintHtml, dateTimeText, monthLabel, nceStatusText, REVIEW_HEADERS, reviewRowCells, reviewRowGroups } from '../../lib/monthly-review-print';
+import { buildMonthlyReviewPrintHtml, buildMonthlyReviewSignedCopyHtml, dateTimeText, monthLabel, nceStatusText, REVIEW_HEADERS, reviewRowCells, reviewRowGroups } from '../../lib/monthly-review-print';
 import { loadPrintIdentity } from '../../lib/print-document';
 import { printHtmlToPdf } from '../../lib/export';
 import { errorDialog } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
 import { PrintIcon } from '../../components/PrintIcon';
+import { AsyncButton } from '../../components/AsyncButton';
 import type { QcReviewConclusion } from '../../../shared/qc-api';
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -33,6 +34,7 @@ export function MonthlyReviewPanel() {
   const [conclusion, setConclusion] = useState<QcReviewConclusion>('ok');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [printSignatureId, setPrintSignatureId] = useState('');
 
   useEffect(() => { void loadReview(ym); }, [ym, loadReview]);
   // Tổng hợp một tháng tốn khoảng 1–2 giây ở dữ liệu nhiều năm, nên không tự
@@ -44,7 +46,13 @@ export function MonthlyReviewPanel() {
   const years = Array.from({ length: 5 }, (_, i) => Number(thisMonth.slice(0, 4)) - 3 + i);
   const shown = review?.ym === ym ? review : null;
   const latest = shown?.signatures.at(-1);
+  const printSignature = shown?.signatures.find(({ id }) => id === printSignatureId) ?? latest;
   const rowGroups = shown ? reviewRowGroups(shown.rows) : [];
+
+  function changeMonth(next: string) {
+    setPrintSignatureId('');
+    setYm(next);
+  }
 
   async function sign() {
     setBusy(true);
@@ -52,15 +60,29 @@ export function MonthlyReviewPanel() {
       const result = await signReview(ym, conclusion, note);
       if (!result.ok) { await errorDialog(result.error.message); return; }
       setNote('');
+      setPrintSignatureId('');
       showToast(`Đã ký biên bản xem xét QC tháng ${monthLabel(ym)}.`);
     } finally { setBusy(false); }
   }
 
   async function print() {
     if (!shown) return;
-    const identity = await loadPrintIdentity('review');
-    const error = await printHtmlToPdf(buildMonthlyReviewPrintHtml(identity, shown), `bien-ban-xem-xet-qc-${ym}.pdf`, { pageNumbers: true });
-    if (error) await errorDialog(error);
+    try {
+      let html: string;
+      let fileSuffix = 'chua-ky';
+      if (printSignature) {
+        const signed = await window.qcApi.getQcMonthlyReviewSignedCopy(shown.ym, printSignature.id);
+        if (!signed.ok) { await errorDialog(signed.error.message); return; }
+        html = buildMonthlyReviewSignedCopyHtml(signed.data);
+        fileSuffix = `lan-${shown.signatures.indexOf(printSignature) + 1}`;
+      } else {
+        html = buildMonthlyReviewPrintHtml(await loadPrintIdentity('review'), shown);
+      }
+      const error = await printHtmlToPdf(html, `bien-ban-xem-xet-qc-${shown.ym}-${fileSuffix}.pdf`, { pageNumbers: true });
+      if (error) await errorDialog(error);
+    } catch (error) {
+      await errorDialog(error instanceof Error ? error.message : 'Không in được biên bản xem xét QC.');
+    }
   }
 
   return (
@@ -70,23 +92,34 @@ export function MonthlyReviewPanel() {
         <div className="report-lock-controls">
           <div className="field">
             <label htmlFor="review-month">Tháng</label>
-            <select id="review-month" value={month} onChange={(e) => setYm(`${year}-${String(Number(e.target.value)).padStart(2, '0')}`)}>
+            <select id="review-month" value={month} onChange={(e) => changeMonth(`${year}-${String(Number(e.target.value)).padStart(2, '0')}`)}>
               {MONTHS.map((m) => <option value={m} key={m}>Tháng {m}</option>)}
             </select>
           </div>
           <div className="field">
             <label htmlFor="review-year">Năm</label>
-            <select id="review-year" value={year} onChange={(e) => setYm(`${e.target.value}-${String(month).padStart(2, '0')}`)}>
+            <select id="review-year" value={year} onChange={(e) => changeMonth(`${e.target.value}-${String(month).padStart(2, '0')}`)}>
               {years.map((y) => <option value={y} key={y}>{y}</option>)}
             </select>
           </div>
           <div className="report-lock-action">
             <button className="btn ghost" disabled={reviewLoading} onClick={() => void loadReview(ym)}>{reviewLoading ? 'Đang tổng hợp…' : 'Tải lại số liệu'}</button>
-            <button className="btn ghost" disabled={!shown} onClick={() => void print()}><PrintIcon />In biên bản</button>
+            <AsyncButton className="btn teal" disabled={!shown || reviewLoading || busy} busyLabel="Đang chuẩn bị bản in…" onClick={print}>
+              <PrintIcon />{printSignature ? 'In bản đã ký' : 'In bản chưa ký'}
+            </AsyncButton>
           </div>
+          {shown && shown.signatures.length > 1 && <div className="field monthly-review-print-choice">
+            <label htmlFor="review-print-signature">Lần ký để in</label>
+            <select id="review-print-signature" value={printSignature?.id} onChange={(e) => setPrintSignatureId(e.target.value)}>
+              {shown.signatures.slice().reverse().map((signature, index) => <option key={signature.id} value={signature.id}>
+                Lần {shown.signatures.length - index} · {signature.reviewer_name} · {dateTimeText(signature.reviewed_at)}
+              </option>)}
+            </select>
+          </div>}
         </div>
 
         {!shown ? <p className="hint" role="status">{reviewLoading ? 'Đang tổng hợp số liệu…' : ''}</p> : <>
+          {latest && <p className="hint">Bảng bên dưới hiển thị số liệu hiện tại. Bản in dùng nội dung của lần ký được chọn.</p>}
           <div className="monthly-review-table-wrap">
             <table className="monthly-review-table">
               <thead><tr>{REVIEW_HEADERS.map((header) => <th key={header} title={HEADER_HINTS[header]}>{header}</th>)}</tr></thead>
@@ -124,7 +157,7 @@ export function MonthlyReviewPanel() {
               <span className="monthly-review-status" role="status">{latest ? `Đã ký · ${latest.reviewer_name} · ${dateTimeText(latest.reviewed_at)}${shown.signatures.length > 1 ? ` · ${shown.signatures.length} lần ký` : ''}` : `Chưa ký · tháng ${monthLabel(ym)}`}</span>
             </div>
             {latest && <p className="monthly-review-signed-conclusion"><b>{REVIEW_CONCLUSION_LABELS[latest.conclusion]}</b>{latest.note ? ` — ${latest.note}` : ''}</p>}
-            {latest && shown.signature_stale && <p className="monthly-review-stale" role="alert"><span className="tag warn">Cần ký lại</span> Số liệu QC tháng đã đổi sau lần ký cuối. Kết luận trên chỉ áp dụng cho số liệu lúc ký.</p>}
+            {latest && shown.signature_stale && <p className="monthly-review-stale" role="alert"><span className="tag warn">Cần ký lại</span> Số liệu hiện tại đã đổi sau lần ký cuối. Bản in đã ký vẫn dùng số liệu lúc ký.</p>}
             {!canSign && <p className="monthly-review-status">Cần quyền cấu hình tiêu chí QC để ký xem xét.</p>}
             {canSign ? (
               <div className="monthly-review-sign-form">

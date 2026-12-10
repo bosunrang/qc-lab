@@ -114,7 +114,7 @@ test('mỗi kênh chỉ đăng ký một lần, và handler IPC chạy bằng ph
   addTech(db);
   const handlers = new Map();
   registerIpcOperations({ handle: (channel, fn) => handlers.set(channel, fn) }, tables, sessionContext(() => session.get()));
-  assert.equal(handlers.size, 176);
+  assert.equal(handlers.size, 180);
 
   const signedOut = await handlers.get('nce:create')({}, NCE_INPUT);
   assert.deepEqual(signedOut, { ok: false, error: { code: 'unauthenticated', message: 'Chưa đăng nhập.' } });
@@ -133,20 +133,20 @@ test('máy trạm LAN chỉ nhập liệu: danh sách mở là tường minh', (
   // 2026-09-25: máy trạm chỉ nhập liệu, quản trị làm trên máy chính). Sửa có
   // chủ đích, kèm lý do ghi tại dòng tương ứng trong bảng.
   assert.deepEqual(open, [
-    'addNceAction', 'addPoint', 'addReagentQuickValue', 'analyzeLevel', 'applyLabRange', 'approveNce',
+    'addMethodQuickValue', 'addNceAction', 'addPoint', 'addReagentQuickValue', 'analyzeLevel', 'applyLabRange', 'approveNce',
     'attachNceRun', 'backupStatus', 'cancelEqaRound', 'cancelNce', 'cancelNceAction', 'changeOwnPassword', 'clearAvatar',
     'completeNceAction', 'createNce', 'createReagentComparison', 'getEntryWindow', 'getEqaCorrectiveEvidence', 'getEqaInstrumentGrid', 'getEqaReport', 'getEqaRound', 'getEqaSeries', 'getFirebaseSettings', 'getLabProfile',
-    'getLicenseStatus', 'getLisSettings', 'getLoginBrand', 'getMethodEvidence', 'getMethodStudy', 'getNce', 'getNceConfig', 'getQcMonthlyReview', 'getRangeCandidate',
+    'getLicenseStatus', 'getLisSettings', 'getLoginBrand', 'getMethodEvidence', 'getMethodStudy', 'getNce', 'getNceConfig', 'getQcMonthlyReview', 'getQcMonthlyReviewSignedCopy', 'getRangeCandidate',
     // Ngoại kiểm (2026-10-28): nhập kết quả là nhập liệu của KTV, cùng nhóm với NCE.
     'getReportTemplateSettings', 'getSigmaEqaBias', 'getSoftwareUpdateStatus', 'getStorageInfo', 'getVoidPointAssessment', 'hasAnyUsers', 'importEqaRound', 'importLisResult',
     'listArchivedBlocks', 'listArchivedGroupTests', 'listEntryHistoryPoints', 'listEqaAssignees', 'listEqaAttention', 'listEqaCorrective', 'listEqaPrograms', 'listEqaRounds', 'listEqaSchedule', 'listInstruments',
-    'listLotGroups', 'listLotTransitions', 'listLots', 'listMethodStudies', 'listNce', 'listNceQueue', 'listNceUsers',
+    'listLotGroups', 'listLotTransitions', 'listLots', 'listMethodQuickValues', 'listMethodStudies', 'listNce', 'listNceQueue', 'listNceUsers',
     'listPanels', 'listParallelEntryColumns', 'listPeriodLocks', 'listPlannedTargets',
     'listPreviousEntryLotSeries', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listReagentComparisons',
     'listReagentQuickValues', 'listRuleScopes', 'listRuleSettings', 'listSigmaCohorts',
     'listSigmaPeriods', 'listTeaRefs', 'listTestLevels', 'listTestSummaries', 'listTests',
     'listVoidedEntryPoints', 'markEqaSubmitted', 'previewEqaImport', 'previewLotRename', 'previewMethodWorkbook', 'previewNceRelease', 'pullLisQueue', 'queryPoints',
-    'queryReport', 'recordNcePatientImpact', 'recordNceTechnicalAssessment', 'rejectLisResult', 'releaseNce', 'removeEqaSchedule', 'removeReagentQuickValue',
+    'queryReport', 'recordNcePatientImpact', 'recordNceTechnicalAssessment', 'rejectLisResult', 'releaseNce', 'removeEqaSchedule', 'removeMethodQuickValue', 'removeReagentQuickValue',
     // Xem xét ngoại kiểm là nghiệp vụ ký có cổng nce.approve ở main, dùng được tại máy trạm.
     'renameSigmaPeriod', 'returnNce', 'revertManufacturerRange', 'reviewEqaReport', 'reviewNceEffectiveness',
     'saveEqaSchedule', 'saveMethodStudy', 'saveReagentMetadata', 'saveReagentRows', 'saveSigmaPeriod', 'saveSigmaTeaConfig', 'setAvatar',

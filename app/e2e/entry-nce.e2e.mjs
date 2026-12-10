@@ -24,7 +24,7 @@ test('nhập điểm, điểm vi phạm, lập NCE, huỷ điểm', { timeout: 1
 
     // Mức 1: Mean 5, SD 0,2 → 5,1 đạt.
     await enterValue(page, today, 1, 5.1);
-    await page.locator('.toast-ok', { hasText: 'Mức 1' }).waitFor();
+    await page.locator('[data-toast-kind="ok"]', { hasText: 'Mức 1' }).waitFor();
     await page.getByRole('button', { name: `Huỷ điểm QC ngày ${ddmmyyyy(today)}` }).first().click();
     const cleanDialog = page.getByRole('dialog', { name: 'Huỷ điểm QC', exact: true });
     await cleanDialog.getByText('Chưa đủ căn cứ phân loại', { exact: false }).waitFor();

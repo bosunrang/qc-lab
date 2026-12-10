@@ -90,16 +90,30 @@ assert.equal(shared.expiringLots.length, 1, 'lo dung chung chi hien 1 dong; lo c
 assert.equal(shared.expiringLots[0].count, 2, 'dem dung 2 muc dung chung lo L1');
 assert.equal(shared.expiringLots[0].days, 18);
 
-assert.deepEqual(dashboardShiftStatus({ rejected: 1, overdueActions: 9, warnings: 9, missingToday: 9 }), {
+const evaluatedShift = { testCount: 10, unevaluated: 0, rejected: 0, overdueActions: 0, warnings: 0, missingToday: 0 };
+assert.deepEqual(dashboardShiftStatus({ ...evaluatedShift, rejected: 1, overdueActions: 9, warnings: 9, missingToday: 9 }), {
   mood: 'Cần xử lý ngay', text: 'Có xét nghiệm đang bị loại, ưu tiên kiểm tra và ghi nhận khắc phục.',
 });
-assert.equal(dashboardShiftStatus({ rejected: 0, overdueActions: 2, warnings: 9, missingToday: 9 }).text,
+assert.equal(dashboardShiftStatus({ ...evaluatedShift, overdueActions: 2, warnings: 9, missingToday: 9 }).text,
   '2 hồ sơ khắc phục đã qua hạn xử lý mà chưa khép vòng.');
-assert.equal(dashboardShiftStatus({ rejected: 0, overdueActions: 0, warnings: 1, missingToday: 9 }).mood, 'Có cảnh báo cần theo dõi');
-assert.equal(dashboardShiftStatus({ rejected: 0, overdueActions: 0, warnings: 0, missingToday: 1 }).mood, 'Còn QC cần nhập');
-assert.equal(dashboardShiftStatus({ rejected: 0, overdueActions: 0, warnings: 0, missingToday: 0 }).mood, 'Đang trong kiểm soát');
-// Hồ sơ NCE quá hạn cũng phải đi vào mood qua model, không chỉ qua hàm thuần
-assert.equal(buildDashboardViewModel([], [], [{ id: 'N1' }]).mood, 'Có hồ sơ NCE quá hạn');
+assert.equal(dashboardShiftStatus({ ...evaluatedShift, warnings: 1, missingToday: 9 }).mood, 'Có cảnh báo cần theo dõi');
+assert.equal(dashboardShiftStatus({ ...evaluatedShift, missingToday: 1 }).mood, 'Còn QC cần nhập');
+assert.equal(dashboardShiftStatus(evaluatedShift).mood, 'Đang trong kiểm soát');
+assert.equal(buildDashboardViewModel([healed.tests[0]], [], [{ id: 'N1' }]).mood, 'Có hồ sơ NCE quá hạn');
+
+// Không có xét nghiệm vận hành và có xét nghiệm nhưng chưa có điểm là hai trạng thái riêng.
+const empty = buildDashboardViewModel([], [], [{ id: 'N1' }]);
+assert.equal(empty.mood, 'Chưa cấu hình');
+assert.equal(empty.overdueActions.length, 1, 'vẫn giữ hồ sơ quá hạn trong khung việc cần xử lý');
+const noQcTest = { testId: 'T-no-qc', testName: 'Chưa có kết quả', levels: [level({ pointCount: 0, todayPointCount: 0, latest: null })] };
+const noQc = buildDashboardViewModel([noQcTest], [], []);
+assert.equal(noQc.mood, 'Chưa đánh giá');
+assert.equal(noQc.tests[0].status, 'unevaluated');
+assert.equal(noQc.tests[0].missingToday, true);
+const zeroResultTest = { ...healed.tests[0], levels: [level({ latest: { date: '2026-09-01', runId: '1', val: 0 } })] };
+const mixed = buildDashboardViewModel([noQcTest, zeroResultTest], [], []);
+assert.deepEqual(mixed.tests.map(item => item.status), ['unevaluated', 'ok'], 'giá trị QC bằng 0 vẫn là một điểm đã có');
+assert.equal(mixed.mood, 'Còn QC cần nhập');
 
 // ── 7) Mức thiếu Mean/SD: vào noTarget theo MỨC, không theo xét nghiệm ────
 const noTarget = buildDashboardViewModel([{

@@ -6,12 +6,14 @@
 // một phòng xét nghiệm. Tệp .json cũ vẫn phục hồi được (giữ ngưỡng 128 MB
 // riêng cho đường này). Các hàm ở đây làm việc với ĐƯỜNG DẪN TỆP; hộp thoại
 // chọn tệp do main process mở (index.ts), renderer không truyền nội dung tệp.
-import { closeSync, existsSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { basename } from 'node:path';
 import type { Db } from '../db/sqlite-like';
-import { SCHEMA_VERSION, seedInitialRows } from '../db/schema';
+import { readSchemaVersion, SCHEMA_VERSION, seedInitialRows } from '../db/schema';
 import { openExistingDatabase } from '../db/open-database';
-import { chainWarningNote, listTableNames, recordsLostByRestore, replaceAllTables, vacuumInto, withRestoreSource, writeSafetySnapshot, type RestoreSource } from '../db/table-io';
-import { BACKUP_FILE_FORMAT, BACKUP_FILE_FORMAT_VERSION, validateBackupEnvelope, type BackupEnvelope } from '../domain/backup';
+import { chainWarningNote, columnsOf, listTableNames, recordsLostByRestore, replaceAllTables, withRestoreSource, type RestoreSource } from '../db/table-io';
+import { writeSafetySnapshot, writeSqliteBackup } from '../db/sqlite-backup';
+import { BACKUP_FILE_FORMAT, validateBackupEnvelope, type BackupEnvelope } from '../domain/backup';
 import { type Actor, type IpcResult, nowIso, requireAdmin } from './shared';
 import { writeCommand, WriteCommandError } from './write-command';
 import { quoteIdent } from '../db/sql-ident';
@@ -21,6 +23,12 @@ import { MACHINE_LOCAL_META_KEYS } from '../domain/cloud-backup';
 /** Ngưỡng chỉ còn áp cho tệp sao lưu JSON cũ: phải đọc cả tệp thành chuỗi. */
 const LEGACY_JSON_MAX_BYTES = 128 * 1024 * 1024;
 const SQLITE_HEADER = 'SQLite format 3\u0000';
+const LEGACY_SAFETY_NAME = /^pre-(?:restore-backup|reset-backup|firebase-pull)-(\d{1,13})\.sqlite$/i;
+const LEGACY_SAFETY_COLUMNS = {
+  app_meta: ['key', 'value'], lab: ['id', 'name'], instruments: ['id', 'name'],
+  tests: ['id', 'instrument_id'], qc_points: ['id', 'test_id', 'run_id', 'lot', 'qc_mean', 'qc_sd', 'voided'],
+  users: ['id', 'username', 'pass_hash'], activity: ['id', 'seq', 'prev_hash', 'hash'],
+};
 
 export interface BackupFileSummary {
   tables: number;
@@ -63,6 +71,23 @@ function inspectBackupFile(filePath: string): Inspected {
   return { ok: false, code: 'wrong-format', message: 'Tệp này không phải bản sao lưu của QC Lab.' };
 }
 
+/** Bản an toàn cũ là kết quả VACUUM INTO, chưa có bảng mô tả. Chỉ nhận
+ * đúng mẫu tên cũ kèm dấu hiệu schema QC Lab; SQLite thông thường vẫn bị từ chối. */
+function readLegacySafetyInfo(source: Db, filePath: string, tables: string[]): { schemaVersion: number; createdAt: string } | null {
+  const match = LEGACY_SAFETY_NAME.exec(basename(filePath));
+  if (!match) return null;
+  const journal = source.prepare('PRAGMA journal_mode').get() as { journal_mode: string };
+  if (journal.journal_mode !== 'delete') return null;
+  for (const [table, required] of Object.entries(LEGACY_SAFETY_COLUMNS)) {
+    if (!tables.includes(table)) return null;
+    const columns = columnsOf(source, table);
+    if (!required.every(column => columns.includes(column))) return null;
+  }
+  const schemaVersion = readSchemaVersion(source);
+  if (!schemaVersion) return null;
+  return { schemaVersion, createdAt: new Date(Number(match[1])).toISOString() };
+}
+
 function inspectSqliteBackup(filePath: string, bytes: number): Inspected {
   let source: ReturnType<typeof openExistingDatabase>;
   try {
@@ -82,24 +107,32 @@ function inspectSqliteBackup(filePath: string, bytes: number): Inspected {
     if (integrity.length !== 1 || integrity[0].integrity_check !== 'ok') {
       return { ok: false, code: 'corrupt', message: 'Tệp sao lưu không vượt qua kiểm tra toàn vẹn của SQLite — tệp có thể đã hỏng.' };
     }
-    const info = new Map<string, string>();
-    try {
-      for (const row of source.prepare('SELECT key, value FROM backup_info').all() as { key: string; value: string }[]) info.set(row.key, row.value);
-    } catch {
-      return { ok: false, code: 'wrong-format', message: 'Tệp SQLite này không phải bản sao lưu của QC Lab (thiếu phần mô tả bản sao lưu).' };
+    const tableNames = listTableNames(source);
+    let schemaVersion: number;
+    let createdAt: string;
+    if (tableNames.includes('backup_info')) {
+      const info = new Map((source.prepare('SELECT key, value FROM backup_info').all() as { key: string; value: string }[]).map(row => [row.key, row.value]));
+      if (info.get('format') !== BACKUP_FILE_FORMAT) {
+        return { ok: false, code: 'wrong-format', message: `Tệp này không đúng định dạng sao lưu được hỗ trợ (format="${info.get('format') ?? ''}").` };
+      }
+      schemaVersion = Number(info.get('schemaVersion'));
+      createdAt = info.get('createdAt') ?? '';
+    } else {
+      const hasInvalidInfo = source.prepare("SELECT 1 FROM sqlite_master WHERE name='backup_info' COLLATE NOCASE").get();
+      const legacy = !hasInvalidInfo && readLegacySafetyInfo(source, filePath, tableNames);
+      if (!legacy) {
+        return { ok: false, code: 'wrong-format', message: 'Tệp SQLite này không phải bản sao lưu của QC Lab (thiếu phần mô tả bản sao lưu).' };
+      }
+      ({ schemaVersion, createdAt } = legacy);
     }
-    if (info.get('format') !== BACKUP_FILE_FORMAT) {
-      return { ok: false, code: 'wrong-format', message: `Tệp này không đúng định dạng sao lưu được hỗ trợ (format="${info.get('format') ?? ''}").` };
-    }
-    const schemaVersion = Number(info.get('schemaVersion'));
     if (!Number.isInteger(schemaVersion) || schemaVersion > SCHEMA_VERSION) {
       return { ok: false, code: 'unsupported-schema', message: 'Bản sao lưu được tạo từ phiên bản mới hơn phần mềm hiện tại, không thể phục hồi.' };
     }
-    const tables = (source.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'backup_info'").all() as { name: string }[]).map((r) => r.name);
+    const tables = tableNames.filter(table => table !== 'backup_info');
     let rows = 0;
     for (const table of tables) rows += Number((source.prepare(`SELECT COUNT(*) AS n FROM ${quoteIdent(table)}`).get() as { n: number }).n);
     const points = tables.includes('qc_points') ? Number((source.prepare('SELECT COUNT(*) AS n FROM qc_points').get() as { n: number }).n) : 0;
-    return { ok: true, kind: 'sqlite', summary: { tables: tables.length, rows, points, schemaVersion, createdAt: info.get('createdAt') ?? '', bytes, legacy: false } };
+    return { ok: true, kind: 'sqlite', summary: { tables: tables.length, rows, points, schemaVersion, createdAt, bytes, legacy: false } };
   } catch {
     return { ok: false, code: 'corrupt', message: 'Không đọc được tệp sao lưu — tệp có thể đã hỏng.' };
   } finally {
@@ -145,23 +178,9 @@ export function createBackupHandlers(db: Db, userDataDir: string) {
   // VACUUM INTO không chạy được trong transaction: tệp được chép TRƯỚC,
   // `w.commit()` chỉ ghi mốc sao lưu và nhật ký.
   const exportBackupTo = writeCommand(db, 'exportBackupTo', 'admin', (w, filePath: string): IpcResult<{ path: string; bytes: number; points: number }> => {
-    const partial = `${filePath}.partial-${Date.now()}`;
     try {
-      vacuumInto(db, partial);
-      const copy = openExistingDatabase(partial, { readOnly: false });
-      try {
-        copy.exec('CREATE TABLE backup_info (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
-        const insert = copy.prepare('INSERT INTO backup_info(key,value) VALUES(?,?)');
-        insert.run('format', BACKUP_FILE_FORMAT);
-        insert.run('formatVersion', String(BACKUP_FILE_FORMAT_VERSION));
-        insert.run('schemaVersion', String(SCHEMA_VERSION));
-        insert.run('createdAt', nowIso());
-      } finally {
-        copy.close();
-      }
-      renameSync(partial, filePath);
+      writeSqliteBackup(db, filePath);
     } catch (e) {
-      try { if (existsSync(partial)) unlinkSync(partial); } catch { /* giữ lỗi gốc bên dưới */ }
       return fail('export-failed', `Không ghi được tệp sao lưu: ${e instanceof Error ? e.message : String(e)}`);
     }
     const bytes = statSync(filePath).size;

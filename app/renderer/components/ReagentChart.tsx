@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { ReagentComparisonResult } from '../../shared/qc-api';
-import { CHART_TEAL } from '../lib/chart-colors';
+import { CHART_DANGER, CHART_GRID_SOFT, CHART_INK, CHART_LINE, CHART_MUTED_TEXT, CHART_SURFACE, CHART_TEAL, CHART_WARNING } from '../lib/chart-colors';
 
 // Footprint gọn nhưng vẫn giữ đầy đủ trục/lưới.
 // Ở desktop, mỗi biểu đồ rộng gần bằng một cột và cao xấp xỉ 280px.
@@ -9,12 +9,12 @@ const SIZE = { width: 760, height: 280 };
 const PAD = { left: 72, right: 18, top: 18, bottom: 46 };
 const COLOR = {
   teal: CHART_TEAL,
-  ink: '#172833',
-  muted: '#667b89',
-  line: '#d4dde3',
-  grid: '#e9eff3',
-  red: '#a43a33',
-  amber: '#a36f15',
+  ink: CHART_INK,
+  muted: CHART_MUTED_TEXT,
+  line: CHART_LINE,
+  grid: CHART_GRID_SOFT,
+  red: CHART_DANGER,
+  amber: CHART_WARNING,
 };
 
 type Mode = 'scatter' | 'bland';
@@ -137,7 +137,7 @@ function scatterContent(result: ReagentComparisonResult, lotOld?: string, lotNew
       <line x1={scale.px(low)} y1={scale.py(low)} x2={scale.px(high)} y2={scale.py(high)} stroke={COLOR.muted} strokeWidth="1.4" strokeDasharray="5 4" />
       <line x1={scale.px(low)} y1={scale.py(result.pb.a + result.pb.b * low)} x2={scale.px(high)} y2={scale.py(result.pb.a + result.pb.b * high)} stroke={COLOR.teal} strokeWidth="2" />
       {result.o.map((value, index) => (
-        <circle key={index} cx={scale.px(value)} cy={scale.py(result.n[index])} r="4.5" fill={COLOR.teal} fillOpacity="0.78" stroke="#fff" strokeWidth="1.2" />
+        <circle key={index} cx={scale.px(value)} cy={scale.py(result.n[index])} r="4.5" fill={COLOR.teal} fillOpacity="0.78" stroke={CHART_SURFACE} strokeWidth="1.2" />
       ))}
     </>
   );
@@ -167,7 +167,7 @@ function blandContent(result: ReagentComparisonResult) {
       {referenceLine(upper, COLOR.red, true, '+1.96SD')}
       {referenceLine(lower, COLOR.red, true, '−1.96SD')}
       {averages.map((value, index) => (
-        <circle key={index} cx={scale.px(value)} cy={scale.py(result.d[index])} r="4.5" fill={COLOR.amber} fillOpacity="0.8" stroke="#fff" strokeWidth="1.2" />
+        <circle key={index} cx={scale.px(value)} cy={scale.py(result.d[index])} r="4.5" fill={COLOR.amber} fillOpacity="0.8" stroke={CHART_SURFACE} strokeWidth="1.2" />
       ))}
     </>
   );

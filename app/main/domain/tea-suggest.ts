@@ -1,5 +1,7 @@
-import { TEA_CATALOG, type TeaCatalogItem } from '../../main/domain/tea-catalog';
+import { TEA_CATALOG, type TeaCatalogItem } from './tea-catalog';
 import type { TeaRef } from '../../shared/qc-api';
+
+type TeaCatalogRef = Pick<TeaRef, 'analyte_id' | 'name' | 'unit' | 'section' | 'abbreviation'>;
 
 export interface TeaSuggestion {
   /** Giá trị điền vào ô tên — tên chuẩn hoá, kèm viết tắt khi nó khác tên. */
@@ -31,19 +33,25 @@ export function analyteDisplayName(item: { name: string; abbr: string }): string
  * Gợi ý KHÔNG mang TEa (từ 2026-11-03): TEa vận hành đọc thẳng từ Bảng TEa
  * tham chiếu (`resolveOperationalTea()`), không chép CLIA/Ricos sang xét
  * nghiệm như trước. */
-export function effectiveTeaCatalog(teaRefs: readonly TeaRef[]): TeaCatalogItem[] {
-  const overrides = new Map<string, TeaRef>();
+export function effectiveTeaCatalog(teaRefs: readonly TeaCatalogRef[]): TeaCatalogItem[] {
+  const overrides = new Map<string, TeaCatalogRef>();
   for (const ref of teaRefs) if (ref.analyte_id) overrides.set(ref.analyte_id, ref);
-  return TEA_CATALOG.map((item) => {
+  const builtIn = TEA_CATALOG.map((item) => {
     const over = overrides.get(item.id);
     if (!over) return item;
+    overrides.delete(item.id);
     return {
       ...item,
       name: over.name || item.name,
+      abbr: over.abbreviation || item.abbr,
       unit: over.unit || item.unit,
       section: over.section || item.section,
     };
   });
+  const custom = [...overrides].map(([id, ref]) => ({
+    id, name: ref.name, abbr: ref.abbreviation ?? '', unit: ref.unit, section: ref.section, clia: null, ricos: null,
+  }));
+  return [...builtIn, ...custom];
 }
 
 function toSuggestion(item: TeaCatalogItem): TeaSuggestion {
@@ -59,7 +67,7 @@ function toSuggestion(item: TeaCatalogItem): TeaSuggestion {
 }
 
 /** Danh sách cho bộ chọn tên xét nghiệm — sắp theo nhóm rồi theo tên. */
-export function teaSuggestions(teaRefs: readonly TeaRef[]): TeaSuggestion[] {
+export function teaSuggestions(teaRefs: readonly TeaCatalogRef[]): TeaSuggestion[] {
   return effectiveTeaCatalog(teaRefs)
     .map(toSuggestion)
     .sort((a, b) => a.section.localeCompare(b.section, 'vi') || a.displayName.localeCompare(b.displayName, 'vi'));
@@ -68,7 +76,7 @@ export function teaSuggestions(teaRefs: readonly TeaRef[]): TeaSuggestion[] {
 /** Tìm analyte khớp CHÍNH XÁC (sau khi chuẩn hoá) với tên/viết tắt/tên kèm
  * viết tắt người dùng vừa gõ — so khớp tuyệt đối sau chuẩn hoá, không so
  * khớp một phần (tránh gõ "Na" mà nhảy sang "Natri niệu"). */
-export function findTeaSuggestion(value: unknown, teaRefs: readonly TeaRef[]): TeaSuggestion | null {
+export function findTeaSuggestion(value: unknown, teaRefs: readonly TeaCatalogRef[]): TeaSuggestion | null {
   const key = normalizeName(value);
   if (!key) return null;
   for (const item of effectiveTeaCatalog(teaRefs)) {

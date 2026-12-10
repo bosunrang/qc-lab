@@ -56,7 +56,7 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     await openPage(station, 'Nhập QC & Biểu đồ');
     await station.locator('.qc-sheet-title strong', { hasText: seeded.testName }).waitFor();
     await enterValue(station, today, 1, 4.95);
-    await station.locator('.toast-ok', { hasText: 'Mức 1' }).waitFor();
+    await station.locator('[data-toast-kind="ok"]', { hasText: 'Mức 1' }).waitFor();
 
     // Điểm máy trạm nhập nằm trong CSDL của máy chính, ghi đúng người nhập.
     const saved = await page.evaluate((testId) => window.qcApi.queryPoints(testId, 1), seeded.testId);
@@ -65,19 +65,21 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     assert.equal(saved[0].operator_username, TECH.username);
 
     // EP15 dùng đúng quyền ở máy trạm và chặn phiên ghi vào bản cũ.
-    const sodium = await page.evaluate((instrumentId) => window.qcApi.saveTest({ data: { name: 'Natri', instrumentId, unit: 'mmol/L' } }), seeded.instrumentId);
-    assert.equal(sodium.ok, true, JSON.stringify(sodium));
-    await openPage(station, 'Xác minh & thẩm định');
+    await openPage(station, 'Thẩm định phương pháp');
     await station.getByRole('button', { name: '+ Lập hồ sơ EP15', exact: true }).click();
-    // Danh sách gồm mọi xét nghiệm đang hoạt động nên chọn rõ Natri.
-    await station.getByRole('dialog').getByLabel('Xét nghiệm · máy').selectOption(sodium.data.id);
-    await station.getByRole('dialog').getByRole('button', { name: 'Lập hồ sơ', exact: true }).click();
+    const create = station.getByRole('dialog', { name: 'Lập hồ sơ xác minh EP15' });
+    await create.getByRole('combobox', { name: 'Xét nghiệm', exact: true }).fill('Sodium');
+    await create.getByRole('option', { name: 'Sodium (Na)', exact: true }).click();
+    await create.getByLabel('Máy xét nghiệm').selectOption(seeded.instrumentId);
+    await create.getByRole('button', { name: 'Lập hồ sơ', exact: true }).click();
     await station.getByRole('heading', { name: 'Phương pháp và phạm vi' }).waitFor();
     const ep15 = await station.evaluate(async () => {
       const { studies } = await window.qcApi.listMethodStudies();
       return window.qcApi.getMethodStudy(studies[0].id);
     });
     assert.equal(ep15.study.owner_name, TECH.name);
+    assert.equal(ep15.study.instrument_id, seeded.instrumentId);
+    assert.equal(ep15.study.test_id, '');
     const planBase = { action: 'save-plan', id: ep15.study.id, rowVersion: ep15.study.row_version };
     const [stationSave, desktopSave] = await Promise.all([
       station.evaluate((input) => window.qcApi.saveMethodStudy(input), { ...planBase, plan: { ...ep15.plan, scope: 'KTV từ LAN' } }),

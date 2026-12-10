@@ -123,7 +123,7 @@ export interface TeaRef {
    * sẵn — khai đủ ở đây vì bảng TEa tham chiếu cần chúng: `analyte_id` khoá
    * theo analyte của danh mục tích hợp, `clia`/`ricos` là GHI ĐÈ của phòng
    * xét nghiệm lên giá trị mặc định (null = dùng mặc định). */
-  analyte_id?: string; aliases_json?: string; clia?: number | null; ricos?: number | null;
+  analyte_id?: string; abbreviation?: string; aliases_json?: string; clia?: number | null; ricos?: number | null;
   clia_rule?: 'percent' | 'absolute' | 'greater-of' | ''; clia_absolute?: number | null; clia_absolute_unit?: string;
 }
 
@@ -463,6 +463,8 @@ export interface SigmaLevelResult {
 export type SigmaTeaMode = 'stored' | 'operational';
 export interface SigmaPeriodView {
   id: string; testId: string; period: string; tea: number | null; teaSource: string; levels: SigmaLevelResult[];
+  /** Dấu của dữ liệu lúc mở kỳ, gửi lại khi sửa, đổi tháng hoặc xoá. */
+  revision: string;
   /** Bản gốc để lưu CV/Bias mà không ghi đè TEa lịch sử bằng kết quả đang tính theo nguồn vận hành. */
   savedTea?: { tea: number | null; source: string };
 }
@@ -660,8 +662,8 @@ export interface StorageInfo {
   schemaVersion: number;
   storageMode: 'file' | 'memory' | 'browser-preview';
 }
-/** Loại PDF có biểu mẫu kiểm soát riêng: nội kiểm, Westgard, Six Sigma, so sánh hoá chất. */
-export type ReportFormKind = 'iqc' | 'westgard' | 'sigma' | 'reagent' | 'review' | 'eqa';
+/** Loại báo cáo có biểu mẫu kiểm soát tài liệu riêng. */
+export type ReportFormKind = 'iqc' | 'westgard' | 'sigma' | 'reagent' | 'method' | 'review' | 'eqa';
 /** Thông tin kiểm soát tài liệu in ở đầu PDF. `effectiveDate` là `YYYY-MM-DD` hoặc rỗng. */
 export interface ReportForm { formCode: string; version: string; effectiveDate: string }
 export type ReportTemplateSettings = Record<ReportFormKind, ReportForm>;
@@ -681,19 +683,32 @@ export interface QcMonthlyReviewSignature {
   id: string; ym: string; conclusion: QcReviewConclusion; note: string;
   reviewer_name: string; reviewer_username: string; reviewed_at: string;
 }
-export interface QcMonthlyReview {
+export interface QcMonthlyReviewData {
   ym: string; rows: QcMonthlyReviewRow[]; nce: QcMonthlyReviewNce[];
   totals: { points: number; accepted: number; rejected: number; rejected_runs: number; voided: number; voided_rejected: number; nce: number; nce_open: number };
   /** Việc còn tồn của kỳ (lần chạy bị loại chưa có NCE, NCE chưa đóng); rỗng nếu không còn. */
   open_items: string;
+}
+export interface QcMonthlyReview extends QcMonthlyReviewData {
   /** Các lần ký, cũ trước; lần cuối là kết luận hiện hành. */
   signatures: QcMonthlyReviewSignature[];
   /** Đã ký nhưng số liệu tháng đổi sau lần ký cuối: kết luận chỉ áp dụng cho
    * số liệu lúc ký, cần ký lại trước khi khoá kỳ. */
   signature_stale: boolean;
 }
+export interface QcMonthlyReviewPrintIdentity {
+  labName: string; labDept: string; labAddress: string; logoData: string; form: ReportForm;
+}
+export interface QcMonthlyReviewSignedCopy {
+  data: QcMonthlyReviewData;
+  signature: QcMonthlyReviewSignature;
+  /** Chỉ rỗng với lần ký trước khi lưu nhận diện và biểu mẫu. */
+  identity: QcMonthlyReviewPrintIdentity | null;
+}
 export interface FirebaseSettings {
   labCode: string; email: string; config: string; connected: boolean; status: string; dataPath: string;
+  /** Đang chờ người dùng chọn hướng, kể cả sau khi mở lại ứng dụng. */
+  conflictPending: boolean;
 }
 export interface FirebaseConnectResult { state: 'pushed' | 'in-sync' | 'conflict'; remoteUpdatedAt: string }
 export interface FirebaseSyncResult { state: 'pushed' | 'pulled'; remoteUpdatedAt: string }
@@ -924,6 +939,8 @@ export interface MethodLevelPlan {
   /** `peer`: `uncertainty` là SD nhóm, `peerCount` là số phòng xét nghiệm của nhóm. */
   uncertainty: string; coverage: string; peerCount?: string; biasKind: 'absolute' | 'percent'; biasLimit: string; biasSource: string;
 }
+export type MethodQuickValueType = 'specimen' | 'principle' | 'reagent';
+
 export interface MethodPlan {
   scope: string; specimen: string; principle: string; reagent: string; reagentLot: string;
   calibration: string; ifu: string; sop: string; plannedDate: string;
@@ -960,6 +977,9 @@ export interface MethodPolicy {
 export interface MethodCandidate {
   id: string; test_name: string; instrument_id: string; instrument_name: string; unit: string; principle: string; reagent: string;
 }
+export interface MethodAssay {
+  tea_ref_key: string; name: string; unit: string; section: string;
+}
 export interface MethodSummary extends MethodCandidate {
   study_code: string; revision: number; previous_id: string; status: MethodStatus; test_id: string;
   owner_name: string; created_at: string; updated_at: string; valid_runs: number; row_version: number;
@@ -975,6 +995,8 @@ export interface MethodSnapshot {
   study: MethodSummary; plan: MethodPlan; runs: MethodRun[]; calculation: MethodCalculation;
   review: MethodReview; events: MethodEvent[]; signedAt: string; signer: string; signerId: string;
   identity: { name: string; dept: string; address: string; logo_data: string }; template: string; fingerprint: string;
+  /** Bản ký cũ chỉ có `template`; không thêm trường vào bản chụp cũ vì sẽ đổi dấu vân tay. */
+  form?: ReportForm;
 }
 export interface MethodRelease {
   effectiveDate: string; evidence: string; by: string; at: string;
@@ -982,9 +1004,12 @@ export interface MethodRelease {
 export interface MethodDetail {
   study: MethodSummary; plan: MethodPlan; runs: MethodRun[]; calculation: MethodCalculation;
   events: MethodEvent[]; signed: MethodSnapshot | null; release: MethodRelease | null;
+  /** Biểu mẫu hiện hành khi chưa ký, hoặc thông tin biểu mẫu lấy từ bản ký. */
+  form: ReportForm;
 }
 export type MethodCommand =
   | { action: 'create'; testId: string }
+  | { action: 'create'; teaRefKey: string; instrumentId: string; unit?: string }
   | ({ id: string; rowVersion: number } & (
       | { action: 'save-plan' | 'freeze'; plan: MethodPlan }
       | { action: 'save-runs' | 'submit'; runs: MethodRun[]; reason: string }
@@ -995,7 +1020,13 @@ export type MethodCommand =
       | { action: 'release'; effectiveDate: string; evidence: string }
     ));
 export interface QcApi {
-  listMethodStudies(): Promise<{ studies: MethodSummary[]; candidates: MethodCandidate[]; policy: MethodPolicy }>;
+  listMethodQuickValues(input: { type: MethodQuickValueType }): Promise<IpcResult<string[]>>;
+  addMethodQuickValue(input: { type: MethodQuickValueType; value: string }): Promise<IpcResult<{ items: string[]; value: string }>>;
+  removeMethodQuickValue(input: { type: MethodQuickValueType; value: string }): Promise<IpcResult<{ items: string[] }>>;
+  listMethodStudies(): Promise<{
+    studies: MethodSummary[]; candidates: MethodCandidate[]; assays: MethodAssay[];
+    instruments: Pick<Instrument, 'id' | 'name'>[]; policy: MethodPolicy;
+  }>;
   getMethodStudy(id: string): Promise<MethodDetail | null>;
   previewMethodWorkbook(input: { id: string; content: string }): Promise<IpcResult<{ runs: MethodRun[]; replaced: number; added: number }>>;
   getMethodEvidence(input: { id: string; eventId: string }): Promise<IpcResult<{ name: string; content: string }>>;
@@ -1149,9 +1180,9 @@ export interface QcApi {
   /** Mẫu ngoại kiểm đề xuất làm Bias cho một mức QC của kỳ Sigma; null khi tham số sai. */
   getSigmaEqaBias(testId: string, period: string, level: number, windowMonths?: number): Promise<SigmaEqaBiasView | null>;
   saveSigmaTeaConfig(input: { testId: string; source: string; tea?: number; eflmAnalyte?: string; eflmAps?: string; eflmLookupDate?: string; eflmRef?: string }): Promise<IpcResult<Test>>;
-  saveSigmaPeriod(input: { testId: string; period: string; tea?: number; teaSource?: string; levels: { level: number; /** Nạp lại cohort là thao tác chủ động, không phải lưu Bias/MU. */ refreshCohort?: boolean; cohortFingerprint?: string; /** Xác nhận rà soát theo SOP; main ghi người/thời điểm và dấu vân tay dữ liệu. */ cohortReviewed?: boolean; /** Snapshot TEa% riêng của mức QC, cần thiết cho tiêu chí CLIA tuyệt đối. */ tea?: number; /** Mean mục tiêu chụp cùng kỳ, dùng đổi U% sang đơn vị. */ targetMean?: number; cv?: number; biasEqa?: number; eqaRounds?: Array<{ lab: number; target: number; bias?: number; eqaResultId?: string; label?: string }>; uCref?: number; uCal?: number; muBiasMode?: 'include' | 'exclude'; cvSource?: 'manual' | 'iqc-cohort'; cohortN?: number; sourceLot?: string; sourceStart?: string; sourceEnd?: string; cohortStatus?: string }[]; createOnly?: boolean; /** Chủ động thay Bias chung của mọi mức trong kỳ; không dùng khi chỉ sửa CV/MU. */ sharedEqaRounds?: Array<{ lab: number; target: number; eqaResultId?: string; label?: string }>; eqaWindowMonths?: number }): Promise<IpcResult<SigmaPeriodView>>;
-  renameSigmaPeriod(input: { id: string; period: string }): Promise<IpcResult<SigmaPeriodView>>;
-  removeSigmaPeriod(input: { data: { id: string } }): Promise<IpcResult<{ id: string }>>;
+  saveSigmaPeriod(input: { testId: string; period: string; tea?: number; teaSource?: string; levels: { level: number; /** Nạp lại cohort là thao tác chủ động, không phải lưu Bias/MU. */ refreshCohort?: boolean; cohortFingerprint?: string; /** Xác nhận rà soát theo SOP; main ghi người/thời điểm và dấu vân tay dữ liệu. */ cohortReviewed?: boolean; /** Snapshot TEa% riêng của mức QC, cần thiết cho tiêu chí CLIA tuyệt đối. */ tea?: number; /** Mean mục tiêu chụp cùng kỳ, dùng đổi U% sang đơn vị. */ targetMean?: number; cv?: number; biasEqa?: number; eqaRounds?: Array<{ lab: number; target: number; bias?: number; eqaResultId?: string; label?: string }>; uCref?: number; uCal?: number; muBiasMode?: 'include' | 'exclude'; cvSource?: 'manual' | 'iqc-cohort'; cohortN?: number; sourceLot?: string; sourceStart?: string; sourceEnd?: string; cohortStatus?: string }[]; createOnly?: boolean; /** Bắt buộc khi sửa kỳ đã có. */ expectedRevision?: string; /** Chủ động thay Bias chung của mọi mức trong kỳ; không dùng khi chỉ sửa CV/MU. */ sharedEqaRounds?: Array<{ lab: number; target: number; eqaResultId?: string; label?: string }>; eqaWindowMonths?: number }): Promise<IpcResult<SigmaPeriodView>>;
+  renameSigmaPeriod(input: { id: string; period: string; expectedRevision: string }): Promise<IpcResult<SigmaPeriodView>>;
+  removeSigmaPeriod(input: { data: { id: string; expectedRevision: string } }): Promise<IpcResult<{ id: string }>>;
   listNceQueue(): Promise<NceQueueRowView[]>;
   listNce(): Promise<NceRecordRow[]>;
   getNce(id: string): Promise<NceDossierView | null>;
@@ -1225,6 +1256,7 @@ export interface QcApi {
   listPeriodLocks(): Promise<PeriodLockRow[]>;
   /** `acknowledge`: đã xem việc còn tồn của kỳ (lỗi `period-open-items`) và vẫn khoá. */
   getQcMonthlyReview(ym: string): Promise<QcMonthlyReview>;
+  getQcMonthlyReviewSignedCopy(ym: string, signatureId: string): Promise<IpcResult<QcMonthlyReviewSignedCopy>>;
   signQcMonthlyReview(input: { data: { ym: string; conclusion: QcReviewConclusion; note?: string } }): Promise<IpcResult<QcMonthlyReviewSignature>>;
   lockPeriod(input: { data: { ym: string; note?: string; acknowledge?: boolean } }): Promise<IpcResult<PeriodLockRow>>;
   unlockPeriod(input: { data: { ym: string; note: string } }): Promise<IpcResult<{ ym: string }>>;

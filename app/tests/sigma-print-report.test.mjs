@@ -130,10 +130,11 @@ test('PDF Sigma theo bố cục Excel: bảng tổng hợp tô bậc, giải th�
   assert.match(single, /<td>140<\/td>/, 'Mean mục tiêu không in số 0 thừa');
 });
 
-test('PDF Sigma trên 3 mức tách bảng tổng hợp, mỗi bảng 2 mức', async () => {
+test('PDF Sigma tách bảng tổng hợp tối đa 2 mức để giữ cỡ chữ và số liệu dễ đọc', async () => {
   const { buildSigmaComparisonPrintHtml } = await import('../renderer/lib/sigma-print-report.ts');
   const html = buildSigmaComparisonPrintHtml({ ...IDENTITY, title: 'Tổng hợp', testName: 'X', unit: '', instrumentName: '', periods: [fakePeriod('2026-10', [4, 5, 6, 7])] });
   assert.equal(html.match(/<table class="sum">/g)?.length, 2);
   const three = buildSigmaComparisonPrintHtml({ ...IDENTITY, title: 'Tổng hợp', testName: 'X', unit: '', instrumentName: '', periods: [fakePeriod('2026-10', [4, 5, 6])] });
-  assert.equal(three.match(/<table class="sum">/g)?.length, 1);
+  assert.equal(three.match(/<table class="sum">/g)?.length, 2);
+  assert.match(three, /<th colspan="7" class="lv-start">Mức 3<\/th>/);
 });

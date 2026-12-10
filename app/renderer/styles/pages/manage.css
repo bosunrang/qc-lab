@@ -432,7 +432,7 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
 .tea-profile-cell{display:flex;align-items:center;justify-content:center;min-width:0;white-space:nowrap;}
 .tea-profile-cell .btn{min-height:var(--control-h-sm);padding:var(--space-0-5) var(--space-2);}
 .tea-ref-status { display: flex; align-items: center; justify-content: center; gap: var(--space-1-5); white-space: nowrap; }
-.tea-ref-status .btn { min-height: var(--control-h-sm); padding: var(--space-1) var(--space-2); }
+.tea-ref-status .btn:not(.restore) { min-height: var(--control-h-sm); padding: var(--space-1) var(--space-2); }
 .tea-form-section { margin-bottom: var(--space-4); padding-bottom: var(--space-4); border-bottom: 1px solid var(--border-subtle); }
 .tea-form-section-last { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
 .tea-version-history { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border-subtle); }
@@ -551,7 +551,7 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
 .rcfg-group-modal.levels-3plus .lot-level-picker{grid-template-columns:repeat(3,minmax(0,320px));}
 .lot-level-col{display:grid;align-content:start;gap:var(--space-1-5);min-width:0;}
 
-.lot-level-title{padding:var(--space-0-5) var(--space-0-5);color:var(--text-tertiary);font-size:var(--text-2xs);font-weight:var(--weight-bold);text-transform:none;letter-spacing:0;}
+.lot-level-title{padding:var(--space-0-5) var(--space-0-5);color:var(--text-tertiary);font-size:var(--text-xs);font-weight:var(--weight-bold);text-transform:none;letter-spacing:0;}
 /* Thẻ chọn lô dùng đúng checkbox-card chung như bộ chọn máy và xét nghiệm. */
 .lot-level-col label{display:flex;align-items:center;gap:var(--space-2);}
 .lot-level-col span{display:grid;gap:var(--space-0-5);}
@@ -628,7 +628,7 @@ button.btn.ghost.btn-stop-tint,button.btn.ghost.btn-stop-tint:hover{color:var(--
    textarea và nút icon thao tác hàng giữ kích thước chuyên biệt. */
 .config-shell input:not([type="checkbox"]):not([type="radio"]),
 .config-shell select,
-.config-shell button.btn{
+.config-shell button.btn:not(.restore){
   height:var(--control-h);
   min-height:var(--control-h);
 }

@@ -1,17 +1,19 @@
 import type { Db } from '../db/sqlite-like';
 import type { Test, SigmaLevelResult as SigmaLevelResultView, SigmaPeriodView as SigmaPeriodViewContract, SigmaTeaMode } from '../../shared/qc-api';
 import { sigmaMetric, uncertaintyBudget, eqaRoundBias, eqaRoundsStats, sigmaQualityDesign, type SigmaMetricResult, type UncertaintyBudgetResult } from '../domain/sigma-metrics';
-import { buildSigmaCohorts, type SigmaCohort, type SigmaCohortPoint } from '../domain/sigma-cohort';
+import { buildSigmaCohorts, periodCutoff, type SigmaCohort, type SigmaCohortPoint } from '../domain/sigma-cohort';
+import { pointEvaluationsOf } from './point-evaluations';
 import { countOperationalLevels } from '../db/operational-levels';
 import { nceResolvedPointIds } from '../db/nce-repository';
 import { operationalTeaSource, resolveTea, type SigmaTeaSourceCore } from '../domain/sigma-tea-core';
 import { loadTeaRefs, loadTeaTest } from '../db/operational-tea';
 import { TEA_CATALOG_WITH_CLIA_ABSOLUTE } from '../domain/tea-catalog';
 import { isoLocalDate } from '../domain/local-date';
+import { qcRunKey } from '../domain/sort-order';
 import { sha256Hex } from '../domain/sha256';
 import { cleanId, cleanText, finiteNumber } from '../domain/text-utils';
 import { type IpcResult, requireQcConfig } from './shared';
-import { writeCommand } from './write-command';
+import { writeCommand, type WriteSteps, type WriteTx } from './write-command';
 import { resolvePeriodTea } from '../domain/sigma-period-tea';
 import { preserveSigmaTeaHistory } from '../db/sigma-tea-history';
 import { selectSigmaEqaBias, resolveSigmaEqaWindow, SIGMA_EQA_EXCLUSION_LABEL, type SigmaEqaBiasSelection, type SigmaEqaSample } from '../domain/sigma-eqa-bias';
@@ -26,7 +28,7 @@ export interface SigmaLevelInput {
   level: number; tea?: unknown; targetMean?: unknown; cv?: unknown; biasEqa?: unknown; eqaRounds?: unknown[]; uCref?: unknown; uCal?: unknown; muBiasMode?: 'include' | 'exclude';
   cvSource?: 'manual' | 'iqc-cohort'; cohortN?: unknown; sourceLot?: unknown; sourceStart?: unknown; sourceEnd?: unknown; cohortStatus?: unknown;
 }
-export interface SigmaPeriodInput { testId: unknown; period: unknown; tea?: unknown; teaSource?: unknown; levels: SigmaLevelInput[]; createOnly?: unknown; sharedEqaRounds?: unknown[]; eqaWindowMonths?: unknown }
+export interface SigmaPeriodInput { testId: unknown; period: unknown; tea?: unknown; teaSource?: unknown; levels: SigmaLevelInput[]; createOnly?: unknown; expectedRevision?: unknown; sharedEqaRounds?: unknown[]; eqaWindowMonths?: unknown }
 
 /** Một vòng EQA/EQC lưu kết quả PXN, giá trị đích và Bias% tính từ hai số đó;
  * vòng lấy từ ngoại kiểm đã nhập mang mã kết quả và nhãn (SB-7). */
@@ -40,7 +42,21 @@ export interface SigmaLevelResult {
   cvSource: 'manual' | 'iqc-cohort'; cohortN: number | null; sourceLot: string; sourceStart: string; sourceEnd: string; cohortStatus: string;
   sigma: SigmaMetricResult | null; mu: UncertaintyBudgetResult | null; qualityDesign: ReturnType<typeof sigmaQualityDesign>;
 }
-export interface SigmaPeriodView { id: string; testId: string; period: string; tea: number | null; teaSource: string; levels: SigmaLevelResult[]; savedTea?: SigmaPeriodViewContract['savedTea'] }
+export interface SigmaPeriodView extends Omit<SigmaPeriodViewContract, 'levels'> { levels: SigmaLevelResult[] }
+
+interface SigmaPeriodRow {
+  id: string; test_id: string; period: string; tea: number | null; tea_source: string;
+  tea_label: string; tea_reference: string; tea_captured_at: string; lv_json: string;
+}
+
+const STALE_SIGMA_PERIOD = { ok: false, error: { code: 'stale-sigma-period', message: 'Kỳ Sigma đã thay đổi. Hãy xem lại dữ liệu mới nhất trước khi lưu.' } } as const;
+class SigmaPeriodChanged extends Error {}
+
+/** Dấu phiên bản lấy từ dữ liệu đã lưu, kể cả khi đổi cấu hình TEa hoặc
+ * phục hồi làm thay đổi kỳ. Hai chế độ xem dùng chung dấu của cùng một dòng. */
+function periodRevision(row: SigmaPeriodRow): string {
+  return sha256Hex(JSON.stringify([row.id, row.test_id, row.period, row.tea, row.tea_source, row.tea_label, row.tea_reference, row.tea_captured_at, row.lv_json]));
+}
 
 interface StoredLevel { level: number; /** TEa% đã chụp theo mức QC; nếu không có, dùng TEa cấp kỳ. */ tea: number | null; /** Mean mục tiêu snapshot, không dùng Mean hiện tại để sửa lịch sử MU. */ targetMean: number | null; cv: number | null; biasEqa: number | null; eqaRounds: SigmaEqaRound[]; /** Độ không đảm bảo của GIÁ TRỊ GÁN EQA/CRM (%), do nhà cung cấp công bố — không suy từ chuỗi bias. */ uCref: number | null; uCal: number | null; muBiasMode: 'include' | 'exclude'; cvSource?: 'manual' | 'iqc-cohort'; cohortN?: number | null; sourceLot?: string; sourceStart?: string; sourceEnd?: string; cohortStatus?: string }
 
@@ -148,27 +164,61 @@ function computeLevel(stored: StoredLevel, periodTea: number | null, resolveLeve
 
 export function createSigmaHandlers(db: Db) {
   const eqa = createEqaHandlers(db);
-  /** Dấu vân tay của ĐÚNG những gì `buildSigmaCohorts()` đọc, không hơn:
-   * các điểm QC của (xét nghiệm, mức, lô) tới hết kỳ, và tập điểm đã có hồ sơ
-   * khắc phục duyệt xong + hiệu quả (`resolvedPointIds`).
-   *
-   * CỐ Ý KHÔNG băm cấu hình luật Westgard (`tests.rule_*_json`,
-   * `app_meta.westgardRules`): cổng duy nhất của cohort là
-   * |z| > 3 tính từ snapshot của chính điểm, nó KHÔNG đọc bảng luật. Hệ quả
-   * Thay đổi luật không làm thay đổi dữ liệu của cohort. Ảnh hưởng THẬT của
-   * việc đổi luật (điểm bị loại → có người mở NCE) đi vào đây qua tập điểm
-   * đã được hồ sơ NCE xử lý trọn vẹn (D-11, `nceResolvedPointIds()`): hồ sơ
-   * không gắn lần chạy QC không đổi được kết luận của nhóm. */
-  function resolvedActionsDigest(testId: string): string {
-    return JSON.stringify(nceResolvedPointIds(db, testId));
+  const cohortFingerprintPrefix = 'westgard-run-v1:';
+
+  function readPeriod(testId: string, period: string): SigmaPeriodRow | undefined {
+    return db.prepare('SELECT * FROM sigma_data WHERE test_id=? AND period=?').get(testId, period) as SigmaPeriodRow | undefined;
   }
-  /** `actionsDigest` truyền vào để một lượt đọc nhiều kỳ/nhiều mức chỉ truy
-   * vấn bảng `actions` MỘT lần: `listPeriods()` gọi hàm này cho từng mức của
-   * từng kỳ (24 kỳ × 3 mức = 72 lần). */
-  function cohortFingerprint(testId: string, period: string, level: number, lot: string, actionsDigest = resolvedActionsDigest(testId)): string {
-    const rows = db.prepare('SELECT id,date,run_id,val,voided,qc_mean,qc_sd FROM qc_points WHERE test_id=? AND level=? AND lot=? AND date<=? ORDER BY id')
-      .all(testId, level, lot, `${period}-31`);
-    return sha256Hex(JSON.stringify([rows, actionsDigest]));
+
+  function commitPeriod(w: WriteSteps, testId: string, period: string, previous: SigmaPeriodRow | undefined, write: (tx: WriteTx) => void) {
+    const expected = previous && periodRevision(previous);
+    try {
+      w.commit((tx) => {
+        const current = readPeriod(testId, period);
+        if ((current && periodRevision(current)) !== expected) throw new SigmaPeriodChanged();
+        write(tx);
+      });
+      return null;
+    } catch (error) {
+      if (error instanceof SigmaPeriodChanged) return STALE_SIGMA_PERIOD;
+      throw error;
+    }
+  }
+
+  /** Nạp điểm và hồ sơ đã xử lý một lần, rồi đánh giá mỗi kỳ theo đúng mốc chốt.
+   * Giữ đủ mức và lô để dùng cùng kết luận với Nhập QC và Westgard. */
+  function readCohortSource(testId: string) {
+    type Row = Omit<SigmaCohortPoint, 'id' | 'runStatus'> & { id: string; run_id: string };
+    const rows = db.prepare('SELECT id,level,date,run_id,lot,val,voided,qc_mean,qc_sd FROM qc_points WHERE test_id=? ORDER BY id')
+      .all(testId) as unknown as Row[];
+    const resolved = new Set(nceResolvedPointIds(db, testId));
+    const today = isoLocalDate();
+    return (period: string) => {
+      const cutoff = periodCutoff(period, today);
+      const candidates = rows.filter(row => row.date <= cutoff);
+      const groupKey = (row: Row) => `${row.level}\u0000${row.lot.trim()}`;
+      const runKey = (row: Row) => qcRunKey({ date: row.date, runId: row.run_id });
+      // Chỉ lô có điểm trong kỳ mới tạo nhóm. Khi tra theo ID vẫn cần gửi
+      // các mức/lô khác của cùng lần chạy để thấy đủ ngữ cảnh lô lịch sử.
+      const groups = new Set(candidates.filter(row => row.date >= `${period}-01` && !row.voided).map(groupKey));
+      const selected = candidates.filter(row => groups.has(groupKey(row)));
+      const runs = new Set(selected.map(runKey));
+      const context = candidates.filter(row => !row.voided && runs.has(runKey(row)));
+      const evaluations = pointEvaluationsOf(db, testId, context, candidates.length === rows.length ? undefined : cutoff);
+      const points = selected.map((row) => {
+        const evaluation = evaluations.get(row.id);
+        const runStatus = evaluation?.verdict === 'rej' || evaluation?.run_rejected_by.length ? 'rejected'
+          : evaluation?.z != null ? 'accepted' : 'unevaluated';
+        return { ...row, runStatus } as const;
+      });
+      // Chỉ thay dấu rà soát khi dữ liệu, kết luận lần chạy hoặc trạng thái
+      // xử lý NCE của chính nhóm thay đổi. Phiên bản luật vẫn theo lần nhập.
+      const fingerprint = (level: number, lot: string) => cohortFingerprintPrefix + sha256Hex(JSON.stringify(
+        points.filter(point => point.level === level && point.lot.trim() === lot)
+          .map(point => [point, resolved.has(point.id)]),
+      ));
+      return { points, resolved, today, fingerprint };
+    };
   }
   /** SỐ MỨC QC dùng để chọn bảng Westgard Sigma Rules (Westgard công bố hai
    * bảng khác hẳn nhau cho 2 mức và 3 mức, khác cả bộ luật lẫn N/R).
@@ -188,18 +238,21 @@ export function createSigmaHandlers(db: Db) {
   }
 
   function listPeriods(testId: string, teaMode: SigmaTeaMode = 'stored'): SigmaPeriodView[] {
-    const rows = db.prepare('SELECT * FROM sigma_data WHERE test_id=? ORDER BY period ASC').all(testId) as {
-      id: string; test_id: string; period: string; tea: number | null; tea_source: string; lv_json: string;
-    }[];
+    const rows = db.prepare('SELECT * FROM sigma_data WHERE test_id=? ORDER BY period ASC').all(testId) as SigmaPeriodRow[];
     const teaResolver = makeLevelTeaResolver(testId);
     const operational = teaMode === 'operational';
     const operatingSource = teaResolver.currentSource || 'lab';
-    const actionsDigest = resolvedActionsDigest(testId);
+    let cohortSource: ReturnType<typeof readCohortSource> | undefined;
     return rows.map(r => {
       const stored = readStoredLevels(r.lv_json);
+      // Căn cứ cũ chỉ xét ±3SD. Giữ nguyên số liệu kỳ đã lưu và yêu cầu
+      // rà soát lại trước khi dùng gợi ý theo kết luận Westgard mới.
+      const hasWestgardReview = stored.some(s => s.cvSource === 'iqc-cohort'
+        && typeof s.cohortFingerprint === 'string' && s.cohortFingerprint.startsWith(cohortFingerprintPrefix));
+      const cohort = hasWestgardReview ? (cohortSource ??= readCohortSource(testId))(r.period) : undefined;
       const chain = teaChain(teaResolver, r.tea_source);
       const levelCount = designLevelCount(testId, stored);
-      return { id: r.id, testId: r.test_id, period: r.period,
+      return { id: r.id, testId: r.test_id, period: r.period, revision: periodRevision(r),
         tea: operational ? null : r.tea, teaSource: operational ? operatingSource : r.tea_source,
         ...(operational ? { savedTea: { tea: r.tea, source: r.tea_source } } : {}), levels: stored.map(s => {
         // Màn phân tích tính lại bằng nguồn vận hành nhưng giữ CV/Bias, lô,
@@ -213,8 +266,8 @@ export function createSigmaHandlers(db: Db) {
           result.teaCriterion = [activeBasis?.criterion, activeBasis?.reference].filter(Boolean).join(' · ');
         }
         if (s.cvSource === 'iqc-cohort') {
-          const current = cohortFingerprint(testId, r.period, s.level, s.sourceLot || '', actionsDigest);
-          result.cohortStale = s.cohortFingerprint !== current;
+          const current = cohort?.fingerprint(s.level, s.sourceLot || '');
+          result.cohortStale = current == null || s.cohortFingerprint !== current;
           result.cohortReviewed = !result.cohortStale && s.cohortReview?.fingerprint === current;
           if (!result.cohortReviewed || result.cohortStatus !== 'eligible') result.qualityDesign = null;
         } else result.qualityDesign = null;
@@ -274,15 +327,9 @@ export function createSigmaHandlers(db: Db) {
     const normalizedLevels = [...new Set(levels.map((level) => Math.round(Number(level))))];
     const safeLevels = normalizedLevels.filter((level) => Number.isInteger(level) && level > 0);
     if (!safeLevels.length) return [];
-    const rows = db.prepare('SELECT id,level,date,lot,val,voided,qc_mean,qc_sd FROM qc_points WHERE test_id=? ORDER BY level,date,run_id').all(testId) as unknown as SigmaCohortPoint[];
-    // Điểm mất kiểm soát ĐÃ được xử lý trọn vẹn (hồ sơ NCE đã đóng và xử lý
-    // xong — D-11) thì không còn chặn nhóm — đúng tinh thần ISO/TS 20914:
-    // dữ liệu IQC phải đại diện cho hoạt động thường quy SAU khi quản lý QC.
-    // Hồ sơ đang mở, chờ duyệt hoặc đã huỷ đều KHÔNG tính là đã xử lý.
-    const resolved = new Set(nceResolvedPointIds(db, testId));
-    const actionsDigest = resolvedActionsDigest(testId);
-    return buildSigmaCohorts(rows, period, safeLevels, isoLocalDate(), resolved).map(cohort => ({
-      ...cohort, fingerprint: cohortFingerprint(testId, period, cohort.level, cohort.lot, actionsDigest),
+    const { points, resolved, today, fingerprint } = readCohortSource(testId)(period);
+    return buildSigmaCohorts(points, period, safeLevels, today, resolved).map(cohort => ({
+      ...cohort, fingerprint: fingerprint(cohort.level, cohort.lot),
     }));
   }
 
@@ -336,9 +383,10 @@ export function createSigmaHandlers(db: Db) {
     try { windowMonths = resolveSigmaEqaWindow(period, input.eqaWindowMonths).windowMonths; }
     catch { return { ok: false, error: { code: 'invalid-eqa-window', message: 'Số tháng lấy ngoại kiểm phải là số nguyên từ 1 trở lên và nằm trong phạm vi lịch hợp lệ.' } }; }
     if (!Array.isArray(input.levels) || !input.levels.length) return { ok: false, error: { code: 'missing-levels', message: 'Cần ít nhất 1 mức dữ liệu.' } };
-    const id = `${testId}:${period}`;
-    const existing = db.prepare('SELECT id,lv_json,tea_source FROM sigma_data WHERE id=?').get(id) as { id: string; lv_json: string; tea_source: string } | undefined;
+    const existing = readPeriod(testId, period);
     if (existing && input.createOnly === true) return { ok: false, error: { code: 'duplicate-period', message: `Đã có kỳ Sigma ${period}. Hãy cập nhật kỳ hiện có.` } };
+    if (input.expectedRevision !== (existing && periodRevision(existing))) return STALE_SIGMA_PERIOD;
+    const id = existing?.id ?? `${testId}:${period}`;
     const prior = existing ? readStoredLevels(existing.lv_json) : [];
     // Chỉ thao tác áp dụng Bias chung mới thay các mức; sửa CV/MU giữ căn cứ cũ.
     let sharedRounds: SigmaEqaRound[] | undefined;
@@ -413,7 +461,7 @@ export function createSigmaHandlers(db: Db) {
     // `sourceEnd`/`cohortStatus` từ đúng cohort đó.
     const fromCohort = stored.filter((level) => level.cvSource === 'iqc-cohort');
     if (fromCohort.length) {
-      const cohorts = listCohorts(testId, period, fromCohort.map((level) => level.level));
+      let cohorts: ReturnType<typeof listCohorts> | undefined;
       for (const level of fromCohort) {
         const previousLevel = prior.find(item => item.level === level.level);
         const draft = input.levels.find(item => item.level === level.level)!;
@@ -423,6 +471,7 @@ export function createSigmaHandlers(db: Db) {
             cohortFingerprint: previousLevel.cohortFingerprint, cohortReview: previousLevel.cohortReview });
           continue;
         }
+        cohorts ??= listCohorts(testId, period, fromCohort.map(item => item.level));
         const found = cohorts.find((c) => c.level === level.level && c.lot === level.sourceLot);
         if (!found) return { ok: false, error: { code: 'cohort-not-found', message: `Không tìm thấy nhóm IQC của lô "${level.sourceLot || '—'}" ở mức ${level.level} trong kỳ ${period}.` } };
         level.cv = found.cv;
@@ -445,7 +494,7 @@ export function createSigmaHandlers(db: Db) {
         } else if (previousLevel && previousLevel.targetMean !== found.targetMean) {
           return { ok: false, error: { code: 'cohort-tea-unresolved', message: 'Snapshot thiếu tiêu chí TEa để đổi nồng độ. Hãy tạo đánh giá mới với nguồn TEa đã xác nhận.' } };
         }
-        level.cohortFingerprint = cohortFingerprint(testId, period, level.level, level.sourceLot || '');
+        level.cohortFingerprint = found.fingerprint;
         // Xác nhận rà soát là dấu vết thao tác của người dùng, không phải kết
         // luận rằng cohort đã đủ điều kiện dùng để thiết kế QC. Vì vậy vẫn
         // lưu xác nhận cho nhóm n còn ít; `listPeriods()` độc lập chặn
@@ -523,7 +572,7 @@ export function createSigmaHandlers(db: Db) {
     // Mã nguồn được chuẩn hoá riêng, mô tả tiêu chí nằm trong snapshot mức.
     // Luồng "+ Thêm kỳ" chọn trực tiếp tháng/năm nhưng tuyệt đối không ghi đè
     // bản đã có. Cổng lưu chung vẫn cho phép cập nhật CV/Bias/MU của kỳ đã chốt.
-    w.commit((tx) => {
+    const conflict = commitPeriod(w, testId, period, existing, (tx) => {
       if (existing) {
         db.prepare('UPDATE sigma_data SET tea=?, tea_source=?, lv_json=? WHERE id=?').run(tea, teaSource, JSON.stringify(stored), id);
       } else {
@@ -533,47 +582,44 @@ export function createSigmaHandlers(db: Db) {
       tx.audit(existing ? 'Sửa kỳ Six Sigma' : 'Thêm kỳ Six Sigma', `Kỳ ${period} của xét nghiệm "${test.name}"${reviewed ? `; ${reviewed}` : ''}`, test.name);
       tx.changed(['sigma_data'], [testId]);
     });
+    if (conflict) return conflict;
     return { ok: true, data: listPeriods(testId).find(item => item.id === id)! };
   });
 
   /** Đổi kỳ phải là một giao dịch duy nhất. Không dùng "lưu mới rồi xoá bản trước"
    * vì KTV được sửa Sigma nhưng không có quyền xoá kỳ, dễ để lại hai bản ghi. */
-  const renamePeriod = writeCommand(db, 'renamePeriod', 'write', (w, input: { id?: unknown; period?: unknown }): IpcResult<SigmaPeriodView> => {
+  const renamePeriod = writeCommand(db, 'renamePeriod', 'write', (w, input: { id?: unknown; period?: unknown; expectedRevision?: unknown }): IpcResult<SigmaPeriodView> => {
     const id = cleanText(input?.id, 200).trim();
     const period = cleanText(input?.period, 7).trim();
     if (!PERIOD_RE.test(period) || Number(period.slice(5)) < 1 || Number(period.slice(5)) > 12) return { ok: false, error: { code: 'invalid-period', message: 'Kỳ phải có định dạng YYYY-MM hợp lệ.' } };
-    const row = db.prepare('SELECT * FROM sigma_data WHERE id=?').get(id) as { id: string; test_id: string; period: string; tea: number | null; tea_source: string; lv_json: string } | undefined;
-    if (!row) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy kỳ Six Sigma.' } };
-    if (row.period === period) {
-      const stored = readStoredLevels(row.lv_json);
-      const sameChain = teaChain(makeLevelTeaResolver(row.test_id), row.tea_source);
-      return w.noChange({ id: row.id, testId: row.test_id, period: row.period, tea: row.tea, teaSource: row.tea_source, levels: stored.map((level) => computeLevel(level, row.tea, sameChain.bySource, designLevelCount(row.test_id, stored), sameChain.fallback)) });
-    }
+    const row = db.prepare('SELECT * FROM sigma_data WHERE id=?').get(id) as SigmaPeriodRow | undefined;
+    if (!row || input.expectedRevision !== periodRevision(row)) return STALE_SIGMA_PERIOD;
+    if (row.period === period) return w.noChange(listPeriods(row.test_id).find(item => item.id === id)!);
     if (readStoredLevels(row.lv_json).some(level => level.cvSource === 'iqc-cohort')) return { ok: false, error: { code: 'cohort-period-fixed', message: 'Kỳ có snapshot IQC không được đổi tháng. Hãy tạo kỳ mới và nạp lại dữ liệu đúng kỳ.' } };
     const nextId = `${row.test_id}:${period}`;
-    if (db.prepare('SELECT 1 FROM sigma_data WHERE id=?').get(nextId)) return { ok: false, error: { code: 'duplicate-period', message: `Đã có kỳ Sigma ${period}. Hãy cập nhật kỳ hiện có.` } };
-    w.commit((tx) => {
+    if (readPeriod(row.test_id, period)) return { ok: false, error: { code: 'duplicate-period', message: `Đã có kỳ Sigma ${period}. Hãy cập nhật kỳ hiện có.` } };
+    const conflict = commitPeriod(w, row.test_id, row.period, row, (tx) => {
       db.prepare('UPDATE sigma_data SET id=?, period=? WHERE id=?').run(nextId, period, row.id);
       const test = db.prepare('SELECT name FROM tests WHERE id=?').get(row.test_id) as { name: string } | undefined;
       tx.audit('Đổi kỳ Six Sigma', `Đổi kỳ ${row.period} thành ${period} của xét nghiệm "${test?.name || ''}"`, test?.name || '');
       tx.changed(['sigma_data'], [row.test_id]);
     });
-    const stored = readStoredLevels(row.lv_json);
-    const renamedChain = teaChain(makeLevelTeaResolver(row.test_id), row.tea_source);
-    return { ok: true, data: { id: nextId, testId: row.test_id, period, tea: row.tea, teaSource: row.tea_source, levels: stored.map((level) => computeLevel(level, row.tea, renamedChain.bySource, designLevelCount(row.test_id, stored), renamedChain.fallback)) } };
+    if (conflict) return conflict;
+    return { ok: true, data: listPeriods(row.test_id).find(item => item.id === nextId)! };
   });
 
   /** Xoá một kỳ Sigma — chỉ quản trị viên. */
-  const removePeriod = writeCommand(db, 'removePeriod', 'admin', (w, input: { data: { id: string } }): IpcResult<{ id: string }> => {
-    const id = cleanText(input.data?.id, 200).trim();
-    const row = db.prepare('SELECT id, test_id, period FROM sigma_data WHERE id=?').get(id) as { id: string; test_id: string; period: string } | undefined;
-    if (!row) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy kỳ Six Sigma.' } };
+  const removePeriod = writeCommand(db, 'removePeriod', 'admin', (w, input: { data: { id: string; expectedRevision?: unknown } }): IpcResult<{ id: string }> => {
+    const id = cleanText(input?.data?.id, 200).trim();
+    const row = db.prepare('SELECT * FROM sigma_data WHERE id=?').get(id) as SigmaPeriodRow | undefined;
+    if (!row || input.data.expectedRevision !== periodRevision(row)) return STALE_SIGMA_PERIOD;
     const test = db.prepare('SELECT name FROM tests WHERE id=?').get(row.test_id) as { name: string } | undefined;
-    w.commit((tx) => {
+    const conflict = commitPeriod(w, row.test_id, row.period, row, (tx) => {
       db.prepare('DELETE FROM sigma_data WHERE id=?').run(id);
       tx.audit('Xoá kỳ Six Sigma', `Kỳ ${row.period} của xét nghiệm "${test ? test.name : ''}"`, test ? test.name : '');
       tx.changed(['sigma_data'], [row.test_id]);
     });
+    if (conflict) return conflict;
     return { ok: true, data: { id } };
   });
 

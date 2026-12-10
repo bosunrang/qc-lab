@@ -1,5 +1,5 @@
 import type { MethodDetail, MethodLevelPlan, MethodReview, MethodRun } from '../../../shared/qc-api';
-import { EP15_TEMPLATE } from '../../../main/domain/ep15';
+import { resolveMethodReportForm } from '../../../main/domain/report-template-validation';
 import { DOCUMENT_CSS, documentHeader, escapeHtml as h } from '../../lib/print-document';
 import { methodDay, methodDecision, methodNumber as n, methodTime } from './method-ui';
 
@@ -27,10 +27,10 @@ export function methodReportHtml(detail: MethodDetail, draftIdentity: { name: st
   const unit = study.unit;
   const review = signed?.review ?? draftReview;
   const identity = signed?.identity ?? draftIdentity;
-  const template = (signed?.template ?? EP15_TEMPLATE).split(' v');
+  const form = resolveMethodReportForm(signed, detail.form);
   const docHeader = documentHeader({
     labName: identity.name, labDept: identity.dept, labAddress: identity.address, logoData: identity.logo_data,
-    form: { formCode: template[0], version: template[1], effectiveDate: '' },
+    form,
   }, 'PHIẾU XÁC NHẬN GIÁ TRỊ SỬ DỤNG CỦA PHƯƠNG PHÁP', 'Độ chụm và độ chệch theo CLSI EP15-A3',
   [study.study_code + ' · Phiên bản ' + study.revision, signed ? 'Đã ký trong QC Lab' : 'Bản xem trước · Chưa ký']);
 
@@ -38,8 +38,8 @@ export function methodReportHtml(detail: MethodDetail, draftIdentity: { name: st
     const level = plan.levels[row.level - 1];
     const suffix = level.claimKind === 'cv' ? '%' : unit;
     return [
-      ['Mức ' + row.level + ' · Lặp lại', n(row.repeat.observed) + ' ' + suffix, n(row.repeat.claim), n(row.repeat.uvl), precisionLabel[row.repeat.decision]],
-      ['Mức ' + row.level + ' · Trong phòng', n(row.lab.observed) + ' ' + suffix, n(row.lab.claim), n(row.lab.uvl), precisionLabel[row.lab.decision]],
+      ['Mức ' + row.level + ' · Độ lặp lại', n(row.repeat.observed) + ' ' + suffix, n(row.repeat.claim), n(row.repeat.uvl), precisionLabel[row.repeat.decision]],
+      ['Mức ' + row.level + ' · Độ chụm', n(row.lab.observed) + ' ' + suffix, n(row.lab.claim), n(row.lab.uvl), precisionLabel[row.lab.decision]],
     ];
   });
   const biasRows = calculation.levels.map((row) => [
@@ -61,9 +61,9 @@ export function methodReportHtml(detail: MethodDetail, draftIdentity: { name: st
         ['SS trong / giữa phiên', n(result.ssWithin) + ' / ' + n(result.ssBetween)],
         ['MS trong / giữa phiên', n(result.msWithin) + ' / ' + n(result.msBetween)],
         ['Phương sai giữa phiên', n(result.betweenVariance) + (result.truncatedBetween ? ' (đưa về 0)' : '')],
-        ['SD lặp lại / trong phòng', n(result.sdRepeat) + ' / ' + n(result.sdLab)],
-        ['CV lặp lại / trong phòng', n(result.cvRepeat) + '% / ' + n(result.cvLab) + '%'],
-        ['Bậc tự do độ chụm · lặp lại / trong phòng', n(result.repeat.df) + ' / ' + n(result.lab.df)],
+        ['SD · độ lặp lại / độ chụm', n(result.sdRepeat) + ' / ' + n(result.sdLab)],
+        ['CV · độ lặp lại / độ chụm', n(result.cvRepeat) + '% / ' + n(result.cvLab) + '%'],
+        ['Bậc tự do · độ lặp lại / độ chụm', n(result.repeat.df) + ' / ' + n(result.lab.df)],
         ['Khoảng xác minh trung bình', result.biasInterval ? n(result.biasInterval.lower) + ' đến ' + n(result.biasInterval.upper) : 'Chưa đủ thông tin'],
         ['Sai số chuẩn · trung bình / giá trị ấn định', result.biasInterval ? n(result.biasInterval.seMean) + ' / ' + n(result.biasInterval.seTarget) : '—'],
         ['Bậc tự do gộp · nửa độ rộng', result.biasInterval ? (result.biasInterval.df == null ? '∞' : n(result.biasInterval.df)) + ' / ' + n(result.biasInterval.halfWidth) : '—'],
@@ -79,11 +79,11 @@ export function methodReportHtml(detail: MethodDetail, draftIdentity: { name: st
   const release = detail.release;
 
   return '<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>' + h(study.study_code) +
-    '</title><style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{font:11px/1.4 system-ui,sans-serif;color:#1a2a32;margin:20px;overflow-wrap:anywhere}' +
-    'h2{font-size:13px;margin:12px 0 5px;color:#215968}h3{font-size:12px}h4{font-size:11px;margin:8px 0 4px}p{margin:4px 0;white-space:pre-line}' +
+    '</title><style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{color:#1a2a32;margin:20px;overflow-wrap:anywhere}' +
+    'h2{margin:12px 0 5px;color:#215968}h4{margin:8px 0 4px}p{margin:4px 0;white-space:pre-line}' +
     'table{width:100%;border-collapse:collapse;margin:6px 0 10px}th,td{text-align:left;padding:4px 6px;border:1px solid #c7d6dc}th{background:#ebf0f3}' +
-    'thead{display:table-header-group}tr{break-inside:avoid}.appendix{margin-top:18px}.meta-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 15px}' +
-    '.signed{border-top:1px solid #c7d6dc;padding-top:7px;margin-top:10px}.fingerprint{font-size:9px;color:#526975}' +
+    'thead{display:table-header-group}tr{break-inside:avoid}.appendix{margin-top:18px}.appendix>section{break-inside:avoid}.meta-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 15px}' +
+    '.signed{border-top:1px solid #c7d6dc;padding-top:7px;margin-top:10px}.fingerprint{font-size:var(--report-size-fine);color:#526975}' +
     '@media print{body{margin:0}.appendix{break-before:page;margin:0}}' + DOCUMENT_CSS + '</style></head><body>' +
     docHeader + '<div class="meta-grid">' +
     field('Xét nghiệm và máy', study.test_name + ' · ' + study.instrument_name) +

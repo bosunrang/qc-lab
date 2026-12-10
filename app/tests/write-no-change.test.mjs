@@ -65,7 +65,7 @@ test('Six Sigma: đổi kỳ sang đúng kỳ hiện tại', () => {
   const instrument = ctx.config.saveInstrument({ data: { name: 'Máy A' } }, admin).data;
   const t = ctx.config.saveTest({ data: { name: 'Ure', instrumentId: instrument.id, unit: 'mmol/L' } }, admin).data;
   const period = ctx.sigma.savePeriod({ testId: t.id, period: '2026-01', tea: 10, levels: [{ level: 1, cv: 3 }] }, admin).data;
-  const data = expectNoChange(ctx, 'renamePeriod cùng kỳ', () => ctx.sigma.renamePeriod({ id: period.id, period: '2026-01' }, admin));
+  const data = expectNoChange(ctx, 'renamePeriod cùng kỳ', () => ctx.sigma.renamePeriod({ id: period.id, period: '2026-01', expectedRevision: period.revision }, admin));
   assert.equal(data.period, '2026-01');
 });
 

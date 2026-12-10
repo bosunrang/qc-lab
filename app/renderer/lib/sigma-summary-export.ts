@@ -3,6 +3,7 @@
 // bản xem trước trên localhost.
 import type { SigmaLevelResult, SigmaPeriodView, Test } from '../../shared/qc-api';
 import { mdcRatios } from './sigma-workflow';
+import { SIGMA_BOUND_LINES, SIGMA_NO_DATA, sigmaGrade, sigmaLineColor } from './sigma-scale';
 import { safeSheetName } from '../../main/domain/xlsx-sheet-name';
 
 export interface SigmaReportInput {
@@ -14,15 +15,13 @@ export interface SigmaReportInput {
 
 type Zone = { label: string; fill: string; ink: string };
 
-/** Bậc Sigma kèm màu nền/chữ dạng ARGB. Bản in PDF (`sigma-print-report.ts`)
- * dùng lại đúng các màu này để hai bản báo cáo tô cùng một bậc. */
+/** Bậc Sigma kèm màu nền/chữ dạng ARGB, lấy từ thang chung `sigma-scale.ts`.
+ * Bản in PDF (`sigma-print-report.ts`) dùng lại đúng các màu này để hai bản
+ * báo cáo tô cùng một bậc. */
 export function zone(value: number | null | undefined): Zone {
-  if (!Number.isFinite(value)) return { label: 'Chưa đủ dữ liệu', fill: 'FFF2F7F4', ink: 'FF506674' };
-  if (Number(value) >= 6) return { label: 'Đẳng cấp thế giới', fill: 'FF1F5C3A', ink: 'FFFFFFFF' };
-  if (Number(value) >= 5) return { label: 'Xuất sắc', fill: 'FF5D926E', ink: 'FFFFFFFF' };
-  if (Number(value) >= 4) return { label: 'Tốt', fill: 'FF9AC6A4', ink: 'FF173C25' };
-  if (Number(value) >= 3) return { label: 'Cận biên', fill: 'FFF2C96D', ink: 'FF543B00' };
-  return { label: 'Không đạt', fill: 'FFD9776B', ink: 'FF5A1712' };
+  const grade = sigmaGrade(value);
+  return grade ? { label: grade.label, fill: grade.fill, ink: grade.ink }
+    : { label: 'Chưa đủ dữ liệu', fill: SIGMA_NO_DATA.fill, ink: SIGMA_NO_DATA.ink };
 }
 
 function currentDate(): string { return new Intl.DateTimeFormat('vi-VN').format(new Date()); }
@@ -55,7 +54,6 @@ export const SIGMA_GRADE_LEGEND: ReadonlyArray<{ sample: number; range: string }
 ];
 
 const LEVEL_COLORS = ['#0E4D4A', '#7A4F9A', '#C47D12', '#247C57'];
-const SIGMA_BOUNDS: Array<[number, string]> = [[2, '#C0362C'], [3, '#A35C00'], [4, '#B59A00'], [5, '#2E7D43'], [6, '#0E8F8F']];
 const REPORT_TEAL = 'FF215968';
 // Hàng tiêu đề bảng và bảng chú thích theo màu xanh lam trong mẫu báo cáo.
 const SECTION_TEAL = 'FF31869B';
@@ -86,7 +84,7 @@ export function drawPeriodChart(periods: SigmaPeriodView[], levels: number[]): s
   });
   context.strokeStyle = '#d5dfdb'; context.lineWidth = 1; context.fillStyle = '#425750'; context.font = '11px Arial'; context.textAlign = 'right';
   for (let tick = 0; tick <= maxSigma; tick += 2) { const py = y(tick); context.beginPath(); context.moveTo(left, py); context.lineTo(width - right, py); context.stroke(); context.fillText(String(tick), left - 8, py + 4); }
-  [3, 6].forEach((threshold) => { context.strokeStyle = threshold === 3 ? '#bb4c42' : '#1f5c3a'; context.setLineDash([5, 4]); context.beginPath(); context.moveTo(left, y(threshold)); context.lineTo(width - right, y(threshold)); context.stroke(); context.setLineDash([]); });
+  [3, 6].forEach((threshold) => { context.strokeStyle = sigmaLineColor(threshold); context.setLineDash([5, 4]); context.beginPath(); context.moveTo(left, y(threshold)); context.lineTo(width - right, y(threshold)); context.stroke(); context.setLineDash([]); });
   const slot = chartWidth / periods.length;
   const groupWidth = Math.min(slot * .76, Math.max(58, levels.length * 46));
   const gap = Math.min(9, Math.max(4, groupWidth * .08));
@@ -141,7 +139,7 @@ export function drawMdcChart(periods: SigmaPeriodView[], levels: number[]): stri
   ticks(yAxis).forEach((value) => { const y = py(value); context.beginPath(); context.moveTo(left, y); context.lineTo(width - right, y); context.stroke(); context.fillText(value.toLocaleString('vi-VN'), left - 7, y + 3); });
   context.textAlign = 'center'; ticks(xAxis).forEach((value) => context.fillText(value.toLocaleString('vi-VN'), px(value), height - bottom + 15));
   context.save(); context.beginPath(); context.rect(left, top, plotWidth, plotHeight); context.clip();
-  SIGMA_BOUNDS.forEach(([sigma, color]) => {
+  SIGMA_BOUND_LINES.forEach(([sigma, color]) => {
     const endX = Math.min(xAxis.max, 100 / sigma), endY = 100 - sigma * endX;
     context.strokeStyle = color; context.lineWidth = 1; context.beginPath(); context.moveTo(px(0), py(100)); context.lineTo(px(endX), py(endY)); context.stroke();
   });
@@ -151,7 +149,7 @@ export function drawMdcChart(periods: SigmaPeriodView[], levels: number[]): stri
     series.forEach((point, index) => { context.fillStyle = LEVEL_COLORS[levelIndex % LEVEL_COLORS.length]; context.beginPath(); context.arc(px(point.cvRatio), py(point.biasRatio), index === series.length - 1 ? 5 : 3.5, 0, Math.PI * 2); context.fill(); context.strokeStyle = '#ffffff'; context.lineWidth = 1.2; context.stroke(); });
   });
   context.restore();
-  SIGMA_BOUNDS.forEach(([sigma, color]) => { const endX = Math.min(xAxis.max, 100 / sigma), endY = 100 - sigma * endX; context.fillStyle = color; context.font = 'bold 10px Arial'; context.textAlign = 'left'; context.fillText(`${sigma}σ`, px(endX) + 4, py(endY) - 5); });
+  SIGMA_BOUND_LINES.forEach(([sigma, color]) => { const endX = Math.min(xAxis.max, 100 / sigma), endY = 100 - sigma * endX; context.fillStyle = color; context.font = 'bold 10px Arial'; context.textAlign = 'left'; context.fillText(`${sigma}σ`, px(endX) + 4, py(endY) - 5); });
   context.strokeStyle = '#42515b'; context.lineWidth = .9; context.beginPath(); context.moveTo(left, height - bottom); context.lineTo(width - right, height - bottom); context.moveTo(left, top); context.lineTo(left, height - bottom); context.stroke();
   let legendX = left;
   levels.forEach((level, index) => { const label = `Mức ${level}`; context.fillStyle = LEVEL_COLORS[index % LEVEL_COLORS.length]; context.fillRect(legendX, 14, 11, 11); context.fillStyle = '#425750'; context.font = 'bold 10px Arial'; context.fillText(label, legendX + 16, 24); legendX += 16 + context.measureText(label).width + 18; });

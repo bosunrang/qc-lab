@@ -49,21 +49,22 @@ function reportHeader(input: SigmaReportHeader, subtitle: string): string {
    ô Sigma/Xếp loại tô theo bậc), nhưng tông màu xanh nhạt như PDF Westgard:
    đầu bảng và tiêu đề mục nền #e9f1f2, chữ đậm màu, viền #c9d9d6. */
 const REPORT_CSS = `
-  @page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}body{font:10px Arial,sans-serif;color:#183843;margin:0}
-  h2{font-size:11.5px;color:#215968;background:#e9f1f2;border:1px solid #c9d9d6;border-bottom:0;padding:5px 8px;margin:14px 0 0;break-after:avoid;text-align:left}
-  h3{font-size:11px;margin:9px 0 5px;color:#215968;break-after:avoid}
+  @page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}body{color:#183843;margin:0}
+  h2{color:#215968;background:#e9f1f2;border:1px solid #c9d9d6;border-bottom:0;padding:5px 8px;margin:14px 0 0;break-after:avoid;text-align:left}
+  h3{margin:9px 0 5px;color:#215968;break-after:avoid}
   table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{border:1px solid #c9d9d6;padding:4px 5px;vertical-align:middle;overflow-wrap:anywhere;text-align:center}
   th{background:#e9f1f2;font-weight:700}thead{display:table-header-group}tr{break-inside:avoid}
   .setup th{width:21%;background:#f2f7f4;text-align:left}.setup td{width:29%;text-align:left}
-  .appx,.appx th{font-size:8.5px}
-  .sum{font-size:8.5px}.sum th{font-size:8px}.sum tbody tr:nth-child(even) td{background:#f7fbfb}
+  .setup th,.setup td{padding-block:2px}
+  .appx,.sum{font-size:var(--report-size-dense)}.sum tbody tr:nth-child(even) td{background:#f7fbfb}
+  .sum th,.sum td{padding:4px 3px}
   .sum td.assay{font-weight:700;text-align:left;background:#fff}.sum .lv-start{border-left:2px solid #9fc3c8}.sum td.grade{font-weight:700}
   .sum+.sum{margin-top:8px}
-  .grades{width:42%;margin-top:10px;break-inside:avoid}.grades td{text-align:left;padding-left:8px}.grades td.grade{width:45%;text-align:center;font-weight:700}
+  .grades{width:100%;margin-top:10px;break-inside:avoid}.grades td.grade{text-align:center;font-weight:700}.grade-range{display:block;font-size:var(--report-size-note);font-weight:400}
   td.period{text-align:center;font-weight:700;background:#fff}
   .note{margin:6px 0;color:#455f69}
   .charts,.appendix{break-before:page}.chart{break-inside:avoid;margin-top:8px}.chart img{display:block;max-width:100%;max-height:80mm;margin:0 auto}
-  .empty-chart{padding:18px;border:1px solid #dce3e9;color:#526975}.footer{margin-top:10px;font-size:8px;color:#526975}
+  .empty-chart{padding:18px;border:1px solid #dce3e9;color:#526975}.footer{margin-top:10px;font-size:var(--report-size-fine);color:#526975}
   @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}${DOCUMENT_CSS}
 `;
 
@@ -133,13 +134,12 @@ function gradeStyle(sigma: number | null): string {
   return `background:#${grade.fill.slice(2)};color:#${grade.ink.slice(2)}`;
 }
 
-/** Bảng tổng hợp giống trang Excel: mỗi kỳ một dòng, mỗi mức QC một nhóm
- * 7 cột. Trên 3 mức thì tách thành nhiều bảng, mỗi bảng 2 mức, để A4 ngang
- * không bị ép chữ quá nhỏ; mỗi bảng lặp lại Xét nghiệm, Kỳ và TEa. */
+/** Mỗi mức QC có 7 cột. Tối đa 2 mức mỗi bảng để giữ cỡ 8,5pt trên A4 ngang
+ * và không bẻ số DPMO/Yield qua nhiều dòng; lặp lại Xét nghiệm, Kỳ và TEa. */
 function summaryTables(testName: string, periods: SigmaPeriodView[]): string {
   const levels = levelsOf(periods);
   if (!periods.length || !levels.length) return '<p class="empty-chart">Chưa có dữ liệu Six Sigma.</p>';
-  const size = levels.length <= 3 ? levels.length : 2;
+  const size = 2;
   const chunks: number[][] = [];
   for (let index = 0; index < levels.length; index += size) chunks.push(levels.slice(index, index + size));
   return chunks.map((chunk) => {
@@ -161,8 +161,8 @@ function summaryTables(testName: string, periods: SigmaPeriodView[]): string {
 
 /** "Giải thích bậc Sigma" như trang Excel, cùng nhãn và màu. */
 function gradeLegend(): string {
-  const rows = SIGMA_GRADE_LEGEND.map(({ sample, range }) => `<tr><td class="grade" style="${gradeStyle(sample)}">${escapeHtml(zone(sample).label)}</td><td>${escapeHtml(range)}</td></tr>`).join('');
-  return `<table class="grades"><thead><tr><th colspan="2">Giải thích bậc Sigma</th></tr></thead><tbody>${rows}</tbody></table>`;
+  const cells = SIGMA_GRADE_LEGEND.map(({ sample, range }) => `<td class="grade" style="${gradeStyle(sample)}">${escapeHtml(zone(sample).label)}<span class="grade-range">${escapeHtml(range)}</span></td>`).join('');
+  return `<table class="grades"><thead><tr><th colspan="${SIGMA_GRADE_LEGEND.length}">Giải thích bậc Sigma</th></tr></thead><tbody><tr>${cells}</tr></tbody></table>`;
 }
 
 /** Hai biểu đồ vẽ bằng đúng hàm của bản Excel (ảnh raster hoá 4×), nên PDF và

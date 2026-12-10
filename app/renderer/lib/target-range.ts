@@ -84,23 +84,29 @@ export function targetInputText(value: number | null | undefined, decimals: numb
 }
 
 
+export type TargetNumberField = 'mean' | 'low' | 'high' | 'sd';
+
+export function targetFieldSelector(field: TargetNumberField | 'use'): string {
+  return `[data-target-field="${field}"]`;
+}
+
 export function syncTargetRange(el: HTMLInputElement, source: 'limits' | 'target'): void {
   const row = el.closest('.target-row');
   if (!row) return;
   const decimals = Number(row.getAttribute('data-decimals') || 2);
   const k = Number(row.getAttribute('data-k') || 2) || 2;
-  const pick = (selector: string) => row.querySelector<HTMLInputElement>(selector);
-  const read = (selector: string) => { const input = pick(selector); return input ? input.value.trim() : ''; };
+  const pick = (field: TargetNumberField) => row.querySelector<HTMLInputElement>(targetFieldSelector(field));
+  const read = (field: TargetNumberField) => pick(field)?.value.trim() ?? '';
   if (source === 'limits') {
-    const result = targetFromLimits(read('.tm-low'), read('.tm-high'), k);
+    const result = targetFromLimits(read('low'), read('high'), k);
     if (!result) return;
-    const mean = pick('.tm-mean'), sd = pick('.tm-sd');
+    const mean = pick('mean'), sd = pick('sd');
     if (mean) mean.value = targetNumberText(result.mean, decimals);
     if (sd) sd.value = targetNumberText(result.sd, decimals);
   } else {
-    const result = limitsFromTarget(read('.tm-mean'), read('.tm-sd'), k);
+    const result = limitsFromTarget(read('mean'), read('sd'), k);
     if (!result) return;
-    const low = pick('.tm-low'), high = pick('.tm-high');
+    const low = pick('low'), high = pick('high');
     if (low) low.value = targetNumberText(result.low, decimals);
     if (high) high.value = targetNumberText(result.high, decimals);
   }

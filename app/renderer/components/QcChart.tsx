@@ -3,7 +3,10 @@ import { qcRunKey, compareQcRunKey } from '../../main/domain/sort-order';
 // ±1/±2/±3SD, nhãn bậc SD bên trái, giá trị thật bên phải và nhãn ngày trục X.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { vnDate, vnDayMonth } from '../lib/format';
-import { CHART_MUTED_TEXT, CHART_TEAL, CHART_WARNING } from '../lib/chart-colors';
+import {
+  CHART_DANGER, CHART_DANGER_SOFT, CHART_GRID, CHART_INFO, CHART_INK, CHART_MUTED_TEXT, CHART_NEUTRAL, CHART_OK_BAND,
+  CHART_REJECT_BAND, CHART_SERIES, CHART_SURFACE, CHART_TEAL, CHART_WARN_BAND, CHART_WARNING,
+} from '../lib/chart-colors';
 import { levelDash, markerShape, markerSize, pickRejectLabels, rejectRuleLabel, traceMarker } from '../lib/qc-marker';
 
 export interface QcChartPoint {
@@ -101,11 +104,13 @@ function LjTooltip({ hit, decimals = 2 }: { hit: LjHover | null; decimals?: numb
   </div>;
 }
 
-/** Bảng màu chuẩn của biểu đồ Levey-Jennings. */
+/** Bảng màu chuẩn của biểu đồ Levey-Jennings — mọi màu lấy từ `lib/chart-colors.ts`
+ * (trùng token). `ink`/`label`/`neutral` là chữ trục, nhãn phụ và điểm chưa đánh giá. */
 const LJ = {
-  okBand: '#e8f6ef', okMid: '#ffffff', warnBand: '#fff3cf', rejectBand: '#f9d6d5',
-  grid: '#5d6b76', mean: '#17212b', line: CHART_TEAL,
-  okPoint: CHART_TEAL, warnPoint: CHART_WARNING, rejectPoint: '#c5221f',
+  okBand: CHART_OK_BAND, okMid: CHART_SURFACE, warnBand: CHART_WARN_BAND, rejectBand: CHART_REJECT_BAND,
+  grid: CHART_GRID, mean: CHART_INK, line: CHART_TEAL,
+  okPoint: CHART_TEAL, warnPoint: CHART_WARNING, rejectPoint: CHART_DANGER,
+  ink: CHART_INK, label: CHART_MUTED_TEXT, neutral: CHART_NEUTRAL,
 } as const;
 
 /** Chú giải hình điểm dưới biểu đồ Levey-Jennings, viết bằng HTML để trình
@@ -135,7 +140,7 @@ const BANDS: { low: number; high: number; color: keyof typeof LJ }[] = [
   { low: -1, high: 1, color: 'okMid' },
 ];
 
-const CUSUM_COLORS = { pos: CHART_TEAL, neg: '#4f789d', rej: '#c5221f' };
+const CUSUM_COLORS = { pos: CHART_TEAL, neg: CHART_INFO, rej: CHART_DANGER, limit: CHART_DANGER_SOFT };
 
 /** Chiều cao vẽ: mốc `height`; bật `responsiveHeight` thì giữ cùng tỷ lệ hình
  * học so với mốc 1180px, nhưng chỉ cho tăng tối đa 20% — ở trang Nhập QC, ẩn
@@ -451,7 +456,7 @@ function drawLJ(
   ctx.restore();
 
   ctx.font = '700 13.5px Manrope,system-ui,sans-serif';
-  ctx.fillStyle = '#17212b'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+  ctx.fillStyle = LJ.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
   ctx.fillText(comparison?.title ?? 'Levey-Jennings', padL + cw / 2, padT - 8);
 
   // Trục Y: bậc SD bên trái ('> +3'/'< -3' ở hai đầu), giá trị thật bên phải.
@@ -461,7 +466,7 @@ function drawLJ(
   for (const z of gridLevels) {
     const yy = y(mean + z * sd);
     const left = comparison ? `${z > 0 ? '+' : ''}${z}${comparison.unit === '%' ? '%' : ''}` : z === 3 ? '> +3' : z === -3 ? '< -3' : String(z);
-    ctx.fillStyle = '#17212b';
+    ctx.fillStyle = LJ.ink;
     ctx.textAlign = 'right'; ctx.fillText(left, padL - 9, yy);
     if (comparison) continue;
     ctx.textAlign = 'left';
@@ -507,7 +512,7 @@ function drawLJ(
       traceMarker(ctx, markerShape(p.verdict), px, py, radius + 4);
       ctx.strokeStyle = LJ.line; ctx.lineWidth = 1.5; ctx.setLineDash([]); ctx.stroke();
     }
-    drawPoint(ctx, p, px, py, comparison && p.verdict === 'none' ? '#7b838e' : verdictColor(p.verdict, LJ.okPoint));
+    drawPoint(ctx, p, px, py, comparison && p.verdict === 'none' ? LJ.neutral : verdictColor(p.verdict, LJ.okPoint));
     return [{ p, px, py, radius }];
   });
   ctx.restore();
@@ -532,7 +537,7 @@ function drawLJ(
     ctx.fillStyle = LJ.rejectPoint; ctx.fillText(text, tx, ty);
   }
 
-  ctx.fillStyle = '#536772'; ctx.font = '700 13px Manrope,system-ui,sans-serif';
+  ctx.fillStyle = LJ.label; ctx.font = '700 13px Manrope,system-ui,sans-serif';
   ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   if (layout) {
     // Giãn nhãn theo chiều rộng chữ thực tế; tự bớt nhãn khi khung hẹp.
@@ -555,9 +560,9 @@ function drawLJ(
 }
 
 /** Màu theo mức cho biểu đồ tổng hợp nhiều mức. */
-const MULTI_COLORS = [CHART_TEAL, '#7a4f9a', '#c47d12', '#2f7d5b', '#5369a6', '#9a5b3c'];
+const MULTI_COLORS = [...CHART_SERIES];
 const MULTI_CUSUM_COLORS = [
-  [CHART_TEAL, '#5369a6'], ['#7a4f9a', '#c47d12'], ['#2f7d5b', '#9a5b3c'],
+  [CHART_SERIES[0], CHART_SERIES[4]], [CHART_SERIES[1], CHART_SERIES[2]], [CHART_SERIES[3], CHART_SERIES[5]],
 ] as const;
 
 /** `label` chỉ cần khi một mức có NHIỀU đường (mức hiện hành + lô cũ khi bật
@@ -648,14 +653,14 @@ function drawMulti(ctx: CanvasRenderingContext2D, width: number, height: number,
   ctx.restore();
 
   ctx.font = '700 13.5px Manrope,system-ui,sans-serif';
-  ctx.fillStyle = '#17212b'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+  ctx.fillStyle = LJ.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
   ctx.fillText('Levey-Jennings tổng hợp', padL + cw / 2, padT - 8);
 
   ctx.font = '700 13px Manrope,system-ui,sans-serif'; ctx.textBaseline = 'middle';
   for (const z of [3, 2, 1, 0, -1, -2, -3]) {
     const yy = y(z);
     const left = z === 3 ? '> +3' : z === -3 ? '< -3' : String(z);
-    ctx.fillStyle = '#17212b';
+    ctx.fillStyle = LJ.ink;
     ctx.textAlign = 'right'; ctx.fillText(left, padL - 9, yy);
     ctx.textAlign = 'left'; ctx.fillText(`${z > 0 ? '+' : ''}${z}SD`, padL + cw + 10, yy);
   }
@@ -689,7 +694,7 @@ function drawMulti(ctx: CanvasRenderingContext2D, width: number, height: number,
   });
   ctx.restore();
 
-  ctx.fillStyle = '#536772'; ctx.font = '700 13px Manrope,system-ui,sans-serif';
+  ctx.fillStyle = LJ.label; ctx.font = '700 13px Manrope,system-ui,sans-serif';
   ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   const maxTicks = 5, total = Math.min(maxTicks, n);
   const tickIdx = total === 1 ? [0] : [...new Set(Array.from({ length: total }, (_, i) => Math.round((i * (n - 1)) / (total - 1))))];
@@ -704,7 +709,7 @@ function drawMulti(ctx: CanvasRenderingContext2D, width: number, height: number,
     ctx.strokeStyle = color; ctx.lineWidth = 2.6; ctx.lineCap = 'butt'; ctx.setLineDash(levelDash(li));
     ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + 22, ly); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = '#17212b'; ctx.fillText(label, lx + 29, ly);
+    ctx.fillStyle = LJ.ink; ctx.fillText(label, lx + 29, ly);
     lx += 29 + ctx.measureText(label).width + 18;
   });
 }
@@ -721,18 +726,18 @@ function drawCusum(ctx: CanvasRenderingContext2D, width: number, height: number,
 
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, width, height);
   ctx.font = '700 13.5px Manrope,system-ui,sans-serif';
-  ctx.fillStyle = '#17212b'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+  ctx.fillStyle = LJ.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
   ctx.fillText(`CUSUM xu hướng (k=${k.toFixed(2)}, h=${h.toFixed(2)})`, padL + cw / 2, padT - 8);
 
   ctx.font = '700 13px Manrope,system-ui,sans-serif'; ctx.textBaseline = 'middle';
   for (const v of [h, 0, -h]) {
     const gy = yOf(v);
-    ctx.strokeStyle = v === 0 ? LJ.mean : '#e2a8a2';
+    ctx.strokeStyle = v === 0 ? LJ.mean : CUSUM_COLORS.limit;
     ctx.lineWidth = v === 0 ? 1.8 : 1.15;
     ctx.setLineDash(v === 0 ? [] : [4, 3]);
     ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(padL + cw, gy); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = '#17212b'; ctx.textAlign = 'right';
+    ctx.fillStyle = LJ.ink; ctx.textAlign = 'right';
     ctx.fillText(v === 0 ? '0' : `h=${v > 0 ? '+' : ''}${v}`, padL - 9, gy);
   }
 
@@ -763,7 +768,7 @@ function drawCusum(ctx: CanvasRenderingContext2D, width: number, height: number,
     visible.forEach((i, order) => { const px = x(i), py = clampY(values[i]); if (order) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
     ctx.stroke();
   };
-  series(ma, '#9aa7b0', [3, 3]);
+  series(ma, LJ.neutral, [3, 3]);
   series(cs.cPos, CUSUM_COLORS.pos);
   series(cs.cNeg, CUSUM_COLORS.neg);
   ctx.setLineDash([]);
@@ -812,19 +817,19 @@ function drawMultiCusum(ctx: CanvasRenderingContext2D, width: number, height: nu
   const x = (index: number) => runKeys.length <= 1 ? padL + cw / 2 : padL + markPad + (index / (runKeys.length - 1)) * (cw - markPad * 2);
 
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, width, height);
-  ctx.font = '700 13.5px Manrope,system-ui,sans-serif'; ctx.fillStyle = '#17212b'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+  ctx.font = '700 13.5px Manrope,system-ui,sans-serif'; ctx.fillStyle = LJ.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
   ctx.fillText(`CUSUM tổng hợp theo mức (k=${k.toFixed(2)}, h=${h.toFixed(2)})`, padL + cw / 2, padT - 8);
   ctx.font = '700 13px Manrope,system-ui,sans-serif'; ctx.textBaseline = 'middle';
   for (const value of [h, 0, -h]) {
-    const yy = y(value); ctx.strokeStyle = value === 0 ? LJ.mean : '#e2a8a2'; ctx.lineWidth = value === 0 ? 1.8 : 1.15;
+    const yy = y(value); ctx.strokeStyle = value === 0 ? LJ.mean : CUSUM_COLORS.limit; ctx.lineWidth = value === 0 ? 1.8 : 1.15;
     ctx.setLineDash(value === 0 ? [] : [4, 3]); ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(padL + cw, yy); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = '#17212b'; ctx.textAlign = 'right'; ctx.fillText(value === 0 ? '0' : `h=${value > 0 ? '+' : ''}${value}`, padL - 9, yy);
+    ctx.fillStyle = LJ.ink; ctx.textAlign = 'right'; ctx.fillText(value === 0 ? '0' : `h=${value > 0 ? '+' : ''}${value}`, padL - 9, yy);
   }
   if (!runKeys.length) { ctx.fillStyle = CHART_MUTED_TEXT; ctx.font = '600 14px Manrope,system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.fillText('Chưa có dữ liệu CUSUM', padL + cw / 2, padT + ch / 2); return; }
 
   ctx.save(); ctx.beginPath(); ctx.rect(padL, padT, cw, ch); ctx.clip();
   if (allBranchesAtZero) {
-    ctx.fillStyle = '#536772'; ctx.font = '700 13px Manrope,system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    ctx.fillStyle = LJ.label; ctx.font = '700 13px Manrope,system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
     ctx.fillText('Các nhánh CUSUM đang trùng tại 0.00 — chưa có độ lệch vượt k để cộng dồn', padL + cw / 2, y(0) - 10);
   } else series.forEach((item, levelIndex) => {
     const [positive, negative] = MULTI_CUSUM_COLORS[levelIndex % MULTI_CUSUM_COLORS.length];
@@ -844,14 +849,14 @@ function drawMultiCusum(ctx: CanvasRenderingContext2D, width: number, height: nu
     });
   });
   ctx.restore();
-  ctx.fillStyle = '#536772'; ctx.font = '700 13px Manrope,system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ctx.fillStyle = LJ.label; ctx.font = '700 13px Manrope,system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   const ticks = Math.min(5, runKeys.length);
   const tickIndices = ticks === 1 ? [0] : [...new Set(Array.from({ length: ticks }, (_, i) => Math.round((i * (runKeys.length - 1)) / (ticks - 1))))];
   for (const index of tickIndices) { const date = runKeys[index].split('\u0000')[0]; ctx.fillText(vnDayMonth(date, date.slice(0, 5)), x(index), padT + ch + 10); }
   let lx = padL + 8; const ly = 10; ctx.font = '700 13.5px Manrope,system-ui,sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   series.forEach((item, index) => {
     const [positive, negative] = MULTI_CUSUM_COLORS[index % MULTI_CUSUM_COLORS.length];
-    for (const [label, color] of [[`M${item.level}+`, positive], [`M${item.level}−`, negative]] as const) { ctx.fillStyle = color; ctx.fillRect(lx, ly - 2, 14, 4); ctx.fillStyle = '#17212b'; ctx.fillText(label, lx + 20, ly); lx += 20 + ctx.measureText(label).width + 12; }
+    for (const [label, color] of [[`M${item.level}+`, positive], [`M${item.level}−`, negative]] as const) { ctx.fillStyle = color; ctx.fillRect(lx, ly - 2, 14, 4); ctx.fillStyle = LJ.ink; ctx.fillText(label, lx + 20, ly); lx += 20 + ctx.measureText(label).width + 12; }
   });
 }
 

@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Modal } from '../../components/Modal';
 import { DateField } from '../../components/DateField';
 import { RowActionButton } from '../../components/RowActionButton';
+import { RestoreIcon } from '../../components/BtnIcons';
 import { TEA_CATALOG, TEA_SOURCE_CARDS } from '../../../main/domain/tea-catalog';
 import { useManageStore } from '../../store/manage-store';
 import { reportFormError, confirmDialog, errorDialog } from '../../state/dialog-store';
@@ -182,6 +183,10 @@ export function TeaRefsTab() {
   }
 
   async function commitTeaValue(ref: { id: string; name: string; unit: string; section: string }, field: 'clia' | 'ricos', input: HTMLInputElement) {
+    const raw = input.value.trim();
+    const previous = input.defaultValue.trim();
+    // Bấm vào rồi rời ô, hoặc chỉ đổi cách viết số (15 thành 15.00), không phải sửa dữ liệu.
+    if (raw === previous || (raw !== '' && previous !== '' && Number(raw) === Number(previous))) return;
     const result = await setTeaRefValue({ analyteId: ref.id, field, value: input.value, name: ref.name, unit: ref.unit, section: ref.section });
     if (!result.ok) { await errorDialog(result.error.message, { title: 'Chưa lưu được TEa' }); }
   }
@@ -248,7 +253,7 @@ export function TeaRefsTab() {
   return (
     <>
       <div className="rcfg-toolbar"><div><h2>Bảng TEa tham chiếu</h2><p>Tổng hợp TEa từ các nguồn tham chiếu, dùng thống nhất khi tính Sigma.</p></div><div className="rcfg-tools"><input className="search-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Tìm theo tên xét nghiệm, nhóm, đơn vị..." aria-label="Tìm trong bảng TEa tham chiếu" /><button className="btn teal" onClick={() => { setAddErr(null); setAdding(true); }}>＋ Thêm xét nghiệm</button></div></div>
-      <div className="tea-source-registry">{TEA_SOURCE_CARDS.map((source) => <div className={`tea-source-card ${source.tone}`} key={source.label}><div><b>{source.label}</b><span className={`tag ${source.tone === 'dynamic' ? 'ok' : source.tone === 'retired' ? 'warn' : 'none'}`}>{source.tag}</span></div><p>{source.detail}</p><a href={source.url} target="_blank" rel="noreferrer">Mở nguồn chính thức</a></div>)}</div>
+      <div className="tea-source-registry">{TEA_SOURCE_CARDS.map((source) => <div className={`tea-source-card${source.tone === 'retired' ? ' retired' : ''}`} key={source.label}><div><b>{source.label}</b><span className={`tag ${source.tone === 'dynamic' ? 'ok' : source.tone === 'retired' ? 'warn' : 'none'}`}>{source.tag}</span></div><p>{source.detail}</p><a href={source.url} target="_blank" rel="noreferrer">Mở nguồn chính thức</a></div>)}</div>
       <div className="panel rcfg-list tea-ref-panel">
       {visibleCatalog.length || visibleCustomRefs.length ? <table className="tea-ref-table">
         <thead><tr><th>Xét nghiệm</th><th>Đơn vị</th><th>Nhóm</th><th>TEa CLIA %</th><th>TEa Ricos %</th><th>TEa chuẩn hoá %</th><th>Hồ sơ</th><th>Trạng thái</th></tr></thead>
@@ -257,7 +262,8 @@ export function TeaRefsTab() {
             const override = overrideByAnalyte.get(ref.id);
             const namedRef = labRefsByName.get(normalizeTeaKey(ref.name));
             const labRef = hasLabProfile(override) ? override : hasLabProfile(namedRef) ? namedRef : undefined;
-            const hasOverride = !!override && (override.clia != null || override.ricos != null);
+            const hasOverride = !!override && ((override.clia != null && override.clia !== ref.clia)
+              || (override.ricos != null && override.ricos !== ref.ricos));
             const kind = hasOverride ? 'override' : hasLabProfile(labRef) ? 'lab' : 'default';
             const status = TEA_STATUS[kind];
             // Chỉ ghép viết tắt khi nó KHÁC tên (bỏ qua khác biệt
@@ -269,11 +275,11 @@ export function TeaRefsTab() {
                 <td><b>{displayName}</b></td>
                 <td>{ref.unit || '—'}</td>
                 <td>{ref.section}</td>
-                <td><input className="tea-ref-value" disabled={!canManage} type="number" step="any"
+                <td><input key={override?.clia ?? 'default'} className="tea-ref-value" disabled={!canManage} type="number" step="any"
                   aria-label={`TEa CLIA % cho ${displayName}`}
                   defaultValue={override?.clia ?? ref.clia ?? ''}
                   onBlur={(event) => commitTeaValue(ref, 'clia', event.currentTarget)} /></td>
-                <td><input className="tea-ref-value" disabled={!canManage} type="number" step="any"
+                <td><input key={override?.ricos ?? 'default'} className="tea-ref-value" disabled={!canManage} type="number" step="any"
                   aria-label={`TEa Ricos % cho ${displayName}`}
                   defaultValue={override?.ricos ?? ref.ricos ?? ''}
                   onBlur={(event) => commitTeaValue(ref, 'ricos', event.currentTarget)} /></td>
@@ -290,7 +296,7 @@ export function TeaRefsTab() {
                 <td><div className="tea-ref-status">
                   <span className={`tag ${status.cls}`}>{status.label}</span>
                   <OverdueTag teaRef={labRef} today={today} />
-                  {canManage && hasOverride ? <button type="button" className="btn ghost sm" title="Khôi phục giá trị mặc định" onClick={() => restoreTeaRefDefaults(ref.id)}>Khôi phục</button> : null}
+                  {canManage && hasOverride ? <button type="button" className="btn ghost sm restore compact" title="Khôi phục giá trị mặc định" onClick={() => restoreTeaRefDefaults(ref.id)}><RestoreIcon />Khôi phục</button> : null}
                 </div></td>
               </tr>
             );

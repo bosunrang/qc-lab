@@ -9,15 +9,15 @@ import { listParallelColumns } from './parallel-columns';
 
 type PointEvaluation = Pick<ReportPointRow, 'target_mean' | 'target_sd' | 'z' | 'verdict' | 'rules' | 'accepted' | 'run_rejected_by'>;
 
-/** Giữ ngữ cảnh đầy đủ của chuỗi Westgard rồi mới chọn điểm trong báo cáo.
- * Không đánh giá lại chuỗi đã cắt ngày, không lấy Mean/SD lô hiện tại áp
- * cho lô cũ. Các nguồn đúng như Nhập QC và hai tab Phân tích Westgard. */
-export function pointEvaluationsOf(db: Db, testId: string, rows: readonly Pick<ReportPointRow, 'id' | 'level' | 'lot'>[]): Map<string, PointEvaluation> {
+/** Giữ ngữ cảnh đầy đủ của chuỗi Westgard rồi mới chọn điểm cần trả về.
+ * Khi xét một kỳ Sigma, chỉ nhìn chuỗi từ đầu lô đến hết kỳ để lần chạy
+ * sau kỳ không thể thay kết luận của kỳ đó. */
+export function pointEvaluationsOf(db: Db, testId: string, rows: readonly Pick<ReportPointRow, 'id' | 'level' | 'lot'>[], cutoff?: string): Map<string, PointEvaluation> {
   const out = new Map<string, PointEvaluation>();
   const needed = new Set(rows.map((point) => point.id));
   if (!needed.size) return out;
   const covered = () => [...needed].every((id) => out.has(id));
-  const active = activeEvaluationOf(db, testId);
+  const active = activeEvaluationOf(db, testId, cutoff);
   const accepted = acceptedRunPoints(active.byPoint);
   const rejectedBy = rejectedLevelsByRun(active.levels, active.byPoint);
   for (const level of active.levels) for (const point of level.pts) {
@@ -31,7 +31,7 @@ export function pointEvaluationsOf(db: Db, testId: string, rows: readonly Pick<R
       run_rejected_by: rejectedBy.get(qcRunKey(point)) || [],
     });
   }
-  if (!covered()) for (const column of listParallelColumns(db, testId)) for (const point of column.points) {
+  if (!covered()) for (const column of listParallelColumns(db, testId, undefined, cutoff)) for (const point of column.points) {
     if (!needed.has(point.id) || out.has(point.id)) continue;
     const target = pointTarget({ val: point.val, qcMean: point.qc_mean, qcSd: point.qc_sd }, column.mean, column.sd);
     out.set(point.id, {
@@ -41,7 +41,7 @@ export function pointEvaluationsOf(db: Db, testId: string, rows: readonly Pick<R
     });
   }
   if (!covered()) {
-    for (const [id, point] of historicalPointEvaluations(db, testId, rows)) {
+    for (const [id, point] of historicalPointEvaluations(db, testId, rows, cutoff)) {
       out.set(id, {
         target_mean: point.targetMean, target_sd: point.targetSd, z: Number.isFinite(point.z) ? point.z : null,
         verdict: point.verdict, rules: [...point.rules], accepted: point.accepted,

@@ -8,7 +8,7 @@ type TableData = Record<string, Rows | undefined>;
  * ghi đè: kết nối/trạng thái Firebase của máy này, và cấu hình LIS Gateway
  * (máy nối LIS, kèm token truy cập LIS) và giấy phép gắn với mã máy. */
 export const MACHINE_LOCAL_META_KEYS: readonly string[] = [
-  'firebaseConfig', 'firebaseEmail', 'firebaseLabCode', 'firebaseLastStatus', 'lisGatewaySettings', 'softwareLicense',
+  'firebaseConfig', 'firebaseEmail', 'firebaseLabCode', 'firebaseLastStatus', 'firebaseConflictPending', 'lisGatewaySettings', 'softwareLicense',
 ];
 
 /** Dữ liệu đưa lên đám mây: bỏ các khoá riêng của máy (token LIS, kết nối

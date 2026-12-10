@@ -15,7 +15,7 @@ test('mọi trang ở thanh điều hướng mở được không lỗi', { time
     // Có sẵn một điểm để Westgard, Sigma, Báo cáo có dữ liệu mà vẽ.
     await openPage(page, 'Nhập QC & Biểu đồ');
     await enterValue(page, await todayIn(page), 1, 5.1);
-    const saved = page.locator('.toast-ok', { hasText: 'Đã lưu Mức 1' });
+    const saved = page.locator('[data-toast-kind="ok"]', { hasText: 'Đã lưu Mức 1' });
     await saved.waitFor();
     await saved.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
     const initial = await saved.boundingBox();

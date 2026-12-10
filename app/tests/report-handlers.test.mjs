@@ -22,6 +22,7 @@ const DEFAULT_FORMS = {
   westgard: { formCode: 'BM-WG-01', version: '1.0', effectiveDate: '' },
   sigma: { formCode: 'BM-SS-01', version: '1.0', effectiveDate: '' },
   reagent: { formCode: 'BM-HC-01', version: '1.0', effectiveDate: '' },
+  method: { formCode: 'QC-EP15', version: '1.0', effectiveDate: '' },
   review: { formCode: 'BM-XX-01', version: '1.0', effectiveDate: '' },
   eqa: { formCode: 'BMQL 14-01-24', version: '1.0', effectiveDate: '' },
 };
@@ -35,6 +36,11 @@ assert.deepEqual(savedTemplate, { ok: true, data: { ...DEFAULT_FORMS, sigma: { f
 assert.deepEqual(report.getReportTemplateSettings().sigma, { formCode: 'BM-SS-02', version: '2.0', effectiveDate: '2026-11-01' });
 assert.deepEqual(report.getReportTemplateSettings().iqc, DEFAULT_FORMS.iqc, 'sửa một biểu mẫu không đụng biểu mẫu khác');
 assert.match(db.prepare("SELECT type FROM activity WHERE type LIKE 'Sửa biểu mẫu%' ORDER BY seq DESC LIMIT 1").get()?.type || '', /Báo cáo Six Sigma/);
+assert.equal(report.saveReportTemplateSettings({ data: { kind: 'method', formCode: 'BM-TD-01', version: '2', effectiveDate: '2026-11-01' } }, { ...actor, role: 'viewer' }).ok, false);
+assert.deepEqual(report.saveReportTemplateSettings({ data: { kind: 'method', formCode: 'BM-TD-01', version: '2', effectiveDate: '2026-11-01' } }, actor).data.method,
+  { formCode: 'BM-TD-01', version: '2', effectiveDate: '2026-11-01' });
+assert.deepEqual(report.getReportTemplateSettings().sigma, { formCode: 'BM-SS-02', version: '2.0', effectiveDate: '2026-11-01' });
+assert.match(db.prepare("SELECT type FROM activity WHERE type LIKE 'Sửa biểu mẫu%' ORDER BY seq DESC LIMIT 1").get()?.type || '', /Thẩm định phương pháp/);
 // Bản lưu cũ chỉ có biểu mẫu Sigma: giữ làm biểu mẫu Sigma, loại khác lấy mặc định.
 db.prepare("UPDATE app_meta SET value=? WHERE key='reportTemplateSettings'").run(JSON.stringify({ formCode: 'BM-CU', version: '3' }));
 assert.deepEqual(report.getReportTemplateSettings(), { ...DEFAULT_FORMS, sigma: { formCode: 'BM-CU', version: '3', effectiveDate: '' } });

@@ -11,6 +11,7 @@ import { validateTeaRef, TEA_LAB_SOURCE_LABELS, type TeaRefInput } from '../doma
 import { type IpcResult, nowIso } from './shared';
 import { writeCommand } from './write-command';
 import { quoteIdent } from '../db/sql-ident';
+import { TEA_CATALOG } from '../domain/tea-catalog';
 
 export function createTeaRefHandlers(db: Db) {
 
@@ -165,7 +166,11 @@ export function createTeaRefHandlers(db: Db) {
     const name = String(input.name || analyteId);
     const existing = db.prepare('SELECT * FROM tea_refs WHERE analyte_id=?').get(analyteId) as
       { id: string; clia: number | null; ricos: number | null; lab: number | null; clia_absolute: number | null } | undefined;
-    if (!existing && value == null) return w.noChange({ analyteId });
+    const catalogValue = TEA_CATALOG.find((item) => item.id === analyteId)?.[field] ?? null;
+    // So với giá trị đang có hiệu lực, kể cả khi ô chỉ đang hiển thị mặc định từ danh mục.
+    if ((existing?.[field] ?? catalogValue) === (value ?? catalogValue)) return w.noChange({ analyteId });
+    // Nhập lại đúng mặc định là bỏ ghi đè của ô này, vẫn giữ hồ sơ PXN và ô còn lại.
+    if (value === catalogValue) value = null;
     const label = field === 'clia' ? 'CLIA' : 'Ricos';
     w.commit((tx) => {
       if (existing) {

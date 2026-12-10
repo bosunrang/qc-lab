@@ -11,6 +11,7 @@
 // main tự dựng lại từ `qc_points`.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { makeOperationalQc } from './helpers/operational-fixture.mjs';
 const require = createRequire(import.meta.url);
 
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
@@ -27,6 +28,7 @@ function scenario(n, { lot = 'L1' } = {}) {
   const inst = config.saveInstrument({ data: { name: 'May A' } }, actor).data;
   const test = config.saveTest({ data: { name: 'Natri', instrumentId: inst.id, unit: 'mmol/L' } }, actor).data;
   config.saveTestLevel({ testId: test.id, data: { level: 1, mean: 100, sd: 2 } }, actor);
+  makeOperationalQc(db, { testId: test.id, instrumentId: inst.id, assignments: [{ level: 1, lotNo: lot }] });
   const ins = db.prepare('INSERT INTO qc_points(id,test_id,level,date,run_id,val,lot,qc_mean,qc_sd,voided) VALUES (?,?,?,?,?,?,?,?,?,0)');
   for (let i = 0; i < n; i++) {
     const day = String((i % 28) + 1).padStart(2, '0');

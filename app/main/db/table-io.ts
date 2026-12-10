@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import type { Db } from './sqlite-like';
 import { applySchema, seedInitialRows } from './schema';
 import { withTransaction } from './transaction';
@@ -21,21 +20,6 @@ export function dumpAllTables(db: Db): Record<string, Record<string, unknown>[]>
     out[table] = db.prepare(`SELECT * FROM ${quoteIdent(table)}`).all() as Record<string, unknown>[];
   }
   return out;
-}
-
-/** Chép nguyên CSDL ra một tệp SQLite mới. `VACUUM INTO` do SQLite tự làm
- * theo từng trang, không dựng dữ liệu thành chuỗi trong bộ nhớ như bản JSON
- * cũ (từng phình quá 128 MB ở khoảng 175.000 điểm QC). Không chạy được bên
- * trong transaction, và tệp đích phải chưa tồn tại. */
-export function vacuumInto(db: Db, filePath: string): void {
-  db.prepare('VACUUM INTO ?').run(filePath);
-}
-
-/** Chốt một bản sao an toàn trước khi thay thế toàn bộ dữ liệu. */
-export function writeSafetySnapshot(db: Db, userDataDir: string, filePrefix: string): string {
-  const path = join(userDataDir, `${filePrefix}-${Date.now()}.sqlite`);
-  vacuumInto(db, path);
-  return path;
 }
 
 export type TableData = Record<string, Record<string, unknown>[] | undefined>;

@@ -126,7 +126,9 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
     assert.ok(fixedList.viewport - fixedList.listBottom <= 24, 'danh sách kéo xuống sát đáy cửa sổ như Cấu hình chung');
     assert.equal(fixedList.pageScroll, 0, 'màn chi tiết không dùng thanh cuộn chung của trang');
     await page.locator('.eqa-analysis-main').evaluate((node) => { node.scrollTop = 0; });
-    assert.equal(await page.locator('.eqa-assay-item[aria-pressed=true] .eqa-assay-z').innerText(), '3.40', 'mẫu cuối đạt không che mẫu A không đạt');
+    const assayScore = page.locator('.eqa-assay-item[aria-pressed=true] .eqa-assay-z');
+    assert.equal(await assayScore.innerText(), '3.40', 'mẫu cuối đạt không che mẫu A không đạt');
+    assert.match(await assayScore.getAttribute('class'), /\bis-rej\b/, 'điểm không chấp nhận giữ kiểu hiển thị tương ứng');
     assert.match(await page.locator('.eqa-round-title h2').innerText(), /Glucose · AU5800/);
     await page.screenshot({ path: path.join(shots, 'eqa-analysis.png'), fullPage: true });
     assert.ok((await page.locator('.eqa-assay-list').boundingBox()).width >= 340, 'tên đầy đủ có danh sách rộng hơn bản 220px');

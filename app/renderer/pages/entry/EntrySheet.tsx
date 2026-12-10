@@ -16,9 +16,9 @@ function daysInMonth(year: number, month: number): number { return new Date(year
 /** Lớp CSS của một hàng ngày trong bảng nhập: `today` cho hôm nay; `missing`
  * khi ngày đã qua (hoặc chính hôm nay)
  * mà CHƯA nhập đủ mọi mức đang vận hành (vệt cam bên trái ô Ngày, CSS loại
- * trừ `.today`); `has-data` khi ngày có ít nhất một điểm. */
-function rowClass(date: string, today: string, doneLevels: number, liveLevels: number, hasPoint: boolean): string {
-  return [date === today ? 'today' : '', date <= today && doneLevels < liveLevels ? 'missing' : '', hasPoint ? 'has-data' : '']
+ * trừ `.today`). */
+function rowClass(date: string, today: string, doneLevels: number, liveLevels: number): string {
+  return [date === today ? 'today' : '', date <= today && doneLevels < liveLevels ? 'missing' : '']
     .filter(Boolean).join(' ');
 }
 
@@ -175,7 +175,7 @@ export const EntrySheet = memo(function EntrySheet({
               const dayNote = dayPoints.find((p) => p.note)?.note || '';
               const isToday = date === todayStr;
               return (
-                <tr key={date} className={rowClass(date, todayStr, levels.filter((l) => pointsForDay(l.level, date).length).length, levels.length, dayPoints.length > 0)}>
+                <tr key={date} className={rowClass(date, todayStr, levels.filter((l) => pointsForDay(l.level, date).length).length, levels.length)}>
                   <td><div>{Number(date.slice(8, 10))}</div>{isToday && <div><b>Hôm nay</b></div>}</td>
                   {entryColumns.map((column, columnIndex) => {
                     const runs = pointsForColumnDay(column, date);
@@ -197,7 +197,7 @@ export const EntrySheet = memo(function EntrySheet({
                     const showInput = writable && (!runs.length || extraOpen);
                     const showAddBtn = writable && runs.length > 0 && !extraOpen;
                     return (
-                      <td key={column.key} className={`num qc-run-cell${runs.length ? ' has-data' : ''}${column.parallel ? ' qc-parallel-cell' : ''}`}>
+                      <td key={column.key} className={`num qc-run-cell${column.parallel ? ' qc-parallel-cell' : ''}`} data-has-qc={runs.length > 0 || undefined}>
                         <div className={`qc-run-grid${showAddBtn ? ' has-add-btn' : ''}`}>
                           {previousRuns.map(({ point, lot, mean, sd }) => (
                             <div className="qc-run-slot prev-lot-slot" key={`previous:${lot}:${point.id}`} title={`Lô cũ ${lot} · đã chuyển tiếp · chỉ đọc`}>

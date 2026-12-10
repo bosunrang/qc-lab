@@ -5,14 +5,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { makeOperationalQc } from './helpers/operational-fixture.mjs';
 import { readSigmaPageSources } from './helpers/page-source.mjs';
 const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handlers.js');
 const { createSigmaHandlers } = require('../../app-dist/main/ipc/sigma-handlers.js');
 const { createWestgardHandlers } = require('../../app-dist/main/ipc/westgard-handlers.js');
-const { buildSigmaCohorts } = require('../../app-dist/main/domain/sigma-cohort.js');
-const { westgard } = require('../../app-dist/main/domain/westgard-engine.js');
 const { uncertaintyBudget } = require('../../app-dist/main/domain/sigma-metrics.js');
 
 const actor = { userId: 'u1', username: 'admin', name: 'Quan tri vien', role: 'admin', clientId: 'test-client' };
@@ -23,18 +22,19 @@ function lab(t, levels) {
   const config = createConfigHandlers(db);
   const instrument = config.saveInstrument({ data: { name: 'May A' } }, actor).data;
   const assay = config.saveTest({ data: { name: 'Glucose', instrumentId: instrument.id, unit: 'mmol/L' } }, actor).data;
-  db.prepare("INSERT INTO lot_groups(id,name,active,status) VALUES ('g','Nhom dang chay',1,'active')").run();
   for (const level of levels) {
-    db.prepare('INSERT INTO qc_lots(id,lot_no,level,group_id,exp) VALUES (?,?,?,?,?)').run('l' + level, 'L1', level, 'g', '2027-01-01');
-    config.saveTestLevel({ testId: assay.id, data: { level, mean: 100, sd: 2, qcLotId: 'l' + level } }, actor);
+    config.saveTestLevel({ testId: assay.id, data: { level, mean: 100, sd: 2 } }, actor);
   }
+  makeOperationalQc(db, { testId: assay.id, instrumentId: instrument.id, assignments: levels.map(level => ({ level, lotNo: 'L1' })) });
   return { db, config, assay, sigma: createSigmaHandlers(db), westgardHandlers: createWestgardHandlers(db) };
 }
 /** 30 điểm IQC ổn định (CV ≈ 2,16%) cho một mức trong một tháng. */
 function seedIqc(db, testId, level, month) {
   const insert = db.prepare('INSERT INTO qc_points(id,test_id,level,date,run_id,val,lot,qc_mean,qc_sd,voided) VALUES (?,?,?,?,?,?,?,?,?,0)');
   for (let i = 0; i < 30; i++) {
-    insert.run(`p${month}-${level}-${i}`, testId, level, `2026-${month}-${String(i % 20 + 1).padStart(2, '0')}`, String(i), 100 + (i % 5 - 2) * 1.5, 'L1', 100, 2);
+    // Lệch pha giữa các mức để dữ liệu đối chứng không chạm luật liên mức.
+    const value = 100 + ((i + level - 1) % 5 - 2) * 1.5;
+    insert.run(`p${month}-${level}-${i}`, testId, level, `2026-${month}-${String(i + 1).padStart(2, '0')}`, String(i), value, 'L1', 100, 2);
   }
 }
 /** Payload mức lấy CV từ cohort IQC và đã xác nhận rà soát. */
@@ -67,6 +67,7 @@ test('SG13b: một mức QC đang vận hành không được mượn bảng Sig
   seedIqc(db, assay.id, 1, '08');
   const saved = sigma.savePeriod({ testId: assay.id, period: '2026-08', teaSource: 'ricos', tea: 10, levels: reviewedCohortLevels(sigma, assay.id, '2026-08', [1]) }, actor);
   assert.equal(saved.ok, true);
+  assert.equal(saved.data.levels[0].cohortStatus, 'eligible');
   assert.equal(saved.data.levels[0].qualityDesign, null);
   const page = readSigmaPageSources();
   assert.match(page, /cần tối thiểu 2 mức QC đang vận hành/i);
@@ -80,9 +81,10 @@ test('SG13: không lập được kỳ cho mức chưa khai, nhưng mức cũ v�
 
   // Mức 2 được khai rồi lập kỳ, sau đó bị xoá khỏi cấu hình: kỳ cũ vẫn sửa được.
   config.saveTestLevel({ testId: assay.id, data: { level: 2, mean: 120, sd: 2 } }, actor);
-  assert.equal(sigma.savePeriod({ testId: assay.id, period: '2026-08', teaSource: 'ricos', levels: [{ level: 1, cv: 2, biasEqa: 1 }, { level: 2, cv: 2, biasEqa: 1 }] }, actor).ok, true);
+  const created = sigma.savePeriod({ testId: assay.id, period: '2026-08', teaSource: 'ricos', levels: [{ level: 1, cv: 2, biasEqa: 1 }, { level: 2, cv: 2, biasEqa: 1 }] }, actor);
+  assert.equal(created.ok, true);
   db.prepare('DELETE FROM test_levels WHERE test_id=? AND level=2').run(assay.id);
-  const edit = sigma.savePeriod({ testId: assay.id, period: '2026-08', teaSource: 'ricos', levels: [{ level: 1, cv: 2, biasEqa: 1 }, { level: 2, cv: 3, biasEqa: 1 }] }, actor);
+  const edit = sigma.savePeriod({ testId: assay.id, period: '2026-08', teaSource: 'ricos', expectedRevision: created.data.revision, levels: [{ level: 1, cv: 2, biasEqa: 1 }, { level: 2, cv: 3, biasEqa: 1 }] }, actor);
   assert.equal(edit.ok, true, 'kỳ lịch sử không được khoá cứng vì cấu hình đổi sau');
   assert.equal(edit.data.levels.find((level) => level.level === 2).cv, 3);
 });
@@ -98,37 +100,40 @@ test('SG14: listTestLevels trả cờ operational để Sigma đếm đúng thi�
   assert.match(page, /operationalLevels = .*filter\(\(l\) => l\.operational !== 0\)/, 'SigmaPage phải lọc theo cờ');
 });
 
-test('SG15: cổng cohort dùng đúng ngưỡng > 3 SD của 1-3s', () => {
-  const base = Array.from({ length: 30 }, (_, i) => ({
-    id: 'p' + i, level: 1, lot: 'L1', date: `2026-08-${String(i % 28 + 1).padStart(2, '0')}`, val: 100, voided: 0, qc_mean: 100, qc_sd: 2,
-  }));
-  const at3 = base.map((point, i) => (i === 10 ? { ...point, val: 106 } : point));       // z = 3,000 chẵn
-  const over3 = base.map((point, i) => (i === 10 ? { ...point, val: 106.01 } : point));  // z > 3
-  const [edge] = buildSigmaCohorts(at3, '2026-08', [1], '2026-09-30', new Set());
-  const [beyond] = buildSigmaCohorts(over3, '2026-08', [1], '2026-09-30', new Set());
+test('SG15: nhóm IQC theo kết luận Westgard ở ranh giới 1-3s', t => {
+  const { db, assay, sigma, westgardHandlers } = lab(t, [1]);
+  seedIqc(db, assay.id, 1, '08');
+  const id = 'p08-1-29';
+  const update = db.prepare('UPDATE qc_points SET val=? WHERE id=?');
+  const point = () => westgardHandlers.analyzeLevel(assay.id, 1).points.find(p => p.id === id);
+  const cohorts = () => sigma.listCohorts(assay.id, '2026-08', [1]);
+  update.run(106, id);
+  const [edge] = cohorts();
   assert.equal(edge.outOfControl.rejected, 0);
   assert.equal(edge.status, 'eligible', 'Westgard không loại điểm này nên sẽ không có NCE để gỡ chặn');
-  assert.notEqual(westgard([{ val: 106 }], 100, 2, () => true).F[0].level, 'rej');
+  assert.equal(point().verdict, 'warn');
+  update.run(106.01, id);
+  const [beyond] = cohorts();
   assert.equal(beyond.outOfControl.rejected, 1);
   assert.equal(beyond.status, 'out-of-control');
-  assert.equal(westgard([{ val: 106.01 }], 100, 2, () => true).F[0].level, 'rej');
+  assert.ok(point().rules.includes('1-3s'));
 });
 
 test('SG16: đổi cấu hình luật Westgard không gỡ hiệu lực rà soát IQC; đổi dữ liệu thì có', t => {
   // Cần thiết kế 2 mức thực để có gợi ý Sigma Rules; ca này kiểm fingerprint
   // Westgard, không kiểm nhánh một mức (đã có SG13b).
   const { db, sigma, westgardHandlers, assay } = lab(t, [1, 2]);
-  seedIqc(db, assay.id, 1, '08');
+  for (const level of [1, 2]) seedIqc(db, assay.id, level, '08');
   assert.equal(sigma.savePeriod({ testId: assay.id, period: '2026-08', teaSource: 'ricos', tea: 10, levels: reviewedCohortLevels(sigma, assay.id, '2026-08', [1]) }, actor).ok, true);
   const read = () => sigma.listPeriods(assay.id)[0].levels[0];
   const before = read();
   assert.equal(before.cohortReviewed, true);
   assert.ok(before.qualityDesign);
 
-  westgardHandlers.saveRuleSetting('9x', true, actor);
-  westgardHandlers.saveRuleAction(assay.id, '6x', 'alert', actor);
+  assert.equal(westgardHandlers.saveRuleSetting('9x', true, actor).ok, true);
+  assert.equal(westgardHandlers.saveRuleAction(assay.id, '6x', 'alert', actor).ok, true);
   const afterRules = read();
-  assert.equal(afterRules.cohortStale, false, 'cổng cohort là |z| > 3, không đọc bảng luật');
+  assert.equal(afterRules.cohortStale, false, 'luật mới không đổi kết luận Westgard của lần chạy trước');
   assert.equal(afterRules.cohortReviewed, true);
   assert.deepEqual(afterRules.qualityDesign.rules, before.qualityDesign.rules);
 
@@ -142,12 +147,13 @@ test('SG17: TEa giải từ bậc dự phòng không bị đóng băng thành sn
   // Kỳ chốt nguồn `lab` (chưa có hồ sơ TEa PXN nên không giải được) và không có TEa cấp kỳ.
   db.prepare('INSERT INTO sigma_data(id,test_id,period,tea,tea_source,lv_json) VALUES (?,?,?,?,?,?)')
     .run(`${assay.id}:2026-07`, assay.id, '2026-07', null, 'lab', JSON.stringify([{ level: 1, cv: 2, biasEqa: 1 }]));
-  const before = sigma.listPeriods(assay.id)[0].levels[0];
+  const beforePeriod = sigma.listPeriods(assay.id)[0];
+  const before = beforePeriod.levels[0];
   assert.ok(before.tea > 0, 'vẫn hiển thị được TEa qua bậc dự phòng');
   assert.equal(before.teaSnapshot, null, 'nhưng kỳ chưa từng chụp TEa nào');
 
   // Đúng thứ `levelPayload()` của SigmaPage gửi khi người dùng chỉ sửa CV.
-  assert.equal(sigma.savePeriod({ testId: assay.id, period: '2026-07', teaSource: 'lab',
+  assert.equal(sigma.savePeriod({ testId: assay.id, period: '2026-07', teaSource: 'lab', expectedRevision: beforePeriod.revision,
     levels: [{ level: 1, tea: before.teaSnapshot ?? undefined, cv: 2.5, biasEqa: 1, cvSource: 'manual' }] }, actor).ok, true);
   const stored = JSON.parse(db.prepare('SELECT lv_json FROM sigma_data WHERE id=?').get(`${assay.id}:2026-07`).lv_json)[0];
   assert.equal(stored.tea ?? null, null, 'không ghi cứng giá trị đã giải');
@@ -158,15 +164,20 @@ test('SG17: TEa giải từ bậc dự phòng không bị đóng băng thành sn
 
 test('SG18: MDC vẽ đúng vị trí thật của điểm ngoài thang mặc định', async () => {
   const { transformWithOxc } = await import('vite');
+  const chartColors = await import('../renderer/lib/chart-colors.ts');
   const vm = await import('node:vm');
   const React = require('react');
   const { renderToStaticMarkup } = require('react-dom/server');
   const workflow = readFileSync(new URL('../renderer/lib/sigma-workflow.ts', import.meta.url), 'utf8');
   const { stripTypeScriptTypes } = require('node:module');
   const { mdcRatios } = vm.runInNewContext(stripTypeScriptTypes(workflow.replace(/^import .*;\r?$/gm, '').replace(/export /g, '')) + '\n({mdcRatios})');
+  // Thang bậc Sigma dùng chung, bơm vào biểu đồ vì import đã bị bỏ khi dựng.
+  const sigmaScale = vm.runInNewContext(stripTypeScriptTypes(readFileSync(new URL('../renderer/lib/sigma-scale.ts', import.meta.url), 'utf8').replace(/export /g, '')) + '\n({SIGMA_BOUND_LINES, sigmaLineColor})');
   const source = readFileSync(new URL('../renderer/components/SigmaCharts.tsx', import.meta.url), 'utf8').replace(/^import .*;\r?$/gm, '');
   const transformed = await transformWithOxc(source, 'SigmaCharts.tsx', { jsx: { runtime: 'classic' } });
-  const components = vm.runInNewContext(transformed.code.replace(/export /g, '') + '\n({SigmaMdcChart})', { React, useMemo: React.useMemo, useState: React.useState, mdcRatios });
+  const components = vm.runInNewContext(transformed.code.replace(/export /g, '') + '\n({SigmaMdcChart})', {
+    React, useMemo: React.useMemo, useState: React.useState, mdcRatios, ...sigmaScale, ...chartColors,
+  });
 
   // CV/TEa = 95%, |Bias|/TEa = 130% → Sigma −0,32. Thang cũ kẹp về (60; 100),
   // tức vẽ đúng lên đường 0σ.

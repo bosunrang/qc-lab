@@ -32,7 +32,7 @@ test('kênh công khai chạy khi chưa đăng nhập; kênh khác đòi đăng 
   }
   // Trước GV5 các thao tác đọc này không gọi `ctx.actor()`: người chưa đăng
   // nhập ở máy chính đọc được báo cáo qua DevTools.
-  for (const channel of ['report:queryReport', 'config:listTests', 'entry:queryPoints', 'westgard:listTestSummaries', 'settings:getLabProfile']) {
+  for (const channel of ['report:queryReport', 'report:getMonthlyReviewSignedCopy', 'config:listTests', 'entry:queryPoints', 'westgard:listTestSummaries', 'settings:getLabProfile']) {
     assert.throws(() => gate.guard(channel, none), NotSignedInError, channel);
   }
 });
@@ -77,7 +77,7 @@ test('quyền theo trang được chặn ở main, không chỉ ẩn menu', () =
   const ktv = ctxOf(actorOf('ktv', 'technician'));
   assert.doesNotThrow(() => gate.guard('entry:addPoint', ktv));
   assert.doesNotThrow(() => gate.guard('config:listTests', ktv), 'danh mục dùng chung mọi trang');
-  for (const channel of ['sigma:listPeriods', 'reagent:saveRows', 'report:queryReport', 'nce:get', 'eqa:listRounds', 'eqa:listAssignees', 'method:list', 'method:save']) {
+  for (const channel of ['sigma:listPeriods', 'reagent:saveRows', 'report:queryReport', 'report:getMonthlyReviewSignedCopy', 'nce:get', 'eqa:listRounds', 'eqa:listAssignees', 'method:list', 'method:save']) {
     assert.throws(() => gate.guard(channel, ktv), (error) => error instanceof AccessError && error.code === 'forbidden', channel);
   }
   // Tóm tắt NCE vẫn đọc được: Tổng quan và Báo cáo dùng nó.
@@ -85,6 +85,8 @@ test('quyền theo trang được chặn ở main, không chỉ ẩn menu', () =
   db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(['eqa']), 'ktv');
   assert.doesNotThrow(() => gate.guard('eqa:listAssignees', ktv), 'chọn người phụ trách chỉ cần quyền Ngoại kiểm');
   assert.throws(() => gate.guard('auth:listUsers', ktv), AccessError, 'không mở quyền quản trị người dùng');
+  db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(['report']), 'ktv');
+  assert.doesNotThrow(() => gate.guard('report:getMonthlyReviewSignedCopy', ktv), 'được đọc bản đã ký nếu có quyền xem Báo cáo');
   // Người chỉ xem không vào Cấu hình chung, Nhật ký hay Người dùng.
   const viewer = ctxOf(actorOf('viewer', 'viewer'));
   for (const channel of ['config:saveTest', 'audit:query', 'auth:listUsers', 'backup:export']) {

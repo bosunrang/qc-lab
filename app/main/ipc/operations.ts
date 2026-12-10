@@ -283,6 +283,10 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     listEqaCorrective: { channel: 'eqa:listCorrective', lan: true, run: (ctx, scope) => { ctx.actor(); return eqa.listEqaCorrective(scope); } },
     getEqaCorrectiveEvidence: { channel: 'eqa:getCorrectiveEvidence', lan: true, run: (ctx, input) => { ctx.actor(); return eqa.getEqaCorrectiveEvidence(input); } },
     listMethodStudies: { channel: 'method:list', lan: true, run: (ctx) => { ctx.actor(); return method.list(); } },
+    // Chọn nhanh thông tin phương pháp là nhập liệu của KTV, dùng được cả ở máy trạm.
+    listMethodQuickValues: { channel: 'method:listQuickValues', lan: true, run: (ctx, input) => { ctx.actor(); return method.listQuickValues(input); } },
+    addMethodQuickValue: { channel: 'method:addQuickValue', lan: true, run: (ctx, input) => method.addQuickListValue(input, ctx.actor()) },
+    removeMethodQuickValue: { channel: 'method:removeQuickValue', lan: true, run: (ctx, input) => method.removeQuickListValue(input, ctx.actor()) },
     getMethodStudy: { channel: 'method:get', lan: true, run: (ctx, id) => { ctx.actor(); return method.get(id); } },
     previewMethodWorkbook: { channel: 'method:previewWorkbook', lan: true, run: (ctx, input) => method.preview(input, ctx.actor()) },
     getMethodEvidence: { channel: 'method:getEvidence', lan: true, run: (ctx, input) => { ctx.actor(); return method.getEvidence(input); } },
@@ -340,6 +344,7 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     getReportTemplateSettings: { channel: 'report:getTemplateSettings', lan: true, run: () => report.getReportTemplateSettings() },
     saveReportTemplateSettings: { channel: 'report:saveTemplateSettings', lan: false, run: (ctx, input) => report.saveReportTemplateSettings(input, ctx.actor()) },
     getQcMonthlyReview: { channel: 'report:getMonthlyReview', lan: true, run: (_ctx, ym) => report.getQcMonthlyReview(ym) },
+    getQcMonthlyReviewSignedCopy: { channel: 'report:getMonthlyReviewSignedCopy', lan: true, run: (_ctx, ym, signatureId) => report.getQcMonthlyReviewSignedCopy(ym, signatureId) },
     signQcMonthlyReview: { channel: 'report:signMonthlyReview', lan: false, run: (ctx, input) => report.signQcMonthlyReview(input, ctx.actor()) },
     lockPeriod: { channel: 'report:lockPeriod', lan: false, run: (ctx, input) => report.lockPeriod(input, ctx.actor()) },
     unlockPeriod: { channel: 'report:unlockPeriod', lan: false, run: (ctx, input) => report.unlockPeriod(input, ctx.actor()) },

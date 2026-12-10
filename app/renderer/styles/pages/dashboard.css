@@ -42,12 +42,8 @@
 .dash-test-list td:nth-child(7) .btn{min-width:0;}
 .dash-test-name{font-weight:var(--weight-bold);color:var(--text-primary);}.dash-test-sub,.dash-latest{display:block;margin-top:var(--space-0-5);color:var(--text-tertiary);font-size:var(--text-sm);}
 .dash-level-list{display:flex;flex-wrap:wrap;gap:var(--space-1-5);max-width:440px;}
-/* Trạng thái rỗng nằm thẳng trong vùng danh sách, không dựng thêm thẻ lồng. */
-.dash-test-empty{display:flex;align-items:center;justify-content:center;gap:var(--space-4);min-height:76px;margin:var(--space-4) 0 0;padding:var(--space-3) var(--panel-content-gap);border:0;border-top:1px solid var(--surface-divider);border-radius:0;background:transparent;color:var(--text-tertiary);font-size:var(--text-sm);text-align:left;}
-.dash-test-empty-icon{display:grid;place-items:center;flex:0 0 var(--control-h-compact);width:var(--control-h-compact);height:var(--control-h-compact);border:1px solid var(--accent-border-soft);border-radius:var(--radius-full);background:var(--surface);color:var(--accent);}
-.dash-test-empty-icon svg{width:var(--icon);height:var(--icon);fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;}
-.dash-test-empty>div{display:grid;gap:var(--space-0-5);min-width:0;}
-.dash-test-empty b{color:var(--text-primary);font-size:var(--text-sm);font-weight:var(--weight-bold);}
+/* Giữ chiều cao và đường chia của vùng danh sách khi tìm kiếm không có kết quả. */
+.dash-test-empty{display:grid;min-height:76px;margin:var(--space-4) 0 0;border-top:1px solid var(--surface-divider);}
 .dash-loading-bar{height:6px;margin-top:var(--space-4);border-radius:var(--radius-full);background:color-mix(in srgb,var(--accent) 14%,transparent);overflow:hidden}.dash-loading-bar span{display:block;width:38%;height:100%;border-radius:inherit;background:var(--accent);animation:dash-loading-slide var(--motion-loading) ease-in-out infinite}@keyframes dash-loading-slide{0%{transform:translateX(-110%)}50%{transform:translateX(100%)}100%{transform:translateX(300%)}}
 @media(max-width:1280px){.dash-hero{grid-template-columns:minmax(0,1fr) minmax(260px,.82fr);}}
 @media(max-width:1150px){.dash-hero{grid-template-columns:1fr;}}

@@ -13,7 +13,7 @@ import { Modal } from '../../components/Modal';
 import { DateField } from '../../components/DateField';
 import { RowActionButton } from '../../components/RowActionButton';
 import { reportFormError, confirmDialog, infoDialog, errorDialog, reauthDialog } from '../../state/dialog-store';
-import { normalizeTargetPick, syncTargetRange } from '../../lib/target-range';
+import { normalizeTargetPick, syncTargetRange, targetFieldSelector, type TargetNumberField } from '../../lib/target-range';
 import { vnDate } from '../../lib/format';
 import { todayIso } from '../../state/date-picker-store';
 import { EmptyState } from './shared';
@@ -123,10 +123,10 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
     // lưu xong mới báo lỗi (hồ sơ đã ghi thì không tự rút lại được).
     const criteria: { testId: string; level: number; mean: number; sd: number; low: number | null; high: number | null }[] = [];
     for (const row of document.querySelectorAll<HTMLElement>('.lot-trans-target-table .target-row')) {
-      const read = (selector: string) => row.querySelector<HTMLInputElement>(selector)?.value.trim() || '';
-      if (!read('.tm-mean') && !read('.tm-low') && !read('.tm-high') && !read('.tm-sd')) continue;
+      const read = (field: TargetNumberField) => row.querySelector<HTMLInputElement>(targetFieldSelector(field))?.value.trim() || '';
+      if (!read('mean') && !read('low') && !read('high') && !read('sd')) continue;
       const parsed = normalizeTargetPick({
-        meanRaw: read('.tm-mean'), lowRaw: read('.tm-low'), highRaw: read('.tm-high'), sdRaw: read('.tm-sd'),
+        meanRaw: read('mean'), lowRaw: read('low'), highRaw: read('high'), sdRaw: read('sd'),
         k: Number(row.getAttribute('data-k') || 2) || 2,
       });
       if ('error' in parsed) {
@@ -253,10 +253,10 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
                             chọn từng dòng (`checked disabled readOnly`). */}
                         <label className="lot-assay-check"><input type="checkbox" checked disabled readOnly aria-label={`Đưa ${test.name} vào chuyển lô`} /><span></span></label>
                         <div className="lot-assay-name"><b>{test.name}</b><small>{test.unit || 'Chưa có đơn vị'}</small></div>
-                        <input data-field={`mean:${test.id}:${levelNo}`} className="tm-mean" type="number" step="any" defaultValue={mean ?? ''} placeholder="Trung bình" aria-label={`Trung bình mục tiêu mức ${levelNo} – ${test.name}`} onChange={(event) => syncTargetRange(event.currentTarget, 'target')} />
-                        <input data-field={`low:${test.id}:${levelNo}`} className="tm-low" type="number" step="any" defaultValue={ready ? (mean! - k * sd!).toFixed(decimals) : ''} placeholder="Giới hạn dưới" aria-label={`Giới hạn dưới mức ${levelNo} – ${test.name}`} onChange={(event) => syncTargetRange(event.currentTarget, 'limits')} />
-                        <input data-field={`high:${test.id}:${levelNo}`} className="tm-high" type="number" step="any" defaultValue={ready ? (mean! + k * sd!).toFixed(decimals) : ''} placeholder="Giới hạn trên" aria-label={`Giới hạn trên mức ${levelNo} – ${test.name}`} onChange={(event) => syncTargetRange(event.currentTarget, 'limits')} />
-                        <input data-field={`sd:${test.id}:${levelNo}`} className="tm-sd" type="number" step="any" defaultValue={sd ?? ''} placeholder="Độ lệch chuẩn" aria-label={`Độ lệch chuẩn mức ${levelNo} – ${test.name}`} onChange={(event) => syncTargetRange(event.currentTarget, 'target')} />
+                        <input data-field={`mean:${test.id}:${levelNo}`} data-target-field="mean" type="number" step="any" defaultValue={mean ?? ''} placeholder="Trung bình" aria-label={`Trung bình mục tiêu mức ${levelNo} – ${test.name}`} onChange={(event) => syncTargetRange(event.currentTarget, 'target')} />
+                        <input data-field={`low:${test.id}:${levelNo}`} data-target-field="low" type="number" step="any" defaultValue={ready ? (mean! - k * sd!).toFixed(decimals) : ''} placeholder="Giới hạn dưới" aria-label={`Giới hạn dưới mức ${levelNo} – ${test.name}`} onChange={(event) => syncTargetRange(event.currentTarget, 'limits')} />
+                        <input data-field={`high:${test.id}:${levelNo}`} data-target-field="high" type="number" step="any" defaultValue={ready ? (mean! + k * sd!).toFixed(decimals) : ''} placeholder="Giới hạn trên" aria-label={`Giới hạn trên mức ${levelNo} – ${test.name}`} onChange={(event) => syncTargetRange(event.currentTarget, 'limits')} />
+                        <input data-field={`sd:${test.id}:${levelNo}`} data-target-field="sd" type="number" step="any" defaultValue={sd ?? ''} placeholder="Độ lệch chuẩn" aria-label={`Độ lệch chuẩn mức ${levelNo} – ${test.name}`} onChange={(event) => syncTargetRange(event.currentTarget, 'target')} />
                         <span><b className={`tag ${saved ? 'ok' : 'none'}`}>{status}</b></span>
                       </div>;
                     })}

@@ -159,7 +159,7 @@ export function EqaTestDetail({ testId, onBack, onOpenTest, onOpenRound }: {
             return <button type="button" key={r.test_id} data-eqa-test-id={r.test_id} className={`eqa-assay-item${r.test_id === testId ? ' is-selected' : ''}`} aria-pressed={r.test_id === testId}
               onClick={() => openAssay(r.test_id)}>
               <span><b title={r.test_name}>{r.test_name}</b><small>{r.unit || 'Không ghi đơn vị'} · {new Set(r.cells.map((c) => c.round_id)).size} đợt năm {year}</small></span>
-              <span className={`eqa-assay-z is-${worst?.class ?? 'none'}`} title={`z nặng nhất ở đợt mới nhất năm ${year}`}>{numText(worst?.z)}</span>
+              <span className={`eqa-assay-z${worst?.class ? ` is-${worst.class}` : ''}`} title={`z nặng nhất ở đợt mới nhất năm ${year}`}>{numText(worst?.z)}</span>
             </button>;
           })}</div>}
       </section>

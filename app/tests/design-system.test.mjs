@@ -11,11 +11,13 @@ import test from 'node:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
+import { parse as parseCss } from 'postcss';
 import { readEntryPageSources, readSigmaPageSources } from './helpers/page-source.mjs';
+import { REPORT_TYPOGRAPHY_CSS } from '../main/domain/report-typography.ts';
+import { REPORT_PALETTE_CSS } from '../main/domain/report-palette.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const STYLE_DIR = join(ROOT, 'renderer/styles');
-
 function cssFiles(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
@@ -37,6 +39,9 @@ const pageSrc = PAGE_CSS.map((f) => readFileSync(f, 'utf8')).join('\n')
 const rootBlock = tokensSrc.slice(tokensSrc.indexOf(':root{'), tokensSrc.indexOf('*,*::before'));
 const TOKEN = {};
 for (const m of rootBlock.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) TOKEN[m[1]] = m[2].trim();
+// Tên token khai trong Lớp 1 (primitive), tức trước dấu mốc "LỚP 2".
+const LAYER1 = new Set([...rootBlock.slice(0, rootBlock.indexOf('LỚP 2')).replace(/\/\*[\s\S]*?\*\//g, '')
+  .matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
 
 function flat(name, depth = 0) {
   if (depth > 8) return null;
@@ -44,6 +49,28 @@ function flat(name, depth = 0) {
   if (v === undefined) return null;
   const m = v.match(/^var\((--[a-z0-9-]+)\)$/);
   return m ? flat(m[1], depth + 1) : v;
+}
+
+const FONT_SIZE_TOKENS = new Set([
+  '--text-xs', '--text-sm', '--text-base', '--text-md',
+  '--text-lg', '--text-xl', '--text-2xl',
+  '--title-page', '--title-hero', '--title-panel', '--title-sub',
+  '--title-card', '--title-overline',
+  '--table-head-size', '--table-head-size-sm', '--table-body-size',
+  '--button-font-size', '--sidebar-group-font-size',
+]);
+const MANAGE_CSS = join(STYLE_DIR, 'pages', 'manage.css');
+
+function invalidFontSizes(source, file) {
+  const invalid = [];
+  parseCss(source, { from: file }).walkDecls(/^font-size$/i, (declaration) => {
+    const token = /^var\(\s*(--[a-z0-9-]+)\s*\)$/.exec(declaration.value)?.[1];
+    // Chỉ ẩn ký tự của nút mở cấu hình nâng cao. Dấu +/− từ ::before dùng token cỡ chữ.
+    const hidesAdvancedMarker = declaration.value === '0' && file === MANAGE_CSS
+      && declaration.parent.selector === '.assay-advanced summary>span:last-child';
+    if (declaration.important || (!FONT_SIZE_TOKENS.has(token) && !hidesAdvancedMarker)) invalid.push(declaration);
+  });
+  return invalid;
 }
 
 /* ───────────────────────── HỢP ĐỒNG ───────────────────────── */
@@ -106,9 +133,9 @@ test('các khung xếp dọc dùng khoảng cách 16 px', () => {
 
 test('thang chữ, độ đậm, dãn dòng, khoảng cách, bo góc đúng hình dạng', () => {
   assert.deepEqual(
-    ['2xs', 'xs', 'sm', 'base', 'md', 'lg', 'xl', '2xl'].map((k) => TOKEN[`--text-${k}`]),
-    ['var(--text-xs)', '13px', '13.5px', '14px', '16px', '20px', '24px', '30px'],
-    'thang chữ đọc 14/13.5/13px, tên 2xs cũ dùng cùng cỡ chữ phụ',
+    ['xs', 'sm', 'base', 'md', 'lg', 'xl', '2xl'].map((k) => TOKEN[`--text-${k}`]),
+    ['13px', '13.5px', '14px', '16px', '20px', '24px', '30px'],
+    'thang chữ đọc 14/13.5/13px',
   );
   assert.deepEqual(
     ['normal', 'medium', 'semibold', 'bold'].map((k) => TOKEN[`--weight-${k}`]),
@@ -151,26 +178,38 @@ test('tiêu đề và header bảng đi theo thang, không tự đặt cỡ', ()
   assert.equal(flat('--table-radius'), '8px', 'bảng dữ liệu chỉ bo nhẹ 8px');
   assert.equal(flat('--table-head-tracking-sm'), flat('--table-head-tracking'),
     'bảng gọn không tự đổi typography so với bảng chính');
+});
 
-  // Mọi khai báo cỡ chữ trong CSS trang phải trỏ vào thang, không viết tên
-  // riêng. 16 alias cũ (--type-*, --section-head-size…) đã bị xoá; danh sách
-  // dưới đây là TẤT CẢ những gì được phép đứng sau `font-size:`.
-  const ALLOWED = new Set([
-    '--text-2xs', '--text-xs', '--text-sm', '--text-base', '--text-md',
-    '--text-lg', '--text-xl', '--text-2xl',
-    '--title-page', '--title-hero', '--title-panel', '--title-sub',
-    '--title-card', '--title-overline',
-    '--table-head-size', '--table-head-size-sm', '--table-body-size',
-    '--button-font-size', '--sidebar-group-font-size',
-  ]);
-  const bad = [];
-  for (const file of PAGE_CSS) {
-    const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    for (const m of source.matchAll(/font-size:\s*var\((--[a-z0-9-]+)\)/g)) {
-      if (!ALLOWED.has(m[1])) bad.push(`${relative(ROOT, file)}: font-size:var(${m[1]})`);
-    }
-  }
+test('cỡ chữ trong stylesheet giao diện dùng đúng token đã định', () => {
+  const bad = PAGE_CSS.flatMap((file) => invalidFontSizes(readFileSync(file, 'utf8'), file)
+    .map((declaration) => `${relative(ROOT, file)}:${declaration.source.start.line}: ${declaration}`));
   assert.deepEqual(bad, [], 'dùng một bậc của thang, đừng thêm tên cỡ chữ mới');
+});
+
+test('bộ kiểm cỡ chữ nhận khai báo CSS lồng, bỏ qua chú thích và bắt giá trị ngoài thang', () => {
+  const valid = `
+    /* Cỡ chữ trong chú thích: font-size: 9px */
+    .label::before { content: 'font-size: 9px'; }
+    @media (width < 600px) { .label { FONT-SIZE : var( --text-sm ); } }
+  `;
+  assert.deepEqual(invalidFontSizes(valid), []);
+  const marker = '.assay-advanced summary>span:last-child { font-size: 0 }';
+  assert.deepEqual(invalidFontSizes(marker, MANAGE_CSS), []);
+  assert.equal(invalidFontSizes(marker, join(STYLE_DIR, 'app.css')).length, 1);
+
+  const invalid = `
+    .a { font-size : 15px }
+    .b { font-size: clamp(10px, 1vw, 16px); }
+    .c { font-size: calc(var(--text-sm) + 1px); }
+    .d { font-size: 90%; }
+    .e { font-size: var(--text-sm, 12px); }
+    .f { font-size: var(--space-2); }
+    .g { font-size: var(--text-sm) !important; }
+    .h { font-size: inherit; }
+    .i { font-size: 0; }
+  `;
+  assert.deepEqual(invalidFontSizes(invalid, MANAGE_CSS).map((declaration) => declaration.parent.selector),
+    ['.a', '.b', '.c', '.d', '.e', '.f', '.g', '.h', '.i']);
 });
 
 test('hai mật độ bảng không bị rule trang ghi đè ngược', () => {
@@ -413,6 +452,8 @@ test('mật độ control dùng token component, không viết lại số chuẩ
 test('mọi var() trong CSS đều có định nghĩa và không tham chiếu vòng', () => {
   // Màu Sigma và độ rộng người dùng kéo được đặt inline từ renderer.
   const RUNTIME = new Set(['--sg-color', '--eqa-evidence-width']);
+  // Token bản in được khai trong CSS độc lập, không đưa vào cascade giao diện.
+  const printTokens = new Set([...(REPORT_TYPOGRAPHY_CSS + REPORT_PALETTE_CSS).matchAll(/(--report-[a-z-]+)\s*:/g)].map((match) => match[1]));
   const missing = new Set();
   // Cả style inline trong TSX: `var(--type-body)` ở Westgard từng trỏ vào
   // token đã xoá mà không test nào thấy, vì luật này chỉ đọc CSS.
@@ -420,9 +461,9 @@ test('mọi var() trong CSS đều có định nghĩa và không tham chiếu v�
     const path = join(dir, entry.name);
     return entry.isDirectory() ? codeFiles(path) : /\.tsx?$/.test(entry.name) ? [path] : [];
   });
-  for (const file of [...ALL, ...codeFiles(join(ROOT, 'renderer'))]) {
+  for (const file of [...ALL, ...cssFiles(join(ROOT, 'renderer/print')), ...codeFiles(join(ROOT, 'renderer'))]) {
     for (const m of readFileSync(file, 'utf8').matchAll(/var\((--[a-z0-9-]+)/g)) {
-      if (!(m[1] in TOKEN) && !RUNTIME.has(m[1])) missing.add(`${relative(ROOT, file)}: ${m[1]}`);
+      if (!(m[1] in TOKEN) && !RUNTIME.has(m[1]) && !(!ALL.includes(file) && printTokens.has(m[1]))) missing.add(`${relative(ROOT, file)}: ${m[1]}`);
     }
   }
   assert.deepEqual([...missing], [], 'var() trỏ vào token không tồn tại — trình duyệt bỏ qua cả khai báo');
@@ -473,8 +514,8 @@ test('mọi cặp màu chữ/nền đạt WCAG AA', () => {
   // Vòng focus trên nền tối: sidebar và nút phân đoạn đang chọn.
   for (const bg of ['--sidebar-bg', '--sidebar-active-bg', '--surface-inverse-soft']) need('--focus-ring-on-dark', bg, 3);
 
-  const sigmaSource = readFileSync(join(ROOT, 'renderer/pages/sigma/shared.ts'), 'utf8');
-  const sigmaColors = [...sigmaSource.matchAll(/\bc: '(#[0-9a-f]{6})', label:/g)].map((m) => m[1]);
+  const sigmaSource = readFileSync(join(ROOT, 'renderer/lib/sigma-scale.ts'), 'utf8');
+  const sigmaColors = [...sigmaSource.matchAll(/\bcolor: '(#[0-9a-f]{6})'/g)].map((m) => m[1]);
   assert.ok(sigmaColors.length > 0, 'đọc được bảng màu các thẻ Sigma');
   for (const color of sigmaColors) need('--on-accent', color, 4.5);
 
@@ -483,10 +524,12 @@ test('mọi cặp màu chữ/nền đạt WCAG AA', () => {
   const chartText = /CHART_MUTED_TEXT = '(#[0-9a-f]{6})'/.exec(chartColors)?.[1];
   assert.equal(warningPoint, flat('--warning-accent'), 'điểm cảnh báo cùng màu với chú giải');
   assert.equal(chartText, flat('--text-tertiary'), 'thông báo trong biểu đồ dùng màu chữ phụ chung');
-  const qcChart = readFileSync(join(ROOT, 'renderer/components/QcChart.tsx'), 'utf8');
-  const bands = [...qcChart.matchAll(/\b(?:okBand|okMid|warnBand|rejectBand): '(#[0-9a-f]{6})'/g)].map((m) => m[1]);
+  // Dải nền Levey–Jennings: ±1SD trắng, ±2SD, 2–3SD, ngoài 3SD.
+  const bands = ['CHART_SURFACE', 'CHART_OK_BAND', 'CHART_WARN_BAND', 'CHART_REJECT_BAND']
+    .map((name) => new RegExp(`${name} = '(#[0-9a-f]{6})'`).exec(chartColors)?.[1]).filter(Boolean);
   assert.equal(bands.length, 4, 'đo tương phản trên mọi nền của biểu đồ Levey–Jennings');
-  for (const bg of bands) need(warningPoint, bg, 3);
+  const pointColors = ['CHART_TEAL', 'CHART_DANGER'].map((name) => new RegExp(`${name} = '(#[0-9a-f]{6})'`).exec(chartColors)?.[1]);
+  for (const bg of bands) for (const point of [warningPoint, ...pointColors]) need(point, bg, 3);
   need(chartText, '--surface', 4.5);
   need(chartText, bands[0], 4.5);
 
@@ -526,13 +569,55 @@ test('chỉ dùng độ đậm có file font thật', () => {
 test('CSS trang không được đụng thẳng vào lớp primitive', () => {
   // Primitive là nguyên liệu của tokens.css. Trang dùng chúng nghĩa là đang
   // tự quyết "màu gì" thay vì "dùng để làm gì" — đúng thứ làm UI trôi.
+  // Primitive xác định theo VỊ TRÍ (mọi token khai trong Lớp 1), không theo
+  // tên: trước 04/12/2026 luật chỉ bắt `gray|teal|…-<số>` nên `--ink-*`,
+  // `--dark-*`, `--canvas`, `--auth-overlay-*` lọt qua. Các thang chữ/khoảng
+  // cách/bo góc nằm ở Lớp 1 nhưng được phép dùng trực tiếp.
+  const SCALE = /^--(?:text|weight|leading|space|radius|font)-/;
+  const primitives = Object.keys(TOKEN).filter((name) => LAYER1.has(name) && !SCALE.test(name));
+  assert.ok(primitives.includes('--teal-500') && primitives.includes('--ink-body'), 'đọc được danh sách primitive màu');
   const hits = [];
   for (const file of PAGE_CSS) {
-    for (const m of readFileSync(file, 'utf8').matchAll(/var\((--(?:gray|teal|green|blue|amber|red)-\d+)\)/g)) {
-      hits.push(`${relative(ROOT, file)}: ${m[1]}`);
+    const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const m of source.matchAll(/var\((--[a-z0-9-]+)[),]/g)) {
+      if (primitives.includes(m[1])) hits.push(`${relative(ROOT, file)}: ${m[1]}`);
     }
   }
   assert.deepEqual(hits, [], 'dùng token vai trò ở Lớp 2 thay vì bậc màu thô');
+});
+
+// Lớp 2/3 là vai trò: màu có độ đục viết bằng color-mix() trên primitive, không
+// tự viết hex/rgba(). Trước 04/12/2026 có 18 token như vậy, trong đó
+// `--accent-control-*` dùng mã teal cũ và bóng đổ dùng 5 sắc mực khác nhau.
+test('lớp vai trò và component không viết màu thô', () => {
+  const roleBlock = rootBlock.slice(rootBlock.indexOf('LỚP 2')).replace(/\/\*[\s\S]*?\*\//g, '');
+  const raw = [...roleBlock.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)]
+    .filter(([, , value]) => /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/.test(value)).map(([, name]) => name);
+  assert.deepEqual(raw, [], 'thêm màu mới vào Lớp 1 rồi trỏ tới bằng var()/color-mix()');
+});
+
+// Token không ai dùng là nơi các tên đồng nghĩa và mã màu lẻ tích tụ lại.
+// Đọc cả CSS, TS/TSX của renderer lẫn main (style inline, chuỗi tên token).
+test('mọi token đều có chỗ dùng', () => {
+  // Bậc thang thuộc hợp đồng của hệ thống (test cỡ icon khoá đủ năm bậc).
+  const CONTRACT = new Set(['--icon-lg']);
+  const files = (dir, re) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? files(path, re) : re.test(entry.name) ? [path] : [];
+  });
+  const sources = [...files(join(ROOT, 'renderer'), /\.(?:css|tsx?)$/), ...files(join(ROOT, 'main'), /\.tsx?$/)]
+    .map((file) => {
+      const src = readFileSync(file, 'utf8');
+      // Trong tokens.css chỉ tính chỗ dùng, không tính dòng khai báo.
+      return file === TOKENS_FILE ? src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/--[a-z0-9-]+\s*:/g, '') : src;
+    }).join('\n');
+  // Màu biểu đồ canvas dùng token qua giá trị chép trong `lib/chart-colors.ts`
+  // (ghi "Trùng `--token`" và có test đối chiếu), không qua var().
+  const chartColors = readFileSync(join(ROOT, 'renderer', 'lib', 'chart-colors.ts'), 'utf8');
+  const viaChart = new Set([...chartColors.matchAll(/Trùng `(--[a-z0-9-]+)`/g)].map((m) => m[1]));
+  const unused = Object.keys(TOKEN).filter((name) => !CONTRACT.has(name) && !viaChart.has(name)
+    && !sources.includes(`var(${name})`) && !sources.includes(`var(${name},`));
+  assert.deepEqual(unused, [], 'xoá token không còn ai dùng thay vì để lại');
 });
 
 test('mọi padding/margin/gap đều nằm trên thang khoảng cách', () => {
@@ -648,16 +733,13 @@ test('ghi chú OPSpecs chảy như một đoạn văn, không tách text node th
 });
 
 /* ─────────────────── KHÔNG CÒN RATCHET NÀO ───────────────────
-   Bốn loại giá trị thô dưới đây từng là ratchet mềm (baseline 18/09: 141 màu,
-   6 cỡ chữ, 85 dãn dòng, 28 bo góc). Bước B đã dọn hết về 0, nên chúng thành
-   LUẬT CỨNG: CSS trang không được viết thẳng màu, cỡ chữ, dãn dòng hay bo góc
-   nữa — tất cả đi qua tokens.css. */
+   Các giá trị thô dưới đây đã được dọn hết. Cỡ chữ có phép kiểm riêng đọc
+   đầy đủ giá trị khai báo, kể cả hàm CSS. */
 test('CSS trang không còn giá trị thô nào', () => {
   const found = {
     'màu hex': [...pageSrc.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]),
     'màu hàm': [...pageSrc.matchAll(/\b(?:rgba?|hsla?)\(/g)].map((m) => m[0]),
     '`!important`': [...pageSrc.matchAll(/!important\b/g)].map((m) => m[0]),
-    'cỡ chữ': [...pageSrc.matchAll(/font-size:\s*[0-9.]+(?:px|rem|em)/g)].map((m) => m[0]),
     // Dãn dòng tính bằng px được phép: đó là thủ thuật căn giữa theo chiều dọc
     // trong control cao cố định, không phải nhịp chữ.
     'dãn dòng': [...pageSrc.matchAll(/line-height:\s*[0-9.]+\s*[;}]/g)].map((m) => m[0]),
@@ -675,9 +757,65 @@ test('biểu đồ dùng chung một màu teal, trùng --teal-500', () => {
   const chartColors = readFileSync(join(ROOT, 'renderer', 'lib', 'chart-colors.ts'), 'utf8');
   const teal = /CHART_TEAL = '(#[0-9a-f]{6})'/.exec(chartColors)?.[1];
   assert.equal(teal, /--teal-500:(#[0-9a-f]{6});/.exec(tokensSrc)?.[1]);
-  for (const name of ['QcChart.tsx', 'ReagentChart.tsx']) {
+  for (const name of ['QcChart.tsx', 'ReagentChart.tsx', 'SigmaCharts.tsx']) {
     const source = readFileSync(join(ROOT, 'renderer', 'components', name), 'utf8');
     assert.doesNotMatch(source, /#0e8f8f|#0b747d|#0c6f78/i, `${name} còn mã teal riêng`);
+  }
+});
+
+// Bản in giữ diện mạo riêng (màu thương hiệu, khung, chữ), nhưng màu trạng
+// thái Đạt/Cảnh báo/Loại bỏ và chú giải nét biểu đồ phải trùng màn hình.
+// Trước 04/12/2026 bản in So sánh hoá chất tô "Đạt" xanh lá, đỏ #a43a33 và ô
+// chú giải đường hồi quy khác màu nét vẽ.
+test('bản in dùng đúng màu trạng thái của màn hình', () => {
+  const palette = readFileSync(join(ROOT, 'main', 'domain', 'report-palette.ts'), 'utf8');
+  const pairs = [...palette.matchAll(/'([a-z-]+)': '(#[0-9a-f]{6})', \/\/ (--[a-z0-9-]+)/g)];
+  assert.ok(pairs.length >= 10, 'đọc được bảng màu trạng thái bản in kèm token');
+  for (const [, role, value, token] of pairs) assert.equal(value, flat(token), `--report-${role} phải trùng ${token}`);
+  const reagent = readFileSync(join(ROOT, 'renderer', 'print', 'reagent.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const rule of ['.rc-crit-status.ok', '.rc-crit-status.warn', '.rc-crit-status.rej', '.stat-value.danger', '.reg', '.ideal', '.bias', '.limit']) {
+    const body = new RegExp(`${rule.replace(/\./g, '\\.')}\\{([^}]*)\\}`).exec(reagent)?.[1];
+    assert.ok(body, `không tìm thấy rule ${rule} trong print/reagent.css`);
+    assert.doesNotMatch(body, /#[0-9a-fA-F]{3,8}\b/, `${rule} dùng biến --report-* thay vì mã màu`);
+  }
+});
+
+// Mỗi màu biểu đồ ghi token nó trùng ngay trên dòng khai báo; giá trị phải
+// đúng bằng token. L-J/CUSUM và So sánh hoá chất không tự viết mã màu nào
+// ngoài màu trắng — trước 04/12/2026 màu đỏ "loại bỏ" có ba mã khác nhau.
+test('màu biểu đồ trùng token, biểu đồ không tự viết mã màu', () => {
+  const chartColors = readFileSync(join(ROOT, 'renderer', 'lib', 'chart-colors.ts'), 'utf8');
+  const pairs = [...chartColors.matchAll(/\/\*\*\s*Trùng `(--[a-z0-9-]+)`[^*]*\*\/\s*export const (CHART_[A-Z_]+) = '(#[0-9a-f]{6})'/g)];
+  assert.ok(pairs.length >= 15, 'đọc được bảng màu biểu đồ kèm token');
+  for (const [, token, name, value] of pairs) assert.equal(value, flat(token), `${name} phải trùng ${token}`);
+  const constants = [...chartColors.matchAll(/export const (CHART_[A-Z_]+) = '#/g)].map((m) => m[1]);
+  assert.deepEqual(constants.filter((name) => !pairs.some(([, , n]) => n === name)), [], 'mỗi màu biểu đồ phải ghi token nó trùng');
+  for (const name of ['QcChart.tsx', 'ReagentChart.tsx']) {
+    const source = readFileSync(join(ROOT, 'renderer', 'components', name), 'utf8').replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, '');
+    const raw = [...source.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]).filter((hex) => !/^#f{3}(?:f{3})?$/i.test(hex));
+    assert.deepEqual(raw, [], `${name} lấy màu từ lib/chart-colors.ts`);
+  }
+});
+
+// Thang bậc Sigma (ngưỡng, nhãn, màu) chỉ khai ở `lib/sigma-scale.ts`. Trước
+// 04/12/2026 thẻ, biểu đồ và file xuất mỗi nơi tự khai một bộ: mức "Tốt" là
+// xanh lá trên thẻ nhưng vàng trên biểu đồ, đường 6σ dùng mã teal cũ.
+test('thang màu Sigma chỉ có một nguồn, thẻ/biểu đồ/file xuất dùng chung', () => {
+  const scale = readFileSync(join(ROOT, 'renderer', 'lib', 'sigma-scale.ts'), 'utf8');
+  const gradeColors = [...scale.matchAll(/color: '(#[0-9a-f]{6})'/gi)].map((m) => m[1].toLowerCase());
+  // Chỉ xét màu nền của năm bậc: màu chữ và nền "chưa đủ dữ liệu" (trắng,
+  // xám nhạt, xanh đậm) còn dùng hợp lệ ở chỗ khác của bảng Excel.
+  const gradeArgb = [...scale.matchAll(/min: [^,]+, label: '[^']+', color: '#[0-9a-f]{6}', fill: '(FF[0-9A-F]{6})'/g)].map((m) => m[1]);
+  assert.equal(gradeArgb.length, 5, 'đọc được nền của năm bậc Sigma');
+  assert.equal(new Set(gradeColors).size, gradeColors.length, 'mỗi bậc Sigma một màu riêng');
+  // Mã cũ từng làm lệch thang: vàng 4σ, teal 6σ, hai cặp màu đường ngưỡng 3σ/6σ.
+  const legacy = ['#b59a00', '#0e8f8f', '#cf5a52', '#2f7d5b', '#b83b33', '#216b4a', '#bb4c42', '#1f5c3a'];
+  for (const path of [['components', 'SigmaCharts.tsx'], ['pages', 'sigma', 'shared.ts'], ['lib', 'sigma-summary-export.ts']]) {
+    const source = readFileSync(join(ROOT, 'renderer', ...path), 'utf8').toLowerCase();
+    const file = path.join('/');
+    assert.match(source, /from '[^']*sigma-scale'/, `${file} phải đọc thang từ sigma-scale.ts`);
+    for (const hex of [...gradeColors, ...legacy]) assert.ok(!source.includes(hex), `${file} còn viết thẳng màu bậc Sigma ${hex}`);
+    for (const argb of gradeArgb) assert.ok(!source.includes(`'${argb.toLowerCase()}'`), `${file} còn viết thẳng màu ARGB ${argb}`);
   }
 });
 
@@ -1231,7 +1369,7 @@ test('không còn lớp bí danh: tên đồng nghĩa cũ không được địn
     text-success text-info text-warning text-danger neutral-ink neutral-bg success-ink success-bg info-ink info-bg
     warning-ink warning-bg danger-ink danger-bg sidebar-active-icon sidebar-cloud-text button-height
     button-inline-padding sans mono gap-control gap-content gap-panel gap-group space-2xs space-xs space-sm space-md
-    space-lg space-section space-panel space-xl space-modal radius-pill line-display line-heading line-compact line-body`
+    space-lg space-section space-panel space-xl space-modal radius-pill line-display line-heading line-compact line-body text-2xs`
     .split(/\s+/).filter(Boolean).map((n) => `--${n}`);
   assert.deepEqual(RETIRED.filter((n) => n in TOKEN), [], 'dùng token vai trò đã có thay vì khai lại tên đồng nghĩa');
   assert.doesNotMatch(tokensSrc, /LỚP 4/, 'không dựng lại lớp bí danh');

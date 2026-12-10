@@ -46,13 +46,14 @@ const MAX_AGE_MS = 2000;
  * nên không giữ hết để khỏi tốn bộ nhớ. */
 const MAX_ENTRIES = 8;
 
-function computeActiveEvaluation(db: Db, testId: string): ActiveEvaluation {
+function computeActiveEvaluation(db: Db, testId: string, cutoff?: string): ActiveEvaluation {
   // Panel tắt: vẫn liệt kê mức nhưng không mức nào có điểm (lý do ở
   // đầu tệp `db/operational-levels.ts`).
   const inActivePanel = isTestInActivePanel(db, testId);
   const levels: ActiveLevel[] = listOperationalLevels(db, testId).map((config) => {
     const rows = inActivePanel
-      ? db.prepare('SELECT * FROM qc_points WHERE test_id=? AND level=? AND voided=0 AND lot=?').all(testId, config.level, config.lot_no) as unknown as Omit<ActivePoint, 'runId' | 'qcMean' | 'qcSd'>[]
+      ? db.prepare(`SELECT * FROM qc_points WHERE test_id=? AND level=? AND voided=0 AND lot=?${cutoff ? ' AND date<=?' : ''}`)
+        .all(testId, config.level, config.lot_no, ...(cutoff ? [cutoff] : [])) as unknown as Omit<ActivePoint, 'runId' | 'qcMean' | 'qcSd'>[]
       : [];
     const pts = rows.map((p) => ({ ...p, runId: p.run_id, qcMean: p.qc_mean, qcSd: p.qc_sd })).sort(compareQcPointOrder);
     return { ...config, pts };
@@ -70,7 +71,8 @@ function totalChanges(db: Db): number {
 }
 
 /** Kết quả dùng chung, KHÔNG được sửa: nơi gọi chỉ đọc hoặc chép ra đối tượng mới. */
-export function activeEvaluationOf(db: Db, testId: string): ActiveEvaluation {
+export function activeEvaluationOf(db: Db, testId: string, cutoff?: string): ActiveEvaluation {
+  if (cutoff) return computeActiveEvaluation(db, testId, cutoff);
   let cache = caches.get(db);
   if (!cache) {
     const created: DbCache = { entries: new Map() };

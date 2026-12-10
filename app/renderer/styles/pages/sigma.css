@@ -85,7 +85,7 @@
 .sg-cohort-table{width:100%;min-width:760px;table-layout:fixed;}
 .sg-cohort-table th{font-size:var(--table-head-size-sm);letter-spacing:var(--table-head-tracking-sm);height:var(--table-header-h-sm);text-align:center;background:var(--table-head-bg);color:var(--table-head-ink);border-bottom-color:var(--table-head-border);}.sg-cohort-table td{height:var(--table-row-h);vertical-align:middle;}
 .sg-cohort-table tbody tr{height:var(--table-row-h-compact);}
-.sg-cohort-excluded{display:block;font-size:var(--text-2xs);}
+.sg-cohort-excluded{display:block;font-size:var(--text-xs);}
 /* Nội dung là một câu có `<b>` ở giữa; không dùng flex của `.alert`, nếu
    không text node trước/sau thẻ đậm bị tách thành các cột và rơi dòng giả. */
 .sg-design-note{display:block;width:100%;margin:var(--space-3) 0 0;}

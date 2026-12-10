@@ -2,42 +2,83 @@
 // theo khoảng ngày. Việc dựng tệp (Excel/PDF) nằm ở renderer qua
 // `export:tableXlsx`/`print:htmlToPdf` — xem `docs/APP-PLAN.md` mục 3.8.
 import type { Db } from '../db/sqlite-like';
-import { uid } from '../domain/text-utils';
+import { cleanId, uid } from '../domain/text-utils';
 import { validateLockPeriod, validateUnlockPeriod, type LockPeriodInput, type UnlockPeriodInput } from '../domain/period-lock-validation';
 import { isPeriodLocked as isLocked } from '../db/period-locks';
 import { nceQueueRows } from '../db/nce-evaluation';
 import { hasPeriodOpenItems, periodOpenItems, periodOpenItemsText, type PeriodReviewState } from '../domain/period-review';
 import { isValidYm } from '../domain/period-lock-validation';
-import { REVIEW_CONCLUSION_LABELS, reviewDataFingerprint, summarizeReviewGroup, validateReviewSignature, type ReviewPoint, type ReviewPointStatus } from '../domain/monthly-review';
+import { REVIEW_CONCLUSIONS, REVIEW_CONCLUSION_LABELS, reviewDataFingerprint, summarizeReviewGroup, validateReviewSignature, type ReviewPoint, type ReviewPointStatus } from '../domain/monthly-review';
 import { isoLocalDate } from '../domain/local-date';
 import { acceptedRunPoints } from '../domain/westgard-engine';
 import { activeEvaluationOf } from './active-evaluation';
 import { pointEvaluationsOf } from './point-evaluations';
 import { historicalPointEvaluations } from './historical-evaluation';
 import { listParallelColumns } from './parallel-columns';
-import { REPORT_FORM_LABELS, parseReportTemplates, validateReportTemplate, type ReportTemplateInput } from '../domain/report-template-validation';
+import { REPORT_FORM_LABELS, validateReportTemplate, type ReportTemplateInput } from '../domain/report-template-validation';
+import { readReportTemplateSettings, REPORT_TEMPLATE_META_KEY } from '../db/report-templates';
 import { type IpcResult, nowIso, requireQcConfig } from './shared';
 import { writeCommand } from './write-command';
 // Kiểu hàng báo cáo lấy từ HỢP ĐỒNG dùng chung thay vì khai lại ở đây — bản
 // trước có hai khai báo song song cùng tên và bản ở đây thiếu cột `lot`.
-import type { QcMonthlyReview, QcMonthlyReviewRow, QcMonthlyReviewSignature, ReportPointRow, ReportTemplateSettings } from '../../shared/qc-api';
+import type { QcMonthlyReview, QcMonthlyReviewData, QcMonthlyReviewNce, QcMonthlyReviewPrintIdentity, QcMonthlyReviewRow, QcMonthlyReviewSignature, QcMonthlyReviewSignedCopy, ReportPointRow, ReportTemplateSettings } from '../../shared/qc-api';
 
 export type { ReportPointRow, ReportTemplateSettings };
 
 export interface PeriodLockRow { id: string; ym: string; locked_at: string; locked_by: string; note: string }
 
-const REPORT_TEMPLATE_META_KEY = 'reportTemplateSettings';
+const REVIEW_PRINT_SNAPSHOT_VERSION = 1;
+const recordOf = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+const isCount = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
+function isMonthlyReviewRow(value: unknown): value is QcMonthlyReviewRow {
+  const row = recordOf(value);
+  if (!row || typeof row.decimal_places !== 'number' || !isCount(row.decimal_places) || row.decimal_places > 99
+    || !isCount(row.level) || typeof row.target_changed !== 'boolean') return false;
+  return ['test_id', 'test_name', 'instrument_name', 'unit', 'lot'].every((key) => typeof row[key] === 'string')
+    && ['n', 'accepted', 'rejected', 'unevaluated', 'voided', 'voided_rejected'].every((key) => isCount(row[key]))
+    && ['mean', 'sd', 'cv', 'target_mean', 'target_sd', 'target_cv', 'shift_sd', 'bias_pct']
+      .every((key) => row[key] === null || Number.isFinite(row[key]));
+}
 
+function isMonthlyReviewNce(value: unknown): value is QcMonthlyReviewNce {
+  const row = recordOf(value);
+  return !!row && ['nce_id', 'test_name', 'status', 'error_class', 'detected_at'].every((key) => typeof row[key] === 'string');
+}
+
+function readReviewPrintIdentity(value: unknown): QcMonthlyReviewPrintIdentity | null {
+  const snapshot = recordOf(value);
+  const identity = recordOf(snapshot?.identity);
+  if (snapshot?.version !== REVIEW_PRINT_SNAPSHOT_VERSION || !identity) return null;
+  const { labName, labDept, labAddress, logoData } = identity;
+  if (typeof labName !== 'string' || typeof labDept !== 'string' || typeof labAddress !== 'string' || typeof logoData !== 'string') return null;
+  const form = recordOf(identity.form);
+  if (typeof form?.formCode !== 'string' || typeof form.version !== 'string' || typeof form.effectiveDate !== 'string') return null;
+  // Mẫu đã ký giữ nguyên chuỗi được chụp, kể cả khi quy tắc nhập mẫu đổi.
+  return { labName, labDept, labAddress, logoData, form: { formCode: form.formCode, version: form.version, effectiveDate: form.effectiveDate } };
+}
+
+function readSignedReviewSummary(summaryJson: string, ym: string): Omit<QcMonthlyReviewSignedCopy, 'signature'> | null {
+  let summary: Record<string, unknown> | null;
+  try { summary = recordOf(JSON.parse(summaryJson)); } catch { return null; }
+  if (!summary || summary.ym !== ym) return null;
+  const { rows, nce, open_items } = summary;
+  const totals = recordOf(summary.totals);
+  if (!Array.isArray(rows) || !rows.every(isMonthlyReviewRow) || !Array.isArray(nce) || !nce.every(isMonthlyReviewNce)
+    || typeof open_items !== 'string' || !totals
+    || !['points', 'accepted', 'rejected', 'rejected_runs', 'voided', 'voided_rejected', 'nce', 'nce_open'].every((key) => isCount(totals[key]))) return null;
+
+  // Bản ký cũ chưa lưu nhận diện. Có trường nhưng không đọc được là ảnh
+  // chụp hỏng, không lấy hồ sơ hay mẫu hiện hành để thay thế.
+  const hasPrintSnapshot = Object.hasOwn(summary, 'print_snapshot');
+  const identity = hasPrintSnapshot ? readReviewPrintIdentity(summary.print_snapshot) : null;
+  if (hasPrintSnapshot && !identity) return null;
+  return { data: { ym, rows, nce, totals: totals as QcMonthlyReviewData['totals'], open_items }, identity };
+}
 
 export function createReportHandlers(db: Db) {
   function getReportTemplateSettings(): ReportTemplateSettings {
-    const row = db.prepare('SELECT value FROM app_meta WHERE key=?').get(REPORT_TEMPLATE_META_KEY) as { value?: unknown } | undefined;
-    try {
-      return parseReportTemplates(JSON.parse(String(row?.value || '')));
-    } catch {
-      return parseReportTemplates(null);
-    }
+    return readReportTemplateSettings(db);
   }
 
   const saveReportTemplateSettings = writeCommand(db, 'saveReportTemplateSettings', 'admin', (w, input: { data: ReportTemplateInput }): IpcResult<ReportTemplateSettings> => {
@@ -74,9 +115,12 @@ export function createReportHandlers(db: Db) {
   function reviewState(ym: string, current: { rows: readonly QcMonthlyReviewRow[]; totals: { rejected_runs: number } }): PeriodReviewState {
     const latest = db.prepare('SELECT summary_json FROM qc_month_reviews WHERE ym=? ORDER BY reviewed_at DESC, rowid DESC LIMIT 1').get(ym) as { summary_json: string } | undefined;
     if (!latest) return 'missing';
-    let signed: Parameters<typeof reviewDataFingerprint>[0] = null;
-    try { signed = JSON.parse(latest.summary_json || 'null') as typeof signed; } catch { /* Ảnh chụp hỏng: coi như số liệu đã đổi. */ }
-    return signed && reviewDataFingerprint(signed) === reviewDataFingerprint(current) ? 'current' : 'stale';
+    try {
+      const signed = JSON.parse(latest.summary_json) as Parameters<typeof reviewDataFingerprint>[0];
+      if (Array.isArray(signed?.rows) && signed.rows.every(row => recordOf(row) !== null)
+        && reviewDataFingerprint(signed) === reviewDataFingerprint(current)) return 'current';
+    } catch { /* Ảnh chụp hỏng: coi như số liệu đã đổi. */ }
+    return 'stale';
   }
 
   /** Việc còn tồn của kỳ (`domain/period-review.ts`); rỗng nếu không còn.
@@ -120,7 +164,7 @@ export function createReportHandlers(db: Db) {
   }
 
   /** Số liệu biên bản xem xét QC của tháng `ym` (GV4 mục 2). */
-  function monthlyReviewData(ym: string): Omit<QcMonthlyReview, 'signatures' | 'signature_stale'> {
+  function monthlyReviewData(ym: string): QcMonthlyReviewData {
     const [year, month] = ym.split('-').map(Number);
     const next = month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, '0')}`;
     const from = `${ym}-01`, to = `${next}-01`;
@@ -199,18 +243,44 @@ export function createReportHandlers(db: Db) {
     return { ...data, signatures: signaturesOf(ym), signature_stale: reviewState(ym, data) === 'stale' };
   }
 
+  function getQcMonthlyReviewSignedCopy(ym: unknown, signatureId: unknown): IpcResult<QcMonthlyReviewSignedCopy> {
+    if (typeof ym !== 'string' || ym.length !== 7 || !/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) {
+      return { ok: false, error: { code: 'invalid-period', message: 'Kỳ biên bản phải là một tháng hợp lệ theo định dạng YYYY-MM.' } };
+    }
+    if (typeof signatureId !== 'string' || !signatureId || cleanId(signatureId) !== signatureId) {
+      return { ok: false, error: { code: 'invalid-signature-id', message: 'Mã lần ký biên bản không hợp lệ.' } };
+    }
+    const row = db.prepare(`SELECT id, ym, conclusion, note, reviewer_name, reviewer_username, reviewed_at, summary_json
+      FROM qc_month_reviews WHERE ym=? AND id=?`).get(ym, signatureId) as (QcMonthlyReviewSignature & { summary_json: string }) | undefined;
+    if (!row) return { ok: false, error: { code: 'signed-copy-not-found', message: 'Không tìm thấy lần ký của kỳ biên bản này.' } };
+    const { summary_json, ...signature } = row;
+    const signed = readSignedReviewSummary(summary_json, ym);
+    if (!signed || !REVIEW_CONCLUSIONS.includes(signature.conclusion) || !Number.isFinite(Date.parse(signature.reviewed_at))) {
+      return { ok: false, error: { code: 'signed-copy-corrupt', message: 'Bản đã ký bị hỏng hoặc có định dạng chưa được hỗ trợ.' } };
+    }
+    return { ok: true, data: { ...signed, signature } };
+  }
+
   /** Ký xem xét tháng: người có `qc.config` (ISO 15189:2022 6.2.3, 7.3.7.2).
    * Lưu kèm ảnh chụp số liệu lúc ký; ký lại thì thêm một lần ký mới. */
   const signQcMonthlyReview = writeCommand(db, 'signQcMonthlyReview', requireQcConfig(db), (w, input: { data: { ym?: unknown; conclusion?: unknown; note?: unknown } }): IpcResult<QcMonthlyReviewSignature> => {
     const result = validateReviewSignature(input.data ?? {}, isoLocalDate());
     if (!result.ok) return { ok: false, error: { code: result.code, message: result.message } };
     const { ym, conclusion, note } = result.data;
-    const summary = monthlyReviewData(ym);
-    const id = uid(), at = nowIso();
-    const reviewer = (db.prepare('SELECT name FROM users WHERE id=?').get(w.actor.userId) as { name: string } | undefined)?.name || w.actor.name || w.actor.username;
+    const id = uid();
     w.commit((tx) => {
+      const summary = monthlyReviewData(ym);
+      const at = nowIso();
+      const reviewer = (db.prepare('SELECT name FROM users WHERE id=?').get(w.actor.userId) as { name: string } | undefined)?.name || w.actor.name || w.actor.username;
+      const lab = db.prepare('SELECT name, dept, address, logo_data FROM lab WHERE id=1').get() as { name: string; dept: string; address: string; logo_data: string } | undefined;
+      const identity: QcMonthlyReviewPrintIdentity = {
+        labName: lab?.name ?? '', labDept: lab?.dept ?? '', labAddress: lab?.address ?? '', logoData: lab?.logo_data ?? '',
+        form: getReportTemplateSettings().review,
+      };
+      const print_snapshot = { version: REVIEW_PRINT_SNAPSHOT_VERSION, identity };
+      // Giữ số liệu ở gốc để kiểm tra chữ ký trước khi khoá kỳ như trước.
       db.prepare(`INSERT INTO qc_month_reviews(id,ym,conclusion,note,reviewer_user_id,reviewer_username,reviewer_name,reviewed_at,summary_json)
-        VALUES (?,?,?,?,?,?,?,?,?)`).run(id, ym, conclusion, note, w.actor.userId, w.actor.username, reviewer, at, JSON.stringify(summary));
+        VALUES (?,?,?,?,?,?,?,?,?)`).run(id, ym, conclusion, note, w.actor.userId, w.actor.username, reviewer, at, JSON.stringify({ ...summary, print_snapshot }));
       const t = summary.totals;
       tx.audit('Ký biên bản xem xét QC', `Kỳ ${ym}: ${REVIEW_CONCLUSION_LABELS[conclusion]}${note ? ` — ${note}` : ''} · ${t.points} kết quả, ${t.rejected_runs} lần chạy bị loại, ${t.voided} điểm huỷ, ${t.nce_open}/${t.nce} hồ sơ NCE chưa đóng${summary.open_items ? ` · Còn tồn: ${summary.open_items}` : ''}`, ym);
       tx.changed(['qc_month_reviews']);
@@ -280,7 +350,7 @@ export function createReportHandlers(db: Db) {
       ...(!point.voided ? evaluation.get(point.id) : undefined) }));
   }
 
-  return { getReportTemplateSettings, saveReportTemplateSettings, listPeriodLocks, isPeriodLocked, lockPeriod, unlockPeriod, queryReport, getQcMonthlyReview, signQcMonthlyReview };
+  return { getReportTemplateSettings, saveReportTemplateSettings, listPeriodLocks, isPeriodLocked, lockPeriod, unlockPeriod, queryReport, getQcMonthlyReview, getQcMonthlyReviewSignedCopy, signQcMonthlyReview };
 }
 
 export type ReportHandlers = ReturnType<typeof createReportHandlers>;

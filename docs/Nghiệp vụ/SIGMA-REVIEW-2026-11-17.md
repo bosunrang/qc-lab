@@ -109,6 +109,20 @@ thuần chỉ dùng u(Rw) và u(bias)); u(Rw) đang lấy CV một lô QC (ISO/T
 khuyến nghị độ chụm dài hạn ≥ 6 tháng); tiêu chí "U ≤ TEa" là lựa chọn của
 PXN, không phải ngưỡng chuẩn.
 
+### Xét nhóm IQC theo kết luận Westgard của lần chạy
+
+Sigma dùng cùng nguồn kết luận với Nhập QC và Phân tích Westgard cho lô
+đang chạy, lô song song và lô lịch sử. Đánh giá chuỗi từ đầu lô đến mốc
+chốt của kỳ, theo phiên bản luật của lần chạy, trước khi tách nhóm theo
+mức và lô. Nếu một luật loại lần chạy, mọi mức trong cùng nhóm lô của lần
+chạy đều mang kết luận đó. Cảnh báo vẫn đi vào thống kê như trước.
+
+Theo SB-9, lần chạy bị loại chưa xử lý vẫn nằm trong CV mô tả và chặn
+gợi ý thiết kế QC. Chỉ bỏ các điểm đã được hồ sơ NCE đóng và giải quyết QC
+bao phủ. Nhóm thiếu kết luận Westgard cũng chưa đủ điều kiện. Số liệu kỳ
+đã lưu được giữ nguyên. Khi căn cứ cũ chỉ xét ±3SD hoặc kết luận lần chạy
+đã đổi, cần nạp lô và rà soát lại trước khi dùng gợi ý.
+
 ## 7. Cảnh báo độ không đảm bảo giá trị ấn định (18/11/2026)
 
 Theo yêu cầu người dùng, thay phần tự loại theo N-05 trong SB-5: mẫu có

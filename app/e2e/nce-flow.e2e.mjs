@@ -27,7 +27,7 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await openPage(page, 'Nhập QC & Biểu đồ');
     await page.locator('.qc-sheet-title strong', { hasText: seeded.testName }).waitFor();
     await enterValue(page, today, 1, 5.1);
-    await page.locator('.toast-ok', { hasText: 'Mức 1' }).waitFor();
+    await page.locator('[data-toast-kind="ok"]', { hasText: 'Mức 1' }).waitFor();
     await enterValue(page, today, 2, 17.1);
     await page.locator('.toast-rej', { hasText: '1-3s' }).waitFor();
     // Lần chạy QC lại sau khi xử lý: hai mức đều đạt.

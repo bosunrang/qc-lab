@@ -1,17 +1,18 @@
 import { cleanText } from './text-utils';
-import type { ReportForm, ReportFormKind, ReportTemplateSettings } from '../../shared/qc-api';
+import type { MethodSnapshot, ReportForm, ReportFormKind, ReportTemplateSettings } from '../../shared/qc-api';
 
 /** Các biểu mẫu PDF có kiểm soát tài liệu (ISO 15189:2022 mục 8.3: tài liệu
  * được nhận diện duy nhất, có phiên bản, ngày hiệu lực và đánh số trang).
  * Mỗi loại báo cáo một mã riêng: dùng chung một mã cho mọi PDF thì không
  * phân biệt được bản in thuộc biểu mẫu nào khi lưu hồ sơ. */
-export const REPORT_FORM_KINDS = ['iqc', 'westgard', 'sigma', 'reagent', 'review', 'eqa'] as const satisfies readonly ReportFormKind[];
+export const REPORT_FORM_KINDS = ['iqc', 'westgard', 'sigma', 'reagent', 'method', 'review', 'eqa'] as const satisfies readonly ReportFormKind[];
 
 export const REPORT_FORM_LABELS: Record<ReportFormKind, string> = {
   iqc: 'Báo cáo nội kiểm',
   westgard: 'Phân tích Westgard',
   sigma: 'Báo cáo Six Sigma',
   reagent: 'So sánh hoá chất',
+  method: 'Thẩm định phương pháp',
   review: 'Biên bản xem xét QC tháng',
   eqa: 'Báo cáo ngoại kiểm',
 };
@@ -21,6 +22,7 @@ export const DEFAULT_REPORT_TEMPLATES: ReportTemplateSettings = {
   westgard: { formCode: 'BM-WG-01', version: '1.0', effectiveDate: '' },
   sigma: { formCode: 'BM-SS-01', version: '1.0', effectiveDate: '' },
   reagent: { formCode: 'BM-HC-01', version: '1.0', effectiveDate: '' },
+  method: { formCode: 'QC-EP15', version: '1.0', effectiveDate: '' },
   review: { formCode: 'BM-XX-01', version: '1.0', effectiveDate: '' },
   eqa: { formCode: 'BMQL 14-01-24', version: '1.0', effectiveDate: '' },
 };
@@ -64,6 +66,7 @@ export function parseReportTemplates(raw: unknown): ReportTemplateSettings {
   const result: ReportTemplateSettings = {
     iqc: { ...DEFAULT_REPORT_TEMPLATES.iqc }, westgard: { ...DEFAULT_REPORT_TEMPLATES.westgard },
     sigma: { ...DEFAULT_REPORT_TEMPLATES.sigma }, reagent: { ...DEFAULT_REPORT_TEMPLATES.reagent },
+    method: { ...DEFAULT_REPORT_TEMPLATES.method },
     review: { ...DEFAULT_REPORT_TEMPLATES.review }, eqa: { ...DEFAULT_REPORT_TEMPLATES.eqa },
   };
   if (!raw || typeof raw !== 'object') return result;
@@ -76,4 +79,17 @@ export function parseReportTemplates(raw: unknown): ReportTemplateSettings {
     if (checked.ok) result[kind] = checked.data.form;
   }
   return result;
+}
+
+/** Bản ký dùng đúng biểu mẫu lúc ký. Bản cũ giữ mã/phiên bản trong `template`
+ * và không có ngày hiệu lực; chỉ suy ra thông tin để in, không sửa bản chụp. */
+export function resolveMethodReportForm(snapshot: Pick<MethodSnapshot, 'template' | 'form'> | null, current: ReportForm = DEFAULT_REPORT_TEMPLATES.method): ReportForm {
+  if (!snapshot) return current;
+  if (snapshot.form) return snapshot.form;
+  const split = snapshot.template.lastIndexOf(' v');
+  return {
+    formCode: split < 0 ? snapshot.template : snapshot.template.slice(0, split),
+    version: split < 0 ? '1.0' : snapshot.template.slice(split + 2),
+    effectiveDate: '',
+  };
 }

@@ -6,7 +6,7 @@ import { acceptedRunPoints, rejectedLevelsByRun, pointTarget } from '../domain/w
 import { errorTypeDetail } from '../domain/westgard-rules';
 import { compareQcPointOrder, qcRunKey } from '../domain/sort-order';
 
-export function createHistoricalWestgard(db: Db) {
+export function createHistoricalWestgard(db: Db, cutoff?: string) {
   /** Mean/SD của 1 LÔ CỤ THỂ cho 1 mức — dùng cho tab "Nhóm lô đã dừng/lưu
    * trữ": lô hiện ĐANG gán (`test_levels.qc_lot_id`) thì đọc cột hiện hành;
    * lô đã bị THAY (không còn là lô đang gán) thì tra lại đúng mốc lịch sử
@@ -23,7 +23,8 @@ export function createHistoricalWestgard(db: Db) {
       const entry = [...history].reverse().find(h => h.qcLotId === lotId && h.mean != null && h.sd != null);
       if (entry) return { mean: entry.mean as number, sd: entry.sd as number };
     } catch { /* ignore */ }
-    const snap = db.prepare('SELECT qc_mean,qc_sd FROM qc_points WHERE test_id=? AND level=? AND lot=(SELECT lot_no FROM qc_lots WHERE id=?) AND qc_mean IS NOT NULL AND qc_sd>0 ORDER BY date DESC,rowid DESC LIMIT 1').get(testId, level, lotId) as { qc_mean: number; qc_sd: number } | undefined;
+    const snap = db.prepare(`SELECT qc_mean,qc_sd FROM qc_points WHERE test_id=? AND level=? AND lot=(SELECT lot_no FROM qc_lots WHERE id=?) AND qc_mean IS NOT NULL AND qc_sd>0${cutoff ? ' AND date<=?' : ''} ORDER BY date DESC,rowid DESC LIMIT 1`)
+      .get(testId, level, lotId, ...(cutoff ? [cutoff] : [])) as { qc_mean: number; qc_sd: number } | undefined;
     return snap ? { mean: snap.qc_mean, sd: snap.qc_sd } : null;
   }
 
@@ -75,8 +76,8 @@ export function createHistoricalWestgard(db: Db) {
     const archived = lots.flatMap((lot) => {
       const target = lotMeanSd(testId, lot.level, lot.id);
       if (!target) return [];
-      const rows = db.prepare('SELECT id, date, run_id, val, qc_mean, qc_sd FROM qc_points WHERE test_id=? AND level=? AND lot=? AND voided=0 ORDER BY date, run_id')
-        .all(testId, lot.level, lot.lot_no) as { id: string; date: string; run_id: string; val: number; qc_mean: number | null; qc_sd: number | null }[];
+      const rows = db.prepare(`SELECT id, date, run_id, val, qc_mean, qc_sd FROM qc_points WHERE test_id=? AND level=? AND lot=? AND voided=0${cutoff ? ' AND date<=?' : ''} ORDER BY date, run_id`)
+        .all(testId, lot.level, lot.lot_no, ...(cutoff ? [cutoff] : [])) as { id: string; date: string; run_id: string; val: number; qc_mean: number | null; qc_sd: number | null }[];
       const points = rows.map(row => ({ ...row, runId: row.run_id, qcMean: row.qc_mean, qcSd: row.qc_sd })).sort(compareQcPointOrder);
       return [{ lot, target, points }];
     });

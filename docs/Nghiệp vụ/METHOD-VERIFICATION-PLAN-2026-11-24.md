@@ -80,6 +80,7 @@ Bản kế hoạch dựa trên nguồn công khai. Phòng xét nghiệm cần đ
 - **Excel** có mẫu tiếng Việt tải từ app và mã mẫu/phiên bản. Sheet dữ liệu dùng cột ngày chạy, mã phiên, mã mức, lần lặp, giá trị, đơn vị và ghi chú. Xem trước hiển thị dòng/cột lỗi, trùng khoá, khác đơn vị, ngày không hợp lệ và ô công thức. Chỉ nhập giá trị; kiểm tra kiểu số có dấu phẩy hoặc chấm thập phân theo quy tắc nhất quán. Cho biết sẽ thêm hay thay dòng nào trước khi ghi. Nạp lại cùng tệp cho cùng phạm vi phải an toàn khi thử lại. Ghi bản nhập và dấu vết nguồn trong một giao dịch.
 - **Kết quả** tóm tắt từng mức bằng bảng đặt cạnh tiêu chí. Bảng chi tiết mở theo nhu cầu để xem từng phiên, thành phần ANOVA, sai lệch và điểm được đưa vào tính. Số đo thô và kết quả phân tích luôn truy ngược được tới nhau.
 - **Báo cáo** ưu tiên một trang tóm tắt có mã và phiên bản biểu mẫu, mục đích, phạm vi, số liệu chính, kết luận, hành động sau đánh giá và phần ký. Phụ lục mang bảng gốc, điểm loại/chạy lại, tiêu chí, nguồn, các phép tính và bằng chứng. Bản xem trước và bản in lấy cùng nguồn. Khi mở lại hồ sơ đã ký, báo cáo dùng bản chụp có tên đơn vị, tên người ký và phiên bản biểu mẫu như tại thời điểm ký.
+- **Cấu hình biểu mẫu EP15** nằm cùng các báo cáo khác tại Báo cáo & Biểu mẫu, gồm mã, phiên bản và ngày hiệu lực; mặc định `QC-EP15`, `1.0`, chưa khai ngày hiệu lực. Khi chưa ký, dùng cấu hình hiện hành. Lúc ký, main lưu đủ ba trường trong bản chụp có dấu vân tay. Bản ký cũ chỉ có chuỗi `template` tiếp tục dùng mã/phiên bản cũ và không có ngày hiệu lực; không viết lại bản ký hoặc lấy cấu hình mới để bổ sung ngược.
 - **Đồng bộ giao diện** dùng PageHeader, bảng, nút, trạng thái và token QC Lab hiện có. Giữ chữ 14 / 13,5 / 13 px theo vai trò, khoảng cách dọc 16 px và icon điều hướng 16 px. Kiểm tra chiều rộng 1680, 1366 và 1050 px, điều khiển bằng bàn phím, cuộn bảng và bản in A4. [Hệ thiết kế QC Lab](../DESIGN-SYSTEM.md)
 
 ## 5. Kiến trúc, quyền và lưu trữ
@@ -144,7 +145,7 @@ Cập nhật 24/11/2026. Phân hệ chuyển từ hồ sơ thử Natri sang dùn
 
 ### Giai đoạn B · Tổng quát cho mọi xét nghiệm định lượng
 
-- Danh sách lập hồ sơ gồm mọi xét nghiệm đang hoạt động trên máy đang hoạt động. Xét nghiệm không có đơn vị, như pH, vẫn lập được.
+- Chọn xét nghiệm từ danh mục TEa tham chiếu dùng chung với Cấu hình chung, kể cả xét nghiệm tham chiếu do phòng xét nghiệm bổ sung. Chọn máy đang hoạt động riêng, kể cả khi máy chưa có cấu hình nội kiểm cho xét nghiệm đó. Có thể chỉnh đơn vị gợi ý trước khi lập hồ sơ hoặc để trống với xét nghiệm như pH. Các tiêu chí EP15 vẫn nhập theo căn cứ của kế hoạch xác minh.
 - Số đo và giá trị ấn định nhận số âm và số 0, ví dụ kiềm dư (BE). Tuyên bố độ chụm và giới hạn Bias vẫn phải dương.
 - CV và giới hạn Bias theo phần trăm chỉ dùng khi giá trị ấn định dương. Với pH và các đại lượng thang log, chọn SD và Bias theo đơn vị gốc theo SOP. Bias % hiển thị “—” khi giá trị ấn định bằng 0.
 - Mỗi hồ sơ có 2 hoặc 3 mức. Hệ số UVL dùng phân vị `1 − 0,05/L` của χ², khoảng xác minh Bias dùng phân vị `1 − 0,05/(2L)` của Student, với `L` là số mức đã chốt. Các mức phải khác nhau về mã mẫu và giá trị ấn định.

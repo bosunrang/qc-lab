@@ -1,17 +1,22 @@
 import type { Db } from '../db/sqlite-like';
 import type {
-  IpcResult, MethodCalculation, MethodCandidate, MethodDetail, MethodEvent, MethodPlan, MethodPolicy,
+  Instrument, IpcResult, MethodAssay, MethodCalculation, MethodCandidate, MethodDetail, MethodEvent, MethodPlan, MethodPolicy,
   MethodRelease, MethodReview, MethodRun, MethodSnapshot, MethodStatus, MethodSummary,
+  TeaRef,
 } from '../../shared/qc-api';
 import { hasUserCapability, parseUserCapabilities } from '../domain/capabilities';
-import { blankEp15Plan, blankEp15Runs, calculateEp15, EP15_TEMPLATE, validEp15Run } from '../domain/ep15';
+import { blankEp15Plan, blankEp15Runs, calculateEp15, validEp15Run } from '../domain/ep15';
+import { resolveMethodReportForm } from '../domain/report-template-validation';
+import { readReportTemplateSettings } from '../db/report-templates';
 import { EP15_EVIDENCE_MAX, Ep15InputError, ep15Object, ep15Text, isEp15Date, parseEp15Plan, parseEp15Runs } from '../domain/ep15-input';
 import { parseEp15Workbook } from '../domain/ep15-workbook';
 import { isoLocalDate } from '../domain/local-date';
 import { sha256Hex } from '../domain/sha256';
+import { findTeaSuggestion, teaSuggestions } from '../domain/tea-suggest';
 import { cleanId, uid } from '../domain/text-utils';
 import { type Actor, requireWrite } from './shared';
 import { writeCommandAsync } from './write-command';
+import { createMethodQuickValueHandlers } from './method-quick-value-handlers';
 
 type StoredStudy = MethodSummary & {
   plan_json: string; runs_json: string; review_calc_json: string | null; signed_json: string | null; release_json: string | null;
@@ -74,14 +79,22 @@ const stateActions: Record<MethodStatus, readonly Action[]> = {
 };
 
 export function createMethodHandlers(db: Db) {
-  function candidates(): MethodCandidate[] {
+  function candidateRows() {
     // Mọi xét nghiệm đang hoạt động trên máy đang hoạt động; đơn vị có thể trống (pH).
-    const rows = db.prepare(`SELECT t.id,t.name,t.display_name,t.unit,t.method AS principle,t.reagent,
+    return db.prepare(`SELECT t.id,t.name,t.display_name,t.tea_ref_key,t.unit,t.method AS principle,t.reagent,
       t.instrument_id,i.name AS instrument_name FROM tests t JOIN instruments i ON i.id=t.instrument_id
       WHERE t.active<>0 AND i.active<>0 ORDER BY i.name,t.name,t.id`).all() as
-      (Omit<MethodCandidate, 'test_name'> & { name: string; display_name: string })[];
-    return rows.map(({ id, name, display_name, instrument_id, instrument_name, unit, principle, reagent }) =>
+      (Omit<MethodCandidate, 'test_name'> & { name: string; display_name: string; tea_ref_key: string })[];
+  }
+
+  function candidates(): MethodCandidate[] {
+    return candidateRows().map(({ id, name, display_name, instrument_id, instrument_name, unit, principle, reagent }) =>
       ({ id, test_name: display_name || name, instrument_id, instrument_name, unit: unit.trim(), principle, reagent }));
+  }
+
+  function referenceRows() {
+    return db.prepare('SELECT analyte_id,name,abbreviation,unit,section FROM tea_refs ORDER BY name').all() as
+      Pick<TeaRef, 'analyte_id' | 'name' | 'abbreviation' | 'unit' | 'section'>[];
   }
 
   function policy(): MethodPolicy {
@@ -92,8 +105,12 @@ export function createMethodHandlers(db: Db) {
   }
 
   function list() {
+    const assays: MethodAssay[] = teaSuggestions(referenceRows()).map(({ teaRefKey, displayName, unit, section }) =>
+      ({ tea_ref_key: teaRefKey, name: displayName, unit, section }));
     return {
       candidates: candidates(),
+      assays,
+      instruments: db.prepare('SELECT id,name FROM instruments WHERE active<>0 ORDER BY name,id').all() as Pick<Instrument, 'id' | 'name'>[],
       studies: db.prepare(`SELECT ${summaryColumns} FROM method_studies ORDER BY created_at DESC, study_code, revision DESC`).all() as MethodSummary[],
       policy: policy(),
     };
@@ -123,6 +140,7 @@ export function createMethodHandlers(db: Db) {
     const calculation = signed?.calculation ?? (row.review_calc_json ? parseJson<MethodCalculation>(row.review_calc_json)
       : calculateEp15(plan, runs, Boolean(frozenDate), frozenDate));
     return { study: summary(row), plan, runs, calculation, events: history, signed,
+      form: resolveMethodReportForm(signed, readReportTemplateSettings(db).method),
       release: row.release_json ? parseJson<MethodRelease>(row.release_json) : null };
   }
 
@@ -190,7 +208,7 @@ export function createMethodHandlers(db: Db) {
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(uid(), id, seq, actionLabels[action], actor.userId, actorName, stamp, note,
         priorRuns ? JSON.stringify(priorRuns) : null, source?.name ?? null, source?.hash ?? null, source?.content ?? null);
     };
-    const create = (target: MethodCandidate, testId: string, code: string, revision: number, previousId: string, plan: MethodPlan, note: string) => {
+    const create = (target: Omit<MethodCandidate, 'id'>, testId: string, code: string, revision: number, previousId: string, plan: MethodPlan, note: string) => {
       const id = uid();
       return write.commit((tx) => {
         db.prepare(`INSERT INTO method_studies (${summaryColumns},plan_json,runs_json)
@@ -201,14 +219,36 @@ export function createMethodHandlers(db: Db) {
         );
         recordEvent(id, 1, note);
         tx.audit(actionLabels[action] + ' EP15', note || target.test_name + ' · ' + target.instrument_name, id);
-        tx.changed(['method_studies', 'method_study_events'], [testId]);
+        tx.changed(['method_studies', 'method_study_events'], testId ? [testId] : []);
         return { ok: true as const, data: get(id)! };
       });
     };
 
     if (action === 'create') {
+      if ('teaRefKey' in payload || 'instrumentId' in payload) {
+        const key = cleanId(payload.teaRefKey);
+        const refs = referenceRows();
+        const assay = teaSuggestions(refs).find((item) => item.teaRefKey === key);
+        if (!assay) return fail('invalid', 'Chọn xét nghiệm từ danh mục TEa tham chiếu.');
+        const machine = db.prepare('SELECT id,name FROM instruments WHERE id=? AND active<>0').get(cleanId(payload.instrumentId)) as
+          Pick<Instrument, 'id' | 'name'> | undefined;
+        if (!machine) return fail('invalid', 'Chọn máy xét nghiệm đang hoạt động.');
+        if (payload.unit !== undefined && typeof payload.unit !== 'string') return fail('invalid', 'Đơn vị xét nghiệm không hợp lệ.');
+        const configured = candidateRows().filter((item) => item.instrument_id === machine.id);
+        const linked = configured.filter((item) => item.tea_ref_key === key);
+        // Chỉ điền phương pháp của cấu hình khớp duy nhất trên chính máy đang chọn.
+        const matches = linked.length ? linked : configured.filter((item) => !item.tea_ref_key &&
+          [item.name, item.display_name].some((name) => findTeaSuggestion(name, refs)?.teaRefKey === key));
+        const match = matches.length === 1 ? matches[0] : undefined;
+        const target = {
+          test_name: assay.displayName, instrument_id: machine.id, instrument_name: machine.name,
+          unit: payload.unit === undefined ? assay.unit : ep15Text(payload.unit, 40),
+          principle: match?.principle ?? '', reagent: match?.reagent ?? '',
+        };
+        return create(target, match?.id ?? '', '', 1, '', blankEp15Plan(target.principle, target.reagent), '');
+      }
       const candidate = candidates().find((item) => item.id === cleanId(payload.testId));
-      if (!candidate) return fail('invalid', 'Chọn xét nghiệm Natri có đơn vị và máy đang hoạt động.');
+      if (!candidate) return fail('invalid', 'Chọn xét nghiệm đã cấu hình trên máy đang hoạt động.');
       return create(candidate, candidate.id, '', 1, '', blankEp15Plan(candidate.principle, candidate.reagent), '');
     }
     const row = read(payload.id);
@@ -332,10 +372,11 @@ export function createMethodHandlers(db: Db) {
           if (decision === 'pass' && calculation.decision !== 'pass') return fail('criteria', 'Chỉ ký đạt khi cả hai mức đủ điều kiện và đáp ứng tiêu chí.');
           const review: MethodReview = { decision, rationale, action: followUp, nceRef: ep15Text(item.nceRef, 120) };
           const identity = db.prepare('SELECT name,dept,address,logo_data FROM lab WHERE id=1').get() as MethodSnapshot['identity'] | undefined;
+          const form = readReportTemplateSettings(db).method;
           const snapshot: Omit<MethodSnapshot, 'fingerprint'> = {
             study: { ...summary(row), status: 'signed', row_version: row.row_version + 1, updated_at: stamp },
             plan, runs, calculation, review, events: events(row.id), signedAt: stamp, signer: actorName, signerId: actor.userId,
-            identity: identity ?? { name: '', dept: '', address: '', logo_data: '' }, template: EP15_TEMPLATE,
+            identity: identity ?? { name: '', dept: '', address: '', logo_data: '' }, template: form.formCode + ' v' + form.version, form,
           };
           signed = JSON.stringify({ ...snapshot, fingerprint: sha256Hex(JSON.stringify(snapshot)) });
           reason = rationale;
@@ -371,7 +412,7 @@ export function createMethodHandlers(db: Db) {
       if (!Number(changed.changes)) throw new Error('Phiên bản hồ sơ EP15 vừa thay đổi.');
       recordEvent(row.id, row.row_version + 1, reason, priorRuns, source);
       tx.audit(actionLabels[action] + ' EP15', [row.study_code, 'v' + row.revision, reason, source?.name].filter(Boolean).join(' · '), row.id);
-      tx.changed(['method_studies', 'method_study_events'], [row.test_id]);
+      tx.changed(['method_studies', 'method_study_events'], row.test_id ? [row.test_id] : []);
       return { ok: true as const, data: get(row.id)! };
     });
   });
@@ -393,5 +434,5 @@ export function createMethodHandlers(db: Db) {
     });
   });
 
-  return { list, get, preview, getEvidence, save, savePolicy };
+  return { list, get, preview, getEvidence, save, savePolicy, ...createMethodQuickValueHandlers(db) };
 }

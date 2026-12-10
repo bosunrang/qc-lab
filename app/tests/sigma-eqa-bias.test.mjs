@@ -62,12 +62,15 @@ function fixture() {
   const imported = importRound();
   const view = (period = '2026-09', level = 1) => sigma.eqaBias(assay.id, period, level);
   const rounds = v => v.included.map(s => ({ lab: s.result, target: s.assigned, eqaResultId: s.resultId, label: s.label }));
+  function saveDraft(draft, { period = '2026-09', ...options } = {}) {
+    const current = sigma.listPeriods(assay.id).find((item) => item.period === period);
+    return sigma.savePeriod({ testId: assay.id, period, tea: 10,
+      ...(current ? { expectedRevision: current.revision } : {}), ...draft, ...options }, admin);
+  }
   // Mẫu ngoại kiểm mới đi qua đường áp dụng chung (SB-4b); danh sách rỗng chỉ lưu CV/Bias tay.
-  const save = (rs, options = {}) => sigma.savePeriod({ testId: assay.id, period: '2026-09', tea: 10,
-    levels: [{ level: 1, cv: 2 }], ...(rs.length ? { sharedEqaRounds: rs } : {}), ...options }, admin);
+  const save = (rs, options) => saveDraft({ levels: [{ level: 1, cv: 2 }], ...(rs.length ? { sharedEqaRounds: rs } : {}) }, options);
   // Sửa CV/MU thông thường: gửi lại vòng đã lưu theo từng mức, không áp dụng lại.
-  const keep = (rs, options = {}) => sigma.savePeriod({ testId: assay.id, period: '2026-09', tea: 10,
-    levels: [{ level: 1, cv: 2, eqaRounds: rs }], ...options }, admin);
+  const keep = (rs, options) => saveDraft({ levels: [{ level: 1, cv: 2, eqaRounds: rs }] }, options);
   function conclude(category = 'eqa_administrative') {
     const evidence = eqa.getEqaCorrectiveEvidence({ resultId: imported.results[0].id, runDate: '2026-09-10' });
     const d = must(nce.createNce({ data: { source: 'eqa', eqaResultId: evidence.result.id, expectedEqaFingerprint: evidence.fingerprint, eqaRunDate: evidence.run_date,
@@ -153,12 +156,12 @@ test('SB-4b: Bias chung chỉ từ ngoại kiểm; vòng nhập tay lưu riêng 
     assert.ok(shared.levels.every((l) => l.eqaRounds.length === rounds.length), 'Bias chung áp cho mọi mức');
     // Vòng nhập tay ở mức 2 chỉ đổi mức 2, mức 1 giữ mẫu ngoại kiểm.
     const keep1 = shared.levels.find((l) => l.level === 1).eqaRounds;
-    const perLevel = must(f.sigma.savePeriod({ testId: f.assay.id, period: '2026-09', tea: 10, levels: [{ level: 1, cv: 2, eqaRounds: keep1 }, { level: 2, cv: 3, eqaRounds: [manual] }] }, admin));
+    const perLevel = must(f.sigma.savePeriod({ testId: f.assay.id, period: '2026-09', tea: 10, expectedRevision: shared.revision, levels: [{ level: 1, cv: 2, eqaRounds: keep1 }, { level: 2, cv: 3, eqaRounds: [manual] }] }, admin));
     assert.deepEqual(perLevel.levels.find((l) => l.level === 1).eqaRounds, keep1);
     assert.deepEqual(perLevel.levels.find((l) => l.level === 2).eqaRounds.map((r) => r.eqaResultId), [undefined]);
     // Thêm mẫu ngoại kiểm lẻ vào một mức, hoặc trộn với vòng tay trong một mức: bị chặn.
-    assert.equal(f.sigma.savePeriod({ testId: f.assay.id, period: '2026-09', tea: 10, levels: [{ level: 1, cv: 2, eqaRounds: keep1 }, { level: 2, cv: 3, eqaRounds: rounds }] }, admin).error.code, 'eqa-shared-only');
-    assert.equal(f.sigma.savePeriod({ testId: f.assay.id, period: '2026-09', tea: 10, levels: [{ level: 1, cv: 2, eqaRounds: [...keep1, manual] }, { level: 2, cv: 3, eqaRounds: [manual] }] }, admin).error.code, 'eqa-mixed');
+    assert.equal(f.sigma.savePeriod({ testId: f.assay.id, period: '2026-09', tea: 10, expectedRevision: perLevel.revision, levels: [{ level: 1, cv: 2, eqaRounds: keep1 }, { level: 2, cv: 3, eqaRounds: rounds }] }, admin).error.code, 'eqa-shared-only');
+    assert.equal(f.sigma.savePeriod({ testId: f.assay.id, period: '2026-09', tea: 10, expectedRevision: perLevel.revision, levels: [{ level: 1, cv: 2, eqaRounds: [...keep1, manual] }, { level: 2, cv: 3, eqaRounds: [manual] }] }, admin).error.code, 'eqa-mixed');
   } finally { f.db.close(); }
 });
 
@@ -303,7 +306,7 @@ test('SB-2, SB-7: lấy mẫu từ ngoại kiểm đã nhập; lưu kèm mã k�
     assert.equal(sigma.savePeriod({ testId: assay.id, period: '2026-05', tea: 10, levels: [{ level: 1, cv: 2 }], sharedEqaRounds: tampered }, admin).error.code, 'invalid-eqa-source');
     // Lưu lại kỳ (vd. sửa CV) giữ được vòng đã lưu dù đợt ngoại kiểm có phiên bản mới sau đó.
     round(1, [['A', 5.12, 5], ['B', 15.3, 15]], 'Trung tâm phát hành lại báo cáo đợt 01.');
-    must(sigma.savePeriod({ testId: assay.id, period: '2026-04', tea: 10, levels: [{ level: 1, cv: 2.5, eqaRounds: lv.eqaRounds }] }, admin));
+    must(sigma.savePeriod({ testId: assay.id, period: '2026-04', tea: 10, expectedRevision: saved.revision, levels: [{ level: 1, cv: 2.5, eqaRounds: lv.eqaRounds }] }, admin));
   } finally { db.close(); }
 });
 

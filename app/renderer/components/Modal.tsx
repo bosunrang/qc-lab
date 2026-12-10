@@ -101,7 +101,7 @@ export function Modal({ title, onClose, children, footer, size = 'md', className
   return createPortal(
     // Bấm ra nền khi có lớp khác đè lên (lịch chọn ngày) chỉ đóng lớp đó.
     <div className="modal-bg" onMouseDown={(e) => { if (e.target === e.currentTarget && trap.isTop()) void requestClose(); }}>
-      <div className={`modal modal-${size}${className ? ' ' + className : ''}`} ref={boxRef} role="dialog" aria-modal="true" aria-labelledby="modal-title"
+      <div className={`modal${size === 'md' ? '' : ` modal-${size}`}${className ? ' ' + className : ''}`} ref={boxRef} role="dialog" aria-modal="true" aria-labelledby="modal-title"
         onKeyDown={onKeyDown} onInputCapture={markDirty} onChangeCapture={markDirty}>
         <div className="modal-h">
           <h3 id="modal-title">{title}</h3>

@@ -8,7 +8,7 @@ registerHooks({ resolve(specifier, context, next) {
   }
   return next(specifier, context);
 } });
-const { buildMonthlyReviewPrintHtml, REVIEW_HEADERS, reviewRowCells, reviewRowGroups } = await import('../renderer/lib/monthly-review-print.ts');
+const { buildMonthlyReviewPrintHtml, buildMonthlyReviewSignedCopyHtml, REVIEW_HEADERS, reviewRowCells, reviewRowGroups } = await import('../renderer/lib/monthly-review-print.ts');
 const identity = { labName: 'Phòng xét nghiệm', labDept: '', labAddress: '', logoData: '', form: { formCode: 'BM-XX-01', version: '1.0', effectiveDate: '' } };
 const row = (over = {}) => ({ test_id: 'cl', test_name: 'Chloride (Cl)', instrument_name: 'Máy A', unit: '', decimal_places: 2, level: 1, lot: '1102', n: 10, accepted: 10, rejected: 0, unevaluated: 0, mean: 102, sd: 2, cv: 1.96, target_mean: 102, target_sd: 2, target_cv: 1.96, target_changed: false, shift_sd: 0, bias_pct: 0, voided: 0, voided_rejected: 0, ...over });
 const table = (rows) => buildMonthlyReviewPrintHtml(identity, { ym: '2026-11', rows, nce: [], totals: { points: 0, accepted: 0, rejected: 0, rejected_runs: 0, voided: 0, voided_rejected: 0, nce: 0, nce_open: 0 }, open_items: '', signatures: [] }).match(/<table>([\s\S]*?)<\/table>/)[1];
@@ -42,4 +42,24 @@ test('bản in tháng: giữ số liệu khác lô, escape ô gộp và xử lý
   assert.match(html, /<td>A<\/td>/);
   assert.match(html, /<td>B<\/td>/);
   assert.match(table([]), /<td colspan="15">Không có kết quả QC trong tháng\.<\/td>/);
+});
+
+test('bản ký cũ in dữ liệu đã lưu và ghi rõ phần nhận diện còn thiếu', () => {
+  const data = {
+    ym: '2026-11', rows: [row()], nce: [], open_items: 'Đang theo dõi thiết bị',
+    totals: { points: 10, accepted: 10, rejected: 0, rejected_runs: 0, voided: 0, voided_rejected: 0, nce: 0, nce_open: 0 },
+  };
+  const signature = { id: 'lan-ky-1', ym: data.ym, conclusion: 'monitor', note: 'Rà soát & lưu lịch sử', reviewer_name: 'Người ký cũ', reviewer_username: 'ktv', reviewed_at: '2026-12-01T01:00:00Z' };
+  const legacy = buildMonthlyReviewSignedCopyHtml({ identity: null, data, signature });
+  assert.match(legacy, /Lần ký này chưa lưu thông tin đơn vị và mẫu biểu/);
+  assert.match(legacy, /10 kết quả · 10 dùng thống kê/);
+  assert.match(legacy, /Đang theo dõi thiết bị/);
+  assert.match(legacy, /Rà soát &amp; lưu lịch sử/);
+  assert.match(legacy, /Người xem xét: Người ký cũ/);
+  assert.doesNotMatch(legacy, /Mã biểu mẫu:|Ngày in:|Bản chưa ký/);
+
+  const draft = buildMonthlyReviewPrintHtml(identity, data);
+  assert.match(draft, /Bản chưa ký/);
+  assert.match(draft, /Mã biểu mẫu: BM-XX-01/);
+  assert.doesNotMatch(draft, /Người xem xét: Người ký cũ/);
 });

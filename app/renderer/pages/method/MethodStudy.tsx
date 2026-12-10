@@ -24,6 +24,8 @@ type ReasonAction = 'return' | 'cancel' | 'revise';
 type Preview = { name: string; content: string; runs: MethodRun[]; replaced: number; added: number };
 
 const tabs: readonly [Tab, string][] = [['plan', 'Kế hoạch'], ['data', 'Dữ liệu'], ['result', 'Kết quả'], ['review', 'Phê duyệt']];
+const stepDescriptions = ['Thiết lập tiêu chí', '5 phiên × 5 lần đo', 'Độ chụm và Bias', 'Xem xét kết luận'];
+const stepCompleted = ['Đã chốt', 'Đã gửi xem xét', 'Đã tính kết quả', 'Đã ký'];
 const actions = { return: 'Trả về thực hiện', cancel: 'Huỷ hồ sơ', revise: 'Tạo phiên bản mới' };
 const saveMessages: Partial<Record<Command['action'], string>> = {
   'save-plan': 'Đã lưu nháp kế hoạch.',
@@ -100,6 +102,10 @@ export function MethodStudy({ id, writable, approver, policy, open, hasNewer }: 
         else setError('Hồ sơ không còn trong cơ sở dữ liệu.');
       } else if ((!next || next.study.row_version !== current.current?.study.row_version) && !mutation.current) {
         setStale(true);
+      } else if (next && current.current && !mutation.current && JSON.stringify(next.form) !== JSON.stringify(current.current.form)) {
+        // Đổi cấu hình biểu mẫu chỉ cập nhật phần đầu báo cáo, giữ các ô nháp đang nhập.
+        current.current = { ...current.current, form: next.form };
+        setDetail((previous) => previous ? { ...previous, form: next.form } : previous);
       }
     } catch {
       if (reset) setError('Không tải được hồ sơ. Vui lòng thử lại.');
@@ -108,7 +114,7 @@ export function MethodStudy({ id, writable, approver, policy, open, hasNewer }: 
     }
   }, [id, accept]);
   useEffect(() => { void load(true); }, [load]);
-  useStoreInvalidation(['method_studies'], undefined, () => { if (!mutation.current) void load(false); });
+  useStoreInvalidation(['method_studies', 'report_templates'], undefined, () => { if (!mutation.current) void load(false); });
 
   function editTab(next: Tab) {
     setTab(next);
@@ -253,6 +259,9 @@ export function MethodStudy({ id, writable, approver, policy, open, hasNewer }: 
   const cancellable = writable && (study.status === 'draft' || study.status === 'collecting' || signable);
   const revisable = writable && (study.status === 'signed' || study.status === 'cancelled') && !hasNewer(study);
   const chosenReview = signed?.review ?? review;
+  // Tiến trình chỉ phản ánh trạng thái hồ sơ đã lưu, không suy diễn từ ô nhập nháp.
+  const completedSteps = study.status === 'signed' ? 4 : study.status === 'review' ? 3 : study.status === 'collecting' ? 1 : 0;
+  const currentStep = study.status === 'draft' ? 0 : study.status === 'collecting' ? 1 : study.status === 'review' ? 3 : -1;
   const attachments = detail.events.filter((event) => event.source && /\.pdf$/i.test(event.source.name));
   const actionButtons = <div className="method-toolbar">
     {cancellable && <button type="button" className="btn ghost sm" disabled={buttonsDisabled} onClick={() => showReason('cancel')}>Huỷ hồ sơ</button>}
@@ -263,21 +272,32 @@ export function MethodStudy({ id, writable, approver, policy, open, hasNewer }: 
   </div>;
 
   return <>
-    <div className="method-study-top">
-      <div className="method-toolbar"><button type="button" className="btn ghost sm" disabled={busy} onClick={() => void navigateAway()}>‹ Hồ sơ EP15</button>
-        <b>{study.study_code} · Phiên bản {study.revision}</b><MethodStatusTag status={study.status} />
+    <section className="method-study-header" aria-label="Thông tin và tiến trình hồ sơ">
+      <div className="method-study-top">
+        <button type="button" className="btn ghost sm" disabled={busy} onClick={() => void navigateAway()}>‹ Hồ sơ EP15</button>
+        <div className="method-study-identity">
+          <div className="method-study-title">
+            <h2>{study.test_name}</h2>
+            <MethodStatusTag status={study.status} />
+          </div>
+          <div className="method-study-meta">
+            <span>{study.instrument_name}{study.unit && ' · ' + study.unit}</span>
+            <span>{study.study_code} · Phiên bản {study.revision}</span>
+          </div>
+        </div>
+        <div className="method-study-actions">{actionButtons}</div>
       </div>
-      {actionButtons}
-    </div>
-    <div className="panel method-summary">
-      <div><span>Xét nghiệm · máy</span><b>{study.test_name} · {study.instrument_name}</b></div>
-      <div><span>Thiết kế</span><b>5 ngày × 5 lần lặp · {detail.plan.levels.length} mức</b></div>
-      <div><span>Phiên hợp lệ đã lưu</span><b>{study.valid_runs}/5</b></div>
-      <div><span>SOP</span><b>{detail.plan.sop || 'Chưa điền'}</b></div>
-    </div>
-    <div className="dayseg method-tabs" role="group" aria-label="Hồ sơ xác minh">
-      {tabs.map(([key, label]) => <button type="button" key={key} aria-pressed={tab === key} className={tab === key ? 'on' : ''} onClick={() => editTab(key)}>{label}</button>)}
-    </div>
+      <div className="method-tabs" role="group" aria-label="Hồ sơ xác minh">
+        {tabs.map(([key, label], index) => <button type="button" key={key} aria-label={label} aria-pressed={tab === key}
+          aria-current={currentStep === index ? 'step' : undefined}
+          title={index < completedSteps ? stepCompleted[index] : stepDescriptions[index]}
+          aria-description={index < completedSteps ? stepCompleted[index] : stepDescriptions[index]}
+          className={'method-step' + (tab === key ? ' on' : '') + (index < completedSteps ? ' is-complete' : '')} onClick={() => editTab(key)}>
+          <span className="method-step-index" aria-hidden="true">{index < completedSteps ? '✓' : index + 1}</span>
+          <span>{label}</span>
+        </button>)}
+      </div>
+    </section>
     {stale && <div className="method-error method-toolbar" role="status"><span>Hồ sơ đã thay đổi ở phiên khác.</span>
       <button type="button" className="btn ghost sm" disabled={busy} onClick={() => void reload()}>Tải lại hồ sơ</button></div>}
     {error && <p className="method-error" role="alert">{error}</p>}

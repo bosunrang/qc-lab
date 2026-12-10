@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { makeOperationalQc } from './helpers/operational-fixture.mjs';
 const require = createRequire(import.meta.url);
 
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
@@ -88,7 +89,7 @@ const august = periods.find((period) => period.period === '2026-08');
 assert.ok(Math.abs(august.levels[0].sigma.sigma - lv.sigma.sigma) < 1e-9);
 
 const resaved = sigmaHandlers.savePeriod({
-  testId: test.id, period: '2026-08', tea: 15, teaSource: 'CLIA',
+  testId: test.id, period: '2026-08', tea: 15, teaSource: 'CLIA', expectedRevision: august.revision,
   levels: [{ level: 1, cv: 4, biasEqa: 0.5, uCal: 0.3 }],
 }, actor);
 assert.equal(resaved.ok, true);
@@ -98,7 +99,7 @@ assert.equal(afterResave.find((period) => period.period === '2026-08').levels[0]
 
 // 4b) Đổi kỳ là một giao dịch riêng: không được tạo bản mới rồi để lại bản
 // cũ (KTV có quyền sửa nhưng không có quyền xoá kỳ).
-const renamed = sigmaHandlers.renamePeriod({ id: resaved.data.id, period: '2026-07' }, actor);
+const renamed = sigmaHandlers.renamePeriod({ id: resaved.data.id, period: '2026-07', expectedRevision: resaved.data.revision }, actor);
 assert.equal(renamed.ok, true);
 assert.equal(renamed.data.period, '2026-07');
 const afterRename = sigmaHandlers.listPeriods(test.id);
@@ -115,13 +116,13 @@ assert.ok(noCoA.data.levels[0].mu.missing.includes('u(cal)'));
 assert.ok(noCoA.data.levels[0].mu.missing.includes('u(Cref)'), 'thieu u(Cref) phai vao missing[]');
 assert.equal(noCoA.data.levels[0].mu.uCref, null, 'u(Cref) chua danh gia phai la null, khong duoc la 0');
 const noBiasBranch = sigmaHandlers.savePeriod({
-  testId: test.id, period: '2026-09', tea: 15,
+  testId: test.id, period: '2026-09', tea: 15, expectedRevision: noCoA.data.revision,
   levels: [{ level: 1, cv: 3, biasEqa: 1.2, uCal: 0.5, muBiasMode: 'exclude' }],
 }, actor);
 assert.equal(noBiasBranch.ok, true);
 assert.ok(!noBiasBranch.data.levels[0].mu.missing.includes('u(Cref)'), 'tat nhanh bias thi khong doi u(Cref)');
 assert.equal(noBiasBranch.data.levels[0].mu.complete, true);
-const badUCref = sigmaHandlers.savePeriod({ testId: test.id, period: '2026-09', tea: 15, levels: [{ level: 1, cv: 3, uCref: -1 }] }, actor);
+const badUCref = sigmaHandlers.savePeriod({ testId: test.id, period: '2026-09', tea: 15, expectedRevision: noBiasBranch.data.revision, levels: [{ level: 1, cv: 3, uCref: -1 }] }, actor);
 assert.equal(badUCref.ok, false);
 assert.equal(badUCref.error.code, 'invalid-u-cref');
 assert.equal(noCoA.data.levels[0].mu.uCal, null, 'u(cal) chua danh gia phai la null, khong duoc la 0');
@@ -129,7 +130,7 @@ assert.equal(noCoA.data.levels[0].mu.uCal, null, 'u(cal) chua danh gia phai la n
 // Không được giả định Bias = 0 khi EQA/EQC chưa có: Sigma phải để trống để
 // tránh kết luận năng lực quá lạc quan.
 const missingBias = sigmaHandlers.savePeriod({
-  testId: test.id, period: '2026-09', tea: 15, levels: [{ level: 1, cv: 3 }],
+  testId: test.id, period: '2026-09', tea: 15, expectedRevision: noBiasBranch.data.revision, levels: [{ level: 1, cv: 3 }],
 }, actor);
 assert.equal(missingBias.ok, true);
 assert.equal(missingBias.data.levels[0].sigma, null);
@@ -166,6 +167,7 @@ assert.equal(biasOnlyEqa.ok, false);
 assert.equal(biasOnlyEqa.error.code, 'invalid-eqa-round');
 
 // 8) Nạp CV lô đọc toàn bộ vòng đời lô, nhưng phải có dữ liệu ngay trong kỳ.
+makeOperationalQc(db, { testId: test.id, instrumentId: instrument.id, assignments: [{ level: 1, lotNo: 'LOT-SG' }] });
 for (let i = 0; i < 20; i++) {
   db.prepare('INSERT INTO qc_points(id,test_id,level,date,run_id,lot,val,qc_mean,qc_sd) VALUES (?,?,?,?,?,?,?,?,?)')
     .run(`p${i}`, test.id, 1, `2026-08-${String(i + 1).padStart(2, '0')}`, '', 'LOT-SG', 100 + (i % 2), 100, 2);

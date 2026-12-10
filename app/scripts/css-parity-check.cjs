@@ -1,66 +1,134 @@
 'use strict';
-const fs = require('node:fs');
+const { readFileSync, readdirSync } = require('node:fs');
 const path = require('node:path');
+const { parse: parseCss } = require('postcss');
+const selectorParser = require('postcss-selector-parser');
+const ts = require('typescript');
+const { DYNAMIC, joinValues, writtenValues, visitJsxAttributes } = require('./jsx-source.cjs');
 
-const ROOT = path.join(__dirname, '..', '..');
-const RENDERER = path.join(ROOT, 'app', 'renderer');
-const BASELINE = path.join(ROOT, 'app', 'tests', 'css-dead-class-baseline.json');
+const RENDERER = path.join(__dirname, '..', 'renderer');
+const TSCONFIG = path.join(RENDERER, '..', '..', 'tsconfig.app-renderer.json');
+const CLASS_SPACE = /[\t\n\f\r ]+/;
 
-function walk(dir, ext, out = []) {
-  for (const name of fs.readdirSync(dir)) {
-    const full = path.join(dir, name);
-    if (fs.statSync(full).isDirectory()) walk(full, ext, out);
-    else if (name.endsWith(ext)) out.push(full);
+function selectorClasses(source, file) {
+  const selectors = new Set();
+  const names = new Set();
+  // Chỉ lấy selector có khai báo áp dụng, kể cả quy tắc dùng & lồng bên trong.
+  parseCss(source, { from: file }).walkDecls(declaration => {
+    for (let rule = declaration.parent; rule; rule = rule.parent) {
+      if (rule.type === 'rule') selectors.add(rule.selector);
+    }
+  });
+  const parser = selectorParser(ast => {
+    ast.walkClasses(node => { names.add(node.value); });
+    ast.walkAttributes(node => {
+      if (node.attribute === 'class' && node.operator === '~=') names.add(node.value);
+      if (node.attribute === 'class' && node.operator === '=') {
+        for (const name of node.value.split(CLASS_SPACE).filter(Boolean)) names.add(name);
+      }
+    });
+  });
+  for (const selector of selectors) parser.astSync(selector);
+  return names;
+}
+
+function inlineClassExpression(value, expand) {
+  if (value.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(value) && value.text === 'undefined')) return [''];
+  if (ts.isArrowFunction(value) && !ts.isBlock(value.body)) return expand(value.body);
+  if (!ts.isCallExpression(value) || !ts.isPropertyAccessExpression(value.expression)) return;
+  const { name, expression: receiver } = value.expression;
+  if (name.text === 'trim' && value.arguments.length === 0) return expand(receiver).map(part => part.trim());
+  const separator = value.arguments[0];
+  if (name.text !== 'join' || !separator || !ts.isStringLiteralLike(separator) || !/^[\t\n\f\r ]+$/.test(separator.text)) return;
+
+  let list = ts.skipOuterExpressions(receiver);
+  if (ts.isCallExpression(list) && ts.isPropertyAccessExpression(list.expression)
+    && list.expression.name.text === 'filter' && list.arguments[0]?.getText() === 'Boolean') {
+    list = ts.skipOuterExpressions(list.expression.expression);
   }
-  return out;
+  if (!ts.isArrayLiteralExpression(list)) return;
+  return list.elements.reduce((parts, element, index) =>
+    joinValues(parts, expand(element)).map(part => part + (index === list.elements.length - 1 ? '' : separator.text)), ['']);
 }
 
-const readAll = (files) => files.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
-const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
+function classTypeValues(type) {
+  if (!type) return [DYNAMIC];
+  if (type.isUnion()) return type.types.flatMap(classTypeValues);
+  if (type.isStringLiteral() || type.isNumberLiteral()) return [String(type.value)];
+  return [DYNAMIC];
+}
 
-const usedClasses = new Set();
-for (const file of walk(RENDERER, '.tsx')) {
-  const text = fs.readFileSync(file, 'utf8');
-  for (const match of text.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\})/g)) {
-    const raw = (match[1] || match[2] || '').replace(/\$\{[^}]*\}/g, ' ');
-    // Bỏ token KẾT THÚC bằng '-': đó là tiền tố của class ghép động
-    // (`className={`levels-${n}`}` → sau khi xoá ${...} còn lại 'levels-'),
-    // không phải một class hoàn chỉnh. Class thật (`levels-2`) có rule CSS
-    // riêng; đếm phần cụt là báo chết oan cho code đang chạy đúng.
-    for (const cls of raw.split(/\s+/)) if (/^[a-z][a-z0-9-]{2,}$/i.test(cls) && !cls.endsWith('-')) usedClasses.add(cls);
+function classUses(tree, typeChecker) {
+  const uses = [];
+  const resolve = (value, expand) => inlineClassExpression(value, expand)
+    ?? classTypeValues(typeChecker?.getTypeAtLocation(value));
+  visitJsxAttributes(tree, (name, expression) => {
+    if (name !== 'className') return;
+    const line = tree.getLineAndCharacterOfPosition(expression.getStart(tree)).line + 1;
+    const names = new Set(writtenValues(expression, resolve).flatMap(text => text.split(CLASS_SPACE)));
+    // Chỉ đối chiếu tên đầy đủ, tránh coi tiền tố như levels- là một class.
+    for (const cls of names) if (cls && !cls.includes(DYNAMIC)) uses.push({ cls, line });
+  });
+  return uses;
+}
+
+function screenStyles(html) {
+  const links = html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<link\b[^>]*>/gi);
+  return Array.from(links, ([link]) => /\srel\s*=\s*["']stylesheet["']/i.test(link)
+    ? /\shref\s*=\s*["'](\.\/styles\/[^"']+\.css)["']/i.exec(link)?.[1] : undefined).filter(Boolean);
+}
+
+function rendererProgram(renderer) {
+  const files = readdirSync(renderer, { withFileTypes: true, recursive: true })
+    .filter(entry => entry.isFile() && /\.[jt]sx?$/.test(entry.name))
+    .map(entry => path.join(entry.parentPath, entry.name));
+  const config = ts.getParsedCommandLineOfConfigFile(TSCONFIG, { allowJs: true }, {
+    ...ts.sys,
+    onUnRecoverableConfigFileDiagnostic(diagnostic) {
+      throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'));
+    },
+  });
+  return { files: files.filter(file => /\.[jt]sx$/.test(file)), program: ts.createProgram(files, config.options) };
+}
+
+function checkRenderer(renderer = RENDERER) {
+  const cssCache = new Map();
+  const cssNames = (file) => {
+    if (!cssCache.has(file)) cssCache.set(file, selectorClasses(readFileSync(file, 'utf8'), file));
+    return cssCache.get(file);
+  };
+  const screen = new Set(screenStyles(readFileSync(path.join(renderer, 'index.html'), 'utf8'))
+    .flatMap(href => [...cssNames(path.resolve(renderer, href))]));
+  const used = new Set();
+  const missing = [];
+  const { files, program } = rendererProgram(renderer);
+  const typeChecker = program.getTypeChecker();
+  for (const file of files) {
+    const tree = program.getSourceFile(file);
+    // Một tệp JSX xuất bản in có thể dùng thêm CSS mà chính nó nạp qua ?raw.
+    const print = tree.statements.flatMap(statement => {
+      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) return [];
+      const specifier = statement.moduleSpecifier.text;
+      return /^\.{1,2}\/.*\.css\?raw$/.test(specifier)
+        ? [cssNames(path.resolve(path.dirname(file), specifier.slice(0, -4)))] : [];
+    });
+    for (const { cls, line } of classUses(tree, typeChecker)) {
+      used.add(cls);
+      if (!screen.has(cls) && !print.some(names => names.has(cls))) missing.push({ cls, line, file: path.relative(renderer, file) });
+    }
+  }
+  return { count: used.size, missing };
+}
+
+if (require.main === module) {
+  const { count, missing } = checkRenderer();
+  if (missing.length) {
+    console.error('Class JSX thiếu quy tắc CSS:');
+    for (const { file, line, cls } of missing) console.error(` - ${file}:${line} .${cls}`);
+    process.exitCode = 1;
+  } else {
+    console.log(`Class JSX: ${count} tên kiểm được, tất cả đều có quy tắc CSS.`);
   }
 }
 
-// Bao gồm stylesheet bản in được nạp bằng ?raw; chúng không thuộc CSS màn
-// hình nhưng vẫn là nơi định nghĩa hợp lệ cho các class trong JSX báo cáo.
-const stylesCss = stripComments(readAll(walk(RENDERER, '.css')));
-const hasRule = (cls) => new RegExp('\\.' + cls.replace(/-/g, '\\-') + '(?![\\w-])').test(stylesCss);
-
-const dead = [...usedClasses].filter((cls) => !hasRule(cls)).sort();
-const baseline = fs.existsSync(BASELINE) ? JSON.parse(fs.readFileSync(BASELINE, 'utf8')) : { allowed: [] };
-const allowed = new Set(baseline.allowed || []);
-
-if (process.argv.includes('--update-baseline')) {
-  fs.writeFileSync(BASELINE, JSON.stringify({
-    note: 'Class dùng trong renderer mà không có rule CSS nào trong app/renderer/styles. Phần lớn là class định danh cho JS/test; phần còn lại là class chết chưa dọn. Chỉ siết xuống, không nới thêm bằng tay.',
-    allowed: dead,
-  }, null, 2) + '\n');
-  console.log(`Đã ghi baseline: ${dead.length} class không có rule CSS.`);
-  process.exit(0);
-}
-
-const added = dead.filter((cls) => !allowed.has(cls));
-const fixed = [...allowed].filter((cls) => usedClasses.has(cls) && hasRule(cls)).sort();
-
-console.log(`Class chết: ${usedClasses.size} class app đang dùng, ${dead.length} không có rule CSS (baseline ${allowed.size}).`);
-if (fixed.length) console.log(`  ${fixed.length} class trong baseline nay đã có CSS — chạy --update-baseline để siết: ${fixed.join(', ')}`);
-if (added.length) {
-  console.error(`\nFAIL: ${added.length} class MỚI không có rule CSS màn hình/bản in nào trong app/renderer/:`);
-  for (const cls of added) console.error('  - ' + cls);
-  console.error('\nHoặc viết CSS cho nó, hoặc bỏ class khỏi JSX. Nếu đây là class định danh');
-  console.error('cố ý không style, chạy --update-baseline để ghi nhận.');
-  process.exit(1);
-}
-console.log('Class chết: đạt — không có class mới nào thiếu CSS.');
-
-
+module.exports = { classUses, selectorClasses, checkRenderer };

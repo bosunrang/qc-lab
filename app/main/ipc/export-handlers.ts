@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import ExcelJS from 'exceljs';
 import { type IpcResult } from './shared';
 import { safeSheetName } from '../domain/xlsx-sheet-name';
+import { REPORT_FONT_FAMILY, REPORT_FONT_SIZE } from '../domain/report-typography';
 
 export interface ExportTableInput { sheetName: string; headers: string[]; rows: (string | number | null)[][] }
 
@@ -35,7 +36,7 @@ export async function printHtmlToPdf(parentWin: BrowserWindow, html: string, def
       preferCSSPageSize: true,
       displayHeaderFooter: pageNumbers,
       headerTemplate: '<span></span>',
-      footerTemplate: pageNumbers ? '<div style="width:100%;text-align:center;font:8px Arial,sans-serif;color:#526975">Trang <span class="pageNumber"></span> / <span class="totalPages"></span></div>' : '<span></span>',
+      footerTemplate: pageNumbers ? `<div style="width:100%;text-align:center;font:${REPORT_FONT_SIZE.fine}pt ${REPORT_FONT_FAMILY};color:#526975">Trang <span class="pageNumber"></span> / <span class="totalPages"></span></div>` : '<span></span>',
     });
     const { canceled, filePath } = await dialog.showSaveDialog(parentWin, {
       defaultPath: defaultFileName,

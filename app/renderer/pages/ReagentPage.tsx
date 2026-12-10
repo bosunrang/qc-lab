@@ -24,6 +24,7 @@ import { RowActionButton } from '../components/RowActionButton';
 import { StatsPanel, CriteriaPanel, ReagentCharts } from '../components/ReagentResults';
 import { fmtFixed, MIN_PAIRS } from '../lib/reagent-format';
 import { ReagentToolIcon } from '../components/ReagentToolIcon';
+import { QuickValuePicker } from '../components/QuickValuePicker';
 import { confirmDialog, errorDialog } from '../state/dialog-store';
 import { printHtmlToPdf } from '../lib/export';
 import { loadPrintIdentity } from '../lib/print-document';
@@ -41,45 +42,13 @@ function comparisonLabel(row: ReagentComparisonView): string {
 
 
 function QuickPickerModal({ type, onPick, onClose }: { type: 'operator' | 'sampleType'; onPick: (value: string) => void; onClose: () => void }) {
-  // Danh sách CHUNG toàn app nên giữ ở store (`app_meta`), không phải state
-  // cục bộ của modal — nhờ vậy mở lại modal không phải gọi lại IPC, và mọi
-  // chỗ khác cần "chọn nhanh" đều đọc chung một nguồn.
-  const { quickValues, loadQuickValues, addQuickValue, removeQuickValue } = useReagentStore(useShallow((s) => ({ quickValues: s.quickValues, loadQuickValues: s.loadQuickValues, addQuickValue: s.addQuickValue, removeQuickValue: s.removeQuickValue })));
-  const items = quickValues[type];
-  const [draft, setDraft] = useState('');
   const label = type === 'operator' ? 'người thực hiện' : 'loại mẫu';
-
-  useEffect(() => { loadQuickValues(); }, [loadQuickValues]);
-
-  async function add() {
-    const value = draft.trim();
-    if (!value) return;
-    const result = await addQuickValue(type, value);
-    if (result.ok) setDraft('');
-  }
-  async function removeItem(index: number) {
-    await removeQuickValue(type, index);
-  }
-
-  return (
-    <Modal title={`Chọn nhanh ${label}`} onClose={onClose} guardUnsaved={false}>
-      {!items.length && <EmptyState size="compact">Chưa có {label} trong danh sách.</EmptyState>}
-      {items.map((name, i) => (
-        <div className="mrow" key={name}>
-          <span><b>{name}</b></span>
-          <span className="acts">
-            <button type="button" className="btn teal sm" onClick={() => onPick(name)}>Chọn</button>
-            <RowActionButton kind="delete" label={`Xoá ${name}`} onClick={() => removeItem(i)} />
-          </span>
-        </div>
-      ))}
-      <div className="rc-quick-add">
-        <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={`Thêm ${label} mới`} aria-label={`Thêm ${label} mới`}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} />
-        <button type="button" className="btn teal sm" onClick={add}>Thêm</button>
-      </div>
-    </Modal>
-  );
+  const actions = useMemo(() => ({
+    loadItems: () => window.qcApi.listReagentQuickValues({ type }),
+    addItem: (value: string) => window.qcApi.addReagentQuickValue({ type, value }),
+    removeItem: (index: number) => window.qcApi.removeReagentQuickValue({ type, index }),
+  }), [type]);
+  return <QuickValuePicker label={label} {...actions} onPick={onPick} onClose={onClose} />;
 }
 
 function CreateComparisonModal({ onClose, onCreate }: { onClose: () => void; onCreate: (name: string, unit: string) => Promise<boolean> }) {

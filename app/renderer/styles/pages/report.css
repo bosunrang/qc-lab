@@ -123,6 +123,8 @@
    đứng đầu khung thì sát tiêu đề như mọi khung lọc khác. */
 .report-lock-controls:first-child{margin-top:0;}
 
+.monthly-review-print-choice{grid-column:1/-1;max-width:420px;}
+
 .report-lock-action{
   display:flex;
   align-items:flex-end;

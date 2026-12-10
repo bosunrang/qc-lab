@@ -52,6 +52,7 @@ function num2(value: number): string {
 }
 
 function WestgardTag({ status }: { status: DashboardStatus }) {
+  if (status === 'unevaluated') return <span className="tag none">Chưa đánh giá</span>;
   if (status === 'rej') return <span className="tag rej">Loại bỏ</span>;
   if (status === 'warn') return <span className="tag warn">Cảnh báo</span>;
   return <span className="tag ok">Đạt</span>;
@@ -182,7 +183,7 @@ function LevelPill({ level }: { level: DashboardTestItem['levels'][number] }) {
 function TestRow({ test }: { test: DashboardTestItem }) {
   const navigate = useNavigate();
   return (
-    <tr className={test.status}>
+    <tr>
       <td><div className="dash-test-name">{test.testName}</div><div className="dash-test-sub">{test.instrumentName || 'Chưa gán máy'}</div></td>
       <td><div className="dash-level-list">{test.levels.map((level) => <LevelPill key={level.level} level={level} />)}</div></td>
       <td><TodayTag count={test.todayCount} total={test.levels.length} /></td>
@@ -197,18 +198,24 @@ function TestRow({ test }: { test: DashboardTestItem }) {
 function TestsPanel({ model }: { model: Model }) {
   const { query, status, setQuery, setStatus } = useDashboardStore(useShallow((s) => ({ query: s.query, status: s.status, setQuery: s.setQuery, setStatus: s.setStatus })));
   const admin = isAdmin(useAuthStore((state) => state.user)?.role);
+  const hasEvaluated = model.tests.some(test => test.status !== 'unevaluated');
+  const appliedStatus = !hasEvaluated && status === 'ok' ? 'all' : status;
   const visible = useMemo(() => {
     const normalized = normalizeDashboardSearch(query);
-    return model.tests.filter(test => (status === 'all' || (status === 'missing' ? test.missingToday : test.status === status)) && (!normalized || test.search.includes(normalized)))
+    return model.tests.filter(test => (appliedStatus === 'all' || (appliedStatus === 'missing' ? test.missingToday : test.status === appliedStatus)) && (!normalized || test.search.includes(normalized)))
       .sort((a, b) => dashboardTestRank(a) - dashboardTestRank(b) || a.testName.localeCompare(b.testName, 'vi'));
-  }, [model.tests, query, status]);
+  }, [model.tests, query, appliedStatus]);
   if (!model.tests.length) {
     return <div className="panel"><EmptyState title="Chưa có xét nghiệm đang vận hành" action={admin && <Link className="btn teal" to="/manage" state={{ tab: 'targets' }}>Cấu hình Mean/SD</Link>}>Cần đưa xét nghiệm vào Panel QC, ghép Nhóm lô QC và gán Mean/SD trước khi theo dõi.</EmptyState></div>;
   }
   return <div className="panel"><div className="dash-test-toolbar"><h2 className="panel-title">Danh sách xét nghiệm</h2></div><div className="dash-test-filterbar">
-    <div className="dash-test-tabs">{STATUS_TABS.map(([key, label]) => { const count = key === 'all' ? model.tests.length : model.tests.filter(test => key === 'missing' ? test.missingToday : test.status === key).length; return <button type="button" key={key} className={status === key ? 'on' : ''} onClick={() => setStatus(key)}>{label}<b className="count">{count}</b></button>; })}</div>
+    <div className="dash-test-tabs">{STATUS_TABS.filter(([key]) => hasEvaluated || key !== 'ok').map(([key, label]) => { const count = key === 'all' ? model.tests.length : model.tests.filter(test => key === 'missing' ? test.missingToday : test.status === key).length; return <button type="button" key={key} className={appliedStatus === key ? 'on' : ''} onClick={() => setStatus(key)}>{label}<b className="count">{count}</b></button>; })}</div>
     <div className="dash-test-search"><input type="search" placeholder="Tìm xét nghiệm, máy, lô..." value={query} onChange={event => setQuery(event.target.value)} aria-label="Tìm xét nghiệm" /><span>{visible.length}/{model.tests.length}</span></div>
-  </div>{visible.length ? <div className="dash-test-list"><table className="dash-test-table"><colgroup><col className="dash-col-test" /><col className="dash-col-levels" /><col className="dash-col-today" /><col className="dash-col-points" /><col className="dash-col-westgard" /><col className="dash-col-latest" /><col className="dash-col-actions" /></colgroup><thead><tr><th>Xét nghiệm</th><th>Mức QC / lô</th><th>QC hôm nay</th><th className="num">Tổng điểm</th><th>Westgard</th><th>Gần nhất</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{visible.map(test => <TestRow test={test} key={test.testId} />)}</tbody></table></div> : <div className="dash-test-empty" role="status"><span className="dash-test-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5" /><path d="m15 15 4 4" /></svg></span><div><b>Không tìm thấy xét nghiệm phù hợp</b></div></div>}</div>;
+  </div>{visible.length ? <div className="dash-test-list"><table className="dash-test-table"><colgroup><col className="dash-col-test" /><col className="dash-col-levels" /><col className="dash-col-today" /><col className="dash-col-points" /><col className="dash-col-westgard" /><col className="dash-col-latest" /><col className="dash-col-actions" /></colgroup><thead><tr><th>Xét nghiệm</th><th>Mức QC / lô</th><th>QC hôm nay</th><th className="num">Tổng điểm</th><th>Westgard</th><th>Gần nhất</th><th><span className="sr-only">Thao tác</span></th></tr></thead><tbody>{visible.map(test => <TestRow test={test} key={test.testId} />)}</tbody></table></div> : (
+    <div className="dash-test-empty" role="status">
+      <EmptyState size="compact" title="Không tìm thấy xét nghiệm phù hợp" />
+    </div>
+  )}</div>;
 }
 
 function LoadingView({ subtitle }: { subtitle: string }) {
@@ -231,7 +238,7 @@ export function DashboardPage() {
   const today = todayIso(), model = buildDashboardViewModel(testSummaries, lots, overdueActions);
   // Kẹp 0..100 trước khi vẽ thanh tiến độ.
   const safePercent = Math.max(0, Math.min(100, Number.isFinite(model.kpi.completionPercent) ? model.kpi.completionPercent : 0));
-  return <><PageHeader title="Tổng quan" subtitle={subtitle} /><div className="dash-hero"><div className="dash-status"><div className="eyebrow">Trạng thái trực ca · {dateText(today)}</div><h2>{model.mood}</h2><p>{model.moodText}</p><div className="dash-progress"><span style={{ width: `${safePercent}%` }} /></div><div className="hint flow-item">{model.kpi.completeTests}/{model.tests.length || 0} xét nghiệm đã đủ QC hôm nay · {safePercent}% hoàn tất</div></div><div className="dash-kpis">{([
+  return <><PageHeader title="Tổng quan" subtitle={subtitle} /><div className="dash-hero"><div className="dash-status"><div className="eyebrow">Trạng thái trực ca · {dateText(today)}</div><h2>{model.mood}</h2><p>{model.moodText}</p>{model.tests.length > 0 && <><div className="dash-progress"><span style={{ width: `${safePercent}%` }} /></div><div className="hint flow-item">{model.kpi.completeTests}/{model.tests.length} xét nghiệm đã đủ QC hôm nay · {safePercent}% hoàn tất</div></>}</div><div className="dash-kpis">{([
     ['Xét nghiệm', model.tests.length], ['Điểm QC', model.kpi.totalPoints], ['Vi phạm', model.kpi.rejected, 'danger'], ['QC hôm nay', model.kpi.todayPoints, 'accent'],
   ] as [string, number, StatTone?][]).map(([label, value, tone]) => <StatCard key={label} label={label} value={value} tone={tone} />)}</div></div><div className="dash-main"><div className="panel" role="region" aria-label="Cần xử lý / Theo dõi"><h2 className="panel-title">Cần xử lý / Theo dõi</h2><FollowupPanel model={model} /></div><div className="panel"><h2 className="panel-title">Lô &amp; hạn dùng</h2><div className="dash-list"><ExpiringLots model={model} /></div></div></div><TestsPanel model={model} /></>;
 }

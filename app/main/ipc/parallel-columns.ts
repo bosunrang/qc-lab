@@ -12,9 +12,9 @@ import type { ActivePoint } from './active-evaluation';
 
 export type TransitionCriterion = { testId: string; level: number; mean: number; sd: number; low?: number | null; high?: number | null };
 
-export function pointsForLot(db: Db, testId: string, level: number, lot: string): ActivePoint[] {
-  const rows = db.prepare('SELECT * FROM qc_points WHERE test_id=? AND level=? AND voided=0 AND lot=? ORDER BY date,run_id')
-    .all(testId, level, lot) as unknown as Omit<ActivePoint, 'runId' | 'qcMean' | 'qcSd'>[];
+export function pointsForLot(db: Db, testId: string, level: number, lot: string, cutoff?: string): ActivePoint[] {
+  const rows = db.prepare(`SELECT * FROM qc_points WHERE test_id=? AND level=? AND voided=0 AND lot=?${cutoff ? ' AND date<=?' : ''} ORDER BY date,run_id`)
+    .all(testId, level, lot, ...(cutoff ? [cutoff] : [])) as unknown as Omit<ActivePoint, 'runId' | 'qcMean' | 'qcSd'>[];
   return rows.map((point) => ({ ...point, runId: point.run_id, qcMean: point.qc_mean, qcSd: point.qc_sd })).sort(compareQcPointOrder);
 }
 
@@ -23,7 +23,7 @@ export function pointsForLot(db: Db, testId: string, level: number, lot: string)
  *
  * `override`: Mean/SD ứng viên đang được lưu cùng lúc với việc chấp nhận lô,
  * dùng thay cho bản đã lưu của đúng hồ sơ đó. */
-export function listParallelColumns(db: Db, testId: string, override?: { transitionId: string; criteria: readonly TransitionCriterion[] }): ParallelEntryColumn[] {
+export function listParallelColumns(db: Db, testId: string, override?: { transitionId: string; criteria: readonly TransitionCriterion[] }, cutoff?: string): ParallelEntryColumn[] {
   const test = db.prepare('SELECT rule_actions_json,rule_scopes_json FROM tests WHERE id=?').get(testId) as { rule_actions_json: string; rule_scopes_json: string } | undefined;
   if (!test) return [];
   // Phạm vi within/across phải giống MỌI endpoint khác của xét nghiệm này,
@@ -46,7 +46,7 @@ export function listParallelColumns(db: Db, testId: string, override?: { transit
     else try { const parsed = JSON.parse(row.criteria_json || '[]'); if (Array.isArray(parsed)) criteria = parsed; } catch { /* hồ sơ hỏng không tạo cột nhập */ }
     const target = criteria.find((item) => item.testId === testId && Number(item.level) === row.level && Number.isFinite(Number(item.mean)) && Number(item.sd) > 0);
     if (!target) continue;
-    columns.push({ row, target: { ...target, mean: Number(target.mean), sd: Number(target.sd) }, pts: pointsForLot(db, testId, row.level, row.lot_no) });
+    columns.push({ row, target: { ...target, mean: Number(target.mean), sd: Number(target.sd) }, pts: pointsForLot(db, testId, row.level, row.lot_no, cutoff) });
     seen.add(row.level);
   }
   if (!columns.length) return [];

@@ -2,7 +2,6 @@ import type { MethodCalculation, MethodLevelPlan, MethodLevelResult, MethodPlan,
 import { viDate } from './local-date';
 
 export const EP15_VERSION = 'EP15-A3 · QC Lab 1.1';
-export const EP15_TEMPLATE = 'QC-EP15 v1.0';
 export const EP15_RUNS = 5;
 export const EP15_REPS = 5;
 export const EP15_MIN_LEVELS = 2;

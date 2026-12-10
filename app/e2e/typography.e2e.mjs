@@ -85,6 +85,53 @@ test('thang chữ 14/13.5/13: các trang và nhãn control không bị cắt', {
     }
     await page.setViewportSize({ width: 1366, height: 1050 });
     await openPage(page, 'Six Sigma & Sai số');
+    const trend = page.getByRole('img', { name: 'Xu hướng Sigma theo kỳ', exact: true });
+    const mdc = page.getByRole('img', { name: 'Biểu đồ quyết định phương pháp MDC', exact: true });
+    const numberTick = /^-?\d+(?:\.\d+)?$/;
+    const qcLevel = /^Mức \d+$/;
+    const chartLabels = [
+      ['Sigma / X', trend, 'text[text-anchor="middle"]', /^(10|11)\/2026$/, ['10/2026', '11/2026']],
+      ['Sigma / Y', trend, 'text[text-anchor="end"]', numberTick, 5],
+      ['Sigma / Chú giải', trend, 'text', qcLevel, ['Mức 1', 'Mức 2']],
+      ['MDC / X', mdc, 'text[text-anchor="middle"]', numberTick, 5],
+      ['MDC / Y', mdc, 'text[text-anchor="end"]', numberTick, 5],
+      ['MDC / Chú giải', mdc, 'text', qcLevel, ['Mức 1', 'Mức 2']],
+    ];
+    for (const [name, chart, selector, text, expected] of chartLabels) {
+      await chart.waitFor();
+      const labels = await chart.locator(selector).filter({ hasText: text, visible: true }).evaluateAll(elements => {
+        const pixel = document.createElement('canvas');
+        pixel.width = 1;
+        pixel.height = 1;
+        const context = pixel.getContext('2d');
+        const luminance = ([red, green, blue]) => {
+          const [r, g, b] = [red, green, blue].map(channel => {
+            const srgb = channel / 255;
+            return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        return elements.map(el => {
+          const { fill, fontSize } = getComputedStyle(el);
+          // Nhãn trục và chú giải nằm ngoài vùng vẽ, trên nền của khung.
+          const background = getComputedStyle(el.closest('.sg-chart-box')).backgroundColor;
+          context.clearRect(0, 0, 1, 1);
+          context.fillStyle = background;
+          context.fillRect(0, 0, 1, 1);
+          const backdrop = context.getImageData(0, 0, 1, 1).data;
+          context.fillStyle = fill;
+          context.fillRect(0, 0, 1, 1);
+          const foreground = context.getImageData(0, 0, 1, 1).data;
+          const behind = luminance(backdrop), ink = luminance(foreground);
+          return { text: el.textContent, fill, background, fontSize, opaqueBackground: backdrop[3] === 255,
+            contrast: (Math.max(behind, ink) + 0.05) / (Math.min(behind, ink) + 0.05) };
+        });
+      });
+      if (Array.isArray(expected)) assert.deepEqual(labels.map(label => label.text), expected, name);
+      else assert.ok(labels.length >= expected, `${name}: chỉ có ${labels.length} nhãn đang hiển thị`);
+      assert.ok(labels.every(label => label.fontSize === '13px' && label.opaqueBackground && label.contrast >= 4.5),
+        `${name}: nhãn 13px cần tương phản tối thiểu 4,5:1 trên nền thực tế — ${JSON.stringify(labels)}`);
+    }
     const divider = page.getByRole('separator', { name: 'Độ rộng danh sách kỳ Sigma', exact: true });
     await divider.focus(); await divider.press('Home');
     const filters = await page.locator('.sg-period-history-filter select').evaluateAll(fields => fields.map(field => {

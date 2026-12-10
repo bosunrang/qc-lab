@@ -1,7 +1,7 @@
 import type { NceRecordRow, QcLot, QcPanel, Test, TestSummary } from '../../shared/qc-api';
 import { compareIsoDate, compareRunId } from '../../main/domain/sort-order';
 
-const RANK = { ok: 0, warn: 1, rej: 2 } as const;
+const RANK = { unevaluated: -1, ok: 0, warn: 1, rej: 2 } as const;
 
 export type DashboardStatus = keyof typeof RANK;
 type LevelSummary = TestSummary['levels'][number];
@@ -80,10 +80,14 @@ export function daysToExpiry(value: string, now: Date = new Date()): number | nu
 }
 
 
-export function dashboardShiftStatus(input: { rejected: number; overdueActions: number; warnings: number; missingToday: number }): { mood: string; text: string } {
+export function dashboardShiftStatus(input: {
+  testCount: number; unevaluated: number; rejected: number; overdueActions: number; warnings: number; missingToday: number;
+}): { mood: string; text: string } {
+  if (!input.testCount) return { mood: 'Chưa cấu hình', text: 'Chưa có xét nghiệm đang vận hành để theo dõi QC.' };
   if (input.rejected) return { mood: 'Cần xử lý ngay', text: 'Có xét nghiệm đang bị loại, ưu tiên kiểm tra và ghi nhận khắc phục.' };
   if (input.overdueActions) return { mood: 'Có hồ sơ NCE quá hạn', text: `${input.overdueActions} hồ sơ khắc phục đã qua hạn xử lý mà chưa khép vòng.` };
   if (input.warnings) return { mood: 'Có cảnh báo cần theo dõi', text: 'Có tín hiệu cảnh báo, nên xem lại biểu đồ và xu hướng trước khi trả kết quả.' };
+  if (input.unevaluated === input.testCount) return { mood: 'Chưa đánh giá', text: 'Chưa có điểm QC cho các xét nghiệm đang vận hành. Nhập kết quả QC để đánh giá Westgard.' };
   if (input.missingToday) return { mood: 'Còn QC cần nhập', text: 'Một số xét nghiệm chưa đủ QC hôm nay, nên hoàn tất trước giờ chạy mẫu.' };
   return { mood: 'Đang trong kiểm soát', text: 'Không có cảnh báo trọng yếu trong dữ liệu hiện tại.' };
 }
@@ -99,7 +103,10 @@ export function buildDashboardViewModel<TOverdue extends NceRecordRow>(
   testSummaries: TestSummary[], lots: QcLot[], overdueActions: TOverdue[], now: Date = new Date(),
 ) {
   const tests: DashboardTestItem[] = testSummaries.map(test => {
-    const status = test.levels.reduce<DashboardStatus>((worst, level) => RANK[level.latestVerdict] > RANK[worst] ? level.latestVerdict : worst, 'ok');
+    // Tóm tắt của main mặc định `ok` cho mức chưa có điểm. Chỉ đưa kết luận
+    // của các mức đã có điểm vào trạng thái Westgard của xét nghiệm.
+    const status = test.levels.reduce<DashboardStatus>((worst, level) =>
+      level.latest && RANK[level.latestVerdict] > RANK[worst] ? level.latestVerdict : worst, 'unevaluated');
     const latestCandidates = test.levels.flatMap(level => level.latest ? [{ ...level.latest, level: level.level }] : []);
     latestCandidates.sort((a, b) => compareIsoDate(a.date, b.date) || compareRunId(a.runId, b.runId));
     const todayCount = test.levels.filter(level => level.todayPointCount > 0).length;
@@ -114,6 +121,7 @@ export function buildDashboardViewModel<TOverdue extends NceRecordRow>(
   const todayPoints = tests.reduce((sum, test) => sum + test.todayCount, 0);
   const rejected = tests.filter(test => test.status === 'rej').length;
   const warnings = tests.filter(test => test.status === 'warn').length;
+  const unevaluated = tests.filter(test => test.status === 'unevaluated').length;
   const missingToday = tests.filter(test => test.missingToday).length;
   const completeTests = Math.max(0, tests.length - missingToday);
   const completionPercent = tests.length ? Math.round(completeTests / tests.length * 100) : 0;
@@ -150,7 +158,7 @@ export function buildDashboardViewModel<TOverdue extends NceRecordRow>(
   }
   const expiringLots = [...grouped.values()].sort((a, b) => a.days - b.days);
 
-  const shift = dashboardShiftStatus({ rejected, overdueActions: overdueActions.length, warnings, missingToday });
+  const shift = dashboardShiftStatus({ testCount: tests.length, unevaluated, rejected, overdueActions: overdueActions.length, warnings, missingToday });
 
   return {
     tests,

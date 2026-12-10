@@ -131,13 +131,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   loadFirebase: async () => set({ firebase: await window.qcApi.getFirebaseSettings() }),
   connectFirebase: async (data) => {
     const result = await window.qcApi.connectFirebase({ data });
-    if (result.ok) await get().loadFirebase();
+    await get().loadFirebase();
     return result;
   },
   syncFirebase: async (direction) => {
     const result = await window.qcApi.syncFirebase({ data: { direction } });
     // Kéo về (`pull`) thay dữ liệu cục bộ → nạp lại mọi thứ trang này hiển thị.
-    if (result.ok) await (direction === 'pull' ? get().loadAll() : get().loadFirebase());
+    if (result.ok && direction === 'pull') await get().loadAll();
+    else await get().loadFirebase();
     return result;
   },
   disconnectFirebase: async () => {

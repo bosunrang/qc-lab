@@ -75,8 +75,7 @@ export function LotsTab() {
   const groupNameOfLot = (id: string) => allGroups.find((g) => g.lotIds.includes(id))?.name || '';
   const match = (values: unknown[]) => !q || values.some((v) => String(v ?? '').toLowerCase().includes(q));
   const lots = allLots.filter((l) => match([l.lot_no, l.description, l.supplier, l.program, groupNameOfLot(l.id), l.level, l.exp]));
-  // Class `levels-1|2|3plus` đặt lên chính modal nhóm lô (bề rộng + số cột
-  // lưới chọn lô thay đổi theo SỐ MỨC đang có lô).
+  // Modal nhóm lô dùng một cột mặc định, rồi mở rộng theo số mức đang có lô.
   const groupLevelCount = new Set(allLots.map((l) => l.level)).size;
   const lotGroups = allGroups.filter((g) => match([g.name, g.note, ...g.lotIds.map((id) => allLots.find((l) => l.id === id)?.lot_no)]));
   const lotPageCount = Math.max(1, Math.ceil(lots.length / LOTS_PAGE_SIZE));
@@ -270,7 +269,7 @@ export function LotsTab() {
       )}
 
       {editingGroup && (
-        <Modal busy={savingGroup.busy} title={editingGroup === 'new' ? 'Thêm nhóm lô' : 'Sửa nhóm lô'} onClose={() => setEditingGroup(null)} size={groupLevelCount >= 3 ? 'xl' : groupLevelCount === 2 ? 'lg' : 'md'} className={`rcfg-modal rcfg-group-modal levels-${groupLevelCount >= 3 ? '3plus' : groupLevelCount || 1}`}
+        <Modal busy={savingGroup.busy} title={editingGroup === 'new' ? 'Thêm nhóm lô' : 'Sửa nhóm lô'} onClose={() => setEditingGroup(null)} size={groupLevelCount >= 3 ? 'xl' : groupLevelCount === 2 ? 'lg' : 'md'} className={`rcfg-modal rcfg-group-modal${groupLevelCount >= 3 ? ' levels-3plus' : groupLevelCount === 2 ? ' levels-2' : ''}`}
           footer={<><button className="btn ghost" onClick={() => setEditingGroup(null)}>Huỷ</button><button className="btn teal" type="submit" form="lot-group-form" disabled={savingGroup.busy}>{savingGroup.busy ? 'Đang lưu…' : editingGroup === 'new' ? 'Thêm nhóm lô' : 'Lưu thay đổi'}</button></>}>
           <form id="lot-group-form" ref={groupFormRef} onSubmit={(e) => { e.preventDefault(); void savingGroup.run(e.currentTarget); }}>
             <FormErrorMessage rootRef={groupFormRef} error={groupErr} id={groupErrorId} />

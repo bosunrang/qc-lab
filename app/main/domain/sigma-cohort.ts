@@ -5,6 +5,7 @@ export interface SigmaCohortPoint {
   id?: string;
   level: number; date: string; lot: string; val: number; voided?: number;
   qc_mean?: number | null; qc_sd?: number | null;
+  runStatus: 'accepted' | 'rejected' | 'unevaluated';
 }
 
 export type SigmaCohortStatus = 'insufficient' | 'provisional' | 'eligible' | 'unstable' | 'out-of-control';
@@ -14,8 +15,8 @@ export interface SigmaCohort {
   /** `resolved`: điểm thuộc lần chạy bị loại có hồ sơ NCE đã đóng — bỏ khỏi CV
    * (SIGMA-REVIEW-2026-11-17 SB-9, cùng quy tắc WG-16 của thống kê Westgard). */
   excluded: { voided: number; invalidValue: number; resolved: number };
-  /** Điểm vượt ±3SD còn trong CV, và trong đó bao nhiêu điểm CHƯA có hồ sơ
-   * khắc phục đã đóng (chặn nhóm, không tự loại khỏi CV). */
+  /** Điểm thuộc lần chạy bị Westgard loại còn trong CV vì chưa có hồ sơ
+   * khắc phục đã đóng. Các điểm này chặn nhóm. */
   outOfControl: { rejected: number; unresolved: number };
   status: SigmaCohortStatus;
 }
@@ -110,29 +111,10 @@ export function buildSigmaCohorts(points: SigmaCohortPoint[], period: string, le
     const values = valid.map((point) => Number(point.val));
     const mean = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
     const sd = values.length > 1 ? Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (values.length - 1)) : 0;
-    // Mất kiểm soát dạng THÔ: |z| ≥ 3 theo chính snapshot Mean/SD của điểm
-    // (tiêu chí 1-3s). CỐ Ý không chạy toàn bộ multirule ở đây — file này
-    // không import engine Westgard để test oracle nạp thẳng `.ts` được, và
-    // cổng này chỉ nhằm chặn nhóm có điểm lệch thô chưa xử lý. Một nhóm qua
-    // được cổng VẪN cần người phụ trách rà soát biểu đồ trước khi dùng.
-    const outOfControl = { rejected: 0, unresolved: 0 };
-    for (const point of valid) {
-      const mean = point.qc_mean, sd = point.qc_sd;
-      if (mean == null || sd == null || String(mean).trim() === '' || String(sd).trim() === '') continue;
-      const m = Number(mean), s = Number(sd);
-      if (!Number.isFinite(m) || !Number.isFinite(s) || s <= 0) continue;
-      // `> 3` CHỨ KHÔNG `>= 3` — phải khớp đúng ngưỡng `1-3s` của
-      // `westgard-engine.ts` (`a > 3`). Bản trước dùng `< 3` để bỏ qua, tức
-      // đếm cả điểm có |z| ĐÚNG BẰNG 3; điểm đó Westgard chỉ kết luận "Cảnh
-      // báo" nên không ai mở NCE cho nó, mà `resolvedPointIds` chỉ nhận điểm
-      // có NCE duyệt xong + hiệu quả — nhóm IQC vì thế kẹt vĩnh viễn ở
-      // `out-of-control`, chỉ gỡ được bằng cách huỷ điểm, tức phải làm sai
-      // quy trình.
-      if (Math.abs((Number(point.val) - m) / s) <= 3) continue;
-      outOfControl.rejected++;
-      const id = String(point.id || '');
-      if (!id || !resolvedPointIds?.has(id)) outOfControl.unresolved++;
-    }
+    // Main đã đánh giá đủ các mức của lần chạy trước khi tách nhóm theo lô.
+    // Điểm của lần chạy bị loại vẫn nằm trong CV mô tả nếu NCE chưa xử lý.
+    const unresolved = valid.filter(point => point.runStatus === 'rejected').length;
+    const outOfControl = { rejected: unresolved, unresolved };
     const targetMeans = uniqueFinite(valid, 'qc_mean');
     const targetSds = uniqueFinite(valid, 'qc_sd', true);
     const issues: string[] = [];
@@ -140,7 +122,8 @@ export function buildSigmaCohorts(points: SigmaCohortPoint[], period: string, le
     if (valid.some(point => point.qc_mean == null || point.qc_sd == null || String(point.qc_mean).trim() === '' || String(point.qc_sd).trim() === '' || !Number.isFinite(Number(point.qc_mean)) || !Number.isFinite(Number(point.qc_sd)) || Number(point.qc_sd) <= 0)) issues.push('Thiếu snapshot Mean/SD hợp lệ; chưa xác định được trạng thái kiểm soát');
     if (targetMeans.length > 1) issues.push('Mean mục tiêu thay đổi');
     if (targetSds.length > 1) issues.push('SD mục tiêu thay đổi');
-    if (outOfControl.unresolved > 0) issues.push(`${outOfControl.unresolved} điểm vượt ±3SD chưa có hồ sơ khắc phục hiệu quả`);
+    if (valid.some(point => point.runStatus === 'unevaluated')) issues.push('Có điểm chưa có kết luận Westgard cho lần chạy');
+    if (unresolved > 0) issues.push(`${unresolved} điểm thuộc lần chạy bị Westgard loại, chưa có hồ sơ khắc phục hiệu quả`);
     out.push({
       level: Number(levelText), lot, n: values.length,
       cv: mean ? sd / Math.abs(mean) * 100 : null,

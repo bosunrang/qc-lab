@@ -16,7 +16,7 @@ export type HistoricalPointEvaluation = LevelAnalysis['points'][number] & Pick<A
  * kết luận trong ngữ cảnh nhóm cũ. Không lấy kết luận thiếu mức của tập đang
  * vận hành áp lại cho lần chạy lịch sử. Chỉ trả điểm thuộc `rows`. */
 export function historicalPointEvaluations(
-  db: Db, testId: string, rows: readonly { id: string; level: number; lot: string }[],
+  db: Db, testId: string, rows: readonly { id: string; level: number; lot: string }[], cutoff?: string,
 ): Map<string, HistoricalPointEvaluation> {
   const out = new Map<string, HistoricalPointEvaluation>();
   const needed = new Set(rows.map((row) => row.id));
@@ -27,14 +27,14 @@ export function historicalPointEvaluations(
       if (needed.has(point.id) && !out.has(point.id)) out.set(point.id, { ...point, level: block.level, lotNo: block.lotNo });
     }
   };
-  readBlocks(previousLotsOf(db, testId).blocks);
+  const archived = createHistoricalWestgard(db, cutoff);
+  readBlocks(cutoff ? archived.listPreviousLotBlocks(testId) : previousLotsOf(db, testId).blocks);
   if (covered()) return out;
   const lotKeys = new Set(rows.filter((row) => !out.has(row.id)).map((row) => `${row.level}\u0000${row.lot}`));
   const allLots = db.prepare('SELECT id,group_id,lot_no,level FROM qc_lots').all() as { id: string; group_id: string | null; lot_no: string; level: number }[];
   const lots = allLots.filter((lot) => lotKeys.has(`${lot.level}\u0000${lot.lot_no}`));
   if (!lots.length) return out;
   const lotIds = new Set(lots.map((lot) => lot.id)), groups = new Set(lots.map((lot) => lot.group_id));
-  const archived = createHistoricalWestgard(db);
   const levels = db.prepare('SELECT level,qc_lot_id,mean_sd_history_json FROM test_levels WHERE test_id=?').all(testId) as
     { level: number; qc_lot_id: string | null; mean_sd_history_json: string }[];
   const currentLots = new Map(levels.map((row) => [row.level, row.qc_lot_id]));

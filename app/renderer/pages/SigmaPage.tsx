@@ -30,6 +30,7 @@ import type { SigmaCohortView, SigmaLevelResult, SigmaPeriodView } from '../../s
 import { resolveSigmaTea, sigmaOperationalTeaSource, sigmaLabLevelTeas, teaCriterionText, type SigmaTeaSource } from '../lib/sigma-tea';
 import { governingSigmaLevel } from '../lib/sigma-workflow';
 import { AddSigmaPeriodModal } from './sigma/AddSigmaPeriodModal';
+import { SigmaPercentInput } from './sigma/SigmaPercentInput';
 import { BiasModal } from './sigma/BiasModal';
 import { CohortModal } from './sigma/CohortModal';
 import { MuModal } from './sigma/MuModal';
@@ -88,7 +89,10 @@ export function SigmaPage() {
     setTestId(tests[0].id);
   }, [tests, testId]);
   useEffect(() => { loadPeriods(testId); if (testId) loadLevels(testId); }, [testId, loadPeriods, loadLevels]);
-  useStoreInvalidation(['sigma_data', 'qc_points', 'nce_records', 'app_meta'], testId || undefined, () => { if (testId) loadPeriods(testId); });
+  useStoreInvalidation([
+    'sigma_data', 'qc_points', 'nce_records', 'nce_runs', 'nce_cuts', 'app_meta', 'rule_config_history',
+    'tests', 'test_levels', 'qc_lots', 'lot_groups', 'lot_transitions', 'qc_panels', 'qc_panel_tests',
+  ], testId || undefined, () => { if (testId) loadPeriods(testId); });
   useStoreInvalidation(['tests', 'test_levels', 'instruments', 'tea_refs'], testId || undefined, () => {
     // Xét nghiệm, TEa tham chiếu và máy do `useCatalog` nạp lại.
     if (testId) loadLevels(testId);
@@ -215,7 +219,8 @@ export function SigmaPage() {
     // để tiếp tục sửa kỳ. Snapshot TEa hợp lệ của kỳ vẫn được giữ nguyên.
     const saved = period.savedTea ?? { tea: period.tea, source: period.teaSource };
     const periodSource = isKnownTeaSource(saved.source) ? saved.source : teaSource;
-    return savePeriod(period.testId, period.period, saved.tea ?? undefined, periodSource, levels, false, sharedEqaRounds, eqaWindowMonths);
+    return savePeriod({ testId: period.testId, period: period.period, expectedRevision: period.revision,
+      tea: saved.tea ?? undefined, teaSource: periodSource, levels, sharedEqaRounds, eqaWindowMonths });
   }
 
   function periodTeaText(period: SigmaPeriodView): string {
@@ -227,7 +232,7 @@ export function SigmaPage() {
 
   async function removePeriodRow(period: SigmaPeriodView) {
     if (!(await confirmDialog(`Xoá kỳ ${vnPeriod(period.period)}? Số liệu CV/Bias của kỳ này sẽ mất.`, { title: 'Xoá kỳ Six Sigma', danger: true, confirmLabel: 'Xoá' }))) return;
-    const result = await removePeriod(period.id, testId);
+    const result = await removePeriod(period);
     if (!result.ok) await errorDialog(result.error.message);
   }
 
@@ -291,14 +296,9 @@ export function SigmaPage() {
     if (periods.some((item) => item.period === period)) {
       return { ok: false as const, error: { code: 'duplicate-period', message: `Đã có kỳ Sigma ${period}. Hãy cập nhật kỳ hiện có.` } };
     }
-    const result = await savePeriod(
-      testId,
-      period,
-      configuredTea ?? undefined,
-      teaSource,
-      operationalLevels.map((level) => ({ level, tea: teaForLevel(level) ?? undefined, targetMean: targetMeanForLevel(level) ?? undefined })),
-      true,
-    );
+    const result = await savePeriod({ testId, period, tea: configuredTea ?? undefined, teaSource, createOnly: true,
+      levels: operationalLevels.map((level) => ({ level, tea: teaForLevel(level) ?? undefined, targetMean: targetMeanForLevel(level) ?? undefined })),
+    });
     if (!result.ok) return result;
     if (currentTest.current === testId) setSelectedPeriodId(result.data.id);
     return result;
@@ -457,18 +457,12 @@ export function SigmaPage() {
                         {(conversion || displayPeriod.teaSource === 'clia') && <span>{conversion ? 'Mean quy đổi' : 'Mean mục tiêu'}: {meanText}</span>}
                       </div>
                       <div className="sg-level-cell" role="cell">
-                        <div className="sg-level-input-row"><input key={`cv-${displayPeriod.id}-${lv.level}-${lv.cv ?? ''}`} className="sg-number" type="number" step="0.01" defaultValue={editablePercent(lv.cv)} placeholder="CV%" disabled={!writable} aria-label={`CV IQC mức ${lv.level}`} onBlur={async (e) => {
-                          const input = e.currentTarget;
-                          if (!(await commitCv(displayPeriod, lv.level, input.value))) input.value = editablePercent(lv.cv);
-                        }} />{writable && <button className="btn ghost" title={`Chọn CV IQC theo lô cho ${vnPeriod(displayPeriod.period)}`} onClick={() => openCohorts(displayPeriod)}><DownloadIcon />Nạp lô</button>}</div>
+                        <div className="sg-level-input-row"><SigmaPercentInput key={`cv-${displayPeriod.id}-${lv.level}`} kind="cv" period={displayPeriod} level={lv.level} value={lv.cv} disabled={!writable} onCommit={commitCv} />{writable && <button className="btn ghost" title={`Chọn CV IQC theo lô cho ${vnPeriod(displayPeriod.period)}`} onClick={() => openCohorts(displayPeriod)}><DownloadIcon />Nạp lô</button>}</div>
                         <span className="sg-level-source" title={lv.cvSource === 'iqc-cohort' ? `CV lấy từ lô ${lv.sourceLot}, ${lv.cohortN ?? 0} điểm (${vnDate(lv.sourceStart)}–${vnDate(lv.sourceEnd)})` : undefined}>{cvSource}</span>
                         {lv.cvSource === 'iqc-cohort' && <span className="sg-level-source">{lv.cohortStale ? 'Dữ liệu nền đã đổi — cần nạp lại' : lv.cohortReviewed ? `Đã rà soát: ${lv.cohortReviewBy}` : 'Chưa xác nhận rà soát IQC'}</span>}
                       </div>
                       <div className="sg-level-cell" role="cell">
-                        <div className="sg-level-input-row"><input key={`bias-${displayPeriod.id}-${lv.level}-${lv.biasEqa ?? ''}`} className="sg-number" type="number" step="any" defaultValue={editablePercent(lv.biasEqa)} disabled={!writable} placeholder="Bias%" aria-label={`Bias EQA mức ${lv.level}`} onBlur={async (e) => {
-                          const input = e.currentTarget;
-                          if (!(await commitBias(displayPeriod, lv.level, input.value))) input.value = editablePercent(lv.biasEqa);
-                        }} />{writable && <button className="btn ghost" title={`Nhập hoặc rà soát các vòng EQA/EQC cho mức ${lv.level}`} onClick={() => setBiasModal({ period: displayPeriod, level: lv })}><CalcIcon />Chi tiết</button>}</div>
+                        <div className="sg-level-input-row"><SigmaPercentInput key={`bias-${displayPeriod.id}-${lv.level}`} kind="bias" period={displayPeriod} level={lv.level} value={lv.biasEqa} disabled={!writable} onCommit={commitBias} />{writable && <button className="btn ghost" title={`Nhập hoặc rà soát các vòng EQA/EQC cho mức ${lv.level}`} onClick={() => setBiasModal({ period: displayPeriod, level: lv })}><CalcIcon />Chi tiết</button>}</div>
                         <span className="sg-level-source">{biasSource}</span>
                       </div>
                       <div className="sg-level-cell sg-level-sigma" role="cell"><b style={{ color: zone.c }}>{lv.sigma ? lv.sigma.sigma.toFixed(2) : '—'}</b><span style={{ color: zone.c }}>{lv.sigma ? zone.label : `Thiếu ${missingSigmaInputs(lv).join(', ')}`}</span></div>

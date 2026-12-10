@@ -1,15 +1,10 @@
-// Zustand store cho trang Six Sigma — chỉ SigmaPage.tsx dùng. `savePeriod`
-// nhận nguyên `levels[]` (mỗi phần tử đã gồm eqaRounds/muBiasMode nếu có) để
-// modal Bias/MU tự quản lý state của mình rồi gọi thẳng, không cần store
-// biết cấu trúc modal.
+// Zustand store cho trang Six Sigma. Bản nháp giữ dấu phiên bản của kỳ
+// đang sửa, kể cả khi danh sách kỳ được tải lại trong lúc người dùng nhập.
 import { create } from 'zustand';
-import type { SigmaPeriodView, SigmaCohortView, SigmaEqaRound, IpcResult } from '../../shared/qc-api';
+import type { QcApi, SigmaPeriodView, SigmaCohortView, IpcResult } from '../../shared/qc-api';
 
-export interface SigmaLevelSaveInput {
-  refreshCohort?: boolean; cohortReviewed?: boolean; cohortFingerprint?: string;
-  level: number; /** TEa% snapshot của riêng mức QC (CLIA tuyệt đối phụ thuộc Mean). */ tea?: number; /** Mean mục tiêu tại thời điểm đánh giá, dùng đổi MU% sang đơn vị. */ targetMean?: number; cv?: number; biasEqa?: number; eqaRounds?: Array<{ lab: number; target: number; bias?: number; eqaResultId?: string; label?: string }>; /** u(Cref)%: độ không đảm bảo của giá trị gán EQA/CRM do nhà cung cấp công bố. */ uCref?: number; uCal?: number; muBiasMode?: 'include' | 'exclude';
-  cvSource?: 'manual' | 'iqc-cohort'; cohortN?: number; sourceLot?: string; sourceStart?: string; sourceEnd?: string; cohortStatus?: string;
-}
+type SigmaSaveInput = Parameters<QcApi['saveSigmaPeriod']>[0];
+export type SigmaLevelSaveInput = SigmaSaveInput['levels'][number];
 
 interface SigmaState {
   testId: string;
@@ -19,8 +14,8 @@ interface SigmaState {
   periods: SigmaPeriodView[];
   loadPeriods: (testId: string) => Promise<void>;
   loadCohorts: (testId: string, period: string, levels: number[]) => Promise<SigmaCohortView[]>;
-  savePeriod: (testId: string, period: string, tea: number | undefined, teaSource: string | undefined, levels: SigmaLevelSaveInput[], createOnly?: boolean, sharedEqaRounds?: Omit<SigmaEqaRound, 'bias'>[], eqaWindowMonths?: number) => Promise<IpcResult<SigmaPeriodView>>;
-  removePeriod: (id: string, testId: string) => Promise<IpcResult<{ id: string }>>;
+  savePeriod: (input: SigmaSaveInput) => Promise<IpcResult<SigmaPeriodView>>;
+  removePeriod: (period: SigmaPeriodView) => Promise<IpcResult<{ id: string }>>;
 }
 
 let requestRevision = 0;
@@ -52,14 +47,14 @@ export const useSigmaStore = create<SigmaState>((set, get) => ({
   },
   loadCohorts: (testId, period, levels) => window.qcApi.listSigmaCohorts(testId, period, levels),
 
-  removePeriod: async (id, testId) => {
-    const result = await window.qcApi.removeSigmaPeriod({ data: { id } });
-    if (result.ok && get().testId === testId) await get().loadPeriods(testId);
+  removePeriod: async ({ id, testId, revision }) => {
+    const result = await window.qcApi.removeSigmaPeriod({ data: { id, expectedRevision: revision } });
+    if ((result.ok || result.error.code === 'stale-sigma-period') && get().testId === testId) await get().loadPeriods(testId);
     return result;
   },
-  savePeriod: async (testId, period, tea, teaSource, levels, createOnly = false, sharedEqaRounds, eqaWindowMonths) => {
-    const result = await window.qcApi.saveSigmaPeriod({ testId, period, tea, teaSource, levels, createOnly, ...(sharedEqaRounds ? { sharedEqaRounds, eqaWindowMonths } : {}) });
-    if (result.ok && get().testId === testId) await get().loadPeriods(testId);
+  savePeriod: async (input) => {
+    const result = await window.qcApi.saveSigmaPeriod(input);
+    if ((result.ok || result.error.code === 'stale-sigma-period') && get().testId === input.testId) await get().loadPeriods(input.testId);
     return result;
   },
 }));

@@ -222,9 +222,10 @@ test('đổi nguồn giữ TEa đã có số, bổ sung kỳ còn thiếu; lỗi
     must(sigma.saveTeaConfig({ testId: t.id, source: 'clia' }, actor), 'đổi nguồn ở Sigma');
     assert.equal(sigma.listPeriods(t.id)[0].levels[0].tea, 0.73, 'không bị kéo sang CLIA theo cấu hình mới');
     assert.equal(sigma.listPeriods(t.id)[0].teaSource, 'lab', 'giữ nguồn gốc kỳ cũ');
-    const frozen = sigma.listPeriods(t.id)[0].levels[0];
+    const frozenPeriod = sigma.listPeriods(t.id)[0];
+    const frozen = frozenPeriod.levels[0];
     assert.match(frozen.teaCriterion, /Ricos|Westgard/i, 'snapshot giữ đúng căn cứ nguồn dự phòng đã dùng');
-    const editLegacy = must(sigma.savePeriod({ testId: t.id, period: '2026-09', teaSource: 'lab', levels: [{ level: 1, cv: 1.1, biasEqa: 0 }] }, actor), 'sửa CV kỳ cũ');
+    const editLegacy = must(sigma.savePeriod({ testId: t.id, period: '2026-09', teaSource: 'lab', expectedRevision: frozenPeriod.revision, levels: [{ level: 1, cv: 1.1, biasEqa: 0 }] }, actor), 'sửa CV kỳ cũ');
     assert.equal(editLegacy.levels[0].tea, 0.73);
     assert.equal(editLegacy.levels[0].teaCriterion, frozen.teaCriterion);
     must(config.saveTest({ id: t.id, data: { ...draft, operationalTeaSource: 'lab' } }, actor), 'chọn nguồn còn thiếu');
@@ -235,8 +236,9 @@ test('đổi nguồn giữ TEa đã có số, bổ sung kỳ còn thiếu; lỗi
     lockedMissing[0].teaLocked = true;
     db.prepare('UPDATE sigma_data SET lv_json=? WHERE id=?').run(JSON.stringify(lockedMissing), missing.id);
     must(config.saveTest({ id: t.id, data: { ...draft, operationalTeaSource: 'ricos' } }, actor), 'đổi nguồn ở danh mục');
-    assert.equal(sigma.listPeriods(t.id)[1].levels[0].tea, 0.73, 'kỳ còn thiếu nhận được TEa dù bản trước đã khóa null');
-    const edited = must(sigma.savePeriod({ testId: t.id, period: '2026-10', teaSource: 'lab', levels: [{ level: 1, cv: 1.2, biasEqa: 0 }] }, actor), 'sửa CV');
+    const nowUsable = sigma.listPeriods(t.id)[1];
+    assert.equal(nowUsable.levels[0].tea, 0.73, 'kỳ còn thiếu nhận được TEa dù bản trước đã khóa null');
+    const edited = must(sigma.savePeriod({ testId: t.id, period: '2026-10', teaSource: 'lab', expectedRevision: nowUsable.revision, levels: [{ level: 1, cv: 1.2, biasEqa: 0 }] }, actor), 'sửa CV');
     assert.equal(edited.levels[0].tea, 0.73, 'sửa CV không làm mất TEa vừa giải được');
     db.prepare('INSERT INTO sigma_data(id,test_id,period,tea,tea_source,lv_json) VALUES (?,?,?,?,?,?)').run(`${t.id}:2026-11`, t.id, '2026-11', null, 'lab', JSON.stringify(legacyLevel));
     const historyBefore = db.prepare('SELECT * FROM sigma_data ORDER BY id').all();

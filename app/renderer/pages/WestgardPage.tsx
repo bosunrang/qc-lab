@@ -27,6 +27,9 @@ import { TestPicker } from '../components/TestPicker';
 import { useTestSelection } from '../lib/useTestSelection';
 import { isLanStation } from '../lib/runtime';
 import { lotNoOfLevel } from '../lib/lot-label';
+import { isoLocalDate } from '../../main/domain/local-date';
+import { filterWestgardBlocks, filterWestgardPoints, invalidWestgardRange, westgardDateRange, westgardRangeText } from '../lib/westgard-date-range';
+import { WestgardDateFilter } from './westgard/WestgardDateFilter';
 
 export function WestgardPage() {
   const { tests, instruments, lots, levelsByTestId, loadLevels, lotGroups } = useManageStore(useShallow((s) => ({
@@ -50,6 +53,7 @@ export function WestgardPage() {
   const selectedTestRef = useRef(testId);
   selectedTestRef.current = testId;
   const [chartMode, setChartMode] = useState<'lj' | 'cusum'>('lj');
+  const [ljRange, setLjRange] = useState(() => westgardDateRange(30, isoLocalDate()));
   // Công tắc "Xem lô cũ" theo từng mức; khoá `testId|level` để lựa chọn của xét nghiệm này
   // không dính sang xét nghiệm khác cùng số mức.
   const [prevOpen, setPrevOpen] = useState<ReadonlySet<string>>(new Set());
@@ -71,7 +75,6 @@ export function WestgardPage() {
   const isPrevOpen = (level: number) => prevOpen.has(`${testId}|${level}`);
   const previous = usePreviousWestgard(testId, viewingLj, viewingLj && analysisReady && levelNums.some(isPrevOpen));
   const { blocks: previousLotBlocks, refresh: refreshPrevious } = previous;
-  const exportReady = analysisReady && !previous.loading && !previous.error;
   // Panel cấu hình chung hiện mặc định theo số mức của xét nghiệm đang xem (WG-26).
   const ruleLevelCount = levelNums.length || 2;
   useEffect(() => {
@@ -128,13 +131,13 @@ export function WestgardPage() {
   // THAY hẳn sang lô cũ. Hai hành vi khác nhau có chủ đích.
   const multiSeries: QcMultiLevelSeries[] = useMemo(
     () => levels.flatMap((l) => {
-      const current = { level: l.level, lot: lotLabelFor(l.level), points: analysisByLevel[l.level]?.points || [] };
+      const current = { level: l.level, lot: lotLabelFor(l.level), points: filterWestgardPoints(analysisByLevel[l.level]?.points || [], ljRange) };
       if (!prevOpen.has(`${testId}|${l.level}`)) return [current];
       return [current, ...previousLotBlocks.filter((b) => b.level === l.level).map((b) => ({
-        level: l.level, lot: b.lotNo, label: `M${l.level}·cũ ${b.lotNo}`, points: b.analysis.points,
+        level: l.level, lot: b.lotNo, label: `M${l.level}·cũ ${b.lotNo}`, points: filterWestgardPoints(b.analysis.points, ljRange),
       }))];
     }),
-    [levels, lotLabelFor, analysisByLevel, prevOpen, previousLotBlocks, testId],
+    [levels, lotLabelFor, analysisByLevel, prevOpen, previousLotBlocks, testId, ljRange],
   );
   // Đếm số đường chứ không đếm số mức — một xét nghiệm một mức đang
   // mở lô cũ cũng có 2 đường để so sánh.
@@ -159,16 +162,19 @@ export function WestgardPage() {
     } catch (error) { await errorDialog(error instanceof Error ? error.message : 'Không lưu được cấu hình.'); }
   }
 
-  const displayBlocks = displayedWestgardBlocks(
+  const fullDisplayBlocks = displayedWestgardBlocks(
     levels.map(level => ({ ...level, lot: lotLabelFor(level.level) })),
     analysisByLevel, previousLotBlocks, isPrevOpen,
   );
+  const displayBlocks = filterWestgardBlocks(fullDisplayBlocks, ljRange);
+  const exportReady = analysisReady && !previous.loading && !previous.error && !invalidWestgardRange(ljRange);
+  const rangeText = westgardRangeText(ljRange);
 
   /** Excel và PDF lấy cùng lô, cùng điểm như bảng đang hiển thị. */
   async function exportXlsx() {
     if (!exportReady) return;
     const error = await exportTableXlsx('Westgard', WESTGARD_EXPORT_HEADERS, westgardExportRows(displayBlocks),
-      `westgard-${currentSummary?.testName || 'xet-nghiem'}.xlsx`);
+      `westgard-${currentSummary?.testName || 'xet-nghiem'}-${ljRange.from || 'dau-lo'}-${ljRange.to || 'cuoi-lo'}.xlsx`);
     if (error) await errorDialog(error);
   }
   async function printPdf() {
@@ -184,14 +190,14 @@ export function WestgardPage() {
       <figcaption>Các mức quy về Z-score trên cùng trục. Tròn: đạt · tam giác: cảnh báo · vuông: loại bỏ theo luật Westgard · hình rỗng: lần chạy bị loại, không vào thống kê.</figcaption></figure>` : '';
     const identity = await loadPrintIdentity('westgard');
     const html = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
-      <style>@page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}body{font:10px Arial,sans-serif;color:#183843;margin:0}
+      <style>@page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}body{color:#183843;margin:0}
       table{border-collapse:collapse;width:100%}th,td{border:1px solid #c9d9d6;padding:4px 5px;text-align:center;vertical-align:middle;overflow-wrap:anywhere}
       thead{display:table-header-group}tr{break-inside:avoid}th{background:#e9f1f2;print-color-adjust:exact;-webkit-print-color-adjust:exact}
       p.note{margin:0 0 8px;color:#455f69}figure.lj{margin:0 0 10px;break-inside:avoid}figure.lj img{display:block;width:100%;height:auto}
-      figure.lj figcaption{margin-top:4px;color:#455f69;font-size:9px;text-align:center}${DOCUMENT_CSS}</style></head>
-      <body>${documentHeader(identity, 'Phân tích Westgard', currentSummary?.testName || '', [])}<p class="note">Kết luận được đánh giá theo cấu hình luật hiện tại. Thống kê chỉ dùng các lần chạy được chấp nhận.</p>
+      figure.lj figcaption{margin-top:4px;color:#455f69;font-size:var(--report-size-note);text-align:center}${DOCUMENT_CSS}</style></head>
+      <body>${documentHeader(identity, 'Phân tích Westgard', currentSummary?.testName || '', [])}<p class="note">Khoảng hiển thị: ${escapeHtml(rangeText)}. Kết luận Westgard giữ theo toàn bộ chuỗi dữ liệu; Mean/SD đích giữ nguyên. Thống kê chỉ dùng các lần chạy được chấp nhận trong khoảng.</p>
       ${chart}<table><thead><tr>${WESTGARD_EXPORT_HEADERS.map(header => '<th>' + escapeHtml(header) + '</th>').join('')}</tr></thead><tbody>${body}</tbody></table>${signatureBlock()}</body></html>`;
-    const error = await printHtmlToPdf(html, `westgard-${currentSummary?.testName || 'xet-nghiem'}.pdf`, { pageNumbers: true });
+    const error = await printHtmlToPdf(html, `westgard-${currentSummary?.testName || 'xet-nghiem'}-${ljRange.from || 'dau-lo'}-${ljRange.to || 'cuoi-lo'}.pdf`, { pageNumbers: true });
     if (error) await errorDialog(error);
   }
 
@@ -253,13 +259,13 @@ export function WestgardPage() {
                       </span>
                     ))}
                     {!ruleSettingsEditable && <span className="hint-inline">{lanStation ? 'Chỉ đổi được trên máy chính.' : 'Chỉ quản trị viên đổi được.'}</span>}
-                    {ruleSettingsEditable && <span className="wg-rule-reset"><button className="btn ghost sm" title="Khôi phục mặc định" aria-label="Khôi phục mặc định" onClick={resetRules}><RestoreIcon />Khôi phục</button></span>}
+                    {ruleSettingsEditable && <span className="wg-rule-reset"><button className="btn ghost sm restore compact" title="Khôi phục mặc định" aria-label="Khôi phục mặc định" onClick={resetRules}><RestoreIcon />Khôi phục</button></span>}
                   </div>
                 </div>
 
                 <details className="wg-guide">
                   <summary>Hướng dẫn nhanh luật Westgard</summary>
-                  <div className="alert info" style={{ margin: '10px 12px 18px' }}>
+                  <div className="alert info">
                     <span>↩ đánh dấu điểm cũ góp phần làm luật vi phạm. Cảnh báo/loại chỉ gắn cho lần chạy phát hiện, không đổi kết luận của điểm cũ.</span>
                   </div>
                   <div className="chart-scroll">
@@ -312,31 +318,22 @@ export function WestgardPage() {
           action={admin && <button className="btn teal" onClick={() => navigate('/manage', { state: { tab: 'tests', editTestId: testId } })}>Mở cấu hình xét nghiệm</button>}
         >{admin ? 'Bật trong cấu hình xét nghiệm để xem biểu đồ xu hướng CUSUM.' : 'Liên hệ quản trị viên để bật CUSUM cho xét nghiệm này.'}</EmptyState></div>
       )}
-      {view === 'current' && testId && chartMode === 'cusum' && cusumOn && levels.length >= 2 && cusumView === 'summary' && (
+      {view === 'current' && testId && analysisReady && chartMode === 'cusum' && cusumOn && levels.length >= 2 && (
         <div className="panel wg-multi-panel">
           <div className="wg-cusum-heading">
-            <h2 className="panel-title">Xu hướng CUSUM tổng hợp</h2>
+            <h2 className="panel-title">{cusumView === 'summary' ? 'Xu hướng CUSUM tổng hợp' : 'Xu hướng CUSUM theo từng mức'}</h2>
             <div className="dayseg wg-cusum-view-mode" role="group" aria-label="Cách xem biểu đồ CUSUM">
-              <button type="button" className="on" aria-pressed="true" onClick={() => setCusumView('summary')}>Tổng hợp</button>
-              <button type="button" aria-pressed="false" onClick={() => setCusumView('levels')}>Từng mức</button>
+              <button type="button" className={cusumView === 'summary' ? 'on' : ''} aria-pressed={cusumView === 'summary'} onClick={() => setCusumView('summary')}>Tổng hợp</button>
+              <button type="button" className={cusumView === 'levels' ? 'on' : ''} aria-pressed={cusumView === 'levels'} onClick={() => setCusumView('levels')}>Từng mức</button>
             </div>
           </div>
-          <div className="hint wg-panel-intro">Mỗi mức tính CUSUM riêng theo Mean/SD của mức đó, chỉ dùng chung trục để so sánh. Dấu +/− trong chú giải chỉ nhánh CUSUM.</div>
-          <div className="chart-scroll"><QcMultiCusumChart className="wgCusumMulti" series={multiCusumSeries} height={300} responsiveHeight /></div>
+          {cusumView === 'summary' && <>
+            <div className="hint wg-panel-intro">Mỗi mức tính CUSUM riêng theo Mean/SD của mức đó, hiển thị toàn bộ chuỗi. Dấu +/− trong chú giải chỉ nhánh CUSUM.</div>
+            <div className="chart-scroll"><QcMultiCusumChart className="wgCusumMulti" series={multiCusumSeries} height={300} responsiveHeight /></div>
+          </>}
         </div>
       )}
-      {view === 'current' && testId && chartMode === 'cusum' && cusumOn && levels.length >= 2 && cusumView === 'levels' && (
-        <div className="panel wg-multi-panel">
-          <div className="wg-cusum-heading">
-            <h2 className="panel-title">Xu hướng CUSUM theo từng mức</h2>
-            <div className="dayseg wg-cusum-view-mode" role="group" aria-label="Cách xem biểu đồ CUSUM">
-              <button type="button" aria-pressed="false" onClick={() => setCusumView('summary')}>Tổng hợp</button>
-              <button type="button" className="on" aria-pressed="true" onClick={() => setCusumView('levels')}>Từng mức</button>
-            </div>
-          </div>
-        </div>
-      )}
-      {view === 'current' && testId && chartMode === 'cusum' && cusumOn && (levels.length < 2 || cusumView === 'levels') && levels.map((l) => {
+      {view === 'current' && testId && analysisReady && chartMode === 'cusum' && cusumOn && (levels.length < 2 || cusumView === 'levels') && levels.map((l) => {
         const analysis = analysisByLevel[l.level];
         const pointCount = analysis?.points.length || 0;
         return (
@@ -356,12 +353,19 @@ export function WestgardPage() {
 
       {/* Một biểu đồ tổng hợp hai mức — giữ nguyên nghiệp vụ Westgard. Chỉ
           chiều cao/co giãn được đồng bộ với biểu đồ trang Nhập QC. */}
-      {view === 'current' && testId && chartMode === 'lj' && showMultiChart && (
+      {view === 'current' && testId && analysisReady && chartMode === 'lj' && levels.length > 0 && (
         <div className="panel wg-multi-panel">
-          <h2 className="panel-title">Levey-Jennings tổng hợp</h2>
-          <div className="hint wg-panel-intro">Các mức QC quy về Z-score để so trên cùng trục; kết luận theo bộ luật Westgard đang bật. Bật "Xem lô cũ" ở từng mức để thêm đường của lô đã chuyển tiếp.</div>
-          <div className="chart-scroll"><QcMultiChart className="wgLJMulti" series={multiSeries} height={300} responsiveHeight decimals={currentSummary?.decimalPlaces ?? 2} /></div>
-          <QcChartLegend />
+          <div className="wg-lj-heading">
+            <h2 className="panel-title">{showMultiChart ? 'Levey-Jennings tổng hợp' : 'Levey-Jennings'}</h2>
+            <WestgardDateFilter range={ljRange} onChange={setLjRange} />
+          </div>
+          <div className="hint wg-panel-intro">Khoảng xem dùng chung cho biểu đồ, bảng điểm và file xuất. Kết luận Westgard giữ theo toàn bộ chuỗi; Mean/SD đích giữ nguyên.</div>
+          {multiSeries.some((series) => series.points.length) ? <>
+            <div className="chart-scroll"><QcMultiChart className="wgLJMulti" series={multiSeries} height={300} responsiveHeight decimals={currentSummary?.decimalPlaces ?? 2} /></div>
+            <QcChartLegend />
+          </> : <EmptyState title={invalidWestgardRange(ljRange) ? 'Khoảng ngày chưa hợp lệ' : 'Không có điểm QC trong khoảng ngày đã chọn'}>
+            {invalidWestgardRange(ljRange) ? 'Kiểm tra lại Từ ngày và Đến ngày.' : 'Mở rộng khoảng ngày để xem dữ liệu.'}
+          </EmptyState>}
         </div>
       )}
       {view === 'current' && testId && chartMode === 'lj' && levels.map((l) => {
@@ -377,6 +381,7 @@ export function WestgardPage() {
         const analysis = block.analysis;
         const noTarget = !prevBlock && (l.mean == null || l.sd == null);
         const pointCount = analysis?.points.length || 0;
+        const fullPointCount = fullDisplayBlocks.find((item) => item.level === l.level)?.analysis?.points.length || 0;
         const meanText = statText(block.mean, currentSummary?.decimalPlaces);
         const sdText = statText(block.sd, currentSummary?.decimalPlaces);
         // Chỉ điểm main đã chấp nhận mới vào thống kê quan sát.
@@ -388,7 +393,7 @@ export function WestgardPage() {
               <div className="wg-level-meta">
                 {prevBlock && <span className="tag rej">Đã chuyển tiếp</span>}
                 <span>Mean {meanText}</span><span>SD {sdText}</span><span>{pointCount} điểm</span>
-                <span className="wg-observed-meta" title="Thống kê mô tả trên các lần chạy được chấp nhận; không tự thay Mean/SD đích. Mẫu dưới 20 điểm hoặc 10 ngày chỉ là tạm tính.">Thực tế (n={observed.n}{observed.n < 2 ? ', chưa đủ tính SD' : observed.provisional ? ', tạm tính' : ''}): Mean {statText(observed.mean, currentSummary?.decimalPlaces)} · SD {statText(observed.sd, currentSummary?.decimalPlaces)} · CV {observed.cv == null ? '—' : `${statText(observed.cv)}%`}</span>
+                <span className="wg-observed-meta" title="Thống kê mô tả trên các lần chạy được chấp nhận trong khoảng xem; không tự thay Mean/SD đích. Mẫu dưới 20 điểm hoặc 10 ngày chỉ là tạm tính.">Thực tế trong khoảng (n={observed.n}{observed.n < 2 ? ', chưa đủ tính SD' : observed.provisional ? ', tạm tính' : ''}): Mean {statText(observed.mean, currentSummary?.decimalPlaces)} · SD {statText(observed.sd, currentSummary?.decimalPlaces)} · CV {observed.cv == null ? '—' : `${statText(observed.cv)}%`}</span>
                 {open && previous.loading && <span role="status">Đang tải lô cũ…</span>}
                 {(hasPrevious || open) && (
                   <button className="btn ghost sm wg-prev-toggle" aria-pressed={open} onClick={() => togglePrevLot(l.level)}>
@@ -397,7 +402,7 @@ export function WestgardPage() {
                 )}
               </div>
             </h3>
-            {!pointCount ? (
+            {!pointCount && fullPointCount > 0 ? <EmptyState title="Không có điểm QC trong khoảng ngày đã chọn">Mở rộng khoảng ngày để xem dữ liệu của mức này.</EmptyState> : !pointCount ? (
               <EmptyState
                 title="Chưa có dữ liệu"
                 action={<button className="btn teal" onClick={() => navigate('/entry', { state: { testId } })}>Nhập QC</button>}

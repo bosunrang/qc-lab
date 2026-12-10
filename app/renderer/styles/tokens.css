@@ -35,7 +35,6 @@
      Mọi mã nằm tập trung tại đây; CSS trang chỉ được dùng token vai trò.
      ═══════════════════════════════════════════════════════════════════ */
   --white:#ffffff;
-  --gray-0:#ffffff;
   --gray-25:#fbfcfd;
   --gray-50:#f5f8fa;
   --gray-100:#edf2f4;
@@ -89,30 +88,34 @@
   /* Bề mặt tối của sidebar là hệ màu độc lập với vùng nội dung. */
   --dark-text:#d3dee4;
   --dark-text-muted:#9fb2bc;
-  --dark-text-group:#92a8b3;
   --dark-text-link:#c9d7de;
-  --dark-icon:#8ea5b0;
   --dark-accent:#6ccfc2;
   --dark-accent-bar:#2fb3a6;   /* thanh dọc của mục đang mở — KHÁC màu icon */
   --dark-surface-active:#1c2e38;
   --dark-tooltip:#183641;
   --dark-line:#294b58;
   --dark-on-light:#dde8ec;
+  --dark-divider:#7e95a5;      /* vạch chia nhóm trên sidebar, luôn dùng với độ đục */
 
   /* Nền/đường kẻ riêng của khung sườn, không thuộc dải xám. */
   --canvas:#f5f7f9;
-  --thead-bg:#edf2f4;
   --thead-line:#d9e4e8;
   --scrollbar-thumb-base:#a4b3bb;
-  --auth-overlay-from:#142f3b;
   --auth-overlay-to:#183a46;
   --shadow-ink-faint:rgba(23,43,53,.055);
   --shadow-ink-soft:rgba(23,43,53,.09);
   --shadow-ink-medium:rgba(23,43,53,.16);
 
-  /* Thang đọc: nội dung 14px, bảng/nhãn 13.5px, chữ phụ 13px.
-     Giữ tên 2xs cho các vị trí cũ nhưng không hạ chữ đọc xuống dưới 13px. */
-  --text-2xs:var(--text-xs);
+  /* Biểu đồ Levey–Jennings/CUSUM: dải nền và điểm loại bỏ đậm hơn nền trạng
+     thái của giao diện để vùng ±SD đọc rõ trên canvas (người dùng chọn
+     04/12/2026 — dải theo --*-surface nhìn quá nhạt). */
+  --chart-green-100:#e8f6ef;
+  --chart-yellow-100:#fff3cf;
+  --chart-red-150:#f9d6d5;
+  --chart-red-600:#c5221f;
+
+  /* Thang đọc: nội dung 14px, bảng/nhãn 13.5px, chữ phụ 13px — chữ đọc không
+     xuống dưới 13px. Bí danh cũ --text-2xs đã xoá ngày 04/12/2026. */
   --text-xs:13px;    /* chữ phụ, chú thích, thông tin nguồn */
   --text-sm:13.5px;  /* thân bảng, header cột bảng, nhãn và bộ lọc */
   --text-base:14px;  /* thân chữ, control, nút */
@@ -157,7 +160,8 @@
   --surface-sunken:var(--gray-100);
   --surface-inverse:var(--gray-900);
   --surface-inverse-soft:var(--dark-tooltip);
-  --surface-overlay:rgba(20,36,46,.55);
+  --surface-overlay:color-mix(in srgb,var(--navy-950) 55%,transparent);
+  --surface-auth:var(--auth-overlay-to);
 
   --border-subtle:var(--gray-200);
   --border:var(--gray-300);
@@ -166,14 +170,13 @@
   --surface-border:var(--border);
   --surface-divider:var(--border-subtle);
   --shadow-panel:0 1px 2px var(--shadow-ink-faint),0 10px 28px var(--shadow-ink-faint);
-  --shadow-panel-hover:0 2px 5px var(--shadow-ink-soft),0 14px 34px var(--shadow-ink-faint);
   --shadow-floating:0 18px 54px var(--shadow-ink-medium);
-  --shadow-dialog:0 28px 80px rgba(12,27,36,.32),0 2px 8px rgba(12,27,36,.08);
-  --shadow-popover:0 18px 42px rgba(18,32,43,.22);
-  --shadow-menu:0 14px 32px rgba(18,32,43,.2);
-  --shadow-tooltip:0 12px 28px rgba(20,33,43,.22);
-  --shadow-tooltip-compact:0 8px 22px rgba(17,43,51,.22);
-  --shadow-control-hover:0 2px 8px rgba(21,104,105,.08);
+  --shadow-dialog:0 28px 80px color-mix(in srgb,var(--gray-900) 32%,transparent),0 2px 8px color-mix(in srgb,var(--gray-900) 8%,transparent);
+  --shadow-popover:0 18px 42px color-mix(in srgb,var(--gray-900) 22%,transparent);
+  --shadow-menu:0 14px 32px color-mix(in srgb,var(--gray-900) 20%,transparent);
+  --shadow-tooltip:0 12px 28px color-mix(in srgb,var(--gray-900) 22%,transparent);
+  --shadow-tooltip-compact:0 8px 22px color-mix(in srgb,var(--gray-900) 22%,transparent);
+  --shadow-control-hover:0 2px 8px color-mix(in srgb,var(--accent) 8%,transparent);
   /* Bóng của control, nút và khung chrome. Trước 2026-09-25 các giá trị này
      viết tay ngay trong app.css; ba bóng "0 1px 2px" (ô nhập .055, thẻ người
      dùng .05, thanh tab Cấu hình .035) gộp thành một --shadow-control. */
@@ -185,7 +188,7 @@
   --shadow-sidebar:6px 0 24px var(--shadow-ink-faint);
   --shadow-page-head:0 4px 18px var(--shadow-ink-faint);
   --shadow-brand:0 8px 20px color-mix(in srgb,var(--accent) 24%,transparent);
-  --control-inset-highlight:inset 0 1px 0 rgba(255,255,255,.92);
+  --control-inset-highlight:inset 0 1px 0 color-mix(in srgb,var(--white) 92%,transparent);
 
   --text-primary:var(--gray-900);
   --text-secondary:var(--ink-body);
@@ -202,12 +205,12 @@
   --accent-border-strong:var(--teal-400);
   --accent-border-hover:var(--teal-450);
   --accent-surface-tint:var(--teal-50);
-  --accent-control-surface:rgba(11,116,125,.12);
-  --accent-control-surface-hover:rgba(11,116,125,.22);
-  --accent-control-border:rgba(11,116,125,.35);
+  --accent-control-surface:color-mix(in srgb,var(--accent) 12%,transparent);
+  --accent-control-surface-hover:color-mix(in srgb,var(--accent) 22%,transparent);
+  --accent-control-border:color-mix(in srgb,var(--accent) 35%,transparent);
   --on-accent:var(--white);
-  --on-accent-border:rgba(255,255,255,.18);
-  --on-accent-inset-border:inset 0 0 0 1px rgba(255,255,255,.10);
+  --on-accent-border:color-mix(in srgb,var(--white) 18%,transparent);
+  --on-accent-inset-border:inset 0 0 0 1px color-mix(in srgb,var(--white) 10%,transparent);
 
   /* Trạng thái — 5 họ, cùng một khuôn 4 vai trò.
      "Đạt" dùng chính họ teal thương hiệu (quyết định sản phẩm). */
@@ -223,6 +226,13 @@
   --neutral-text:var(--gray-600);    --neutral-surface:var(--gray-100);
   --neutral-border:var(--gray-200);  --neutral-accent:var(--gray-600);
 
+  /* Biểu đồ — màu riêng cho canvas/SVG, đọc qua lib/chart-colors.ts (canvas
+     không đọc được biến CSS). Chỉnh màu biểu đồ thì sửa tại đây và ở đó. */
+  --chart-band-ok:var(--chart-green-100);     /* trong ±2SD */
+  --chart-band-warn:var(--chart-yellow-100);  /* 2–3SD */
+  --chart-band-reject:var(--chart-red-150);   /* ngoài 3SD */
+  --chart-point-reject:var(--chart-red-600);  /* điểm/nhãn loại bỏ */
+
   /* Nền dự phòng cùng tông ảnh Naviva; chữ/icon đủ sáng trên cả vùng hoạ tiết. */
   --sidebar-bg:var(--navy-950);
   --sidebar-border:var(--dark-line);
@@ -233,11 +243,9 @@
   --sidebar-active-bar:var(--dark-accent-bar);
   --sidebar-active-ink:var(--white);
   --sidebar-active-accent:var(--dark-accent);
-  --sidebar-toggle-surface:rgba(47,179,166,.14);
-  --sidebar-toggle-surface-hover:rgba(47,179,166,.24);
-  --sidebar-toggle-border:rgba(47,179,166,.35);
-  --sidebar-status-surface:rgba(255,255,255,.035);
-  --sidebar-group-divider:linear-gradient(90deg,rgba(126,149,165,.26),rgba(126,149,165,0));
+  --sidebar-toggle-surface-hover:color-mix(in srgb,var(--dark-accent-bar) 24%,transparent);
+  --sidebar-status-surface:color-mix(in srgb,var(--white) 3.5%,transparent);
+  --sidebar-group-divider:linear-gradient(90deg,color-mix(in srgb,var(--dark-divider) 26%,transparent),transparent);
   --sidebar-expanded-width:clamp(208px,17vw,258px);
   --sidebar-collapsed-width:78px;
   --sidebar-logo-size:40px;
@@ -342,7 +350,7 @@
   --title-sub-weight:var(--weight-semibold);
   --title-card:var(--text-sm);      /* header thẻ nhỏ / nhóm trường */
   --title-card-weight:var(--weight-semibold);
-  --title-overline:var(--text-2xs); /* nhãn nhóm, chữ hoa */
+  --title-overline:var(--text-xs); /* nhãn nhóm, chữ hoa */
   --title-overline-weight:var(--weight-semibold);
   --title-overline-tracking:.06em;
 
@@ -371,7 +379,7 @@
   --table-header-h-sm:30px;
   --table-head-size-sm:var(--table-head-size);
   --table-head-tracking-sm:var(--table-head-tracking);
-  --table-head-bg:var(--thead-bg);
+  --table-head-bg:var(--gray-100);
   --table-head-ink:var(--text-tertiary);
   --table-head-border:var(--thead-line);
 

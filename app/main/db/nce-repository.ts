@@ -214,13 +214,30 @@ export function recordOfRun(db: Db, testId: string, date: string, runId: string)
     ORDER BY n.created_at DESC LIMIT 1`).get(testId, date, runId) as { id: string; nce_id: string; status: string } | undefined;
 }
 
-/** Id điểm bị loại đã được xử lý trọn vẹn (Sigma, D-11). */
+/** Id điểm của lần chạy bị loại đã được xử lý trọn vẹn (Sigma, D-11). */
 export function nceResolvedPointIds(db: Db, testId: string): string[] {
-  return (db.prepare(`SELECT DISTINCT p.id FROM qc_points p
+  const rows = db.prepare(`SELECT p.id, r.id AS nce_run_id, r.snapshot_json FROM qc_points p
     JOIN nce_runs r ON r.test_id=p.test_id AND r.date=p.date AND r.run_id=p.run_id
     JOIN nce_records n ON n.id=r.nce_record_id
     WHERE p.test_id=? AND r.role<>'rerun' AND n.status='closed' AND n.qc_resolved=1
-    ORDER BY p.id`).all(testId) as { id: string }[]).map((row) => row.id);
+    ORDER BY p.id`).all(testId) as { id: string; nce_run_id: string; snapshot_json: string }[];
+  const byRun = new Map<string, Set<string> | null>();
+  const resolved = new Set<string>();
+  for (const row of rows) {
+    if (!byRun.has(row.nce_run_id)) {
+      const snapshot = parseJson<Partial<NceRunSnapshot> & { legacy?: boolean }>(row.snapshot_json, {});
+      // Ảnh chụp có cả lô song song trùng ngày/mã lần chạy, nhưng những điểm
+      // ngoài nhóm vận hành mang kết luận `none`. Giữ mọi mức đã đánh giá
+      // trong nhóm bị loại. Hồ sơ cũ chưa chụp đủ kết luận vẫn theo khoá lần chạy.
+      const evaluatedIds = !snapshot.legacy && Array.isArray(snapshot.points) && snapshot.points.length
+        ? new Set(snapshot.points.filter(point => ['ok', 'warn', 'rej'].includes(point?.verdict)).map(point => point.pointId))
+        : null;
+      byRun.set(row.nce_run_id, evaluatedIds);
+    }
+    const evaluatedIds = byRun.get(row.nce_run_id);
+    if (evaluatedIds === null || evaluatedIds?.has(row.id)) resolved.add(row.id);
+  }
+  return [...resolved];
 }
 
 /** Cấu hình NCE ở `app_meta` (giá trị hỏng rơi về mặc định). */

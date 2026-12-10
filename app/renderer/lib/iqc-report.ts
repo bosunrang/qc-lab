@@ -91,14 +91,14 @@ export function buildIqcPrintHtml(input: {
     : '<p class="meta">Không có hồ sơ khắc phục nào trong khoảng ngày này.</p>'}</section>` : '';
   const range = `Khoảng thời gian: ${from ? vnDate(from) : '(không giới hạn)'} — ${to ? vnDate(to) : '(không giới hạn)'}`;
   return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Báo cáo nội kiểm</title><style>
-  @page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}body{font:10px Arial,sans-serif;color:#183843;margin:0}
-  h2{font-size:12px;color:#215968;margin:16px 0 6px;break-after:avoid}p.meta{color:#506674;margin:8px 0}
+  @page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}body{color:#183843;margin:0}
+  h2{color:#215968;margin:16px 0 6px;break-after:avoid}p.meta{color:#506674;margin:8px 0}
   table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #c9d9d6;padding:4px 6px;text-align:center;vertical-align:middle;overflow-wrap:anywhere}
   th{background:#e9f1f2;print-color-adjust:exact;-webkit-print-color-adjust:exact}thead{display:table-header-group}tr{break-inside:avoid}
   .iqc-level{margin-top:14px}.iqc-level th.level-heading{background:#f4f7f8;padding:7px 8px;text-align:left}.level-heading h2{display:inline;margin:0 14px 0 0}.level-heading span{font-weight:400;color:#506674}
   .iqc-level tbody td:nth-child(4),.iqc-level tbody td:nth-child(5){white-space:nowrap}
   tr.voided td{color:#888;text-decoration:line-through}tr.voided td:last-child{text-decoration:none}
-  figure.lj{margin:0 0 8px;break-inside:avoid}figure.lj img{display:block;width:100%;height:auto}.chart-note{font-size:9px;color:#506674;margin:4px 0 10px;line-height:1.5}
+  figure.lj{margin:0 0 8px;break-inside:avoid}figure.lj img{display:block;width:100%;height:auto}.chart-note{font-size:var(--report-size-note);color:#506674;margin:4px 0 10px;line-height:1.5}
   .iqc-appendix.has-records{break-before:page}.iqc-appendix h2{margin-top:16px}
   ${DOCUMENT_CSS}</style></head><body>${documentHeader(identity, 'Báo cáo nội kiểm', label, [range])}
   ${graph}${legend}${unevaluated ? `<p class="meta">Có ${unevaluated} điểm chưa đủ dữ liệu đánh giá, không vẽ trên biểu đồ; xem bảng chi tiết.</p>` : ''}

@@ -9,7 +9,7 @@ import { SearchClearButton } from '../../components/SearchSelect';
 import { RowActionButton } from '../../components/RowActionButton';
 import { reportFormError, confirmDialog, errorDialog, reauthDialog } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
-import { teaSuggestions, findTeaSuggestion, normalizeName, type TeaSuggestion } from '../../lib/tea-suggest';
+import { teaSuggestions, findTeaSuggestion, normalizeName, type TeaSuggestion } from '../../../main/domain/tea-suggest';
 import { operationalTeaText, sigmaOperationalTeaSource, TEA_SOURCES } from '../../lib/sigma-tea';
 import { EmptyState, WESTGARD_RULES, parseRuleConfig } from './shared';
 import { defaultRuleAction } from '../../../main/domain/westgard-rules';

@@ -19,7 +19,7 @@ assert.deepEqual(
 // khoá luôn từng chuỗi — kể cả "Cài đặt & Kết nối".
 assert.deepEqual(PAGE_DEFS.map((p) => p.label), [
   'Tổng quan', 'Nhập QC & Biểu đồ', 'Phân tích Westgard', 'Six Sigma & Sai số', 'So sánh hoá chất',
-  'Phân tích ngoại kiểm', 'Xác minh & thẩm định', 'Khắc phục sự cố', 'Báo cáo & Biểu mẫu', 'Cấu hình chung', 'Người dùng', 'Nhật ký hoạt động', 'Cài đặt & Kết nối',
+  'Phân tích ngoại kiểm', 'Thẩm định phương pháp', 'Khắc phục sự cố', 'Báo cáo & Biểu mẫu', 'Cấu hình chung', 'Người dùng', 'Nhật ký hoạt động', 'Cài đặt & Kết nối',
 ]);
 assert.deepEqual([...ROLE_LIST], ['admin', 'technician', 'viewer']);
 

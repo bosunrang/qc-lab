@@ -49,13 +49,15 @@ test('đổi xét nghiệm giữ khung đang xem và chỉ cuộn tới hôm nay
       const style = await input.evaluate((el) => ({ border: getComputedStyle(el).borderTopStyle, focused: el === document.activeElement }));
       assert.deepEqual(style, { border: 'dashed', focused: false });
     };
-    const filledToday = sheet.locator('tr.today .qc-run-cell.has-data');
+    const filledToday = sheet.locator('tr.today .qc-run-cell[data-has-qc]');
 
     await openPage(page, 'Nhập QC & Biểu đồ');
     await filledToday.first().waitFor();
+    assert.equal(await filledToday.count(), 1);
     assert.deepEqual(await jumpLog(), []);
     await choose(emptyName, 1);
     await assertPlainInput(today, 1);
+    assert.equal(await filledToday.count(), 0);
 
     await choose(partial.testName, 2);
     await assertPlainInput(today, 2);
@@ -64,6 +66,7 @@ test('đổi xét nghiệm giữ khung đang xem và chỉ cuộn tới hôm nay
       { testId: partial.testId, date: today });
     assert.equal(added.ok, true, JSON.stringify(added));
     await filledToday.nth(1).waitFor();
+    assert.equal(await filledToday.count(), 2);
     await choose(partial.testName, 3);
     await assertPlainInput(yesterday, 2);
 

@@ -55,11 +55,11 @@ function DataAdminIcon() {
 export function SettingsPage() {
   const {
     profile, backup: backupInfo, lis, lisQueue, firebase,
-    loadAll, loadStorage, save, loadFirebase,
+    loadAll, loadStorage, save,
     exportBackup, chooseBackupFile, importBackup, resetOperationalData, enableOperationMode,
     saveLis, pullLisQueue, importLisResult, rejectLisResult,
     connectFirebase: connectFirebaseApi, syncFirebase, disconnectFirebase: disconnectFirebaseApi,
-  } = useSettingsStore(useShallow((s) => ({ profile: s.profile, backup: s.backup, lis: s.lis, lisQueue: s.lisQueue, firebase: s.firebase, loadAll: s.loadAll, loadStorage: s.loadStorage, save: s.save, loadFirebase: s.loadFirebase, exportBackup: s.exportBackup, chooseBackupFile: s.chooseBackupFile, importBackup: s.importBackup, resetOperationalData: s.resetOperationalData, enableOperationMode: s.enableOperationMode, saveLis: s.saveLis, pullLisQueue: s.pullLisQueue, importLisResult: s.importLisResult, rejectLisResult: s.rejectLisResult, connectFirebase: s.connectFirebase, syncFirebase: s.syncFirebase, disconnectFirebase: s.disconnectFirebase })));
+  } = useSettingsStore(useShallow((s) => ({ profile: s.profile, backup: s.backup, lis: s.lis, lisQueue: s.lisQueue, firebase: s.firebase, loadAll: s.loadAll, loadStorage: s.loadStorage, save: s.save, exportBackup: s.exportBackup, chooseBackupFile: s.chooseBackupFile, importBackup: s.importBackup, resetOperationalData: s.resetOperationalData, enableOperationMode: s.enableOperationMode, saveLis: s.saveLis, pullLisQueue: s.pullLisQueue, importLisResult: s.importLisResult, rejectLisResult: s.rejectLisResult, connectFirebase: s.connectFirebase, syncFirebase: s.syncFirebase, disconnectFirebase: s.disconnectFirebase })));
   const [name, setName] = useState('');
   const [dept, setDept] = useState('');
   const [address, setAddress] = useState('');
@@ -81,7 +81,8 @@ export function SettingsPage() {
   const [fbEmail, setFbEmail] = useState('');
   const [fbPassword, setFbPassword] = useState('');
   const [fbConfig, setFbConfig] = useState('');
-  const [fbBusy, setFbBusy] = useState(false);
+  const [fbAction, setFbAction] = useState<'connect' | 'resolve' | 'disconnect' | null>(null);
+  const fbBusy = fbAction !== null;
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
@@ -241,44 +242,60 @@ export function SettingsPage() {
     showToast('Đã lưu cấu hình LIS Gateway.');
   }
 
-  async function refreshFirebase() {
-    await loadFirebase();
+  async function chooseFirebaseDirection() {
+    const direction = await choiceDialog({
+      title: 'Chọn hướng đồng bộ Firebase',
+      message: 'Dữ liệu trên máy và Firebase khác nhau. Đồng bộ tự động đang tạm dừng.',
+      cancelLabel: 'Để sau',
+      options: [
+        { key: 'push', label: 'Đẩy dữ liệu máy', variant: 'danger', hint: 'Thay dữ liệu trên Firebase bằng dữ liệu của máy này.' },
+        { key: 'pull', label: 'Tải từ Firebase', variant: 'danger', hint: 'Thay dữ liệu trên máy bằng dữ liệu từ Firebase. Ứng dụng tạo bản sao lưu trước khi thay.' },
+      ],
+    });
+    if (direction !== 'push' && direction !== 'pull') return;
+    if (direction === 'push') {
+      if (!await confirmDialog('Ghi đè dữ liệu trên Firebase bằng dữ liệu của máy này?', {
+        title: 'Xác nhận đẩy dữ liệu', confirmLabel: 'Ghi đè Firebase',
+      })) return;
+    } else if (!await reauthDialog({
+      title: 'Xác thực trước khi tải Firebase',
+      message: 'Dữ liệu từ Firebase sẽ thay thế dữ liệu trên máy. Nhập lại mật khẩu QC Lab để xác nhận tải.',
+    })) return;
+
+    const result = await syncFirebase(direction);
+    if (!result.ok) { await showError(result.error.message); return; }
+    if (direction === 'push') showToast('Đã ghi dữ liệu trên máy lên Firebase.');
+    else await infoDialog('Đã tải dữ liệu từ Firebase. Tài khoản trên máy được giữ nguyên; tài khoản chỉ có trên đám mây được thêm ở trạng thái khoá — mở ở trang Người dùng nếu cần.', { type: 'success' });
+  }
+
+  async function resumeFirebaseChoice() {
+    setFbAction('resolve');
+    try { await chooseFirebaseDirection(); } finally { setFbAction(null); }
   }
 
   async function connectFirebase() {
-    setFbBusy(true);
+    setFbAction('connect');
     try {
       const result = await connectFirebaseApi({ labCode: fbCode, email: fbEmail, password: fbPassword, config: fbConfig });
       setFbPassword('');
       if (!result.ok) { await showError(result.error.message); return; }
       if (result.data.state === 'conflict') {
-        const push = await confirmDialog(
-          'Cả máy này và Firebase đều có dữ liệu khác nhau. Chọn “Đẩy dữ liệu máy” để ghi đè bản đám mây. Chọn “Huỷ” để giữ nguyên và chọn tải dữ liệu đám mây ở bước tiếp theo.',
-          { title: 'Chọn hướng đồng bộ', danger: true, confirmLabel: 'Đẩy dữ liệu máy' },
-        );
-        if (push) {
-          const synced = await syncFirebase('push');
-          if (!synced.ok) { await showError(synced.error.message); return; }
-          showToast('Đã ghi dữ liệu trên máy lên Firebase.');
-        } else if (await confirmDialog('Tải dữ liệu từ Firebase sẽ thay thế dữ liệu trên máy. Một bản sao lưu an toàn sẽ được tạo tự động. Tiếp tục?', { title: 'Tải từ Firebase', danger: true, confirmLabel: 'Tải dữ liệu đám mây' })) {
-          if (!(await reauthDialog({ title: 'Xác thực trước khi tải Firebase', message: 'Tải dữ liệu đám mây sẽ thay thế dữ liệu cục bộ — xác thực lại mật khẩu.' }))) return;
-          const synced = await syncFirebase('pull');
-          if (!synced.ok) { await showError(synced.error.message); return; }
-          await infoDialog('Đã tải dữ liệu từ Firebase. Tài khoản trên máy được giữ nguyên; tài khoản chỉ có trên đám mây được thêm ở trạng thái khoá — mở ở trang Người dùng nếu cần.', { type: 'success' });
-        }
+        setFbAction('resolve');
+        await chooseFirebaseDirection();
       } else {
         showToast(result.data.state === 'pushed' ? 'Đã kết nối và đưa dữ liệu hiện tại lên Firebase.' : 'Đã kết nối Firebase; dữ liệu đã đồng bộ.');
       }
-      await refreshFirebase();
-    } finally { setFbBusy(false); }
+    } finally { setFbAction(null); }
   }
 
   async function disconnectFirebase() {
-    if (!(await confirmDialog('Ngắt Firebase? Dữ liệu vẫn được giữ nguyên trên máy.', { title: 'Ngắt đồng bộ đám mây', danger: false }))) return;
-    const result = await disconnectFirebaseApi();
-    if (!result.ok) { await showError(result.error.message); return; }
-    await refreshFirebase();
-    showToast('Đã ngắt Firebase.');
+    setFbAction('disconnect');
+    try {
+      if (!(await confirmDialog('Ngắt Firebase? Dữ liệu vẫn được giữ nguyên trên máy.', { title: 'Ngắt đồng bộ đám mây', danger: false }))) return;
+      const result = await disconnectFirebaseApi();
+      if (!result.ok) { await showError(result.error.message); return; }
+      showToast('Đã ngắt Firebase.');
+    } finally { setFbAction(null); }
   }
 
 
@@ -461,11 +478,18 @@ export function SettingsPage() {
               <label htmlFor="fbConfig">Firebase config (dán nguyên đoạn từ tab Config của Firebase console)</label>
               <textarea id="fbConfig" className="firebase-config-input" value={fbConfig} onChange={(e) => setFbConfig(e.target.value)} placeholder={FIREBASE_CONFIG_PLACEHOLDER} />
             </div>
-            <div className={`alert${firebase?.connected ? ' ok' : ''}`}>{firebase?.status || 'Chưa kết nối'} · {firebase?.dataPath || 'qclab-shared/{mã-phòng}'}</div>
+            <div className={`alert${firebase?.conflictPending ? ' warn' : firebase?.connected ? ' ok' : ''}`} role="status">
+              {firebase?.conflictPending
+                ? `Đồng bộ tự động đang tạm dừng. ${firebase.connected ? 'Chọn hướng đồng bộ để tiếp tục.' : 'Kết nối lại để chọn hướng đồng bộ.'}`
+                : firebase?.status || 'Chưa kết nối'} · {firebase?.dataPath || 'qclab-shared/{mã-phòng}'}
+            </div>
           </div>
           <div className="firebase-actions settings-panel-actions">
-            <button className="btn teal" disabled={fbBusy} onClick={connectFirebase}>{fbBusy ? 'Đang kết nối…' : 'Lưu & kết nối'}</button>
-            <button className="btn ghost" onClick={disconnectFirebase}>Ngắt đám mây</button>
+            <button className="btn teal" disabled={fbBusy} onClick={connectFirebase}>{fbAction === 'connect' ? 'Đang kết nối…' : 'Lưu & kết nối'}</button>
+            {firebase?.conflictPending && firebase.connected && <button className="btn ghost" disabled={fbBusy} onClick={resumeFirebaseChoice}>
+              {fbAction === 'resolve' ? 'Đang xử lý…' : 'Chọn hướng đồng bộ'}
+            </button>}
+            <button className="btn ghost" disabled={fbBusy} onClick={disconnectFirebase}>Ngắt đám mây</button>
           </div>
         </div>
 

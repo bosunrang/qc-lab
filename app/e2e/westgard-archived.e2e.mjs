@@ -91,6 +91,9 @@ test('Westgard hiện lô hiện hành trước và bảng Nhập QC mở đúng
     await openPage(page, 'Phân tích Westgard');
     await page.locator('.wg-table tr', { hasText: '5.10' }).waitFor();
     const showOld = page.getByRole('button', { name: 'Xem lô cũ', exact: true });
+    const rangeFrom = page.getByRole('group', { name: 'Khoảng ngày Levey-Jennings', exact: true }).getByRole('textbox', { name: 'Từ ngày', exact: true });
+    await rangeFrom.fill(oldDay.split('-').reverse().join('/'));
+    await rangeFrom.press('Enter');
     await showOld.waitFor();
     assert.equal((await calls.read())[historyChannel], 0, 'mở kết quả hiện hành không tính lô cũ');
     await showOld.click();

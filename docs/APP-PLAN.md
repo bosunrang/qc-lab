@@ -17,8 +17,9 @@ rộng hoặc chỉnh sửa mã nguồn.
 - Bản xem trước chạy bằng Vite và sql.js/WASM. Bản Electron dùng `node:sqlite`.
 - Renderer chỉ gọi API đã công bố qua preload; không tự thực hiện SQL hoặc
   lặp lại nghiệp vụ của main process.
-- **Xác minh & thẩm định** quản lý hồ sơ EP15-A3 của mọi xét nghiệm định
-  lượng theo từng máy, 2 hoặc 3 mức. Quy định duyệt kế hoạch và người ký độc
+- **Thẩm định phương pháp** quản lý hồ sơ EP15-A3 của mọi xét nghiệm định
+  lượng theo từng máy, 2 hoặc 3 mức. Khi lập hồ sơ, chọn tên từ danh mục TEa
+  tham chiếu và chọn riêng máy đang hoạt động. Quy định duyệt kế hoạch và người ký độc
   lập đặt ở cấp phòng xét nghiệm. Kế hoạch chốt trước khi lưu số đo. Main tính và lưu kết quả lúc gửi xem
   xét, đóng bản chụp khi người được cấp quyền ký và lưu tệp căn cứ cùng hồ
   sơ. Nghiệp vụ phát hành chỉ ghi nhận quyết định đưa vào sử dụng theo SOP.
@@ -29,6 +30,18 @@ rộng hoặc chỉnh sửa mã nguồn.
   của bảng hoặc khoảng ngày của biểu đồ. Main đánh giá trên toàn bộ chuỗi
   và các mức liên quan trước khi lọc điểm gửi về, đồng thời tính thống kê
   tích luỹ từ đầu lô tới ngày kết thúc khoảng biểu đồ.
+- Levey–Jennings tại Phân tích Westgard mặc định xem 30 ngày gần nhất, có
+  Từ ngày/Đến ngày và chọn nhanh 7, 14, 30, 60, 90 ngày như Nhập QC.
+  Mỗi nút lấy đến hôm nay và tính đủ số ngày, bao gồm cả hai đầu.
+  Nhãn ngày nằm ngang cạnh ô nhập như Nhập QC để giữ header gọn.
+  Chỉ lọc điểm sau khi main đánh giá đầy đủ, giữ nguyên kết luận, bằng chứng
+  và Mean/SD đích. Biểu đồ, bảng từng mức và file xuất dùng chung khoảng
+  xem; thống kê quan sát ghi rõ theo khoảng. Lô cũ đang mở cũng được lọc;
+  Tab nhóm lô đã dừng giữ phạm vi riêng. Khoảng đảo ngày báo lỗi
+  ngay tại ô Đến ngày và chặn xuất. Biểu đồ rỗng nêu rõ khoảng chưa có điểm.
+- CUSUM tổng hợp và từng mức hiển thị toàn bộ chuỗi đã tính ở main, không
+  có bộ lọc ngày và không chịu ảnh hưởng từ khoảng xem Levey–Jennings.
+  Giữ nguyên cộng dồn, trung bình động, ngưỡng k/h, các mốc reset và kết luận.
 - Thông báo nhập/huỷ QC dùng cùng toast góc dưới phải với Cài đặt, tự tắt
   sau 4–8 giây theo độ dài. Giữ màu thành công/cảnh báo/loại bỏ; lỗi không
   lưu được vẫn hiện ở ô nhập hoặc hộp thoại. Không đặt thông báo dưới bảng.
@@ -52,6 +65,15 @@ rộng hoặc chỉnh sửa mã nguồn.
   public `bosunrang/qc-lab`. Tự phát hiện và tải trong nền, tải xong hỏi khởi
   động lại để cài; trước cài phải sao lưu và ghi nhật ký thành công. Không
   thêm thẻ kích hoạt/cập nhật vào Cài đặt hoặc bản xem trước trình duyệt.
+- Khi dữ liệu trên máy và Firebase xung đột, trạng thái chờ chọn hướng được
+  lưu riêng trên máy. Tạm dừng mọi lần tự đẩy, kể cả khi thoát, cập nhật hoặc
+  mở lại app. Có thể chọn hướng sau trong Cài đặt; chỉ bỏ trạng thái chờ sau
+  khi đồng bộ theo lựa chọn đã xác nhận thành công.
+- Bản sao an toàn trước phục hồi, xoá dữ liệu thử hoặc tải từ Firebase dùng
+  cùng định dạng SQLite với bản xuất thủ công. Có thể chọn các tệp này qua
+  chức năng phục hồi. Bản an toàn cũ chưa có phần mô tả được nhận diện theo
+  tên gốc và schema QC Lab. Mọi lần phục hồi vẫn kiểm tra toàn vẹn và áp dụng
+  quy tắc bảo toàn hồ sơ của chế độ vận hành.
 
 ## 3. Nguyên tắc dữ liệu và nghiệp vụ
 
@@ -82,6 +104,10 @@ rộng hoặc chỉnh sửa mã nguồn.
   Nhập QC, Westgard, Six Sigma và Báo cáo không tự tạo danh mục theo dõi riêng.
 - Kết luận Westgard, Sigma, TEa, Bias, CV và độ không đảm bảo đo phải do main
   process tính hoặc xác thực; renderer chỉ trình bày kết quả.
+  Khi sửa, đổi tháng hoặc xoá kỳ Sigma, thao tác mang dấu phiên bản của dữ
+  liệu lúc mở. Nếu kỳ đã thay đổi, main từ chối thao tác và trang nạp lại số
+  liệu để người dùng đối chiếu trước khi sửa tiếp. Quy tắc áp dụng cho cả
+  Electron và máy trạm LAN, kể cả kỳ tạo từ phiên bản cũ.
   Bias từ ngoại kiểm dùng bộ lọc chung lúc đề xuất và lưu mẫu mới, đối chiếu
   NCE bằng khoá nội dung nguồn và chặn mã kết quả trùng trong mỗi mức.
   Tỷ lệ u/σp ước tính > 0,3 chỉ cảnh báo để rà soát giá trị ấn định, không tự
@@ -123,6 +149,10 @@ rộng hoặc chỉnh sửa mã nguồn.
   Trong danh sách, TEa chuẩn hoá của phòng xét nghiệm đứng đầu và là mặc
   định khi thêm mới; ô chưa có giá trị chỉ ghi "Chưa có", không có chú thích
   dài bên dưới hàng TEa.
+- Bảng TEa tham chiếu chỉ lưu khi giá trị số thực sự đổi; bấm vào/rời ô hoặc
+  đổi cách viết số không tạo ghi đè hay nhật ký. Nhãn Đã sửa/Khôi phục chỉ
+  hiện khi CLIA hoặc Ricos khác giá trị mặc định trong danh mục. Nhập lại
+  mặc định gỡ ghi đè của riêng ô đó, giữ hồ sơ PXN và giá trị còn lại.
 - Khi đổi lô từng mức, báo cáo và cổng huỷ điểm giữ ngữ cảnh đầy đủ của lần
   chạy cũ, kể cả nhóm lô vẫn vận hành ở mức khác. Các mức còn gán hiện hành
   trong lần chạy đó không được nhận kết luận từ một tập đang thiếu mức cũ.
@@ -148,8 +178,40 @@ rộng hoặc chỉnh sửa mã nguồn.
 - Thanh điều hướng dùng nền xanh đen trơn `--sidebar-bg` ở cả chế độ mở rộng
   và thu gọn. Chữ, nhãn nhóm và biểu tượng dùng màu sáng; mục đang chọn có
   điểm nhấn xanh ngọc.
+- Loại mẫu trong kế hoạch EP15 cho phép nhập trực tiếp hoặc chọn nhanh từ
+  Huyết thanh, Huyết tương, Máu toàn phần và Nước tiểu. Danh sách cho phép
+  thêm/xoá, lưu ở `app_meta` và dùng chung cho các hồ sơ EP15; các hồ sơ đã
+  lưu giữ nguyên loại mẫu khi danh sách thay đổi. Bộ chọn dùng cùng component
+  với So sánh hoá chất, có danh sách bệnh phẩm riêng.
+- Hộp lập hồ sơ EP15 giữ cỡ modal thông thường. Danh sách xét nghiệm chỉ xổ
+  khi bấm hoặc gõ tìm kiếm, dùng lớp nổi để không bị khung hộp thoại cắt ngắn.
+  Danh sách cuộn riêng, tên dài xuống dòng; chọn xong hoặc Esc thì thu lại.
+- Nguyên lý và Hệ thuốc thử trong kế hoạch EP15 cũng có nút chọn nhanh,
+  thêm/xoá và nhập trực tiếp. Khi chưa lưu danh sách riêng, ưu tiên các tên
+  đã khai trong danh mục xét nghiệm rồi đến gợi ý có sẵn. Mỗi trường lưu
+  danh sách riêng ở `app_meta`; sửa gợi ý không thay nội dung hồ sơ đã lưu.
+- Chi tiết hồ sơ EP15 gom tên xét nghiệm, trạng thái, máy và mã hồ sơ ở phần
+  đầu gọn; thao tác đặt bên phải. Bốn bước Kế hoạch, Dữ liệu, Kết quả, Phê
+  duyệt dùng các tab mảnh rộng bằng nhau, có nền nhẹ và viền trái màu xanh
+  cho mục đang xem như Cấu hình chung. Các bước vẫn mở độc lập. Phần
+  mô tả bước nằm trong chú giải khi rê chuột và nhãn hỗ trợ đọc. Dấu hoàn thành lấy
+  theo trạng thái hồ sơ đã lưu. Biểu mẫu chia nhóm phương pháp, thuốc thử,
+  tài liệu; mỗi mức chia Vật liệu QC, Độ chụm, Giá trị ấn định và Bias.
+  Tuyên bố trong phòng mang nhãn ngắn “Độ chụm” ở ô nhập, kết quả và báo cáo;
+  vẫn lưu `labClaim` và đối chiếu độ chụm trong phòng xét nghiệm như trước.
+  Nhãn “Độ lặp lại” dùng đồng bộ ở ô nhập, kết quả và báo cáo.
+  Kết quả hiển thị ba thẻ Độ lặp lại, Độ chụm và Bias cho từng mức, có thể
+  mở bảng và chi tiết phép tính bên dưới. Tóm tắt chỉ đọc kết quả main trả
+  về, không tính lại hay thay đổi tiêu chí, kết luận và luồng phê duyệt.
+- Danh sách hồ sơ EP15 lọc nhanh theo Tất cả, Nháp, Đang thực hiện, Chờ
+  duyệt, Đã ký, Đã huỷ. Số lượng trên tab tính theo các bộ lọc tìm kiếm,
+  máy, năm và người lập, độc lập với tab đang chọn. Cột Phiên hợp lệ hiển
+  thị thanh tiến độ cùng số phiên trên 5, lấy trực tiếp từ hồ sơ đã lưu.
 - Tổng quan chọn điểm gần nhất theo ngày và mã lần chạy tự nhiên dùng chung;
-  thiếu Mean hoặc SD không được coi là đủ dải QC. Tổng quan và Ngoại kiểm chỉ
+  thiếu Mean hoặc SD không được coi là đủ dải QC. Trạng thái trực ca báo
+  “Chưa cấu hình” khi chưa có xét nghiệm vận hành. Xét nghiệm chưa có điểm
+  QC hiện “Chưa đánh giá” ở cột Westgard và không tính vào bộ lọc “Đạt”.
+  Tổng quan và Ngoại kiểm chỉ
   nhận dữ liệu/lỗi của lượt tải mới nhất; biên bản tháng phải mở lại nút tải
   khi đọc lỗi, không để trạng thái đang tổng hợp bị treo.
 - Nhắc hạn ngoại kiểm trên Tổng quan nằm trong Cần xử lý / Theo dõi, dùng
@@ -225,7 +287,19 @@ rộng hoặc chỉnh sửa mã nguồn.
   bản in. Giấy phép vĩnh viễn không có cảnh báo. Trạng thái lấy từ main và
   được nạp lại mỗi phút; giao diện không tự quyết định quyền sử dụng.
 - Báo cáo Excel và PDF lấy dữ liệu tại thời điểm xuất. Tiêu đề đơn vị, địa chỉ,
-  biểu mẫu và thông tin ký duyệt lấy từ phần cài đặt hiện hành.
+  biểu mẫu và thông tin ký duyệt lấy từ phần cài đặt hiện hành. Hồ sơ EP15
+  và biên bản QC tháng đã ký lấy thông tin từ bản chụp lúc ký.
+- Cấu hình biểu mẫu có Thẩm định phương pháp (mặc định `QC-EP15`, phiên bản
+  `1.0`), cho sửa mã, phiên bản và ngày hiệu lực. Hồ sơ EP15 chưa ký dùng cấu
+  hình hiện hành; lúc ký lưu đủ ba trường trong bản chụp có dấu vân tay.
+  Hồ sơ ký từ bản cũ tiếp tục dùng chuỗi biểu mẫu đã lưu và để trống ngày
+  hiệu lực; không sửa JSON bản ký hay lấy cấu hình mới đè lên thông tin cũ.
+- Các mẫu in/PDF dùng Arial và thang chữ chung ở `app/main/domain/report-typography.ts`:
+  tiêu đề 14pt, tiêu đề mục 11pt, nội dung 10pt, bảng 9,5pt; bảng nhiều cột
+  8,5pt, chú thích 9pt và thông tin phụ 8pt. EP15, nội kiểm, Westgard, Sigma,
+  so sánh hoá chất, biên bản tháng và phiếu ngoại kiểm cùng dùng thang này.
+  Word ngoại kiểm lấy cỡ chữ từ cùng nguồn; chân trang PDF cũng dùng cỡ
+  thông tin phụ. Các thay đổi chỉ trình bày, không tính lại dữ liệu/kết luận.
 - Báo cáo theo kỳ chỉ biểu diễn dữ liệu của kỳ được chọn; báo cáo nhiều kỳ chỉ
   dùng khi người dùng yêu cầu phạm vi tổng hợp.
 - PDF So sánh hoá chất chỉ xuất phép so sánh đang chọn, chờ các ô vừa sửa lưu
@@ -246,6 +320,12 @@ rộng hoặc chỉnh sửa mã nguồn.
 - Biên bản xem xét QC tháng nhấn vàng các ô Bị loại/Huỷ có số lượng lớn hơn
   0, không có hàng tổng hợp riêng. Hồ sơ NCE và việc còn tồn nằm trong mục thu/mở dưới
   bảng, có nhãn nhắc rà soát khi còn việc.
+  In bản đã ký mặc định lấy lần ký mới nhất, có thể chọn bản ký trước theo tháng.
+  Số liệu, hồ sơ NCE, việc còn tồn, chữ ký, tên đơn vị, logo và biểu mẫu của
+  bản in đều lấy theo lần ký được chọn. Bản ký cũ chưa lưu nhận diện đơn vị
+  và biểu mẫu vẫn in được nội dung đã lưu, kèm dòng nêu phần chưa được chụp.
+  Khi chưa ký, bản in được ghi rõ là bản chưa ký. Màn hình và cổng khoá kỳ
+  tiếp tục dùng số liệu hiện tại.
   Trạng thái ký nằm cùng phần kết luận, không lặp lại thành các dải thông báo.
   Bảng trên màn hình và bản in cùng đặt Máy trước Xét nghiệm, gộp dọc các
   ô liền nhau theo máy và định danh xét nghiệm, giữ riêng số liệu từng mức/lô.

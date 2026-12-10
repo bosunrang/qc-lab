@@ -187,7 +187,7 @@ export async function createRealBrowserApi(): Promise<QcApi> {
     // not-available, không nới thêm ở bước này. Ba hàm LIS gọi HTTP ra
     // ngoài ghi đè dòng cùng tên của `business` ở trên.
     // Trả TRỰC TIẾP (không bọc `IpcResult`) đúng như `firebase-handlers.ts`.
-    getFirebaseSettings: async () => ({ labCode: '', email: '', config: '', connected: false, status: 'Chưa kết nối', dataPath: '' }),
+    getFirebaseSettings: async () => ({ labCode: '', email: '', config: '', connected: false, conflictPending: false, status: 'Chưa kết nối', dataPath: '' }),
     connectFirebase: async () => notAvailable(),
     syncFirebase: async () => notAvailable(),
     disconnectFirebase: async () => notAvailable(),

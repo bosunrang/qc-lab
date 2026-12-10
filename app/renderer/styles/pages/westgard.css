@@ -71,6 +71,9 @@
 .wg-guide[open] summary:after{
   content:"-";
 }
+.wg-guide>.alert.info{
+  margin:var(--space-2-5) var(--space-3) var(--space-4);
+}
 .wg-guide .chart-scroll{
   padding:0 var(--table-cell-px) var(--space-3-5);
 }
@@ -146,15 +149,21 @@
   font-weight:var(--title-panel-weight);
   line-height:var(--leading-heading);
 }
-.wg-cusum-heading{
+.wg-cusum-heading,.wg-lj-heading{
   display:flex; align-items:center; justify-content:space-between; gap:var(--space-3);
   min-height:var(--panel-header-h); padding:var(--space-2-5) var(--panel-header-px); background:var(--surface-section-header); border-bottom:1px solid var(--surface-divider);
 }
-.wg-cusum-heading .panel-title{
+.wg-cusum-heading .panel-title,.wg-lj-heading .panel-title{
   min-height:0; margin:0; padding:0; background:transparent;
   font-size:var(--title-panel); font-weight:var(--title-panel-weight); line-height:var(--leading-heading);
 }
 .wg-cusum-view-mode{flex:0 0 auto;}
+.wg-lj-heading{flex-wrap:wrap;gap:var(--field-gap);}
+.wg-date-filter{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--space-3);min-width:0;max-width:100%;}
+.wg-date-filter .lj-date-field{grid-template-columns:minmax(54px,max-content) 164px;}
+.wg-date-filter .lj-date-field>p{grid-column:2;}
+.wg-date-presets{height:var(--control-h);flex:none;max-width:100%;}
+.wg-date-presets button{padding-inline:var(--space-2);padding-block:0;}
 
 /* Cùng kích thước HIỂN THỊ với `canvas.entryLJStack`: không để quy tắc
    canvas dùng chung ép về tối đa 1320px. Nếu bị thu nhỏ sau khi vẽ, chữ và
@@ -200,7 +209,6 @@
 .wg-rule-item label{display:inline-flex;align-items:center;gap:var(--space-1-5);margin:0;}
 .wg-rule-item input{width:auto;}
 .wg-rule-reset{display:inline-flex;vertical-align:middle;margin:var(--space-1) 0;}
-.wg-rule-reset .btn{height:auto;min-height:0;padding:var(--space-1) var(--space-2);border-radius:var(--radius-full);font-size:var(--text-xs);line-height:var(--leading-body);}
 
 
 

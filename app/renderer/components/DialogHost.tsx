@@ -108,7 +108,7 @@ export function DialogHost() {
           </div>
           {title && <h3 className="confirm-modal-title" id="dialog-title">{title}</h3>}
           <div className="confirm-modal-body">
-            <div className={`confirm-modal-icon info-modal-icon ${type}`} aria-hidden="true">{glyph}</div>
+            <div className={`confirm-modal-icon info-modal-icon${type === 'error' ? '' : ` ${type}`}`} aria-hidden="true">{glyph}</div>
             <div className="confirm-modal-text"><b id={title ? undefined : 'dialog-title'}>{dialog.message}</b></div>
           </div>
           <div className="confirm-modal-actions">
