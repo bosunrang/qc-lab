@@ -384,16 +384,19 @@ export function SigmaPage() {
             <div className="field sg-eflm-field"><label htmlFor="sg-eflm-ref">Link/tài liệu EFLM</label><input id="sg-eflm-ref" disabled={!teaEditable} defaultValue={test.eflm_ref} placeholder="biologicalvariation.eu / bản in PDF" onBlur={(e) => { if (e.currentTarget.value.trim() !== (test.eflm_ref || '').trim()) saveTeaConfig({ eflmRef: e.currentTarget.value }); }} /></div>
           </div>}
           <div className="alert info sg-sigma-input-note">
-            <div className="sg-sigma-note-list">
-              <p>{teaHint}</p>
-              <p>Kết quả, biểu đồ và báo cáo được tính theo nguồn TEa vận hành đang chọn, dùng CV/Bias của từng kỳ.</p>
-              <ul>
-                <li>Mỗi mức dùng <b>CV từ IQC</b> và <b>Bias từ EQA/EQC</b>.</li>
-                <li>Nhiều vòng EQA được tổng hợp bằng <b>trung bình có dấu</b> (sai số hệ thống); RMS chỉ dùng cho ngân sách MU. Bias lấy được từ kết quả ngoại kiểm đã nhập; dữ liệu IQC không được dùng để tính Bias.</li>
-                <li>Quy tắc thận trọng: &lt;20 điểm chỉ hiển thị ước tính, 20–29 điểm là tạm thời, ≥30 điểm mới dùng để gợi ý QC.</li>
-                <li>DPMO/Yield chỉ là quy đổi tham khảo với dịch 1,5σ.</li>
-              </ul>
-            </div>
+            <p>{teaHint}</p>
+            <details className="sg-tea-guide">
+              <summary>Cách đọc kết quả</summary>
+              <div className="sg-sigma-note-list">
+                <p>Kết quả, biểu đồ và báo cáo được tính theo nguồn TEa vận hành đang chọn, dùng CV/Bias của từng kỳ.</p>
+                <ul>
+                  <li>Mỗi mức dùng <b>CV từ IQC</b> và <b>Bias từ EQA/EQC</b>.</li>
+                  <li>Nhiều vòng EQA được tổng hợp bằng <b>trung bình có dấu</b> (sai số hệ thống); RMS chỉ dùng cho ngân sách MU. Bias lấy được từ kết quả ngoại kiểm đã nhập; dữ liệu IQC không được dùng để tính Bias.</li>
+                  <li>Quy tắc thận trọng: &lt;20 điểm chỉ hiển thị ước tính, 20–29 điểm là tạm thời, ≥30 điểm mới dùng để gợi ý QC.</li>
+                  <li>DPMO/Yield chỉ là quy đổi tham khảo với dịch 1,5σ.</li>
+                </ul>
+              </div>
+            </details>
           </div>
         </div>
         <SigmaStatusPanel period={displayPeriod} testName={test?.name || ''} teaText={displayPeriod ? periodTeaText(displayPeriod) : '—'} />

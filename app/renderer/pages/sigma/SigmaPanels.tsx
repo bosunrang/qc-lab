@@ -3,6 +3,7 @@
 // `SigmaPage.tsx` ngày 2026-09-26 (kế hoạch kiến trúc D.7); dữ liệu và kết luận
 // đều do main process tính, các khối này chỉ trình bày.
 import { SigmaTrendChart, SigmaMdcChart } from '../../components/SigmaCharts';
+import { EmptyState } from '../../components/EmptyState';
 import { designBlockedReason, sigmaDesignEligible } from '../../lib/sigma-workflow';
 import { ImprovementCard } from './ImprovementCard';
 import { designRunText, formatDpmo, missingSigmaInputs, sigmaZone, vnPeriod } from './shared';
@@ -13,7 +14,7 @@ export function SigmaStatusPanel({ period, testName, teaText }: { period: SigmaP
     <div className="panel sg-status-panel">
       <h2 className="sg-setup-heading panel-title">Tình trạng</h2>
       {!period
-        ? <div className="hint">Chưa có kỳ Sigma. Hãy thêm kỳ để bắt đầu.</div>
+        ? <EmptyState size="compact" className="sg-status-empty">Chưa có kỳ Sigma. Hãy thêm kỳ để bắt đầu.</EmptyState>
         : (
           <>
             <div className="hint space-after-item">Kỳ đang xem: <b>{vnPeriod(period.period)}</b> · {testName} · TEa {teaText}</div>

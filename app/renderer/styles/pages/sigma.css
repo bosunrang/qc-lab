@@ -1,17 +1,20 @@
 /* Six Sigma & Sai số: thiết lập, bảng kỳ, nạp CV theo lô IQC, thiết kế QC, MU và
    biểu đồ. */
 
-/* Hai khung lấy chiều cao của bên có nhiều nội dung hơn, tự cập nhật khi
-   đổi nguồn TEa, mức QC hoặc xuất hiện khuyến nghị, không cần đặt chiều cao cố định. */
+/* Căn đều chiều cao hai khung. Các thẻ Sigma vẫn cao theo nội dung. */
 .sg-top-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(360px,.85fr);gap:var(--space-5);align-items:stretch;}
 .sg-top-grid>.panel{min-width:0;}
 .sg-top-grid>.panel:first-child{container:sigma-setup / inline-size;}
 .sg-status-panel{display:flex;flex-direction:column;}
 .sg-status-panel>h2.panel-title:first-child{flex:none;margin-bottom:0;}
-.sg-status-panel>#sgStatus{display:flex;flex:1;min-height:0;}
+.sg-status-empty{flex:1;}
 /* Rule riêng của Sigma nằm trong file này; `pages.css` chỉ giữ phần dùng chung. */
 .sg-control-row>.sg-test-picker{flex:1 1 360px;max-width:420px;}
-.sg-sigma-input-note{width:calc(100% - var(--space-4) * 2);margin:var(--panel-content-gap) var(--space-4) var(--space-4);}.sg-sigma-note-list{display:grid;gap:var(--space-1);min-width:0;}.sg-sigma-note-list p,.sg-sigma-note-list ul{margin:0;}.sg-sigma-note-list ul{display:grid;gap:var(--space-1);padding-left:var(--space-3);}
+.sg-sigma-input-note{display:grid;gap:var(--space-1);width:calc(100% - var(--space-4) * 2);margin:var(--panel-content-gap) var(--space-4) var(--space-4);}
+.sg-sigma-input-note>p,.sg-sigma-note-list p,.sg-sigma-note-list ul{margin:0;}
+.sg-tea-guide>summary{width:fit-content;max-width:100%;font-weight:var(--weight-semibold);cursor:pointer;}
+.sg-sigma-note-list{display:grid;gap:var(--space-1);margin-top:var(--space-2);}
+.sg-sigma-note-list ul{display:grid;gap:var(--space-1);padding-left:var(--space-3);}
 .sg-improvement-lead{margin:var(--space-1) 0;}.sg-improvement-target{margin-bottom:var(--space-1);}
 .sg-cell-meta{margin-top:var(--space-1);color:var(--text-tertiary);font-size:var(--text-xs);line-height:var(--leading-heading);}
 .sg-data-foot{display:flex;justify-content:flex-start;gap:var(--space-2);flex-wrap:wrap;padding:var(--space-2) var(--space-4);border-top:1px solid var(--border-subtle);}
@@ -28,14 +31,12 @@
 .sg-setup-heading + .sg-control-row>.sg-unit-field{grid-column:2;min-width:0;}
 .sg-setup-heading + .sg-control-row>.sg-instrument-field{grid-column:3;min-width:0;}
 .sg-setup-heading + .sg-control-row input:not([type="checkbox"]):not([type="radio"]),.sg-setup-heading + .sg-control-row select{box-sizing:border-box;height:var(--control-h);min-height:var(--control-h);}
-.sgcards{display:grid;flex:1;gap:var(--space-5);grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:1fr;margin:var(--panel-content-gap);}
-.sgbig{color:var(--on-accent);border-radius:var(--radius-md);box-shadow:var(--on-accent-inset-border);border:1px solid var(--on-accent-border);display:grid;align-content:center;min-height:168px;padding:var(--space-3-5);text-align:center;}
+.sgcards{display:grid;gap:var(--space-3);grid-template-columns:repeat(2,minmax(0,1fr));margin:var(--panel-content-gap);}
+.sgbig{color:var(--on-accent);border-radius:var(--radius-md);box-shadow:var(--on-accent-inset-border);border:1px solid var(--on-accent-border);display:grid;align-content:center;padding:var(--space-3);text-align:center;}
 .sgbig .lab{font-size:var(--text-xs);text-transform:uppercase;letter-spacing:.08em;}
 .sgbig .v{font-size:var(--text-2xl);font-weight:700;line-height:var(--leading-display);margin-top:var(--space-1);margin-bottom:var(--space-1);letter-spacing:-.03em;font-family:var(--font-sans);font-variant-numeric:tabular-nums;}
 .sgbig .grade{font-size:var(--text-sm);font-weight:600;margin-bottom:var(--space-1-5);}
-.sgbig .sub{font-size:var(--text-xs);line-height:var(--leading-body);margin-top:auto;}
-@media(max-width:1280px){ .sgbig{ min-height:154px; padding:var(--space-3) var(--space-3-5); } }
-@media(max-width:1150px){ .sgbig{ min-height:146px; padding:var(--space-3); } }
+.sgbig .sub{font-size:var(--text-xs);line-height:var(--leading-body);}
 
 .sg-data-head{min-height:var(--panel-header-h);display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);padding:var(--space-1) var(--panel-header-px);border-bottom:1px solid var(--border-subtle);background:var(--surface-section-header);}
 .sg-data-head h2.panel-title{margin:0;color:var(--text-primary);font-size:var(--title-panel);font-weight:var(--weight-semibold);line-height:var(--leading-heading);}

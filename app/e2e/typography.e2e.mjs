@@ -11,6 +11,19 @@ test('thang chữ 14/13.5/13: các trang và nhãn control không bị cắt', {
     await page.setViewportSize({ width: 1680, height: 1050 });
     await bootstrapAndLogin(page);
     const seed = await seedOperationalTest(page);
+    await page.setViewportSize({ width: 1366, height: 900 });
+    await openPage(page, 'Six Sigma & Sai số');
+    await page.getByText('Chưa có kỳ đánh giá', { exact: true }).waitFor();
+    const noPeriod = page.locator('.sg-status-panel .sg-status-empty');
+    await noPeriod.waitFor();
+    assert.match(await noPeriod.innerText(), /Chưa có kỳ Sigma\.?\s+Hãy thêm kỳ để bắt đầu\./);
+    assert.equal(await page.locator('#sgStatus .sgbig').count(), 0);
+    const emptyLayout = await page.locator('.sg-top-grid').evaluate(grid => {
+      const setup = grid.firstElementChild.getBoundingClientRect();
+      const status = grid.querySelector('.sg-status-panel').getBoundingClientRect();
+      return { top: Math.abs(setup.top - status.top), bottom: Math.abs(setup.bottom - status.bottom) };
+    });
+    assert.ok(emptyLayout.top <= 1 && emptyLayout.bottom <= 1, 'hai khung thẳng hàng cả khi chưa có kỳ Sigma');
     await page.evaluate(async ({ testId, instrumentId }) => {
       const api = window.qcApi, must = r => { if (!r.ok) throw new Error(JSON.stringify(r.error)); return r.data; };
       must(await api.saveSigmaTeaConfig({ testId, source: 'eflm', tea: 10, eflmAnalyte: 'Glucose', eflmLookupDate: '2026-11-01', eflmRef: 'Nguồn kiểm thử giao diện' }));
@@ -83,8 +96,52 @@ test('thang chữ 14/13.5/13: các trang và nhãn control không bị cắt', {
           await page.screenshot({ path: path.join(userDataDir, `type-${width}-${label.startsWith('Six') ? 'sigma' : label.startsWith('Cấu') ? 'manage' : 'entry'}.png`) });
       }
     }
-    await page.setViewportSize({ width: 1366, height: 1050 });
+    await page.setViewportSize({ width: 1366, height: 900 });
     await openPage(page, 'Six Sigma & Sai số');
+    const periodTable = page.getByRole('table', { name: /^Dữ liệu Sigma.*11\/2026$/ });
+    await periodTable.waitFor();
+    const guide = page.locator('details.sg-tea-guide');
+    const guideSummary = guide.locator('summary');
+    const counts = guide.getByText(/≥30 điểm mới dùng để gợi ý QC/);
+    const dpmo = guide.getByText('DPMO/Yield chỉ là quy đổi tham khảo với dịch 1,5σ.', { exact: true });
+    const statusValues = page.locator('#sgStatus .sgbig .v');
+    await page.getByText(/^TEa đang dùng:.*nguồn EFLM/).waitFor();
+    assert.equal(await guideSummary.innerText(), 'Cách đọc kết quả');
+    assert.equal(await guide.evaluate(el => el.open), false, 'hướng dẫn thu gọn khi mở trang');
+    assert.equal(await counts.isVisible(), false);
+    assert.equal(await dpmo.isVisible(), false);
+    assert.deepEqual(await statusValues.allInnerTexts(), ['7.92', '6.13']);
+    for (const width of [1366, 1680]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate(async () => {
+        document.querySelector('main').scrollTop = 0;
+        await document.fonts.ready;
+      });
+      const layout = await page.locator('.sg-top-grid').evaluate(grid => {
+        const setup = grid.firstElementChild.getBoundingClientRect();
+        const status = grid.querySelector('.sg-status-panel').getBoundingClientRect();
+        const heading = document.querySelector('.sg-data-head').getBoundingClientRect();
+        const firstLevel = document.querySelector('.sg-level-matrix .sg-level-row').getBoundingClientRect();
+        const cardHeights = [...grid.querySelectorAll('#sgStatus .sgbig')].map(card => card.getBoundingClientRect().height);
+        return { twoColumns: Math.abs(setup.top - status.top) <= 1 && setup.right <= status.left,
+          panelBottomDifference: Math.abs(setup.bottom - status.bottom),
+          headingTop: heading.top, headingBottom: heading.bottom, firstLevelBottom: firstLevel.bottom,
+          topPanelsBottom: Math.max(setup.bottom, status.bottom), cardHeights, viewportHeight: innerHeight };
+      });
+      assert.equal(layout.twoColumns, true, `hai khung vẫn nằm cạnh nhau ở ${width}px`);
+      assert.ok(layout.panelBottomDifference <= 1, `đáy hai khung thẳng hàng ở ${width}px`);
+      assert.equal(layout.cardHeights.length, 2);
+      assert.ok(layout.cardHeights.every(height => height <= 250), `thẻ Sigma gọn ở ${width}px: ${layout.cardHeights.join(', ')}`);
+      assert.ok(layout.headingTop >= layout.topPanelsBottom && layout.headingBottom < layout.firstLevelBottom && layout.firstLevelBottom <= layout.viewportHeight,
+        `đọc được cả dòng số liệu đầu mà không cuộn ở ${width} × 900: ${JSON.stringify(layout)}`);
+    }
+    await guideSummary.click();
+    await counts.waitFor();
+    await dpmo.waitFor();
+    assert.deepEqual(await statusValues.allInnerTexts(), ['7.92', '6.13'], 'mở hướng dẫn không đổi kết quả');
+    await guideSummary.click();
+    assert.equal(await guide.evaluate(el => el.open), false);
+    await page.setViewportSize({ width: 1366, height: 1050 });
     const trend = page.getByRole('img', { name: 'Xu hướng Sigma theo kỳ', exact: true });
     const mdc = page.getByRole('img', { name: 'Biểu đồ quyết định phương pháp MDC', exact: true });
     const numberTick = /^-?\d+(?:\.\d+)?$/;
