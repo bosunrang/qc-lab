@@ -211,6 +211,9 @@ rộng hoặc chỉnh sửa mã nguồn.
   thiếu Mean hoặc SD không được coi là đủ dải QC. Trạng thái trực ca báo
   “Chưa cấu hình” khi chưa có xét nghiệm vận hành. Xét nghiệm chưa có điểm
   QC hiện “Chưa đánh giá” ở cột Westgard và không tính vào bộ lọc “Đạt”.
+  Nếu đã có điểm QC nhưng mức tương ứng thiếu Mean/SD hợp lệ, Tổng quan
+  báo “Chưa đánh giá”, đồng thời vẫn ưu tiên các tín hiệu cảnh báo hoặc loại
+  bỏ từ mức đã được đánh giá.
   Tổng quan và Ngoại kiểm chỉ
   nhận dữ liệu/lỗi của lượt tải mới nhất; biên bản tháng phải mở lại nút tải
   khi đọc lỗi, không để trạng thái đang tổng hợp bị treo.

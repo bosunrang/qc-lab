@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import test from 'node:test';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 
@@ -90,7 +91,7 @@ assert.equal(shared.expiringLots.length, 1, 'lo dung chung chi hien 1 dong; lo c
 assert.equal(shared.expiringLots[0].count, 2, 'dem dung 2 muc dung chung lo L1');
 assert.equal(shared.expiringLots[0].days, 18);
 
-const evaluatedShift = { testCount: 10, unevaluated: 0, rejected: 0, overdueActions: 0, warnings: 0, missingToday: 0 };
+const evaluatedShift = { testCount: 10, unevaluated: 0, rejected: 0, overdueActions: 0, warnings: 0, missingToday: 0, hasPointsMissingTarget: false };
 assert.deepEqual(dashboardShiftStatus({ ...evaluatedShift, rejected: 1, overdueActions: 9, warnings: 9, missingToday: 9 }), {
   mood: 'Cần xử lý ngay', text: 'Có xét nghiệm đang bị loại, ưu tiên kiểm tra và ghi nhận khắc phục.',
 });
@@ -131,6 +132,54 @@ const missingMean = buildDashboardViewModel([{
   testId: 'T-missing', testName: 'Thiếu Mean', levels: [level({ mean: null, sd: 2 })],
 }], [], []);
 assert.equal(missingMean.noTarget.length, 1, 'mức thiếu Mean phải xuất hiện trong nhắc thiết lập dải');
+
+test('Tổng quan để điểm đã nhập ở trạng thái chưa đánh giá khi Mean/SD thiếu hoặc không hợp lệ', () => {
+  for (const target of [{ mean: null }, { sd: null }, { sd: 0 }, { sd: -1 }]) {
+    const point = level(target);
+    const view = buildDashboardViewModel([{ testId: 'T1', testName: 'Glucose', levels: [point] }], [], []);
+
+    assert.equal(view.tests[0].status, 'unevaluated');
+    assert.equal(view.mood, 'Chưa đánh giá');
+    assert.match(view.moodText, /thiếu Mean\/SD hợp lệ/);
+    assert.equal(view.noTarget.length, 1);
+    assert.equal(view.kpi.totalPoints, point.pointCount);
+    assert.equal(view.kpi.completeTests, 1, 'tiến độ nhập QC vẫn tính điểm đã ghi nhận');
+  }
+});
+
+test('Mức thiếu dải mục tiêu ngăn kết luận đạt ở đúng xét nghiệm và ngăn kết luận kiểm soát của ca', () => {
+  const view = buildDashboardViewModel([
+    { testId: 'T1', testName: 'Glucose', levels: [level(), level({ level: 2, sd: null })] },
+    { testId: 'T2', testName: 'Urea', levels: [level()] },
+  ], [], []);
+
+  assert.deepEqual(view.tests.map(item => item.status), ['unevaluated', 'ok']);
+  assert.equal(view.mood, 'Chưa đánh giá');
+  assert.equal(view.noTarget.length, 1);
+  assert.equal(view.noTarget[0].level.level, 2);
+});
+
+test('Cảnh báo và loại bỏ từ mức có dải hợp lệ vẫn được ưu tiên khi có mức chưa đánh giá', () => {
+  for (const [verdict, rule, mood] of [
+    ['warn', '1-2s', 'Có cảnh báo cần theo dõi'],
+    ['rej', '1-3s', 'Cần xử lý ngay'],
+  ]) {
+    const view = buildDashboardViewModel([{
+      testId: 'T1', testName: 'Glucose', levels: [
+        level({ latestVerdict: verdict, latestRules: [rule] }),
+        level({ level: 2, mean: null, sd: null, latestVerdict: 'rej', latestRules: ['1-3s'] }),
+      ],
+    }], [], []);
+
+    assert.equal(view.tests[0].status, verdict);
+    assert.equal(view.mood, mood);
+    assert.equal(view.noTarget.length, 1);
+    const alerts = verdict === 'rej' ? view.urgent : view.watch;
+    assert.deepEqual(alerts.map(item => item.level.level), [1]);
+    assert.deepEqual(alerts[0].rules, [rule]);
+    assert.equal((verdict === 'rej' ? view.watch : view.urgent).length, 0);
+  }
+});
 
 // Cột Gần nhất phải dùng cùng thứ tự lần chạy tự nhiên với bảng lịch sử,
 // kể cả khi hai mức có điểm cuối khác nhau trong cùng ngày.

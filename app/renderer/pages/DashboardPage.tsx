@@ -158,7 +158,7 @@ function ExpiringLots({ model }: { model: Model }) {
   return <>{rows.map((item) => {
     const expired = item.days < 0, state = expired ? 'rej' : 'warn';
     const meta = item.count > 1 ? `${item.count} xét nghiệm · ` : '';
-    const remaining = expired ? `Hết hạn ${-item.days} ngày` : `Còn ${item.days} ngày`;
+    const remaining = expired ? `Hết hạn ${-item.days} ngày` : item.days === 0 ? 'Đến hạn hôm nay' : `Còn ${item.days} ngày`;
     return (
       <div className={`shift-item ${state}`} key={item.key}>
         <div><b>Lô {item.lot || '?'} · M{item.level}</b><div className="meta">{meta}{remaining}</div></div>
@@ -239,7 +239,8 @@ export function DashboardPage() {
   // Kẹp 0..100 trước khi vẽ thanh tiến độ.
   const safePercent = Math.max(0, Math.min(100, Number.isFinite(model.kpi.completionPercent) ? model.kpi.completionPercent : 0));
   return <><PageHeader title="Tổng quan" subtitle={subtitle} /><div className="dash-hero"><div className="dash-status"><div className="eyebrow">Trạng thái trực ca · {dateText(today)}</div><h2>{model.mood}</h2><p>{model.moodText}</p>{model.tests.length > 0 && <><div className="dash-progress"><span style={{ width: `${safePercent}%` }} /></div><div className="hint flow-item">{model.kpi.completeTests}/{model.tests.length} xét nghiệm đã đủ QC hôm nay · {safePercent}% hoàn tất</div></>}</div><div className="dash-kpis">{([
-    ['Xét nghiệm', model.tests.length], ['Điểm QC', model.kpi.totalPoints], ['Vi phạm', model.kpi.rejected, 'danger'], ['QC hôm nay', model.kpi.todayPoints, 'accent'],
+    ['Xét nghiệm', model.tests.length], ['Điểm QC', model.kpi.totalPoints],
+    ['Xét nghiệm bị loại', model.kpi.rejected, 'danger'], ['Mức QC đã nhập hôm nay', model.kpi.todayPoints, 'accent'],
   ] as [string, number, StatTone?][]).map(([label, value, tone]) => <StatCard key={label} label={label} value={value} tone={tone} />)}</div></div><div className="dash-main"><div className="panel" role="region" aria-label="Cần xử lý / Theo dõi"><h2 className="panel-title">Cần xử lý / Theo dõi</h2><FollowupPanel model={model} /></div><div className="panel"><h2 className="panel-title">Lô &amp; hạn dùng</h2><div className="dash-list"><ExpiringLots model={model} /></div></div></div><TestsPanel model={model} /></>;
 }
 
