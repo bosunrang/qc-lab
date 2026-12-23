@@ -56,9 +56,12 @@ test('đổi xét nghiệm giữ khung đang xem và chỉ cuộn tới hôm nay
     const filledToday = sheet.locator('tr.today .qc-run-cell[data-has-qc]');
 
     await openPage(page, 'Nhập QC & Biểu đồ');
-    await filledToday.first().waitFor();
-    assert.equal(await filledToday.count(), 1);
+    await page.getByRole('treeitem', { name: 'Máy E2E', exact: true }).click();
+    await page.getByRole('treeitem', { name: /^Nhóm lô E2E/ }).click();
     assert.deepEqual(await jumpLog(), []);
+    await choose(partial.testName, 1);
+    await page.evaluate(() => { window.entryJumps = []; });
+    assert.equal(await filledToday.count(), 1);
     await choose(emptyName, 1);
     await assertPlainInput(today, 1);
     assert.equal(await filledToday.count(), 0);

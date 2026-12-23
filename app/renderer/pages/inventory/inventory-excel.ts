@@ -1,4 +1,5 @@
 import { XLSX_COLOR } from '../../../main/domain/report-palette';
+import { inventorySheets } from '../../../main/domain/inventory-excel-names';
 import ExcelJS, { type Row, type Worksheet } from 'exceljs';
 import type { InventoryCount, InventoryItem, LabProfile } from '../../../shared/qc-api';
 import type { ControlReport } from './control-report';
@@ -63,7 +64,7 @@ function formatRow(row: Row, header = false) {
 }
 
 function addJournal(book: ExcelJS.Workbook, report: JournalReport) {
-  const sheet = book.addWorksheet('InOut_Report');
+  const sheet = book.addWorksheet(report.title);
   setup(sheet, [15, 38, 10, 17, 19, 14, 17, 15, 15, 32, 24, 18, 19], 4);
   heading(sheet, 'A1:M1', report.title.toLocaleUpperCase('vi-VN'), 14);
   heading(sheet, 'A2:M2', report.subtitle);
@@ -107,7 +108,7 @@ function addJournal(book: ExcelJS.Workbook, report: JournalReport) {
 // Phần ký dịch xuống theo số dòng phiếu được chọn.
 export async function buildControlExcel(report: ControlReport) {
   const book = createBook();
-  const sheet = book.addWorksheet('Sổ kiểm soát');
+  const sheet = book.addWorksheet(inventorySheets.control);
   setup(sheet, [6, 48.7, 14, 15, 13.1, 12.7, 14, 14, 12], 9);
   const face = { name: 'Times New Roman', size: 11 };
   const edge = { style: 'thin', color: { argb: XLSX_COLOR.controlBorder } } as const;
@@ -177,7 +178,7 @@ async function workbookBlob(book: ExcelJS.Workbook) {
 
 export async function buildCountExcel(count: InventoryCount, title: string, subtitle: string, headers: string[]) {
   const book = createBook();
-  const sheet = book.addWorksheet('Kiểm kê');
+  const sheet = book.addWorksheet(inventorySheets.count);
   setup(sheet,[7,36,17,15,10,15,15,16,36],3);
   heading(sheet,'A1:I1',title,14);
   heading(sheet,'A2:I2',subtitle);
@@ -204,7 +205,7 @@ export async function buildCountExcel(count: InventoryCount, title: string, subt
 
 export async function buildCatalogExcel(items: InventoryItem[]) {
   const book = createBook();
-  const sheet = book.addWorksheet('Product_Master');
+  const sheet = book.addWorksheet(inventorySheets.catalog);
   setup(sheet, [8, 42, 12, 19, 22, 32, 18], 1);
   // Giữ năm cột đầu theo mẫu nhập danh mục. Hai cột cuối chỉ để đối chiếu.
   formatRow(sheet.addRow(['STT', 'Tên sản phẩm', 'ĐVT', 'Mã hàng', 'Nhóm', 'Đơn vị cung cấp', 'Tình trạng']), true);
@@ -226,7 +227,7 @@ export async function buildJournalExcel(report: JournalReport) {
 
 export async function buildStockExcel(report: ReturnType<typeof stockReport>, lab: Pick<LabProfile, 'name' | 'dept'>) {
   const book = createBook();
-  const sheet = book.addWorksheet('Kho_HSD_Report');
+  const sheet = book.addWorksheet(inventorySheets.stock);
   const amountColumns = 4 + (report.disposed ? 1 : 0) + (report.adjusted ? 1 : 0);
   // Bảy cột cố định gồm STT, tên, nhóm, lô, hạn, trạng thái và số ngày.
   const last = String.fromCharCode(64 + 7 + amountColumns);

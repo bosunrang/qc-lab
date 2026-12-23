@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
-import { bootstrapAndLogin, launchApp, openPage, resizeAndWaitForLayout, seedOperationalTest } from './helpers.mjs';
+import { bootstrapAndLogin, launchApp, openPage, resizeAndWaitForLayout, seedOperationalTest, selectSeededTest } from './helpers.mjs';
 import { checkExportIcons } from './export-icons.mjs';
 import { panelContentSurfaces, standaloneToolbars } from '../tests/helpers/ui-roles.mjs';
 import { checkColors, checkEntrySpacing, checkLongSelect, checkPanelSpacing, checkRoles, checkRowColors, navigationSelectors } from './ui-roles.mjs';
@@ -219,6 +219,7 @@ for (const width of [1680, 1366, 1050]) {
       assert.deepEqual(icons, labels.map(() => [18, 18]), `icon thanh điều hướng giữ cỡ 18 px ở cửa sổ ${width}px`);
       for (const label of labels) {
         await openPage(page, label);
+        if (label === 'Nhập QC & Biểu đồ') await selectSeededTest(page);
         await navigation.locator('a.active').filter({ hasText: label }).waitFor();
         await page.locator('main .head').first().waitFor();
         if (label === 'Phân tích ngoại kiểm') {

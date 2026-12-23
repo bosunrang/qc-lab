@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { InventoryCount, InventoryData, InventoryVoucher } from '../../../shared/qc-api';
 import { countIssue } from '../../../main/domain/inventory-count';
+import { inventoryExcelFilename, inventorySheets } from '../../../main/domain/inventory-excel-names';
 import { uid } from '../../../main/domain/text-utils';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { SpreadsheetIcon } from '../../components/BtnIcons';
@@ -117,9 +118,10 @@ function CountDetail({record,admin,write,data,edit,close,reload}:Props & {
   ].filter(Boolean).join('  •  ');
   async function output(pdf:boolean) {
     const title = 'Phiếu kiểm kê · ' + number;
-    const file = 'Kiểm kê - ' + count.day + (voucher ? ' - ' + voucher.number : ' - Nháp');
+    const reference = voucher?.number ?? 'Nháp';
     try {
       if (pdf) {
+        const file = 'Kiểm kê - ' + count.day + ' - ' + reference;
         const html = await inventoryPrint({title,subtitle:info,headers,signatures:['NGƯỜI KIỂM KÊ','NGƯỜI DUYỆT'],
           rows:count.rows.map(r => [r.item_name,r.lot || '—',date(r.expiry),r.unit,r.book/1000,
             r.actual === null ? '' : r.actual/1000,r.actual === null ? '' : (r.actual-r.book)/1000,r.note]),
@@ -128,7 +130,7 @@ function CountDetail({record,admin,write,data,edit,close,reload}:Props & {
         if (error) throw Error(error);
       } else {
         const { buildCountExcel } = await import('./inventory-excel');
-        downloadBlob(await buildCountExcel(count,title,info,headers),file + '.xlsx');
+        downloadBlob(await buildCountExcel(count,title,info,headers),inventoryExcelFilename(inventorySheets.count,count.day,reference));
       }
     } catch (e) { await errorDialog((e as Error).message,{title:'Chưa xuất được phiếu kiểm kê'}); }
   }

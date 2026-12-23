@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ADMIN, bootstrapAndLogin, launchApp, login, openPage, resizeAndWaitForLayout, seedOperationalTest } from './helpers.mjs';
 
-test('danh mục nội kiểm giữ nhánh và xét nghiệm khi rời trang rồi quay lại', { timeout: 90_000 }, async () => {
+test('danh mục nội kiểm thu gọn máy khi đăng nhập và giữ các nhánh đã chọn trong phiên', { timeout: 90_000 }, async () => {
   const { app, page, errors } = await launchApp();
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -31,14 +31,54 @@ test('danh mục nội kiểm giữ nhánh và xét nghiệm khi rời trang r�
     const firstGroup = group('Máy E2E');
     const secondGroup = group(second.machineName);
     const currentTest = (name) => page.locator('.qc-sheet-title').getByText(name, { exact: true });
+    const checkInitialTree = async () => {
+      await page.locator('.entry-main .empty-notice').waitFor();
+      assert.equal(await firstMachine.getAttribute('aria-expanded'), 'false');
+      assert.equal(await secondMachine.getAttribute('aria-expanded'), 'false');
+      assert.equal(await page.getByRole('treeitem').count(), 2, 'Chỉ hiện tên hai máy');
+      assert.equal(await page.locator('[data-entry-section]').count(), 0, 'Chưa chọn thì chưa có bảng nhập hoặc biểu đồ');
+    };
     const navigateBackToEntry = async () => {
       await openPage(page, 'Tổng quan');
       await openPage(page, 'Nhập QC & Biểu đồ');
     };
 
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await checkInitialTree();
+    const search = page.getByRole('searchbox', { name: 'Tìm xét nghiệm hoặc máy trong danh mục' });
+    const filter = page.getByLabel('Lọc danh mục theo máy');
+    const results = page.locator('.tn-config .config-name');
+    await search.fill('  DIEN GIAI  ');
+    assert.deepEqual(await results.allTextContents(), [second.testName], 'Tên máy không dấu mở tới xét nghiệm');
+    assert.equal(await firstMachine.count(), 0);
+    assert.equal(await page.locator('.qc-sheet').count(), 0, 'Tìm kiếm chưa chọn xét nghiệm');
+    await secondGroup.click();
+    assert.equal(await results.count(), 0, 'Có thể đóng nhóm trong lúc tìm');
+    await search.fill('E2E');
+    assert.deepEqual(await results.allTextContents(), [first.testName, second.testName]);
+    await filter.selectOption({ label: second.machineName });
+    assert.deepEqual(await results.allTextContents(), [second.testName]);
+    await search.fill('glucose');
+    await page.getByText('Không có xét nghiệm phù hợp.', { exact: true }).waitFor();
+    await filter.selectOption('');
+    assert.deepEqual(await results.allTextContents(), [first.testName]);
+    await search.clear();
+    await checkInitialTree();
+    await firstMachine.click();
+    assert.equal(await firstGroup.getAttribute('aria-expanded'), 'false');
+    await firstGroup.click();
+    assert.equal(await page.locator('.qc-sheet').count(), 0, 'Mở nhóm lô chưa chọn xét nghiệm');
+    await page.locator('.tn-config').getByText(first.testName, { exact: true }).click();
     await currentTest(first.testName).waitFor();
-    assert.equal(await firstGroup.getAttribute('aria-expanded'), 'true');
+    assert.equal(await secondMachine.getAttribute('aria-expanded'), 'false');
+    await search.fill('alanine');
+    await page.locator('.tn-config').getByText(second.testName, { exact: true }).click();
+    await currentTest(second.testName).waitFor();
+    await search.clear();
+    assert.equal(await firstGroup.getAttribute('aria-expanded'), 'true', 'Giữ nhánh đã mở trước lúc tìm');
+    assert.equal(await secondMachine.getAttribute('aria-expanded'), 'false', 'Thu lại máy được mở do tìm kiếm');
+    await currentTest(second.testName).waitFor();
+    await secondMachine.click();
     assert.equal(await secondGroup.getAttribute('aria-expanded'), 'false');
     await secondGroup.click();
     await page.locator('.tn-config').filter({ hasText: second.testName }).click();
@@ -85,7 +125,8 @@ test('danh mục nội kiểm giữ nhánh và xét nghiệm khi rời trang r�
     await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click();
     await login(page, ADMIN);
     await openPage(page, 'Nhập QC & Biểu đồ');
-    await currentTest(first.testName).waitFor();
+    await checkInitialTree();
+    await secondMachine.click();
     assert.equal(await secondGroup.getAttribute('aria-expanded'), 'false');
     assert.deepEqual(errors, []);
   } finally {

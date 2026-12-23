@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
 import { checkEntrySpacing, checkTableHeadingGap } from './ui-roles.mjs';
-import { ADMIN, bootstrapAndLogin, enterValue, launchApp, openPage, seedOperationalTest, todayIn } from './helpers.mjs';
+import { ADMIN, bootstrapAndLogin, enterValue, launchApp, openPage, seedOperationalTest, selectSeededTest, todayIn } from './helpers.mjs';
 
 function ddmmyyyy(iso) {
   const [y, m, d] = iso.split('-');
@@ -20,6 +20,7 @@ test('bảng nhập không dùng lần đạt trước che lần bị loại sau
     const { testId } = await seedOperationalTest(page);
     const { today } = await page.evaluate(() => window.qcApi.getBusinessClock());
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
     const row = page.locator('.qc-sheet tr.today');
     const record = async (run, level, val) => {
       const result = await page.evaluate(data => window.qcApi.addPoint({ data }),
@@ -52,6 +53,7 @@ test('nhập điểm, điểm vi phạm, lập NCE, huỷ điểm', { timeout: 1
     const today = await todayIn(page);
 
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
     await page.locator('.qc-sheet-title strong', { hasText: seeded.testName }).waitFor();
 
     // Mức 1: Mean 5, SD 0,2 → 5,1 đạt.

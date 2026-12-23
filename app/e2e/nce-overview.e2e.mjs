@@ -45,7 +45,18 @@ test('NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi m�
   const queue = page.getByRole('button', { name: /Lần chạy QC 7 chưa lập/ });
   const status = page.getByLabel('Lọc theo trạng thái hồ sơ');
   const assay = page.getByLabel('Lọc lần chạy theo xét nghiệm');
-  const rows = page.locator('.nce-record-table tbody tr');
+  const list = page.locator('.nce-record-table');
+  const rows = list.locator('tbody tr');
+  const footer = page.locator('.nce-overview .table-pagination');
+  async function checkFooter() {
+    const layout = await footer.evaluate(el => {
+      const main = el.closest('main');
+      const bottom = main.getBoundingClientRect().bottom - parseFloat(getComputedStyle(main).paddingBottom);
+      return { gap: bottom - el.getBoundingClientRect().bottom, overflow: main.scrollHeight - main.clientHeight };
+    });
+    assert.ok(Math.abs(layout.gap) <= 2, 'Phân trang sát đáy khung, lệch ' + layout.gap + 'px');
+    assert.ok(layout.overflow <= 1, 'Trang không cuộn theo bảng');
+  }
   async function checkFirstColumn(control, expectedItems) {
     const { x } = await control.boundingBox();
     const starts = await page.locator('.nce-record-table th:first-child, .nce-record-table td:first-child > *, .table-pagination [role="status"]').evaluateAll(elements =>
@@ -85,6 +96,7 @@ test('NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi m�
     for (const [tab, label, size] of [[records, 'records', 5], [queue, 'queue', 6]]) {
       await tab.click();
       assert.equal(await rows.count(), size);
+      await checkFooter();
       assert.equal((await page.locator('.nce-workbar').boundingBox()).height, 53);
       if (tab === records) {
         const search = await page.locator('.nce-record-tools').boundingBox();
@@ -115,7 +127,7 @@ test('NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi m�
         await checkFirstColumn(assay, size + 1);
         await checkColors(page, '.nce-tabs .nce-urgent', selected);
       }
-      assert.ok(await page.locator('.nce-record-table').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       await page.screenshot({ path: path.join(userDataDir, label + '-' + width + (collapsed ? '-collapsed' : '') + '.png') });
     }
     const testBox = await assay.boundingBox();
@@ -128,8 +140,30 @@ test('NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi m�
   assert.equal(await status.inputValue(), 'untracked');
   assert.deepEqual(await status.locator('option').allTextContents(), ['Chưa có hồ sơ (7)', 'Đã có hồ sơ (1)', 'Tất cả lần chạy (8)']);
   assert.equal(await rows.first().locator('.tag').count(), 2, 'Hai mức vi phạm cùng lần chạy nằm trên một dòng');
+  await resizeAndWaitForLayout(page, 1050, 540);
+  for (const tab of [records, queue]) {
+    await tab.click();
+    const scroll = await list.evaluate(el => {
+      el.scrollTop = el.scrollHeight;
+      return { top: el.scrollTop, offset: el.querySelector('th').getBoundingClientRect().top - el.getBoundingClientRect().top };
+    });
+    assert.ok(scroll.top > 0, 'Danh sách cuộn riêng khi cửa sổ thấp');
+    assert.ok(Math.abs(scroll.offset) < 1, 'Tiêu đề cột luôn nằm trên cùng');
+    await checkFooter();
+    if (tab === records) {
+      await next.click();
+      assert.equal(await list.evaluate(el => el.scrollTop), 0, 'Đổi trang về đầu danh sách hồ sơ');
+      await page.getByRole('button', { name: 'Trang trước', exact: true }).click();
+    } else {
+      await status.selectOption('all');
+      assert.equal(await list.evaluate(el => el.scrollTop), 0, 'Đổi bộ lọc về đầu danh sách lần chạy');
+      await status.selectOption('untracked');
+    }
+  }
   await next.click();
   assert.equal(await rows.count(), 1);
+  await checkFooter();
+  await resizeAndWaitForLayout(page, 1366, 768);
   await records.click();
   await page.getByRole('button', { name: /Quá hạn.*2/ }).click();
   await checkColors(page, '.nce-filters .nce-urgent', selected);
@@ -150,6 +184,9 @@ test('NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi m�
   await checkFirstColumn(assay, 2);
   await assay.selectOption('test-1');
   assert.equal(await rows.count(), 0);
+  await checkFooter();
+  assert.equal(await footer.getByRole('status').innerText(), '0–0 / 0 lần chạy');
+  assert.equal(await footer.getByRole('button', { disabled: true }).count(), 2);
   assert.equal(await status.inputValue(), 'tracked');
   await page.getByRole('button', { name: 'Xem mọi trạng thái' }).click();
   assert.equal(await assay.inputValue(), 'test-1');

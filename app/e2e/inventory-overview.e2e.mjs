@@ -35,6 +35,7 @@ test('tổng quan kho · đếm đúng mặt hàng, hạn dùng theo lô và m�
     const tabs = page.getByRole('navigation',{name:'Quản lý kho'});
     const back = () => tabs.getByRole('button',{name:'Tổng quan'}).click();
     const cards = page.locator('.stock-summary');
+    const cardHeights = () => cards.locator('button > .stat-card').evaluateAll(nodes => nodes.map(el => el.offsetHeight));
     await overview.waitFor();
     for (const width of [1024, 1100, 1200, 1280]) {
       await page.setViewportSize({ width, height: 768 });
@@ -44,6 +45,7 @@ test('tổng quan kho · đếm đúng mặt hàng, hạn dùng theo lô và m�
     }
     // Hai bảng phải chạm đáy khung kho cả khi chỉ có vài dòng.
     await page.setViewportSize({width:1600,height:900});
+    assert.deepEqual(await cardHeights(),[64,64,64,64]);
     const bottom = await page.locator('.stock-page').evaluate(el => el.getBoundingClientRect().bottom);
     const edges = await overview.locator('section').evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect().bottom));
     assert.equal(edges.length,2);
@@ -88,6 +90,7 @@ test('tổng quan kho · đếm đúng mặt hàng, hạn dùng theo lô và m�
     }
     await tabs.getByRole('button', { name: 'Tồn kho' }).click();
     await cards.locator('[data-tone=info]').click();
+    assert.deepEqual(await cardHeights(),[64,64,64,64]);
     const tag = page.locator('.stock-lots .tag.info');
     await tag.waitFor();
     assert.equal(await tag.innerText(), 'Còn 31 ngày');

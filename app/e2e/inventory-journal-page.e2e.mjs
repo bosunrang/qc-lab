@@ -52,20 +52,24 @@ test('kho · phân trang phiếu nhiều dòng, xem đúng dòng và xuất đ�
     await drawer.locator('.modal-close').click();
     await drawer.waitFor({state:'detached'});
     await firstQuantity.getByText('51',{exact:true}).waitFor();
-    const file = join(userDataDir,'ca-ky.xlsx');
-    await app.evaluate(({session}, path) => {
-      globalThis.__journalDownload = new Promise(resolve => session.defaultSession.once('will-download', (_event,item) => {
-        item.setSavePath(path);
-        item.once('done', (_event,state) => resolve(state));
-      }));
-    },file);
+    async function exportSheet(name, scope = page) {
+      const file = join(userDataDir,name + '.xlsx');
+      await app.evaluate(({session}, path) => {
+        globalThis.__journalDownload = new Promise(resolve => session.defaultSession.once('will-download', (_event,item) => {
+          item.setSavePath(path);
+          item.once('done', (_event,state) => resolve(state));
+        }));
+      },file);
+      await scope.getByRole('button',{name:'Xuất Excel',exact:true}).click();
+      assert.equal(await app.evaluate(() => globalThis.__journalDownload),'completed');
+      const {default:ExcelJS} = await import('exceljs');
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.readFile(file);
+      assert.deepEqual(book.worksheets.map(sheet => sheet.name),[name]);
+      return book.worksheets[0];
+    }
     await click('Thêm thao tác');
-    await click('Xuất Excel');
-    assert.equal(await app.evaluate(() => globalThis.__journalDownload),'completed');
-    const {default:ExcelJS} = await import('exceljs');
-    const book = new ExcelJS.Workbook();
-    await book.xlsx.readFile(file);
-    const sheet = book.worksheets[0];
+    const sheet = await exportSheet('Lịch sử xuất kho');
     assert.equal(sheet.autoFilter,'A4:M109');
     assert.equal(sheet.getCell('I109').value,105);
     assert.equal(sheet.getCell('J5').value,'Lô mới · Giao ca');
@@ -85,6 +89,31 @@ test('kho · phân trang phiếu nhiều dòng, xem đúng dòng và xuất đ�
     await table.locator('tr.stock-current td').nth(9).getByText('42',{exact:true}).waitFor();
     assert.equal(await firstQuantity.innerText(),'51');
     assert.equal(await rows.nth(2).locator('td').nth(9).innerText(),'42');
+    await click('Tồn kho');
+    await page.locator('.stock-lots').getByRole('button',{name:/Thẻ kho/}).click();
+    const card = page.locator('.stock-card');
+    const ledger = card.locator('.stock-ledger');
+    await ledger.waitFor();
+    assert.deepEqual((await ledger.locator('th').allTextContents()).slice(-3),['Tồn','Ghi chú','Người tạo']);
+    assert.ok(await ledger.evaluate(el => el.scrollWidth <= el.parentElement.clientWidth + 1));
+    assert.ok(await ledger.locator('th').nth(1).evaluate(el => el.offsetWidth <= 112));
+    assert.equal(await ledger.locator('.stock-new-lot').count(),0);
+    // Sau 105 dòng nhập, lần xuất đầu tiên nằm ở dòng thứ sáu của trang 3.
+    const next = card.getByRole('button',{name:'Trang sau'});
+    await next.click();
+    await next.click();
+    const notes = ledger.locator('tbody td:nth-last-child(2)');
+    assert.equal(await ledger.locator('.stock-new-lot').count(),1);
+    assert.equal(await notes.nth(5).innerText(),'Lô mới · Giao ca');
+    assert.equal(await notes.nth(6).innerText(),'Giao ca');
+    const report = await exportSheet('Thẻ kho',card);
+    assert.equal(report.rowCount,211);
+    const columns = report.getRow(1).values;
+    const balance = columns.indexOf('Tồn');
+    assert.equal(columns[balance+1],'Ghi chú');
+    assert.equal(report.getRow(107).getCell(balance+1).value,'Lô mới · Giao ca');
+    assert.equal(report.getRow(108).getCell(balance+1).value,'Giao ca');
+    assert.equal(report.lastRow.getCell(balance).value,11);
     assert.deepEqual(errors,[]);
   } finally {
     await app.close();

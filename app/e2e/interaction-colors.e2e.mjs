@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest } from './helpers.mjs';
+import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest, selectSeededTest } from './helpers.mjs';
 import { checkColors } from './ui-roles.mjs';
 
 async function keyboardFocus(page, element) {
@@ -81,6 +81,11 @@ test('kho giữ một thẻ chọn khi rê qua thẻ khác, vòng focus QC đổ
     const selected = '.stock-summary>button[aria-pressed=true] .stat-card';
     await cards.first().waitFor();
     assert.equal(await cards.count(), 4);
+    await page.mouse.move(0, 0);
+    for (const [contrast, token] of [['more','--input-border-contrast'], ['no-preference','--gray-400']]) {
+      await page.emulateMedia({contrast});
+      await checkColors(page, '.stock-page .rcfg-toolbar :is(.search-input,select)', { 'border-top-color': token });
+    }
     await checkColors(page, selected, { 'background-color': '--filter-selected-bg' });
     for (let i = 0; i < 4; i++) {
       await cards.nth(i).click();
@@ -93,6 +98,7 @@ test('kho giữ một thẻ chọn khi rê qua thẻ khác, vòng focus QC đổ
       assert.doesNotMatch(await page.locator(selected).evaluate(n => getComputedStyle(n).boxShadow), /inset/);
     }
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
     await page.addStyleTag({ content: ':root{--focus-ring-width:4px;--focus-ring-offset-inset:-5px;--focus-ring-offset:5px;}' });
     await page.keyboard.press('Tab');
     for (const selector of ['.tree .tnode', '.qc-sheet th.qc-level-head']) {

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import type { InventoryImport, InventoryItem, InventoryReview } from '../../../shared/qc-api';
 import { uid } from '../../../main/domain/text-utils';
+import { inventoryExcelFilename, inventorySheets } from '../../../main/domain/inventory-excel-names';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { SpreadsheetIcon, SpreadsheetImportIcon } from '../../components/BtnIcons';
 import { Modal } from '../../components/Modal';
@@ -56,7 +57,7 @@ export function CatalogActions({ items, today, canImport, reload }: {
   async function exportCatalog() {
     try {
       const { buildCatalogExcel } = await import('./inventory-excel');
-      downloadBlob(await buildCatalogExcel(items), 'Danh mục mặt hàng - ' + today + '.xlsx');
+      downloadBlob(await buildCatalogExcel(items), inventoryExcelFilename(inventorySheets.catalog, today));
     } catch (e) {
       await errorDialog(e instanceof Error ? e.message : 'Không tạo được tệp Excel.', { title: 'Chưa xuất được danh mục' });
     }

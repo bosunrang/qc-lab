@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { bootstrapAndLogin, enterValue, launchApp, login, openPage, seedOperationalTest, TECH, todayIn } from './helpers.mjs';
+import { bootstrapAndLogin, enterValue, launchApp, login, openPage, seedOperationalTest, selectSeededTest, TECH, todayIn } from './helpers.mjs';
 
 // Chỉ dịch đồng hồ của tiến trình máy chủ thử. Đồng hồ hệ điều hành và máy trạm giữ nguyên.
 async function serverDay(app, day, offset = 0, hour = 1) {
@@ -26,6 +26,7 @@ test('giao ca · Tổng quan tự chuyển ngày, phiếu mới theo máy chủ 
     const day = await todayIn(page);
     await seedOperationalTest(page);
     await openPage(page,'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
     for (const [level,value] of [[1,5.1],[2,15]]) {
       await enterValue(page,day,level,value);
       await page.locator('[data-toast-kind="ok"]',{hasText:'Mức ' + level}).waitFor();
@@ -75,6 +76,7 @@ test('kỹ thuật viên in PDF Westgard và so sánh hoá chất khi không có
     await bootstrapAndLogin(page);
     await seedOperationalTest(page);
     await openPage(page,'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
     await enterValue(page,await todayIn(page),1,5.1);
     await page.locator('[data-toast-kind="ok"]').first().waitFor();
     const tech = {...TECH};

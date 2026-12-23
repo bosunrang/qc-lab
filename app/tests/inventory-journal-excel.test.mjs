@@ -6,6 +6,15 @@ import test from 'node:test';
 import ExcelJS from 'exceljs';
 const { buildCatalogExcel, buildControlExcel, buildJournalExcel, buildStockExcel } = await import('../renderer/pages/inventory/inventory-excel.ts');
 import { controlEntries, makeControlReport } from '../renderer/pages/inventory/control-report.ts';
+import { inventoryExcelFilename } from '../main/domain/inventory-excel-names.ts';
+
+test('Tên tệp Excel kho ghi ngày Việt Nam, không lặp ngày và giữ dấu khi lọc ký tự cấm', () => {
+  const day = '2026-12-23';
+  assert.equal(inventoryExcelFilename('Danh mục mặt hàng', day), 'Danh mục mặt hàng - 23-12-2026.xlsx');
+  assert.equal(inventoryExcelFilename('Lịch sử xuất kho', {from:day,to:day}), 'Lịch sử xuất kho - 23-12-2026.xlsx');
+  assert.equal(inventoryExcelFilename('Tồn kho theo lô', {from:'2026-12-01',to:day}), 'Tồn kho theo lô - 01-12-2026 đến 23-12-2026.xlsx');
+  assert.equal(inventoryExcelFilename('Thẻ kho', {from:'',to:day},'Điện cực A/B'), 'Thẻ kho - Điện cực A-B - Đến 23-12-2026.xlsx');
+});
 
 function checkAlignment(sheet, firstRow, lastRow, columns) {
   for (let row = firstRow; row <= lastRow; row++) {
@@ -23,7 +32,7 @@ test('Danh mục Excel giữ mẫu nhập, mã hàng dạng chữ, nhà cung c�
   ]);
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(Buffer.from(await blob.arrayBuffer()));
-  const sheet = book.getWorksheet('Product_Master');
+  const sheet = book.getWorksheet('Danh mục mặt hàng');
   assert.equal(sheet.autoFilter,'A1:G3');
   const header = sheet.getCell('B1');
   assert.equal(header.font.color.argb, XLSX_COLOR.paper);
@@ -46,7 +55,7 @@ test('Báo cáo có huỷ và điều chỉnh giữ đúng cột tồn cuối, t
   }, {name:'Đơn vị thử',dept:'Khoa xét nghiệm'});
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(Buffer.from(await blob.arrayBuffer()));
-  const sheet = book.getWorksheet('Kho_HSD_Report');
+  const sheet = book.getWorksheet('Tồn kho theo lô');
   assert.equal(sheet.autoFilter,'A4:M5');
   assert.equal(sheet.getCell('I4').value,'Huỷ');
   assert.equal(sheet.getCell('J4').value,'Điều chỉnh');
@@ -66,7 +75,7 @@ test('Báo cáo tồn kho giữ số 0 đầu của lô, ngày Excel và số l�
   }, { name: 'Đơn vị thử', dept: 'Khoa xét nghiệm' });
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(Buffer.from(await blob.arrayBuffer()));
-  const sheet = book.getWorksheet('Kho_HSD_Report');
+  const sheet = book.getWorksheet('Tồn kho theo lô');
   assert.equal(sheet.views[0].ySplit, 4);
   assert.equal(sheet.pageSetup.orientation, 'landscape');
   assert.equal(sheet.pageSetup.printTitlesRow, '1:4');
@@ -118,7 +127,7 @@ test('Excel nhập xuất giữ nguyên mã, kiểu số và ngày, tách tổng
     movement('1', 'in', 2000), movement('2', 'out', 1250), movement('3', 'in', 4000, 'Cái'),
     movement('4', 'out', 8500, 'Hộp', 'Đã thay thế'), movement('5', 'in', 375),
   ]);
-  assert.deepEqual(book.worksheets.map(s => s.name), ['InOut_Report']);
+  assert.deepEqual(book.worksheets.map(s => s.name), ['Lịch sử nhập xuất']);
   const sheet = book.worksheets[0];
   assert.equal(sheet.getCell('A1').value, 'LỊCH SỬ NHẬP XUẤT');
   assert.equal(sheet.getCell('A2').value, 'Tháng 12/2026');
@@ -152,7 +161,7 @@ test('Sổ kiểm soát VTTH xuất riêng theo mẫu, loại phiếu mất hi�
   const blob = await buildControlExcel(makeControlReport(identity, issued, options));
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(Buffer.from(await blob.arrayBuffer()));
-  assert.deepEqual(book.worksheets.map(s => s.name), ['Sổ kiểm soát']);
+  assert.deepEqual(book.worksheets.map(s => s.name), ['Sổ kiểm soát VTTH']);
   const sheet = book.worksheets[0];
   assert.equal(sheet.pageSetup.orientation, 'landscape');
   assert.equal(sheet.pageSetup.printTitlesRow, '1:9');

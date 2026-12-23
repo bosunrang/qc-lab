@@ -1208,7 +1208,7 @@ test('mọi cặp màu chữ/nền đạt WCAG AA', () => {
   }
   // Dấu hiệu lấy nét và báo lỗi phải rõ cả trên nền có màu trạng thái.
   for (const bg of [...lightSurfaces, '--accent-surface', '--warning-surface', '--danger-surface']) {
-    need('--input-border', bg, 3);
+    need('--input-border-contrast', bg, 3);
     need('--control-hover-border', bg, 3);
     need('--border-strong', bg, 3);
     need('--focus-ring', bg, 3);
@@ -1263,13 +1263,19 @@ test('mọi cặp màu chữ/nền đạt WCAG AA', () => {
     'các cặp màu chức năng phải đạt ngưỡng tương phản tương ứng');
 });
 
-test('chữ gợi ý và nhãn Sigma giữ màu đủ đậm khi hiển thị', () => {
+test('ô nhập dùng viền xám xanh 1px và có màu riêng khi tăng tương phản', () => {
   const appCss = readFileSync(join(STYLE_DIR, 'app.css'), 'utf8');
-  assert.match(appCss, /input::placeholder,textarea::placeholder\{color:var\(--text-placeholder\);opacity:1;\}/);
+  assert.equal(flat('--input-border'), '#94a8b2');
+  assert.match(tokensSrc, /@media\s*\(prefers-contrast:\s*more\)\s*\{\s*:root\s*\{[^}]*--input-border:\s*var\(--input-border-contrast\);/);
   assert.equal(TOKEN['--control-border'], 'var(--surface-border)', 'viền nút giữ màu viền khung');
   for (const selector of [/\),select/, /textarea/, /\.datebox/]) {
     assert.match(appCss, new RegExp(selector.source + '\\{[^}]*border:1px solid var\\(--input-border\\);'));
   }
+});
+
+test('chữ gợi ý và nhãn Sigma giữ màu đủ đậm khi hiển thị', () => {
+  const appCss = readFileSync(join(STYLE_DIR, 'app.css'), 'utf8');
+  assert.match(appCss, /input::placeholder,textarea::placeholder\{color:var\(--text-placeholder\);opacity:1;\}/);
   const sigmaCss = readFileSync(join(STYLE_DIR, 'pages/sigma.css'), 'utf8');
   assert.match(sigmaCss, /\.sgbig\{color:var\(--on-accent\);/);
   assert.doesNotMatch(sigmaCss, /\.sgbig(?: \.(?:lab|sub))?\{[^}]*opacity\s*:/);

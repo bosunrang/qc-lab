@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
-import { bootstrapAndLogin, enterValue, launchApp, login, openPage, seedOperationalTest, todayIn } from './helpers.mjs';
+import { bootstrapAndLogin, enterValue, launchApp, login, openPage, seedOperationalTest, selectSeededTest, todayIn } from './helpers.mjs';
 
 test('mọi trang ở thanh điều hướng mở được không lỗi', { timeout: 180_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
@@ -14,6 +14,7 @@ test('mọi trang ở thanh điều hướng mở được không lỗi', { time
     await seedOperationalTest(page);
     // Có sẵn một điểm để Westgard, Sigma, Báo cáo có dữ liệu mà vẽ.
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
     await enterValue(page, await todayIn(page), 1, 5.1);
     const saved = page.locator('[data-toast-kind="ok"]', { hasText: 'Đã lưu Mức 1' });
     await saved.waitFor();

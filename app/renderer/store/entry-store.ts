@@ -10,11 +10,11 @@ let dataRequestSerial = 0;
 // Trạng thái xem danh mục thuộc phiên đăng nhập, độc lập với bộ đệm điểm QC.
 const initialTreeView = {
   selectedTestId: '',
-  closedTreeMachines: new Set<string>(),
+  openTreeMachines: new Set<string>(),
   openTreeGroups: new Set<string>(),
 };
 
-function toggleTreeKey(keys: ReadonlySet<string>, key: string): ReadonlySet<string> {
+export function toggleTreeKey(keys: ReadonlySet<string>, key: string): ReadonlySet<string> {
   const next = new Set(keys);
   if (!next.delete(key)) next.add(key);
   return next;
@@ -22,9 +22,9 @@ function toggleTreeKey(keys: ReadonlySet<string>, key: string): ReadonlySet<stri
 
 interface EntryState {
   selectedTestId: string;
-  closedTreeMachines: ReadonlySet<string>;
+  openTreeMachines: ReadonlySet<string>;
   openTreeGroups: ReadonlySet<string>;
-  selectTreeTest: (testId: string, machineKey: string, groupKey: string) => void;
+  selectTreeTest: (testId: string, reveal?: { machineKey: string; groupKey: string }) => void;
   toggleTreeMachine: (key: string) => void;
   toggleTreeGroup: (key: string) => void;
   activeTestId: string | null;
@@ -48,12 +48,12 @@ interface EntryState {
 
 export const useEntryStore = create<EntryState>((set, get) => ({
   ...initialTreeView,
-  selectTreeTest: (testId, machineKey, groupKey) => set((state) => {
-    const closedTreeMachines = new Set(state.closedTreeMachines);
-    closedTreeMachines.delete(machineKey);
-    return { selectedTestId: testId, closedTreeMachines, openTreeGroups: new Set(state.openTreeGroups).add(groupKey) };
-  }),
-  toggleTreeMachine: (key) => set((state) => ({ closedTreeMachines: toggleTreeKey(state.closedTreeMachines, key) })),
+  selectTreeTest: (testId, reveal) => set((state) => reveal ? {
+    selectedTestId: testId,
+    openTreeMachines: new Set(state.openTreeMachines).add(reveal.machineKey),
+    openTreeGroups: new Set(state.openTreeGroups).add(reveal.groupKey),
+  } : { selectedTestId: testId }),
+  toggleTreeMachine: (key) => set((state) => ({ openTreeMachines: toggleTreeKey(state.openTreeMachines, key) })),
   toggleTreeGroup: (key) => set((state) => ({ openTreeGroups: toggleTreeKey(state.openTreeGroups, key) })),
 
   activeTestId: null,

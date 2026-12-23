@@ -344,8 +344,17 @@
 .nce-review-cancel{padding-top:var(--space-3);border-top:1px solid var(--surface-divider);}
 .nce-review-cancel>.nce-form-grid{margin-top:var(--space-3);}
 
-/* Danh sách công việc và hồ sơ chi tiết. */
-.nce-overview,.nce-dossier{min-width:0;}
+/* Chỉ hai danh sách dùng hết chiều cao cửa sổ. Hồ sơ chi tiết vẫn cuộn theo trang. */
+main:has(.nce-overview){padding-bottom:var(--space-4);}
+.nce-page:has(>.nce-overview){display:flex;flex-direction:column;min-height:100%;}
+.nce-overview,.nce-overview>.panel,.nce-overview>.panel>section{
+  display:flex;flex-direction:column;flex:1 0 auto;min-width:0;
+}
+.nce-overview>.panel{margin-bottom:0;}
+
+/* Chuyển khoảng đệm cuối trang vào hồ sơ để thanh lưu bám sát đáy vùng cuộn. */
+main:has(.nce-dossier){padding-bottom:0;}
+.nce-dossier{min-width:0;padding-bottom:var(--space-16);font-size:var(--text-base);line-height:var(--leading-body);}
 .nce-dossier-summary>.panel-head>h2{flex:1 1 220px;min-width:0;overflow-wrap:anywhere;}
 .nce-dossier-summary>.panel-head{flex-wrap:wrap;}
 .nce-dossier-details{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:var(--field-gap);padding:var(--panel-content-gap) var(--panel-padding);}
@@ -405,8 +414,14 @@
 .nce-queue-levels,.nce-queue-actions{display:flex;align-items:center;justify-content:center;gap:var(--toolbar-gap);}
 .nce-queue-levels{flex-wrap:wrap;}
 .nce-queue-actions{white-space:nowrap;}
-.nce-record-table{overflow-x:auto;}
-.nce-record-table>.nce-table{border:0;border-radius:0;}
+/* Dành tối thiểu chỗ cho tiêu đề và một dòng, phần còn lại đẩy phân trang xuống đáy. */
+.nce-record-table{
+  flex:1 0 calc(var(--table-header-h) + var(--table-row-h));
+  overflow:auto;scroll-padding-top:var(--table-header-h);
+}
+.nce-record-table>.empty-notice{min-height:100%;}
+.nce-record-table>.nce-table{border:0;border-radius:0;overflow:visible;}
+.nce-record-table tbody tr:last-child td{border-bottom:1px solid var(--surface-divider);}
 .nce-record-table th:not(:first-child),.nce-record-table td:not(:first-child){text-align:center;vertical-align:middle;}
 .nce-record-table td{overflow-wrap:anywhere;}
 /* Căn cột đầu và số đếm theo thanh lọc của cả hai danh sách NCE. */
@@ -428,7 +443,6 @@
 .nce-eyebrow{margin:0;color:var(--text-secondary);font-size:var(--title-overline);font-weight:var(--title-overline-weight);letter-spacing:var(--title-overline-tracking);text-transform:uppercase;}
 /* Hồ sơ dùng cùng một phân cấp: tiêu đề panel 16px, nội dung/nhóm 14px,
    thông tin phụ 13px. Nhãn trạng thái và bảng giữ kiểu component chung. */
-.nce-dossier{font-size:var(--text-base);line-height:var(--leading-body);}
 .nce-dossier .nce-eyebrow{font-size:var(--text-sm);font-weight:var(--weight-normal);line-height:var(--leading-body);letter-spacing:normal;text-transform:none;}
 .nce-dossier-error{width:100%;margin-bottom:var(--space-4);justify-content:space-between;}
 .nce-workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3.5fr);gap:var(--panel-stack-gap) var(--space-5);align-items:start;scroll-margin-top:calc(var(--panel-header-h) * 2 + var(--space-4));}
@@ -465,9 +479,6 @@
 .nce-next,.nce-resume:first-child{margin-left:auto;}
 .nce-resume{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere;}
 /* Thanh thao tác nằm trong biểu mẫu, dừng ở cuối khung tương ứng. */
-/* Chuyển khoảng đệm cuối trang vào hồ sơ để thanh lưu bám sát đáy vùng cuộn. */
-main:has(.nce-dossier){padding-bottom:0;}
-.nce-dossier{padding-bottom:var(--space-16);}
 .nce-stage .panel:has(.nce-sticky-actions){overflow:clip;}
 .nce-sticky-actions{position:sticky;bottom:0;z-index:var(--z-sticky);background:var(--surface);gap:var(--toolbar-gap);padding:var(--space-3) 0;border-top:1px solid var(--surface-divider);}
 .nce-stage :is(input,textarea,select,button){scroll-margin-block:calc(var(--control-h) + var(--space-6));}

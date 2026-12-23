@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkPanelSpacing } from './ui-roles.mjs';
-import { bootstrapAndLogin, countIpcCalls, launchApp, openPage, seedOperationalTest, todayIn } from './helpers.mjs';
+import { bootstrapAndLogin, countIpcCalls, launchApp, openPage, seedOperationalTest, selectSeededTest, todayIn } from './helpers.mjs';
 
 test('tab nhóm lô đã dừng hiện dữ liệu Westgard lịch sử', { timeout: 180_000 }, async () => {
   const { app, page, errors } = await launchApp();
@@ -172,6 +172,7 @@ test('Westgard hiện lô hiện hành trước và bảng Nhập QC mở đúng
     await page.locator('main').evaluate(main => { main.scrollTop = main.scrollHeight; });
     assert.ok(await page.locator('main').evaluate(main => main.scrollTop > 0));
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
     const entry = page.locator('.entry-main[aria-busy="false"]');
     await entry.locator('.qc-value-cell', { hasText: '5.10' }).first().waitFor();
     assert.equal(await page.locator('main').evaluate(main => main.scrollTop), 0, 'đổi trang mở ở đầu');

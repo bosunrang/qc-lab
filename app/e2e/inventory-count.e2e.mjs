@@ -92,7 +92,7 @@ test('kiểm kê · xuất bù, kỹ thuật viên đếm, quản trị chốt, 
     const {default:ExcelJS} = await import('exceljs');
     const book = new ExcelJS.Workbook();
     await book.xlsx.readFile(file);
-    const sheet = book.getWorksheet('Kiểm kê');
+    const sheet = book.getWorksheet('Phiếu kiểm kê');
     assert.equal(sheet.getCell('C4').value,'0001');
     assert.deepEqual(sheet.getRow(4).values.slice(6),[8,7,-1,'Hư hỏng']);
     const pdf = join(userDataDir,'count.pdf');

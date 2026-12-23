@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { ADMIN, TECH, bootstrapAndLogin, enterValue, launchApp, login, openPage, seedOperationalTest, todayIn, watchErrors } from './helpers.mjs';
+import { ADMIN, TECH, bootstrapAndLogin, enterValue, launchApp, login, openPage, seedOperationalTest, selectSeededTest, todayIn, watchErrors } from './helpers.mjs';
 
 test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao tác quản trị', { timeout: 180_000 }, async () => {
   const { app, page, errors, port, userDataDir } = await launchApp();
@@ -56,6 +56,7 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
 
     const today = await todayIn(station);
     await openPage(station, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(station);
     await station.locator('.qc-sheet-title strong', { hasText: seeded.testName }).waitFor();
     await enterValue(station, today, 1, 4.95);
     await station.locator('[data-toast-kind="ok"]', { hasText: 'Mức 1' }).waitFor();

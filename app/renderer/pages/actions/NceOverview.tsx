@@ -1,5 +1,5 @@
 // Tổng quan ưu tiên việc cần làm; kết luận và số ngày quá hạn do main tính.
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useNceStore } from '../../store/nce-store';
 import { useManageStore } from '../../store/manage-store';
@@ -18,7 +18,7 @@ import { CreateNceModal, type NceCreatePrefill } from './CreateNceModal';
 import { dateText, eqaReportOf } from './shared';
 import { nceSearchText, NEXT_STEP_TEXT } from './workflow';
 import { QUEUE_PAGE_SIZE, queuePage, selectQueue, type QueueStatus } from './queue-groups';
-import { Pagination, pageBounds } from '../../components/Pagination';
+import { Pagination, pageBounds, type PaginationProps } from '../../components/Pagination';
 import { assertDossier } from './dossier-data';
 
 function queueSummary(row: NceQueueRowView): string {
@@ -52,6 +52,19 @@ interface OverviewProps {
   view: OverviewState;
   onChange: (patch: Partial<OverviewState>) => void;
   onOpen: (id: string) => void;
+}
+
+function OverviewResults({ view, children, ...pagination }: PaginationProps & { view: OverviewState; children: ReactNode }) {
+  const list = useRef<HTMLDivElement>(null);
+  // Đổi bộ lọc hoặc trang thì về đầu bảng. Tải lại dữ liệu trên cùng trang giữ vị trí cuộn.
+  useLayoutEffect(() => {
+    list.current?.scrollTo(0, 0);
+  }, [view.source, view.filter, view.query, view.queueTest, view.queueStatus, pagination.page]);
+
+  return <>
+    <div className="nce-record-table" ref={list}>{children}</div>
+    <Pagination {...pagination} footer />
+  </>;
 }
 
 function RecordList({ view, onChange, onOpen, records }: OverviewProps & { records: NceRecordRow[] }) {
@@ -99,47 +112,44 @@ function RecordList({ view, onChange, onOpen, records }: OverviewProps & { recor
         </button>)}
       </div>
     </div>
-    {!shown.length
-      ? <EmptyState size="compact" title={search ? 'Không tìm thấy hồ sơ phù hợp' : 'Không có hồ sơ nào ở mục này'}
-          action={records.length > 0 && <button type="button" className="btn ghost sm"
-            onClick={() => onChange({ query: '', filter: 'all', source: 'all', recordPage: 1 })}>Xem tất cả hồ sơ</button>} />
-      : <>
-        <div className="nce-record-table">
-          <table className="nce-table" aria-label="Hồ sơ NCE">
-            <thead><tr>
-              <th scope="col"><span className="nce-record-heading">Hồ sơ / sự kiện</span></th><th scope="col">Phụ trách / nguồn</th><th scope="col">Tiến độ / bước tiếp</th>
-              <th scope="col">Hạn hoàn thành</th><th scope="col" className="nce-col-action">Thao tác</th>
-            </tr></thead>
-            <tbody>{shown.slice(bounds.from - 1, bounds.to).map(({ record, report, machine }) => {
-              const badge = nceStatusBadge(record);
-              return <tr key={record.id} className={record.status === 'cancelled' ? 'nce-row-muted' : undefined}>
-                <td className="nce-record-description" title={record.description}>
-                  <b className="nce-record-copy">{record.test_name || record.description}</b>
-                  <div className="nce-sub">{record.nce_id}</div>
-                  <div className="nce-sub">{machine && <>{machine} · </>}{dateText(record.detected_at)}{record.protocol_version < 4 && ' · Phiên bản cũ'}</div>
-                </td>
-                <td className="nce-record-source">
-                  {record.owner_name || 'Chưa có người phụ trách'}
-                  <div className="nce-sub">{NCE_SOURCE_LABEL[record.source] || record.source}</div>
-                  {record.source === 'eqa' && <div className="nce-sub" title={report?.program}>{report?.round || 'Chưa có thông tin đợt'}</div>}
-                </td>
-                <td>
-                  <span className={`tag ${badge.tone}`}>{badge.label}</span>
-                  <div className="nce-sub">{record.next_step ? NEXT_STEP_TEXT[record.next_step] : record.status === 'closed' ? 'Đã hoàn tất hồ sơ' : 'Hồ sơ được lưu để truy vết'}</div>
-                </td>
-                <td>
-                  {dateText(record.due_date)}
-                  {record.overdue_days > 0 && <div className="nce-sub nce-overdue">Quá hạn {record.overdue_days} ngày</div>}
-                  {record.overdue_actions > 0 && <div className="nce-sub nce-overdue">{record.overdue_actions} hành động quá hạn</div>}
-                </td>
-                <td className="nce-col-action"><button type="button" className="btn ghost sm" onClick={() => onOpen(record.id)}>Mở hồ sơ</button></td>
-              </tr>;
-            })}</tbody>
-          </table>
-        </div>
-        <Pagination footer page={page} pageCount={pages} {...bounds} total={shown.length} unit="hồ sơ"
-          label="Phân trang hồ sơ NCE" onPageChange={recordPage => onChange({ recordPage })} />
-      </>}
+    <OverviewResults view={view} page={page} pageCount={pages} {...bounds} total={shown.length}
+      unit="hồ sơ" label="Phân trang hồ sơ NCE" onPageChange={recordPage => onChange({ recordPage })}>
+      {!shown.length
+        ? <EmptyState size="compact" title={search ? 'Không tìm thấy hồ sơ phù hợp' : 'Không có hồ sơ nào ở mục này'}
+            action={records.length > 0 && <button type="button" className="btn ghost sm"
+              onClick={() => onChange({ query: '', filter: 'all', source: 'all', recordPage: 1 })}>Xem tất cả hồ sơ</button>} />
+        : <table className="nce-table" aria-label="Hồ sơ NCE">
+          <thead><tr>
+            <th scope="col"><span className="nce-record-heading">Hồ sơ / sự kiện</span></th><th scope="col">Phụ trách / nguồn</th><th scope="col">Tiến độ / bước tiếp</th>
+            <th scope="col">Hạn hoàn thành</th><th scope="col" className="nce-col-action">Thao tác</th>
+          </tr></thead>
+          <tbody>{shown.slice(bounds.from - 1, bounds.to).map(({ record, report, machine }) => {
+            const badge = nceStatusBadge(record);
+            return <tr key={record.id} className={record.status === 'cancelled' ? 'nce-row-muted' : undefined}>
+              <td className="nce-record-description" title={record.description}>
+                <b className="nce-record-copy">{record.test_name || record.description}</b>
+                <div className="nce-sub">{record.nce_id}</div>
+                <div className="nce-sub">{machine && <>{machine} · </>}{dateText(record.detected_at)}{record.protocol_version < 4 && ' · Phiên bản cũ'}</div>
+              </td>
+              <td className="nce-record-source">
+                {record.owner_name || 'Chưa có người phụ trách'}
+                <div className="nce-sub">{NCE_SOURCE_LABEL[record.source] || record.source}</div>
+                {record.source === 'eqa' && <div className="nce-sub" title={report?.program}>{report?.round || 'Chưa có thông tin đợt'}</div>}
+              </td>
+              <td>
+                <span className={`tag ${badge.tone}`}>{badge.label}</span>
+                <div className="nce-sub">{record.next_step ? NEXT_STEP_TEXT[record.next_step] : record.status === 'closed' ? 'Đã hoàn tất hồ sơ' : 'Hồ sơ được lưu để truy vết'}</div>
+              </td>
+              <td>
+                {dateText(record.due_date)}
+                {record.overdue_days > 0 && <div className="nce-sub nce-overdue">Quá hạn {record.overdue_days} ngày</div>}
+                {record.overdue_actions > 0 && <div className="nce-sub nce-overdue">{record.overdue_actions} hành động quá hạn</div>}
+              </td>
+              <td className="nce-col-action"><button type="button" className="btn ghost sm" onClick={() => onOpen(record.id)}>Mở hồ sơ</button></td>
+            </tr>;
+          })}</tbody>
+        </table>}
+    </OverviewResults>
   </section>;
 }
 
@@ -169,52 +179,50 @@ function QueueList({ queue, view, onChange, onOpen, writable, busy, onAttach, on
         <option value="all">Tất cả lần chạy ({counts.all})</option>
       </select>
     </div>}
-    {!result.total
-      ? <EmptyState size="compact" title={queue.length ? 'Không có lần chạy QC phù hợp với bộ lọc' : 'Không có lần chạy QC mới cần lập hồ sơ'}
-          action={queue.length
-            ? <button className="btn ghost sm" type="button" onClick={() => onChange({ queueStatus: 'all', queuePage: 1 })}>Xem mọi trạng thái</button>
-            : <button className="btn ghost sm" type="button" onClick={() => onChange({ tab: 'records' })}>Xem hồ sơ NCE</button>} />
-      : <>
-        <div className="nce-record-table">
-          <table className="nce-table nce-queue-table" aria-label="Lần chạy QC bị loại">
-            <thead><tr>
-              <th scope="col"><span className="nce-record-heading">Xét nghiệm</span></th><th scope="col">Ngày / lần chạy</th><th scope="col">Mức vi phạm</th>
-              <th scope="col" className="nce-col-action">Thao tác</th>
-            </tr></thead>
-            <tbody>{result.groups.flatMap(group => group.rows.map(row => {
-              const { record, attach_to: attachTo } = row;
-              return <tr className="nce-queue-item" key={JSON.stringify([row.test_id, row.date, row.run_id])}
-                aria-label={`Sự cố ${row.test_name} ${row.date} ${row.run_id}`}>
-                <td>
-                  <b>{row.test_name}</b>
-                  {record ? <div className="nce-sub">{record.nce_id}</div>
-                    : attachTo && writable ? <div className="nce-sub">Có thể gắn · {attachTo.nce_id}</div>
-                    : (queueStatus === 'all' || !writable) && <div className="nce-sub">Chưa có hồ sơ</div>}
-                </td>
-                <td>{dateText(row.date)}<div className="nce-sub" title={row.run_id}>{row.run_id && <>Lần {nceRunText({ date: row.date, runId: row.run_id })}</>}</div></td>
-                <td><div className="nce-queue-levels">
-                  {row.rejected_levels.map(level => <span className="tag rej" key={level.point_id}>{queueLevelLabel(level)}</span>)}
-                </div></td>
-                <td className="nce-col-action"><div className="nce-queue-actions">
-                  {record && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => onOpen(record.id)}>Mở hồ sơ</button>}
-                  {!record && writable && <>
-                    {attachTo && <button type="button" className="btn ghost sm" disabled={busy}
-                      aria-label={'Gắn vào ' + attachTo.nce_id} onClick={() => onAttach(row)}>
-                      <svg className="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                        <path d="M21 11 11 21a6 6 0 0 1-8-8L14 2a4 4 0 0 1 6 6L9 19a2 2 0 0 1-3-3L16 6" />
-                      </svg>Gắn hồ sơ
-                    </button>}
-                    <button type="button" className="btn ghost sm" disabled={busy} onClick={() => onCreate(row)}>Lập hồ sơ</button>
-                  </>}
-                  {!record && !writable && '—'}
-                </div></td>
-              </tr>;
-            }))}</tbody>
-          </table>
-        </div>
-        <Pagination footer page={result.page} pageCount={result.pageCount} {...pageBounds(result.page, QUEUE_PAGE_SIZE, result.total)}
-          total={result.total} unit="lần chạy" label="Phân trang lần chạy QC cần xử lý" onPageChange={queuePage => onChange({ queuePage })} />
-      </>}
+    <OverviewResults view={view} page={result.page} pageCount={result.pageCount} total={result.total}
+      {...pageBounds(result.page, QUEUE_PAGE_SIZE, result.total)} unit="lần chạy" label="Phân trang lần chạy QC cần xử lý"
+      onPageChange={queuePage => onChange({ queuePage })}>
+      {!result.total
+        ? <EmptyState size="compact" title={queue.length ? 'Không có lần chạy QC phù hợp với bộ lọc' : 'Không có lần chạy QC mới cần lập hồ sơ'}
+            action={queue.length
+              ? <button className="btn ghost sm" type="button" onClick={() => onChange({ queueStatus: 'all', queuePage: 1 })}>Xem mọi trạng thái</button>
+              : <button className="btn ghost sm" type="button" onClick={() => onChange({ tab: 'records' })}>Xem hồ sơ NCE</button>} />
+        : <table className="nce-table nce-queue-table" aria-label="Lần chạy QC bị loại">
+          <thead><tr>
+            <th scope="col"><span className="nce-record-heading">Xét nghiệm</span></th><th scope="col">Ngày / lần chạy</th><th scope="col">Mức vi phạm</th>
+            <th scope="col" className="nce-col-action">Thao tác</th>
+          </tr></thead>
+          <tbody>{result.groups.flatMap(group => group.rows.map(row => {
+            const { record, attach_to: attachTo } = row;
+            return <tr className="nce-queue-item" key={JSON.stringify([row.test_id, row.date, row.run_id])}
+              aria-label={`Sự cố ${row.test_name} ${row.date} ${row.run_id}`}>
+              <td>
+                <b>{row.test_name}</b>
+                {record ? <div className="nce-sub">{record.nce_id}</div>
+                  : attachTo && writable ? <div className="nce-sub">Có thể gắn · {attachTo.nce_id}</div>
+                  : (queueStatus === 'all' || !writable) && <div className="nce-sub">Chưa có hồ sơ</div>}
+              </td>
+              <td>{dateText(row.date)}<div className="nce-sub" title={row.run_id}>{row.run_id && <>Lần {nceRunText({ date: row.date, runId: row.run_id })}</>}</div></td>
+              <td><div className="nce-queue-levels">
+                {row.rejected_levels.map(level => <span className="tag rej" key={level.point_id}>{queueLevelLabel(level)}</span>)}
+              </div></td>
+              <td className="nce-col-action"><div className="nce-queue-actions">
+                {record && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => onOpen(record.id)}>Mở hồ sơ</button>}
+                {!record && writable && <>
+                  {attachTo && <button type="button" className="btn ghost sm" disabled={busy}
+                    aria-label={'Gắn vào ' + attachTo.nce_id} onClick={() => onAttach(row)}>
+                    <svg className="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                      <path d="M21 11 11 21a6 6 0 0 1-8-8L14 2a4 4 0 0 1 6 6L9 19a2 2 0 0 1-3-3L16 6" />
+                    </svg>Gắn hồ sơ
+                  </button>}
+                  <button type="button" className="btn ghost sm" disabled={busy} onClick={() => onCreate(row)}>Lập hồ sơ</button>
+                </>}
+                {!record && !writable && '—'}
+              </div></td>
+            </tr>;
+          }))}</tbody>
+        </table>}
+    </OverviewResults>
   </section>;
 }
 

@@ -4,7 +4,7 @@
 // vẫn cho chọn xét nghiệm đó và hiện ô nhập tới khi rời trang.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest } from './helpers.mjs';
+import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest, selectSeededTest } from './helpers.mjs';
 
 test('Nhập QC đang mở tự cập nhật khi nhóm lô bị dừng ở nơi khác', { timeout: 120_000 }, async () => {
   const { app, page, errors } = await launchApp();
@@ -15,6 +15,7 @@ test('Nhập QC đang mở tự cập nhật khi nhóm lô bị dừng ở nơi 
     await page.evaluate((testId) => window.qcApi.addPoint({ data: { testId, level: 1, date: '2026-09-01', val: 5 } }), seeded.testId);
 
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
     await page.locator('.tnode.tn-config', { hasText: seeded.testName }).waitFor();
 
     // Dừng nhóm lô qua API, như một thao tác ở cửa sổ/máy khác: trang không

@@ -135,6 +135,15 @@ export async function openPage(page, label) {
   await page.getByRole('navigation', { name: 'Điều hướng chính' }).getByRole('link', { name: label }).click();
 }
 
+/** Chọn xét nghiệm của seedOperationalTest từ danh mục thu gọn đầu phiên. */
+export async function selectSeededTest(page) {
+  const machine = page.getByRole('treeitem', { name: 'Máy E2E', exact: true });
+  if (await machine.getAttribute('aria-expanded') === 'false') await machine.click();
+  const group = machine.locator('..').getByRole('treeitem', { name: /^Nhóm lô E2E/ });
+  if (await group.getAttribute('aria-expanded') === 'false') await group.click();
+  await page.locator('.tn-config').getByText('Glucose E2E', { exact: true }).click();
+}
+
 /** Mở tháng bằng hai ô chọn trên lịch ngoại kiểm như người dùng. */
 export async function showEqaCalendarMonth(page, date) {
   const main = page.getByRole('region', { name: 'Lịch và danh sách đợt', exact: true });

@@ -791,6 +791,17 @@ test('kho · danh mục Product_Master độc lập giữ mã, bỏ qua tên cũ
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM activity WHERE type='inventory.import'").get().n,1);
 });
 
+test('kho · nhập lại danh mục Excel có tên trang tiếng Việt do ứng dụng xuất', async t => {
+  const {api,data} = setup(t);
+  const {buildCatalogExcel} = await import('../renderer/pages/inventory/inventory-excel.ts');
+  const file = await buildCatalogExcel([{...product,source_code:'00017',supplier:'',active:1}]);
+  const input = {revision:0,requestId:'catalog-vn',content:Buffer.from(await file.arrayBuffer()).toString('base64')};
+  const result = await api.import(input,admin);
+  assert.ok(result.ok,result.error?.message);
+  assert.equal(data().items[0].source_code,'00017');
+  assert.equal(data().items[0].name,product.name);
+});
+
 test('kho · giữ số 0 theo định dạng mã Excel và phát hiện trang giao dịch bất kể hoa thường', async t => {
   const {api,data,copies} = setup(t);
   const ExcelJS = require('exceljs');
@@ -807,7 +818,7 @@ test('kho · giữ số 0 theo định dạng mã Excel và phát hiện trang g
   assert.match((await api.import(await input(),admin)).error.message,/dòng 2.*văn bản/);
   code.value = '1234567890123456';
   const extra = book.addWorksheet('in_out');
-  for (const name of ['in_out','INOUT_REPORT']) {
+  for (const name of ['in_out','INOUT_REPORT','Lịch sử nhập kho','LỊCH SỬ XUẤT KHO','Lịch sử xuất huỷ','Danh mục mặt hàng']) {
     extra.name = name;
     assert.equal((await api.import(await input(),admin)).ok,false);
   }

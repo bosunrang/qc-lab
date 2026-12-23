@@ -5,7 +5,7 @@ import { memo, useMemo, useRef, useState } from 'react';
 import { ResizeHandle, useStoredWidth } from '../../components/ResizeHandle';
 import { handleTreeKeyDown } from '../../lib/entry-tree-navigation';
 import { normalizeSearch } from '../../lib/useTestSelection';
-import { useEntryStore } from '../../store/entry-store';
+import { toggleTreeKey, useEntryStore } from '../../store/entry-store';
 import type { OperationalCatalog } from './operational';
 import { treeVerdict, type TreeVerdict } from '../../lib/entry-verdict';
 import type { Instrument, TestSummary } from '../../../shared/qc-api';
@@ -48,7 +48,14 @@ export const EntryTree = memo(function EntryTree({ summaries, instruments, catal
 }) {
   const [machineFilter, setMachineFilter] = useState('');
   const [search, setSearch] = useState('');
-  const closedMachines = useEntryStore((s) => s.closedTreeMachines);
+  const needle = normalizeSearch(search);
+  // Trong lúc tìm, mọi nhánh khớp đều mở trừ những nhánh vừa được đóng
+  // thủ công. Không ghi trạng thái tạm này vào danh mục của phiên đăng nhập.
+  const [closedMatches, setClosedMatches] = useState<ReadonlySet<string>>(() => new Set());
+  function toggleMatch(key: string) {
+    setClosedMatches(keys => toggleTreeKey(keys, key));
+  }
+  const openMachines = useEntryStore((s) => s.openTreeMachines);
   const openGroups = useEntryStore((s) => s.openTreeGroups);
   const toggleMachine = useEntryStore((s) => s.toggleTreeMachine);
   const toggleGroup = useEntryStore((s) => s.toggleTreeGroup);
@@ -64,7 +71,6 @@ export const EntryTree = memo(function EntryTree({ summaries, instruments, catal
 
   const tree = useMemo(() => {
     // Tìm không dấu, theo cả tên xét nghiệm lẫn tên máy (placeholder hứa "Tìm xét nghiệm, máy…").
-    const needle = normalizeSearch(search);
     const bySearch = (s: TestSummary) => !needle || normalizeSearch(`${s.testName} ${s.instrumentName}`).includes(needle);
     const machines = new Map<string, { name: string; groups: Map<string, { name: string; tests: TestSummary[] }> }>();
     for (const s of summaries) {
@@ -79,7 +85,7 @@ export const EntryTree = memo(function EntryTree({ summaries, instruments, catal
       machines.set(machineKey, machine);
     }
     return Array.from(machines);
-  }, [summaries, search, machineFilter, catalog]);
+  }, [summaries, needle, machineFilter, catalog]);
 
   return (
     <div className="entry-tree-dock">
@@ -90,30 +96,32 @@ export const EntryTree = memo(function EntryTree({ summaries, instruments, catal
             title="Ẩn danh mục nội kiểm" aria-label="Ẩn danh mục nội kiểm" aria-controls="entryTreePanel" aria-expanded={!treeCollapsed}><TreeToggleIcon /></button>
         </div>
         <div className="tree-tools">
-          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Tìm xét nghiệm, máy…" aria-label="Tìm xét nghiệm hoặc máy trong danh mục" />
-          <select value={machineFilter} onChange={(e) => setMachineFilter(e.target.value)} aria-label="Lọc danh mục theo máy">
+          <input type="search" value={search} placeholder="Tìm xét nghiệm, máy…" aria-label="Tìm xét nghiệm hoặc máy trong danh mục"
+            onChange={(e) => { setSearch(e.target.value); setClosedMatches(new Set()); }} />
+          <select value={machineFilter} aria-label="Lọc danh mục theo máy"
+            onChange={(e) => { setMachineFilter(e.target.value); setClosedMatches(new Set()); }}>
             <option value="">Tất cả máy</option>
             {instruments.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
           </select>
         </div>
         <div role="tree">
           {tree.map(([machineKey, machine]) => {
-            const machineOpen = !closedMachines.has(machineKey);
+            const machineOpen = needle ? !closedMatches.has(machineKey) : openMachines.has(machineKey);
             return (
             <div key={machineKey}>
               <div className="tnode tn-machine" role="treeitem" aria-expanded={machineOpen}
                 tabIndex={0} onKeyDown={handleTreeKeyDown}
-                onClick={() => toggleMachine(machineKey)}>
+                onClick={() => needle ? toggleMatch(machineKey) : toggleMachine(machineKey)}>
                 <span className="caret" aria-hidden="true"><TreeNodeToggleIcon open={machineOpen} /></span>{machine.name}
               </div>
               {machineOpen && Array.from(machine.groups, ([groupKey, group]) => {
-                const open = openGroups.has(groupKey);
+                const open = needle ? !closedMatches.has(groupKey) : openGroups.has(groupKey);
                 const groupWorst = treeVerdict(group.tests);
                 return (
                   <div key={groupKey}>
                     <div className={`tnode tn-test${open ? ' open' : ''}`} role="treeitem" aria-expanded={open}
                       tabIndex={0} onKeyDown={handleTreeKeyDown}
-                      onClick={() => toggleGroup(groupKey)}>
+                      onClick={() => needle ? toggleMatch(groupKey) : toggleGroup(groupKey)}>
                       <span className="caret" aria-hidden="true"><TreeNodeToggleIcon open={open} /></span>{group.name}
                       <span className={`tag ${groupWorst === 'unevaluated' ? 'none' : groupWorst}`}>{TREE_STATE[groupWorst]}</span>
                     </div>

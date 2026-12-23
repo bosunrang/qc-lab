@@ -151,6 +151,8 @@ test('Kéo thả Panel QC, đánh lại số và đồng bộ thứ tự sang Nh
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Bỏ thay đổi', exact: true }).click();
   await openPage(page, 'Nhập QC & Biểu đồ');
+  await page.getByRole('treeitem', { name: 'Máy E2E', exact: true }).click();
+  await page.getByRole('treeitem', { name: /^Nhóm lô E2E/ }).click();
   const tree = page.locator('.tn-config .config-name');
   await tree.first().waitFor();
   assert.deepEqual(await tree.allTextContents(), names);

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { InventoryData, InventoryVoucher } from '../../../shared/qc-api';
 import { daysLeft, stockLedger } from '../../../main/domain/inventory';
+import { inventoryExcelFilename, type JournalKind, journalNames, journalTitle } from '../../../main/domain/inventory-excel-names';
 import { RowActionButton } from '../../components/RowActionButton';
 import { MoreActions } from '../../components/MoreActions';
 import { SpreadsheetIcon } from '../../components/BtnIcons';
@@ -17,7 +18,7 @@ import { movementNote } from './movement-note';
 import { date, Icon, type Movement, movementLabel, MovementNote, MovementTag, type Period, periodLabel, PeriodPicker, qty, StockTable } from './Shared';
 
 const columns = ['Ngày','Người thực hiện','Mặt hàng','ĐVT','Mã hàng','Nhóm','Loại','Số lô','Hạn dùng','Số lượng','Ghi chú',''];
-const filters = [['','Tất cả'],['in','Nhập'],['out','Xuất'],['dispose','Huỷ']];
+const filters = [['','Tất cả'],['in','Nhập'],['out','Xuất'],['dispose','Huỷ']] as const;
 type JournalFormat = 'excel' | 'pdf' | 'control';
 
 function JournalExports({ disabled, controlCount, onExport }: {
@@ -35,7 +36,7 @@ function JournalExports({ disabled, controlCount, onExport }: {
   ]} />;
 }
 
-function journalView(data: InventoryData, entries: Movement[], archive: Movement[], originOf: (v:InventoryVoucher) => InventoryVoucher, query:string, kind:string) {
+function journalView(data: InventoryData, entries: Movement[], archive: Movement[], originOf: (v:InventoryVoucher) => InventoryVoucher, query:string, kind:JournalKind) {
   const reversed = new Set(data.vouchers.map(v => v.reverse_of));
   const archived = new Set(data.vouchers.filter(v => v.kind === 'void').map(v => v.reverse_of));
   const replaced = new Set(data.vouchers.map(v => v.replaces_id));
@@ -68,7 +69,7 @@ function journalView(data: InventoryData, entries: Movement[], archive: Movement
 export function Journal({ data, pending, page, changePage, setControlOpen, savedLineId, entries, archive, originOf, selectedLine, period, setPeriod, valid, query, setQuery, kind, setKind, actions, detail }: {
   data: InventoryData; savedLineId?: string; entries: Movement[]; archive: Movement[]; period: Period; setPeriod: (p: Period) => void; valid: boolean;
   originOf: (v: InventoryVoucher) => InventoryVoucher;
-  query: string; setQuery: (v: string) => void; kind: string; setKind: (v: string) => void;
+  query: string; setQuery: (v: string) => void; kind: JournalKind; setKind: (v: JournalKind) => void;
   actions: ReactNode; pending: boolean; page:number; changePage: (page:number) => void; setControlOpen: (open:boolean) => void;
   selectedLine: string; detail: (voucher: string, line: string) => void;
 }) {
@@ -95,9 +96,6 @@ export function Journal({ data, pending, page, changePage, setControlOpen, saved
         }
         return;
       }
-      const name = kind === 'in' ? 'Nhập kho' : kind === 'out' ? 'Xuất kho' : kind === 'dispose' ? 'Xuất huỷ' : 'Nhập xuất';
-      const range = period.from ? period.from + ' - ' + period.to : 'đến ' + period.to;
-      const file = name + ' - ' + range;
       // Báo cáo phải bao gồm toàn bộ bộ lọc và đúng phiên bản đang xem.
       let rows;
       if (data.journal) {
@@ -111,9 +109,11 @@ export function Journal({ data, pending, page, changePage, setControlOpen, saved
       } else rows = visible.map(journalRow);
       const dates = periodLabel(period);
       const search = query.trim();
-      const title = 'Lịch sử ' + name.toLowerCase();
+      const name = journalNames[kind];
+      const title = journalTitle(name);
       const subtitle = search ? dates + ' · Tìm kiếm “' + search + '”' : dates;
       if (format === 'pdf') {
+        const file = name + ' - ' + (period.from ? period.from + ' - ' : 'đến ') + period.to;
         const html = await inventoryPrint({
           title, subtitle,
           headers: [columns[0], 'Số phiếu', ...columns.slice(1, -1)],
@@ -129,7 +129,7 @@ export function Journal({ data, pending, page, changePage, setControlOpen, saved
       }
       const { buildJournalExcel } = await import('./inventory-excel');
       const report = await buildJournalExcel({ title, subtitle, rows });
-      downloadBlob(report, file + '.xlsx');
+      downloadBlob(report, inventoryExcelFilename(title, period));
     } catch (e) {
       await errorDialog(e instanceof Error ? e.message : 'Không tạo được tệp báo cáo.', { title: 'Chưa xuất được báo cáo' });
     }

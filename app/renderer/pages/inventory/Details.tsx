@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { InventoryData, InventoryItem, InventoryVoucher } from '../../../shared/qc-api';
 import { availableStock, countLocks, isStockAdjustment, stockKinds, stockLedger } from '../../../main/domain/inventory';
 import { uid } from '../../../main/domain/text-utils';
+import { inventoryExcelFilename, inventorySheets } from '../../../main/domain/inventory-excel-names';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { RowActionIcon } from '../../components/RowActionButton';
 import { confirmDialog, errorDialog } from '../../state/dialog-store';
@@ -10,6 +11,7 @@ import { Modal } from '../../components/Modal';
 import { StatCard } from '../../components/StatCard';
 import type { EditorDraft } from './Editor';
 import type { MovementStart } from './MovementEditor';
+import { movementNote } from './movement-note';
 import { TableTitle } from '../../components/TableTitle';
 import { date, Exports, type LotBalance, MovementNote, MovementTag, type Period, periodLabel, PeriodPicker, periodValid, qty, Status, StockTable, tableRows, totals } from './Shared';
 
@@ -25,21 +27,45 @@ export function StockCard({ data, item, initialLotId, initial, close, detail }: 
   const lots = ledger.lots.filter(filter);
   const lot = lots[0];
   const sum = totals(lots);
-  const entries = ledger.movements.filter(e => filter(e.lot));
+  // Tính tồn liên tục qua các trang. Chỉ dựng đủ các dòng báo cáo khi bấm xuất.
+  let balance = sum.start;
+  const entries = ledger.movements.filter(e => filter(e.lot)).map(entry => {
+    balance += entry.line.delta;
+    const author = ledger.origins.get(entry.voucher.id) ?? entry.voucher;
+    return { ...entry, balance:balance/1000, actor:author.actor };
+  });
   const adjusted = entries.some(e => isStockAdjustment(e.voucher.kind));
   const disposed = entries.some(e => e.voucher.kind === 'dispose');
   const headers = ['Ngày','Số phiếu',...(!lotId ? ['Số lô'] : []),'Nhập','Xuất',...(disposed ? ['Huỷ'] : []),
-    ...(adjusted ? ['Điều chỉnh'] : []),'Tồn','Người tạo'];
-  let balance = sum.start;
-  const rows = entries.map(({voucher:v,lot:l,line}) => {
-    balance += line.delta;
-    const author = ledger.origins.get(v.id) ?? v;
-    return [date(v.day),v.number,...(!lotId ? [l.lot || '—'] : []),
-      v.kind === 'in' ? line.delta/1000 : '—',v.kind === 'out' ? -line.delta/1000 : '—',
-      ...(disposed ? [v.kind === 'dispose' ? -line.delta/1000 : '—'] : []),
-      ...(adjusted ? [isStockAdjustment(v.kind) ? line.delta/1000 : '—'] : []),balance/1000,author.actor];
-  });
-  const title = 'Thẻ kho · ' + item.name;
+    ...(adjusted ? ['Điều chỉnh'] : []),'Tồn','Ghi chú','Người tạo'];
+  const title = inventorySheets.card + ' · ' + item.name;
+  function movementCells({voucher,lot,line}: typeof entries[number]) {
+    const amount = line.delta / 1000;
+    return [
+      ...(!lotId ? [lot.lot || '—'] : []),
+      voucher.kind === 'in' ? amount : '—', voucher.kind === 'out' ? -amount : '—',
+      ...(disposed ? [voucher.kind === 'dispose' ? -amount : '—'] : []),
+      ...(adjusted ? [isStockAdjustment(voucher.kind) ? amount : '—'] : []),
+    ];
+  }
+  function buildSheet() {
+    const prefix = [item.name,item.unit,sum.start/1000,...(lotId ? [lot?.lot || '—'] : [])];
+    return {
+      title, subtitle:periodLabel(p),
+      headers:['Mặt hàng','ĐVT','Tồn đầu kỳ',...(lotId ? ['Số lô'] : []),...headers],
+      rows:entries.map(entry => [
+        ...prefix,date(entry.voucher.day),entry.voucher.number,...movementCells(entry),
+        entry.balance,movementNote(entry.line,entry.voucher.note),entry.actor,
+      ]),
+    };
+  }
+  const rows = tableRows(entries, entry => [
+    date(entry.voucher.day),
+    <button className="stock-link" onClick={() => detail(entry.voucher.id,entry.line.id)}>{entry.voucher.number}</button>,
+    ...movementCells(entry).map(value => value.toLocaleString('vi-VN')),
+    <b>{entry.balance.toLocaleString('vi-VN')}</b>,
+    <MovementNote line={entry.line} note={entry.voucher.note} />,entry.actor,
+  ]);
   return <Modal size="xl" placement="right" className="rcfg-history-detail-modal stock-card" title={title} guardUnsaved={false} onClose={close}>
     <div className="stock-meta">{lotId && lot && <><Status lot={lot} day={p.to} /><span>Hạn dùng {date(lot.expiry)}</span></>}
       <span className="hint">Đơn vị tính</span><b>{item.unit}</b>
@@ -56,13 +82,11 @@ export function StockCard({ data, item, initialLotId, initial, close, detail }: 
         <select aria-label="Chọn lô thẻ kho" value={lotId} onChange={e => choose(e.target.value)}><option value="">Tất cả lô</option>
           {data.lots.filter(l => l.item_id === item.id).map(l => <option key={l.id} value={l.id}>Lô {l.lot || '—'}</option>)}</select>
         <PeriodPicker period={p} today={data.today} change={set} />
-        <Exports sheet={{ title, subtitle: periodLabel(p), headers:['Mặt hàng','ĐVT','Tồn đầu kỳ',...(lotId ? ['Số lô'] : []),...headers],
-          rows:rows.map(r => [item.name,item.unit,sum.start/1000,...(lotId ? [lot?.lot || '—'] : []),...r]) }} />
+        <Exports buildSheet={buildSheet} disabled={!entries.length} sheetName={inventorySheets.card}
+          excelFilename={inventoryExcelFilename(inventorySheets.card,p,item.name)} />
       </div>
-      <StockTable key={lotId + periodLabel(p)} headers={headers} unit="giao dịch" empty={valid ? 'Không có biến động trong kỳ.' : 'Kiểm tra khoảng ngày.'}
-        rows={tableRows(rows, (r,i) => r.map((c,j) => j === 1 ? <button className="stock-link" onClick={() => detail(entries[i].voucher.id,entries[i].line.id)}>{c}</button>
-          : headers[j] === 'Tồn' ? <b>{c.toLocaleString('vi-VN')}</b>
-          : typeof c === 'number' ? c.toLocaleString('vi-VN') : c))} />
+      <StockTable key={lotId + periodLabel(p)} variant="stock-ledger" headers={headers} rows={rows} unit="giao dịch"
+        empty={valid ? 'Không có biến động trong kỳ.' : 'Kiểm tra khoảng ngày.'} />
     </section>
   </Modal>;
 }

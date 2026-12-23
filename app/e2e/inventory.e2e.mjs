@@ -347,6 +347,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
       const file = join(userDataDir, name + '.xlsx');
       await app.evaluate(({session}, path) => {
         globalThis.__stockDownload = new Promise(resolve => session.defaultSession.once('will-download', (_event,item) => {
+          globalThis.__stockFilename = item.getFilename();
           item.setSavePath(path);
           item.once('done', (_event,state) => resolve(state));
         }));
@@ -358,6 +359,9 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
       const {default:ExcelJS} = await import('exceljs');
       const book = new ExcelJS.Workbook();
       await book.xlsx.readFile(file);
+      const filename = await app.evaluate(() => globalThis.__stockFilename);
+      assert.ok(filename.startsWith(book.worksheets[0].name + ' - '),filename);
+      assert.match(filename,/\d{2}-\d{2}-\d{4}\.xlsx$/);
       return book;
     }
     async function exportPdf(name, drawer) {
@@ -401,7 +405,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     const fullReport = await exportExcel('tat-ca');
     assert.equal(fullReport.worksheets.length,1);
     assert.equal(fullReport.worksheets[0].getCell('A1').value,'LỊCH SỬ NHẬP XUẤT');
-    assert.equal(fullReport.getWorksheet('InOut_Report').autoFilter,'A4:M56');
+    assert.equal(fullReport.getWorksheet('Lịch sử nhập xuất').autoFilter,'A4:M56');
     assert.equal(fullReport.worksheets[0].getCell('G56').value,'00150');
     const printed = await exportPdf('tat-ca');
     assert.ok(printed.length > 1);
@@ -448,11 +452,11 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     const outReport = await exportExcel('xuat');
     assert.equal(outReport.worksheets[0].getCell('A1').value,'LỊCH SỬ XUẤT KHO');
     assert.doesNotMatch(outReport.worksheets[0].getCell('A2').value,/Xuất kho/);
-    assert.equal(outReport.getWorksheet('InOut_Report').autoFilter,'A4:M5');
+    assert.equal(outReport.getWorksheet('Lịch sử xuất kho').autoFilter,'A4:M5');
     assert.match(outReport.worksheets[0].getCell('A2').value,/quan tri e2e 00101/);
     assert.equal(outReport.worksheets[0].getCell('J5').value,'Lô mới');
     assert.equal(outReport.worksheets[0].getCell('K5').value,ADMIN.name);
-    assert.deepEqual(outReport.worksheets.map(s => s.name),['InOut_Report']);
+    assert.deepEqual(outReport.worksheets.map(s => s.name),['Lịch sử xuất kho']);
     const savedLab = await page.evaluate(() => window.qcApi.saveLabProfile({data:{name:'Bệnh viện An Bình',dept:'Khoa Xét nghiệm'}}));
     assert.ok(savedLab.ok,savedLab.error?.message);
     await more.click();
@@ -497,7 +501,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     await operator.fill('Người thử');
     await form.locator('tbody input[type=text]').fill('Ghi chú thử');
     const book = await exportExcel('so-kiem-soat',form);
-    assert.deepEqual(book.worksheets.map(s => s.name),['Sổ kiểm soát']);
+    assert.deepEqual(book.worksheets.map(s => s.name),['Sổ kiểm soát VTTH']);
     const control = book.worksheets[0];
     assert.equal(control.getCell('G2').value,'Mã tài liệu: BM-VT-02');
     assert.equal(control.getCell('G3').value,'Phiên bản: 2.1');
@@ -576,6 +580,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     await page.locator('.stock-page .table-pagination button').last().click();
     assert.equal(await table.locator('tbody tr').count(),1);
     const inReport = await exportExcel('nhap');
+    assert.equal(inReport.worksheets[0].name,'Lịch sử nhập kho');
     assert.equal(inReport.worksheets.length,1);
     assert.equal(inReport.worksheets[0].getCell('A1').value,'LỊCH SỬ NHẬP KHO');
     assert.equal(inReport.worksheets[0].autoFilter,'A4:M55');
@@ -710,7 +715,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     await endDay.press('Enter');
     assert.equal(await table.locator('tbody tr').count(),1,'Loại các lô nhập sau ngày kết thúc');
     assert.deepEqual(await balances(),['0','2','0','2']);
-    const pastStock = (await exportExcel('ton-theo-ngay')).getWorksheet('Kho_HSD_Report');
+    const pastStock = (await exportExcel('ton-theo-ngay')).getWorksheet('Tồn kho theo lô');
     assert.equal(pastStock.autoFilter,'A4:K5');
     assert.ok(pastStock.getCell('A2').value.includes(yesterday));
     assert.equal(pastStock.getCell('D5').value,'00003');
@@ -723,7 +728,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     await stockPeriod.selectOption('all');
     assert.equal(await page.locator('.stock-page .datebox').count(),0);
     assert.equal(await table.locator('tbody tr').count(),50);
-    const stockSheet = (await exportExcel('ton-tat-ca')).getWorksheet('Kho_HSD_Report');
+    const stockSheet = (await exportExcel('ton-tat-ca')).getWorksheet('Tồn kho theo lô');
     assert.deepEqual(stockSheet.getRow(4).values.slice(1),['STT','Tên sản phẩm','Nhóm','LOT','HSD','Tồn đầu','Nhập','Xuất','Tồn cuối','Trạng thái','Số ngày']);
     assert.equal(stockSheet.autoFilter,'A4:K57');
     assert.equal(stockSheet.getCell('D57').value,'00150');
@@ -731,6 +736,12 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     assert.ok(stockPages.length > 1);
     assert.match(stockPages[0],/Báo cáo tồn kho/i);
     assert.match(stockPages.join(' '),/00150/);
+    await table.getByRole('button',{name:/Thẻ kho Vật tư thử/}).first().click();
+    await card.waitFor();
+    const cardReport = await exportExcel('the-kho',card);
+    assert.equal(cardReport.worksheets[0].name,'Thẻ kho');
+    await page.keyboard.press('Escape');
+    await card.waitFor({state:'detached'});
     await click('Danh mục');
     await click('Chi tiết Vật tư thử');
     await drawer.waitFor();
@@ -799,7 +810,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     await lotFilter.selectOption('empty');
     assert.deepEqual(await table.locator('tbody td:nth-child(3)').allInnerTexts(),['00100']);
     assert.equal(await table.locator('tbody td:nth-child(9)').innerText(),'0');
-    const emptyStock = (await exportExcel('lo-het-ton')).getWorksheet('Kho_HSD_Report');
+    const emptyStock = (await exportExcel('lo-het-ton')).getWorksheet('Tồn kho theo lô');
     assert.match(emptyStock.getCell('A2').value,/Lô hết tồn.*0010/);
     assert.equal(emptyStock.autoFilter,'A4:K5');
     assert.equal(emptyStock.getCell('I5').value,0);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { bootstrapAndLogin, enterValue, launchApp, openPage, resizeAndWaitForLayout, seedOperationalTest, todayIn } from './helpers.mjs';
+import { bootstrapAndLogin, enterValue, launchApp, openPage, resizeAndWaitForLayout, seedOperationalTest, selectSeededTest, todayIn } from './helpers.mjs';
 import { checkColors, checkPanelSpacing } from './ui-roles.mjs';
 
 async function checkDashboardPanels(page) {
@@ -86,6 +86,7 @@ test('Tổng quan tách trạng thái chưa cấu hình, chưa đánh giá và �
     assert.deepEqual(savedLots.map(result => result.ok), [true, true], JSON.stringify(savedLots));
 
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
     await page.locator('.qc-sheet-title strong', { hasText: seeded.testName }).waitFor();
     for (const [level, value] of [[1, 5.1], [2, 15.2]]) {
       await enterValue(page, today, level, value);

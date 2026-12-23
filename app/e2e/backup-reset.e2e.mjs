@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { ADMIN, bootstrapAndLogin, launchApp, openPage, seedOperationalTest } from './helpers.mjs';
+import { ADMIN, bootstrapAndLogin, launchApp, openPage, seedOperationalTest, selectSeededTest } from './helpers.mjs';
 
 /** Hộp thoại app có đúng tiêu đề này (lời nhắc của hộp xác thực lại có thể
  * lặp chữ của tiêu đề hộp xác nhận, nên không lọc theo nội dung). */
@@ -104,6 +104,7 @@ test('xuất bản sao lưu, xoá dữ liệu thử và phục hồi từ bản 
 
     // Phiên vẫn dùng được sau phục hồi: mở trang khác không lỗi.
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
     await page.locator('.qc-sheet').first().waitFor();
     assert.deepEqual(errors, []);
   } finally {

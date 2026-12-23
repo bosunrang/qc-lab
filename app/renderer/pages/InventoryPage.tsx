@@ -2,6 +2,7 @@ import { expiryBands } from './inventory/lot-expiry';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { InventoryData, InventoryItem, InventoryJournalQuery, InventoryVoucher } from '../../shared/qc-api';
 import { JOURNAL_PAGE_SIZE, stockLedger } from '../../main/domain/inventory';
+import type { JournalKind } from '../../main/domain/inventory-excel-names';
 import { uid } from '../../main/domain/text-utils';
 import { useAsyncAction } from '../components/AsyncButton';
 import { PageHeader } from '../components/PageHeader';
@@ -98,7 +99,7 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
   const [alert,filter] = useState(0);
   const [lotFilter,setLotFilter] = useState<LotFilter>('inStock');
   const [itemFilter,setItemFilter] = useState<ItemFilter>('all');
-  const [kind,setKind] = useState('');
+  const [kind,setKind] = useState<JournalKind>('');
   const [movement,start] = useState<MovementStart>();
   const { busy:opening, run:openMovement } = useAsyncAction(async (next: MovementStart) => {
     const day = await refreshDay();

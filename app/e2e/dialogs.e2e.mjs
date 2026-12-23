@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bootstrapAndLogin, enterValue, entryCell, launchApp, openPage, seedOperationalTest } from './helpers.mjs';
+import { bootstrapAndLogin, enterValue, entryCell, launchApp, openPage, seedOperationalTest, selectSeededTest } from './helpers.mjs';
 import { checkDialogWidth } from './ui-roles.mjs';
 
 async function checkLongToast(toast) {
@@ -68,6 +68,7 @@ test('hộp thoại phân biệt xác nhận, lỗi, thông tin và cảnh báo 
     await box.waitFor({ state: 'detached' });
 
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
     const { today } = await page.evaluate(() => window.qcApi.getBusinessClock());
     await enterValue(page, today, 1, '6.2');
     const warning = page.getByRole('alertdialog', { name: 'Giá trị QC vượt ngưỡng ±5 SD' });

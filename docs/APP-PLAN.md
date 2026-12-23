@@ -26,6 +26,13 @@ rộng hoặc chỉnh sửa mã nguồn.
   của bảng hoặc khoảng ngày của biểu đồ. Main đánh giá trên toàn bộ chuỗi
   và các mức liên quan trước khi lọc điểm gửi về, đồng thời tính thống kê
   tích luỹ từ đầu lô tới ngày kết thúc khoảng biểu đồ.
+- Lần đầu mở Nhập QC từ menu sau khi đăng nhập, danh mục thu gọn tất cả máy.
+  Bảng nhập và biểu đồ chỉ hiện khi chọn xét nghiệm. Quay lại từ menu trong
+  cùng phiên giữ lựa chọn và các nhánh đã mở. Liên kết từ Tổng quan mở đúng
+  máy, nhóm lô và xét nghiệm đích.
+- Tìm theo tên xét nghiệm hoặc máy trong danh mục sẽ tạm mở các máy và nhóm
+  lô có kết quả, trong phạm vi bộ lọc máy. Xoá từ khoá khôi phục các nhánh
+  đã mở trước lúc tìm và giữ xét nghiệm vừa chọn trên bảng nhập.
 - Tại Nhập QC, hàng hôm nay, tháng hiện tại và các kỳ chọn nhanh dùng ngày
   máy chủ. Sửa ngày thủ công chỉ giữ nút sáng nếu khớp đúng khoảng. Khi
   Từ ngày sau Đến ngày, báo lỗi tại bộ lọc, ẩn biểu đồ và số liệu theo
@@ -672,7 +679,9 @@ tới khi đánh giá lại; CAPA, hoàn thành hành động và duyệt độc
 cổng NCE hiện có. Hồ sơ EQA cũ chưa liên kết không bị tự đoán nguồn hay đổi
 checklist đã lưu.
 
-Khắc phục sự cố dùng chung một vùng bảng cho hai tác vụ. Mặc định mở
+Khắc phục sự cố dùng chung một vùng bảng cho hai tác vụ. Khung bảng kéo dài
+đến cuối vùng làm việc, giữ thanh phân trang ở đáy kể cả khi lọc không có
+kết quả. Khi thiếu chỗ, chỉ các dòng dữ liệu cuộn dưới tiêu đề cột. Mặc định mở
 **Hồ sơ NCE** ở mục Đang xử lý, 5 hồ sơ mỗi trang, mới lập trước. Cột
 Phụ trách / nguồn hiển thị cả đợt ngoại kiểm. Tên máy, đợt, năm và chương
 trình ngoại kiểm lấy từ ảnh chụp khi lập hồ sơ và có thể tìm kiếm. Hồ sơ

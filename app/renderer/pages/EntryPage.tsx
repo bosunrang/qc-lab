@@ -79,6 +79,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
   const [rangeLevel, setRangeLevel] = useState<number | null>(null);
   const [rangeMode, setRangeMode] = useState<RangeMode | null>(null);
   const [treeCollapsed, setTreeCollapsed] = useState(() => {
+    if (!selectedTestId) return false;
     try { return localStorage.getItem(ENTRY_TREE_COLLAPSE_KEY) === '1'; } catch { return false; }
   });
   const [currentYear, currentMonth] = today.split('-').map(Number);
@@ -163,11 +164,14 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
     reloadRange();
   });
 
-  const selectLeaf = useCallback((summary: TestSummary, resetMonth = true) => {
+  const selectLeaf = useCallback((summary: TestSummary, { resetMonth = true, reveal = false } = {}) => {
     setSheetJump(null);
     setPanelAnchor(null);
     setLotSelection((selection) => selection.testId === summary.testId ? selection : { testId: summary.testId, lots: EMPTY_LOT_SELECTION });
-    selectTreeTest(summary.testId, catalog.machineKeyOf(summary), catalog.lotGroupOf(summary).key);
+    // Chỉ liên kết từ bên ngoài cần mở nhánh. Chọn kết quả tìm kiếm giữ nguyên cây trước khi tìm.
+    selectTreeTest(summary.testId, reveal ? {
+      machineKey: catalog.machineKeyOf(summary), groupKey: catalog.lotGroupOf(summary).key,
+    } : undefined);
     if (resetMonth) setPeriod(null);
   }, [selectTreeTest, catalog]);
   const selectFromTree = useCallback((summary: TestSummary) => {
@@ -182,7 +186,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
     const anchor = panel && section && !inWorksheet && summary.testId !== testId
       ? { testId: summary.testId, section, offset: top - panel.getBoundingClientRect().top }
       : null;
-    selectLeaf(summary, inWorksheet);
+    selectLeaf(summary, { resetMonth: inWorksheet });
     if (inWorksheet) setSheetJump({ testId: summary.testId });
     else if (anchor) setPanelAnchor(anchor);
   }, [selectLeaf, testId]);
@@ -211,9 +215,8 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
     return () => cancelAnimationFrame(frame);
   });
 
-  // Tự chọn xét nghiệm đầu tiên khi lựa chọn hiện tại không hợp lệ để mở trang
-  // là có ngay bảng nhập. `location.state.testId` cho phép điều hướng chéo từ
-  // Tổng quan đến đúng xét nghiệm.
+  // Đầu phiên để trống bảng nhập cho tới khi người dùng chọn xét nghiệm
+  // trong danh mục hoặc mở một kết quả cụ thể từ Tổng quan.
   // Chỉ áp `location.state` MỘT lần cho mỗi lần điều hướng (theo
   // `location.key`): `summaries` nạp lại sau mỗi lần lưu, nếu áp lại thì
   // trang kéo người dùng về xét nghiệm lúc mới vào dù họ đã chọn cái khác.
@@ -232,7 +235,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
       handledNavKey.current = location.key;
       const sheetDate = validLocalDate(navState?.sheetDate);
       const date = validLocalDate(navState?.chartDate);
-      selectLeaf(wanted, !sheetDate && !date);
+      selectLeaf(wanted, { resetMonth: !sheetDate && !date, reveal: true });
       if (sheetDate) {
         const [year, month] = sheetDate.split('-').map(Number);
         changePeriod(year, month);
@@ -244,13 +247,8 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
         setChartPeriod({ from: isoLocalDateAfter(-29, end), to: date });
         setPanelAnchor({ testId: wanted.testId, section: 'charts', offset: 0 });
       }
-      return;
     }
-    // Quay lại bằng menu thì giữ nhánh người dùng đã đóng, kể cả khi nhánh
-    // đó chứa xét nghiệm đang xem. Chỉ mở nhánh khi có lựa chọn mới.
-    const first = operationalSummaries[0];
-    if (!testId && first) selectLeaf(first);
-  }, [catalogStatus.state, operationalSummaries, navState, location.key, selectLeaf, changePeriod, testId]);
+  }, [catalogStatus.state, operationalSummaries, navState, location.key, selectLeaf, changePeriod]);
   // Mức được yêu cầu cũng chỉ áp một lần; `levelNums` đổi sau khi đặt dải PXN
   // thì không kéo dải QC đang xem về lại mức đó.
   useEffect(() => {
@@ -431,7 +429,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
           treeCollapsed={treeCollapsed} onSelect={selectFromTree} onCollapse={collapseTree} />
 
         <div className="entry-main" ref={entryMainRef} aria-busy={!!testId && !windowReady && !windowError}>
-          {!testId && <div className="panel"><EmptyState>Chọn 1 xét nghiệm ở danh mục bên trái.</EmptyState></div>}
+          {!testId && <div className="panel"><EmptyState>Chọn xét nghiệm trong danh mục để xem bảng nhập và biểu đồ.</EmptyState></div>}
           {testId && (
             <>
               {sameTest && windowError && <LoadNotice state="error" error={windowError} what="dữ liệu QC" onRetry={() => void loadTestData(testId, windowRequest)} />}

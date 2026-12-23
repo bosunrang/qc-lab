@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { ADMIN, bootstrapAndLogin, enterValue, launchApp, login, openPage, seedOperationalTest, TECH, todayIn, watchErrors } from './helpers.mjs';
+import { ADMIN, bootstrapAndLogin, enterValue, launchApp, login, openPage, seedOperationalTest, selectSeededTest, TECH, todayIn, watchErrors } from './helpers.mjs';
 
 const section = (page, title) => page.locator(`section[aria-label="${title}"]`);
 
@@ -26,6 +26,7 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     }, TECH);
 
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
     await page.locator('.qc-sheet-title strong', { hasText: seeded.testName }).waitFor();
     await enterValue(page, today, 1, 5.1);
     await page.locator('[data-toast-kind="ok"]', { hasText: 'Mức 1' }).waitFor();

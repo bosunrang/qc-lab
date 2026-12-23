@@ -2,6 +2,12 @@ import type { Cell } from 'exceljs';
 import type { InventoryImport } from '../../shared/qc-api';
 import { checkedWorkbookBytes } from './workbook-bytes';
 import { checkStock, stockText } from './inventory';
+import { inventorySheets, journalNames, journalTitle } from './inventory-excel-names';
+
+// Giữ khả năng đọc danh mục cũ và chặn sổ kèm giao dịch ở cả hai mẫu.
+const sheetKey = (name: string) => name.trim().normalize('NFC').toLowerCase();
+const catalogSheets = new Set([inventorySheets.catalog, 'Product_Master'].map(sheetKey));
+const journalSheets = new Set(['In_Out', 'InOut_Report', ...Object.values(journalNames).map(journalTitle)].map(sheetKey));
 
 function cell({ value, numFmt }: Cell, isCode: boolean): string {
   if (value == null) return '';
@@ -24,14 +30,15 @@ export async function readCatalogWorkbook(input: InventoryImport) {
   const book = new ExcelJS.Workbook();
   try { await book.xlsx.load(bytes.buffer); }
   catch { throw new Error('Không đọc được danh mục. Hãy chọn tệp .xlsm hoặc .xlsx.'); }
-  const sheet = book.worksheets.find(s => /^Product_Master$/i.test(s.name.trim()));
-  checkStock(sheet && !book.worksheets.some(s => /^(In_Out|InOut_Report)$/i.test(s.name.trim())),
-    'Chỉ hỗ trợ nhập danh mục Product_Master. Vui lòng chọn tệp danh mục không kèm giao dịch.');
+  const catalogs = book.worksheets.filter(s => catalogSheets.has(sheetKey(s.name)));
+  checkStock(catalogs.length === 1 && !book.worksheets.some(s => journalSheets.has(sheetKey(s.name))),
+    'Vui lòng chọn tệp có một trang “Danh mục mặt hàng” (mẫu cũ “Product_Master”) và không kèm giao dịch.');
+  const [sheet] = catalogs;
   const header = sheet.getRow(1);
   const labels = ['Tên sản phẩm','ĐVT','Mã hàng','Nhóm'];
   checkStock(/^(STT|ID)$/i.test(header.getCell(1).text.trim()) &&
     labels.every((label, i) => header.getCell(i + 2).text.trim().toLowerCase() === label.toLowerCase()),
-    'Product_Master cần 5 cột ở dòng 1 gồm STT, Tên sản phẩm, ĐVT, Mã hàng và Nhóm.');
+    'Danh mục mặt hàng cần 5 cột ở dòng 1 gồm STT, Tên sản phẩm, ĐVT, Mã hàng và Nhóm.');
   checkStock(sheet.rowCount <= 3001, 'Tối đa 3.000 mặt hàng mỗi đợt.');
   const items = [];
   for (let row = 2; row <= sheet.rowCount; row++) {

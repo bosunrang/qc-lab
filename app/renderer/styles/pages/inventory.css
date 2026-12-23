@@ -1,7 +1,11 @@
 /* Kho chung dùng khung bảng và thanh tiêu đề của Cấu hình chung. */
 .stock-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-3);margin-top:var(--space-2-5);}
 .stock-summary>button{border:0;padding:0;min-width:0;text-align:left;background:transparent;cursor:pointer;color:inherit;font:inherit;}
-.stock-summary>button>.stat-card{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);height:100%;padding:var(--space-2-5) var(--space-4);border-left:var(--status-stripe-width) solid currentColor;}
+.stock-summary>button>.stat-card{
+  display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);
+  height:100%;min-height:var(--space-16);padding:var(--space-2-5) var(--space-4);
+  border-left:var(--status-stripe-width) solid currentColor;
+}
 .stock-summary>button .stat-value{flex:none;margin-top:0;font-size:var(--text-xl);text-align:right;}
 .stock-summary>button[data-tone=success] .stat-card{color:var(--success-accent);}
 .stock-summary>button[data-tone=success] .stat-value{color:var(--success-text);}
@@ -68,6 +72,8 @@
 .stock-lots th:nth-last-child(2){width:13%;}
 .stock-lots th:nth-child(5){width:6%;}
 .stock-lots th:last-child{width:8%;white-space:nowrap;}
+.config-shell-main .rcfg-list>table.stock-ledger :is(th,td):nth-child(2){width:110px;white-space:nowrap;}
+.stock-ledger th:nth-last-child(2){width:18%;}
 .stock-table .hint{margin:0;}
 .stock-table td>.row-action{margin:auto;}
 .stock-link{border:0;background:transparent;padding:0;font:inherit;font-weight:var(--table-emphasis-weight);color:var(--text-accent);cursor:pointer;overflow-wrap:anywhere;}

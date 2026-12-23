@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
-import { ADMIN, bootstrapAndLogin, launchApp, openPage, seedOperationalTest } from './helpers.mjs';
+import { ADMIN, bootstrapAndLogin, launchApp, openPage, seedOperationalTest, selectSeededTest } from './helpers.mjs';
 import { checkColors, checkEntrySpacing, checkTableHeadingGap } from './ui-roles.mjs';
 
 test('dải QC: đối chiếu, chỉnh tay, xác thực và hoàn dải trên hồ sơ tạm', { timeout: 90_000 }, async () => {
@@ -21,6 +21,7 @@ test('dải QC: đối chiếu, chỉnh tay, xác thực và hoàn dải trên h
       }
     }, testId);
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
     await page.locator('.range-band-action').click();
     const dialog = page.getByRole('dialog', { name: 'Thiết lập dải QC mới' });
     const toggle = dialog.locator('.range-toggle');

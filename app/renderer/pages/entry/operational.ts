@@ -1,6 +1,6 @@
 // Điều kiện "xét nghiệm sẵn sàng nhập" và nhóm lô hiển thị trên cây — dùng
-// chung cho cây điều hướng, trạng thái rỗng và việc tự chọn xét nghiệm đầu
-// tiên của trang Nhập QC. Đây là lớp hiển thị; cổng thật nằm ở main process
+// chung cho cây điều hướng và trạng thái rỗng của trang Nhập QC.
+// Đây là lớp hiển thị; cổng thật nằm ở main process
 // qua hai hàm `canEnterQcForLevel` và `listOperationalLevels`.
 import type { LotGroup, QcLot, QcPanel, Test, TestSummary } from '../../../shared/qc-api';
 

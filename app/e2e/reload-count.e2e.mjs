@@ -6,7 +6,7 @@
 // tới QC (đổi hồ sơ đơn vị) vì nghe bảng `activity`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bootstrapAndLogin, countIpcCalls, enterValue, launchApp, openPage, seedOperationalTest, todayIn } from './helpers.mjs';
+import { bootstrapAndLogin, countIpcCalls, enterValue, launchApp, openPage, seedOperationalTest, selectSeededTest, todayIn } from './helpers.mjs';
 
 const SUMMARIES = 'westgard:listTestSummaries';
 const ENTRY_WINDOW = 'entry:getWindow';
@@ -23,6 +23,7 @@ test('một thao tác ghi chỉ làm nạp lại một lần', { timeout: 180_00
     const counter = await countIpcCalls(app, [SUMMARIES, ENTRY_WINDOW]);
 
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
     await page.locator('.qc-sheet-title strong', { hasText: seeded.testName }).waitFor();
     await settle(page);
     await counter.reset();
