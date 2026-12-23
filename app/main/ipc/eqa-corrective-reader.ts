@@ -7,6 +7,7 @@ import { cleanId } from '../domain/text-utils';
 import { sha256Hex } from '../domain/sha256';
 import { isoLocalDate } from '../domain/local-date';
 import { eqaNceSourceKey } from '../domain/eqa/source-key';
+import { eqaReportSource } from '../domain/eqa/report-source';
 
 function eqaInvestigationReasons(result: EqaResultRow): { required: boolean; reasons: string[] } {
   const reasons: string[] = [];
@@ -82,8 +83,10 @@ export function createEqaCorrectiveReader(db: Db, list: () => EqaRoundRow[], get
       && (r.year < view.round.year || r.year === view.round.year && r.round_no < view.round.round_no)).sort((a, b) => b.year - a.year || b.round_no - a.round_no);
     const last = prior.find(r => { const samples = get(r.id)!.results.filter(p => p.test_id === result.test_id); return samples.length > 0 && samples.every(p => p.class === 'ok' && !eqaInvestigationReasons(p).required); });
     const runs = runDate ? nceRunOutcomes(db, result.test_id).filter(r => r.date === runDate) : [];
-    return { ...sourceOf(view.round, result), run_date: runDate, captured_at: new Date().toISOString(),
-      last_accepted: last ? { round_id: last.id, round: last.round, year: last.year, report_date: last.report_date } : null,
+    const round = { ...view.round, ...eqaReportSource(view, result.instrument_id, result.sample) };
+    return { ...sourceOf(round, result), run_date: runDate, captured_at: new Date().toISOString(),
+      last_accepted: last ? { round_id: last.id, round: last.round, year: last.year,
+        report_date: last.by_instrument.find(i => i.instrument_id === result.instrument_id)?.report_date ?? last.report_date } : null,
       related_results: view.results.filter(r => r.id !== result.id && (r.instrument_id === result.instrument_id || r.sample === result.sample)),
       iqc_runs: runs.map(r => ({ date: r.date, run_id: r.runId, complete: r.complete,
         points: nceRunSnapshot(db, result.test_id, r).points.map(p => ({ level: p.level, lot: p.lot, value: p.val, z: p.z, verdict: p.verdict, rules: [...p.rules], voided: p.voided })) })) };

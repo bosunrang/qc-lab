@@ -67,11 +67,13 @@ export interface PreviewDatabase {
 
 /** Mở database của bản xem trước: nạp WASM, mở lại ảnh đã lưu (nếu có), áp
  * schema THẬT và seed các dòng khởi tạo THẬT. */
-export async function openPreviewDatabase(): Promise<PreviewDatabase> {
+export async function openPreviewDatabase(memoryOnly = false): Promise<PreviewDatabase> {
   const SQL = (await initSqlJs({ locateFile: () => wasmUrl })) as unknown as SqlJsStatic;
-  const saved = await readSnapshot();
+  const saved = memoryOnly ? null : await readSnapshot();
   const db = createBrowserDatabase(SQL, applySchema, saved);
   seedInitialRows(db);
+  // Bản minh hoạ không đọc ảnh cũ và không gắn trình ghi khi đóng trang.
+  if (memoryOnly) return { db, persist() {}, async flush() {} };
 
   let timer: ReturnType<typeof setTimeout> | null = null;
   let pending: Promise<void> = Promise.resolve();

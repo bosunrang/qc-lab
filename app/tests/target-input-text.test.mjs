@@ -3,7 +3,27 @@
 // có nhiều chữ số hơn — ô được lưu lại nguyên văn (đánh giá giao diện 09/11/2026).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { targetInputText } from '../renderer/lib/target-range.ts';
+import { readTarget, targetFieldSelector, targetInputText } from '../renderer/lib/target-range.ts';
+
+test('Đọc đúng cặp ô người dùng vừa chỉnh, không dùng số cũ để bù SD sai hoặc thiếu', () => {
+  const fields = { mean: '5', sd: '0.2', low: '4.4123', high: '5.65' };
+  const row = {
+    dataset: { k: '2' },
+    querySelector: selector => ({ value: fields[Object.keys(fields).find(field => targetFieldSelector(field) === selector)] }),
+  };
+  assert.deepEqual(readTarget(row), { use: true, mean: 5, sd: 0.2, low: 4.4123, high: 5.65 });
+  row.dataset.source = 'target';
+  fields.sd = '';
+  assert.equal(readTarget(row).error, 'missing-sd');
+  fields.sd = '-1';
+  assert.equal(readTarget(row).error, 'invalid-sd');
+  row.dataset.source = 'limits';
+  fields.low = '0.002';
+  fields.high = '0.006';
+  assert.equal(readTarget(row).sd, 0.001);
+  fields.high = '';
+  assert.equal(readTarget(row).error, 'invalid-range');
+});
 
 test('thêm số 0 cho đủ chữ số thập phân, không làm tròn', () => {
   assert.equal(targetInputText(1.2, 2), '1.20');

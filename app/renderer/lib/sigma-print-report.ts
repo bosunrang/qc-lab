@@ -1,6 +1,7 @@
+import { formatMuRatio, formatSigma } from './sigma-scale';
 import type { SigmaLevelResult, SigmaPeriodView } from '../../shared/qc-api';
 import { designBlockedReason, sigmaDesignEligible } from './sigma-workflow';
-import { drawMdcChart, drawPeriodChart, levelAt, qcDesign, SIGMA_GRADE_LEGEND, sigmaOf, teaText, zone } from './sigma-summary-export';
+import { drawMdcChart, mdcNotes, drawPeriodCharts, levelAt, qcDesign, SIGMA_GRADE_LEGEND, sigmaOf, teaText, zone } from './sigma-summary-export';
 import { DOCUMENT_CSS, documentHeader, escapeHtml, signatureBlock, type PrintIdentity } from './print-document';
 
 interface SigmaReportHeader extends PrintIdentity {
@@ -31,6 +32,16 @@ function number(value: number | null | undefined, digits = 2): string {
   return Number.isFinite(value) ? Number(value).toLocaleString(VI, { minimumFractionDigits: digits, maximumFractionDigits: digits }) : '—';
 }
 
+function percentLabel(value: number | null | undefined): string {
+  return Number.isFinite(value) ? number(value) + '%' : '—';
+}
+
+function conversionMean(level: SigmaLevelResult, unit: string): string {
+  const mean = level.teaConversion ? level.teaConversion.targetMean : level.targetMean;
+  if (mean == null) return '—';
+  return (mean.toLocaleString(VI, { maximumFractionDigits: 6 }) + ' ' + (level.teaConversion?.unit || unit)).trim();
+}
+
 /** "2026-11" → "11/2026" (cột Kỳ của bảng tổng hợp, giống Excel). */
 function shortPeriod(period: string): string {
   return /^\d{4}-\d{2}$/.test(period) ? `${period.slice(5)}/${period.slice(0, 4)}` : period;
@@ -45,26 +56,24 @@ function reportHeader(input: SigmaReportHeader, subtitle: string): string {
   return documentHeader(input, input.title, subtitle, ['Dữ liệu Six Sigma tại thời điểm in']);
 }
 
-/* Bố cục theo bản Excel (bảng tổng hợp mỗi kỳ một dòng, mỗi mức một nhóm cột,
-   ô Sigma/Xếp loại tô theo bậc), nhưng tông màu xanh nhạt như PDF Westgard:
-   đầu bảng và tiêu đề mục nền #e9f1f2, chữ đậm màu, viền #c9d9d6. */
+/* Giữ nhóm cột và bậc màu Sigma của Excel, cấu trúc bảng theo mẫu in chung. */
 const REPORT_CSS = `
-  @page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}body{color:#183843;margin:0}
-  h2{color:#215968;background:#e9f1f2;border:1px solid #c9d9d6;border-bottom:0;padding:5px 8px;margin:14px 0 0;break-after:avoid;text-align:left}
-  h3{margin:9px 0 5px;color:#215968;break-after:avoid}
-  table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{border:1px solid #c9d9d6;padding:4px 5px;vertical-align:middle;overflow-wrap:anywhere;text-align:center}
-  th{background:#e9f1f2;font-weight:700}thead{display:table-header-group}tr{break-inside:avoid}
-  .setup th{width:21%;background:#f2f7f4;text-align:left}.setup td{width:29%;text-align:left}
+  @page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}body{color:var(--report-body-text);margin:0}
+  h2{color:var(--report-heading-text);background:var(--report-table-head);border:1px solid var(--report-table-border);border-bottom:0;padding:5px 8px;margin:14px 0 0;break-after:avoid;text-align:left}
+  h3{margin:9px 0 5px;color:var(--report-heading-text);break-after:avoid}
+  table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{border:1px solid var(--report-table-border);padding:4px 5px;vertical-align:middle;overflow-wrap:anywhere;text-align:center}
+  th{background:var(--report-table-head);font-weight:700}thead{display:table-header-group}tr{break-inside:avoid}
+  .setup th{width:21%;background:var(--report-table-key);text-align:left}.setup td{width:29%;text-align:left}
   .setup th,.setup td{padding-block:2px}
-  .appx,.sum{font-size:var(--report-size-dense)}.sum tbody tr:nth-child(even) td{background:#f7fbfb}
+  .appx,.sum{font-size:var(--report-size-dense)}.sum tbody tr:nth-child(even) td{background:var(--report-table-stripe)}
   .sum th,.sum td{padding:4px 3px}
-  .sum td.assay{font-weight:700;text-align:left;background:#fff}.sum .lv-start{border-left:2px solid #9fc3c8}.sum td.grade{font-weight:700}
+  .sum td.assay{font-weight:700;text-align:left;background:var(--report-paper)}.sum .lv-start{border-left:2px solid var(--report-group-border)}.sum td.grade{font-weight:700}
   .sum+.sum{margin-top:8px}
   .grades{width:100%;margin-top:10px;break-inside:avoid}.grades td.grade{text-align:center;font-weight:700}.grade-range{display:block;font-size:var(--report-size-note);font-weight:400}
-  td.period{text-align:center;font-weight:700;background:#fff}
-  .note{margin:6px 0;color:#455f69}
+  td.period{text-align:center;font-weight:700;background:var(--report-paper)}
+  .note{margin:6px 0;color:var(--report-muted-text)}
   .charts,.appendix{break-before:page}.chart{break-inside:avoid;margin-top:8px}.chart img{display:block;max-width:100%;max-height:80mm;margin:0 auto}
-  .empty-chart{padding:18px;border:1px solid #dce3e9;color:#526975}.footer{margin-top:10px;font-size:var(--report-size-fine);color:#526975}
+  .empty-chart{padding:18px;border:1px solid var(--report-divider);color:var(--report-muted-text)}.footer{margin-top:10px;font-size:var(--report-size-fine);color:var(--report-muted-text)}
   @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}${DOCUMENT_CSS}
 `;
 
@@ -149,7 +158,7 @@ function summaryTables(testName: string, periods: SigmaPeriodView[]): string {
       const tea = teaText(period);
       const cells = chunk.map((level) => {
         const item = levelAt(period, level), sigma = sigmaOf(item), style = gradeStyle(sigma);
-        return `<td class="lv-start grade" style="${style}">${number(sigma)}</td><td class="grade" style="${style}">${escapeHtml(zone(sigma).label)}</td>`
+        return `<td class="lv-start grade" style="${style}">${escapeHtml(formatSigma(sigma, true))}</td><td class="grade" style="${style}">${escapeHtml(zone(sigma).label)}</td>`
           + `<td>${number(item?.cv)}</td><td>${number(item?.biasEqa)}</td><td>${dpmo(item?.sigma?.dpmo)}</td><td>${number(item?.sigma?.yieldPercent)}</td><td>${escapeHtml(qcDesign(item))}</td>`;
       }).join('');
       const assay = index === 0 ? `<td class="assay" rowspan="${periods.length}">${escapeHtml(testName)}</td>` : '';
@@ -171,9 +180,17 @@ function chartsSection(periods: SigmaPeriodView[]): string {
   const levels = levelsOf(periods);
   const image = (png: string | null, alt: string, empty: string) => png
     ? `<img src="data:image/png;base64,${png}" alt="${alt}">` : `<p class="empty-chart">${empty}</p>`;
-  return '<section class="charts"><h2>Biểu đồ Sigma &amp; MDC</h2>'
-    + `<div class="chart"><h3>Biểu đồ Sigma – so sánh các mức QC</h3>${image(drawPeriodChart(periods, levels), 'Biểu đồ Sigma theo mức QC', 'Chưa có kỳ Sigma đủ dữ liệu để vẽ biểu đồ.')}</div>`
-    + `<div class="chart"><h3>Biểu đồ quyết định phương pháp (MDC)</h3>${image(drawMdcChart(periods, levels), 'Biểu đồ quyết định phương pháp MDC', 'Chưa có TEa, CV IQC và Bias EQA/EQC đầy đủ để vẽ biểu đồ MDC.')}</div></section>`;
+  const charts = drawPeriodCharts(periods, levels);
+  const title = 'Biểu đồ Sigma – so sánh các mức QC';
+  const [firstNote, ...remainingNotes] = mdcNotes(periods, levels);
+  const note = (text: string) => `<p class="note">${escapeHtml(text)}</p>`;
+  const sigma = charts.length ? charts.map(({ png, range }) => {
+    const heading = range ? title + ' · ' + escapeHtml(range) : title;
+    return `<div class="chart"><h3>${heading}</h3>${image(png, heading, '')}</div>`;
+  }).join('') : `<div class="chart"><h3>${title}</h3><p class="empty-chart">Chưa có kỳ Sigma đủ dữ liệu để vẽ biểu đồ.</p></div>`;
+  return '<section class="charts"><h2>Biểu đồ Sigma &amp; MDC</h2>' + sigma
+    + `<div class="chart"><h3>Biểu đồ quyết định phương pháp (MDC)</h3>${image(drawMdcChart(periods, levels), 'Biểu đồ quyết định phương pháp MDC', 'Chưa có TEa, CV IQC và Bias EQA/EQC đầy đủ để vẽ biểu đồ MDC.')}${firstNote ? note(firstNote) : ''}</div>`
+    + remainingNotes.map(note).join('') + '</section>';
 }
 
 const DESIGN_NOTE = '<p class="note">Gợi ý theo Westgard Sigma Rules là điểm khởi đầu; người phụ trách vẫn cần rà soát nguy cơ, độ ổn định hệ thống, khối lượng mẫu và hậu quả lâm sàng trước khi cấu hình luật QC.</p>';
@@ -183,7 +200,7 @@ const MU_HEADERS = ['u(Rw)', 'u(Cref)', 'u(bias)', 'u(cal)', 'u_c', 'U (k=2)', '
 function muCells(level: SigmaLevelResult): string[] {
   const mu = level.mu;
   const state = !mu ? 'Chưa có CV IQC' : !mu.complete ? 'Chưa đủ thành phần' : mu.withinTea === false ? 'U vượt TEa' : 'Đủ thành phần';
-  return [number(mu?.uRw, 4), number(mu?.uCref, 4), number(mu?.uBias, 4), number(mu?.uCal, 4), number(mu?.uc, 4), mu?.complete ? number(mu.U, 4) : '—', mu?.complete && mu.teaRatio != null ? `${number(mu.teaRatio * 100, 1)}%` : '—', state, mu?.missing?.join(', ') || '—'];
+  return [number(mu?.uRw, 4), number(mu?.uCref, 4), number(mu?.uBias, 4), number(mu?.uCal, 4), number(mu?.uc, 4), mu?.complete ? number(mu.U, 4) : '—', mu?.complete ? formatMuRatio(mu.teaRatio, true) : '—', state, mu?.missing?.join(', ') || '—'];
 }
 
 /** Báo cáo một kỳ: thiết lập, bảng tổng hợp kiểu Excel, biểu đồ; các bảng
@@ -191,10 +208,10 @@ function muCells(level: SigmaLevelResult): string[] {
 export function buildSigmaPeriodPrintHtml(input: SigmaPeriodPrintInput): string {
   const levels = [...input.period.levels].sort((left, right) => left.level - right.level);
   const dataRows = levels.map((level) => [
-    `Mức ${level.level}`, `${number(level.tea)}%`, level.targetMean == null ? '—' : `${level.targetMean.toLocaleString(VI, { maximumFractionDigits: 4 })}${input.unit ? ` ${input.unit}` : ''}`,
-    `${number(level.cv)}%`, cvSource(level), `${number(level.biasEqa)}%`, biasSource(level), level.eqaRounds.length > 1 && level.biasRms != null ? `${number(level.biasRms)}%` : '—', level.teaCriterion || '—',
+    `Mức ${level.level}`, percentLabel(level.tea), conversionMean(level, input.unit),
+    percentLabel(level.cv), cvSource(level), percentLabel(level.biasEqa), biasSource(level), level.eqaRounds.length > 1 && level.biasRms != null ? `${number(level.biasRms)}%` : '—', level.teaCriterion || '—',
   ]);
-  const designRows = levels.map((level) => [`Mức ${level.level}`, number(level.sigma?.sigma), ...designCells(level)]);
+  const designRows = levels.map((level) => [`Mức ${level.level}`, formatSigma(level.sigma?.sigma, true), ...designCells(level)]);
   const muRows = levels.map((level) => [`Mức ${level.level}`, ...muCells(level)]);
   return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${escapeHtml(input.title)}</title><style>${REPORT_CSS}</style></head><body>${reportHeader(input, `${input.testName}${input.unit ? ` (${input.unit})` : ''} · ${periodLabel(input.period.period)}`)}
   <h2>Thiết lập phân tích</h2>${setupTable(input)}
@@ -214,15 +231,15 @@ export function buildSigmaComparisonPrintHtml(input: SigmaComparisonPrintInput):
     period: periodLabel(period.period),
     rows: [...period.levels].sort((left, right) => left.level - right.level).map((level) => [`Mức ${level.level}`, ...row(level)]),
   }));
-  const sourceGroups = groups((level) => [level.teaCriterion || '—', cvSource(level), biasSource(level), level.eqaRounds.length > 1 && level.biasRms != null ? `${number(level.biasRms)}%` : '—']);
-  const designGroups = groups((level) => [number(level.sigma?.sigma), ...designCells(level)]);
+  const sourceGroups = groups((level) => [percentLabel(level.tea), conversionMean(level, input.unit), level.teaCriterion || '—', cvSource(level), biasSource(level), level.eqaRounds.length > 1 && level.biasRms != null ? `${number(level.biasRms)}%` : '—']);
+  const designGroups = groups((level) => [formatSigma(level.sigma?.sigma, true), ...designCells(level)]);
   const muGroups = groups(muCells);
   const today = new Intl.DateTimeFormat('vi-VN').format(new Date());
   return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${escapeHtml(input.title)}</title><style>${REPORT_CSS}</style></head><body>${reportHeader(input, `${input.testName}${input.unit ? ` (${input.unit})` : ''} · Báo cáo so sánh các kỳ`)}
   <h2>Thiết lập báo cáo tổng hợp</h2>${comparisonSetupTable(input, periods, today)}
   <h2>Kết quả theo mức QC</h2>${summaryTables(input.testName, periods)}${DPMO_NOTE}${gradeLegend()}
   ${chartsSection(periods)}
-  <section class="appendix"><h2>Phụ lục A. Số liệu kỳ</h2>${groupedPeriodTable(['Kỳ', 'Mức', 'Tiêu chí TEa đã chốt', 'Nguồn CV', 'Nguồn Bias', 'Bias RMS (cho MU)%'], sourceGroups, 'appx')}
+  <section class="appendix"><h2>Phụ lục A. Số liệu kỳ</h2>${groupedPeriodTable(['Kỳ', 'Mức', 'TEa', 'Mean mục tiêu', 'Tiêu chí TEa áp dụng', 'Nguồn CV', 'Nguồn Bias', 'Bias RMS (cho MU)%'], sourceGroups, 'appx')}
   <h2>Phụ lục B. Thiết kế QC theo Westgard Sigma Rules</h2>${groupedPeriodTable(['Kỳ', 'Mức', 'Sigma', 'Bộ quy tắc QC gợi ý', 'Mức nguy cơ tham khảo', 'Hành động'], designGroups, 'appx')}${DESIGN_NOTE}
   <h2>Phụ lục C. Độ không đảm bảo đo (MU)</h2>${groupedPeriodTable(['Kỳ', 'Mức', ...MU_HEADERS], muGroups, 'appx')}</section>
   <p class="footer">Báo cáo được tạo từ dữ liệu Six Sigma đã lưu tại thời điểm in.</p>${signatureBlock()}</body></html>`;

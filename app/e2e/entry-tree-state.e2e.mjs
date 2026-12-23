@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ADMIN, bootstrapAndLogin, launchApp, login, openPage, seedOperationalTest } from './helpers.mjs';
+import { ADMIN, bootstrapAndLogin, launchApp, login, openPage, resizeAndWaitForLayout, seedOperationalTest } from './helpers.mjs';
 
 test('danh mục nội kiểm giữ nhánh và xét nghiệm khi rời trang rồi quay lại', { timeout: 90_000 }, async () => {
   const { app, page, errors } = await launchApp();
@@ -8,7 +8,7 @@ test('danh mục nội kiểm giữ nhánh và xét nghiệm khi rời trang r�
     await page.setViewportSize({ width: 1440, height: 900 });
     await bootstrapAndLogin(page);
     const first = await seedOperationalTest(page);
-    const second = { machineName: 'Máy điện giải E2E', testName: 'Natri E2E' };
+    const second = { machineName: 'Máy điện giải E2E', testName: 'Alanine aminotransferase E2E' };
     await page.evaluate(async ({ firstId, machineName, testName }) => {
       const api = window.qcApi;
       const must = (result) => {
@@ -43,6 +43,15 @@ test('danh mục nội kiểm giữ nhánh và xét nghiệm khi rời trang r�
     await secondGroup.click();
     await page.locator('.tn-config').filter({ hasText: second.testName }).click();
     await currentTest(second.testName).waitFor();
+    await resizeAndWaitForLayout(page, 1024, 768);
+    assert.ok(await page.locator('.tn-config[aria-current="true"]').evaluate(row => {
+      const name = row.querySelector('.config-name');
+      const badge = row.querySelector('.tag').getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(name);
+      return [...text.getClientRects()].every(rect => rect.right < badge.left);
+    }), 'tên xét nghiệm dài phải nằm gọn trước nhãn trạng thái');
+    await resizeAndWaitForLayout(page, 1440, 900);
     await firstMachine.click();
 
     await navigateBackToEntry();
@@ -63,7 +72,10 @@ test('danh mục nội kiểm giữ nhánh và xét nghiệm khi rời trang r�
 
     await secondMachine.click();
     await openPage(page, 'Tổng quan');
-    await page.getByRole('row', { name: new RegExp(second.testName) }).getByRole('button', { name: 'Xem QC' }).click();
+    const card = page.locator('.dash-device').filter({ hasText: second.machineName });
+    await card.getByRole('button', { name: 'Xem xét nghiệm trên ' + second.machineName }).click();
+    await page.getByRole('dialog', { name: 'Xét nghiệm · ' + second.machineName })
+      .getByRole('link', { name: new RegExp(second.testName) }).click();
     await currentTest(second.testName).waitFor();
     await page.locator('.tn-config[aria-current="true"]').getByText(second.testName, { exact: true }).waitFor();
     assert.equal(await secondMachine.getAttribute('aria-expanded'), 'true');

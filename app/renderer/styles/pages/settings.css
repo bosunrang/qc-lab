@@ -29,7 +29,7 @@
 .settings-unit-fields{
   display:grid;
   gap:var(--field-gap);
-  margin:var(--space-4) var(--space-4) 0;
+  margin:var(--panel-content-gap) var(--space-4) 0;
 }
 
 /* Khoảng hở giữa các field do lưới cha quyết định; khoảng nhãn → ô nhập là
@@ -64,9 +64,7 @@
    dung `grid2` của thẻ Logo phải tự mang lề trong, nếu không ô nhập sẽ dính
    vào cạnh trái/phải của thẻ. */
 .settings-profile-grid > .panel > .grid2{
-  /* Tiêu đề panel đã có khoảng hở dưới; chỉ thêm lề ngang để form Logo
-     thẳng hàng theo trục dọc với form Thông tin đơn vị bên cạnh. */
-  margin:var(--space-4) var(--space-4) 0;
+  margin:var(--panel-content-gap) var(--space-4) 0;
   gap:var(--field-gap);
 }
 
@@ -91,18 +89,14 @@
 .admin-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:var(--space-3);margin:var(--panel-content-gap) var(--space-4) var(--space-4);align-items:stretch}
 .admin-tool{
   border:1px solid var(--surface-border); border-radius:var(--radius-md); box-shadow:var(--panel-shadow); overflow:hidden; background:var(--surface);
-  padding:var(--space-3);display:grid;grid-template-rows:auto 1fr auto;gap:var(--space-2);min-width:0;
+  padding:var(--space-3);display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto;gap:var(--space-2);min-width:0;
 }
 .admin-tool b{font-size:var(--text-sm)}
 .admin-tool span{color:var(--text-tertiary);font-size:var(--text-sm);line-height:var(--leading-body)}
 .admin-tool .btn{width:100%;align-self:end}
-/* Hai nút cùng một công cụ (Xuất gói log / Mở thư mục log) chia đôi hàng. */
-.admin-tool-actions{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-2);align-self:end}
-
-/* Header dùng `.panel-title` chuẩn (nền, đường kẻ đáy, cỡ chữ); lớp này chỉ
-   thêm khoảng cách giữa icon và chữ cho các khu vực Cài đặt. */
-.settings-panel-title{gap:var(--space-2)}
-.settings-panel-icon{width:var(--icon-md);height:var(--icon-md);flex:none;fill:none;stroke:var(--accent);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+/* Hai nút cùng một công cụ (Xuất gói log / Mở thư mục log) xếp chồng: thẻ hẹp
+   nhất chỉ 190px, hai nhãn không ngắt dòng nên đặt cạnh nhau sẽ bị cắt. */
+.admin-tool-actions{display:grid;gap:var(--space-2);align-self:end}
 
 .lis-gateway-body{display:grid;gap:var(--space-2);margin:var(--panel-content-gap) var(--space-4) 0}
 /* 1 cột (không phải lưới ngang) vì panel này nằm trong .settings-cloud-grid,
@@ -126,17 +120,11 @@
 .settings-firebase-help{margin:0 0 var(--space-4);color:var(--text-tertiary);font-size:var(--text-xs)}
 .settings-firebase-help a{color:var(--accent);font-weight:var(--weight-semibold)}
 
-/* Cố định cấp tiêu đề panel Cài đặt theo token Clinical Precision, không để
-   stylesheet mặc định của trình duyệt nâng H2 lên 1.5em. */
+/* Tiêu đề Cài đặt dùng chung kiểu chữ của khung trong app.css. */
 .settings-profile-grid > .panel > h2.panel-title:first-child,
 .settings-cloud-grid > .panel > h2.panel-title:first-child,
 .settings-admin-panel > h2.panel-title:first-child{
-  min-height:var(--panel-header-h);
-  padding:var(--space-2-5) var(--space-3-5);
-  background:var(--surface-subtle);
-  font-size:var(--text-md);
-  font-weight:700;
-  line-height:var(--leading-heading);
+  background:var(--surface-section-header);
 }
 
 @media(max-width:1150px){
@@ -148,8 +136,8 @@
 
 
 /* Cấu hình hồ sơ NCE: ba ô số trên một hàng, ngoại lệ phân tách xuống dòng. */
-.settings-nce-note{margin:var(--space-4) var(--space-4) 0;color:var(--text-tertiary);font-size:var(--text-xs);}
-.settings-nce-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--field-gap);margin:var(--space-4) var(--space-4) 0;}
+.settings-nce-note{margin:var(--panel-content-gap) var(--space-4) 0;color:var(--text-tertiary);font-size:var(--text-xs);}
+.settings-nce-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--field-gap);margin:var(--panel-content-gap) var(--space-4) 0;}
 .settings-nce-wide{grid-column:1 / -1;}
 .settings-nce-wide>label{display:flex;align-items:center;gap:var(--space-2);}
 @media (max-width:900px){.settings-nce-fields{grid-template-columns:1fr;}}

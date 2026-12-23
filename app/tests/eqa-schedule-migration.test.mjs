@@ -41,7 +41,7 @@ for (const [name, create] of [['desktop',()=>openDatabase(':memory:')], ['trình
       const child = {...db.prepare('SELECT * FROM eqa_schedule_instruments').get()};
       applySchema(db);
       assert.equal(readSchemaVersion(db),SCHEMA_VERSION);
-      assert.deepEqual({...db.prepare('SELECT * FROM eqa_schedule').get()}, {...before,sample_type:'Sinh hóa'});
+      assert.deepEqual({...db.prepare('SELECT * FROM eqa_schedule').get()}, {...before,sample_type:'Sinh hóa',assignee_id:''});
       assert.deepEqual({...db.prepare('SELECT * FROM eqa_schedule_instruments').get()},child);
       assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
       assert.ok(db.prepare('PRAGMA foreign_key_list(eqa_schedule_instruments)').all().some(r=>r.table==='eqa_schedule'));
@@ -66,11 +66,25 @@ for (const [name, create] of [['desktop',()=>openDatabase(':memory:')], ['trình
     const source = create(), target = create();
     try {
       legacy(source);
+      source.prepare('INSERT INTO users(id,username,name,role,pass_hash,active) VALUES (?,?,?,?,?,1)').run('old-id','old-user','KTV','technician','hash');
       restoreAllTables(target,dumpAllTables(source));
       assert.equal(readSchemaVersion(target),SCHEMA_VERSION);
       assert.equal(target.prepare('SELECT sample_type FROM eqa_schedule').get().sample_type,'Sinh hóa');
+      assert.equal(target.prepare('SELECT assignee_id FROM eqa_schedule').get().assignee_id,'old-id');
       assert.equal(target.prepare('SELECT submitted_by FROM eqa_schedule_instruments').get().submitted_by,'Người nộp');
       assert.deepEqual(target.prepare('PRAGMA foreign_key_check').all(),[]);
     } finally { source.close(); target.close(); }
+  });
+
+  test(`schema 23 (${name}): không gắn nhầm người phụ trách trùng tên`, () => {
+    const db = create();
+    try {
+      legacy(db);
+      const add = db.prepare('INSERT INTO users(id,username,name,role,pass_hash,active) VALUES (?,?,?,?,?,?)');
+      add.run('a','first','KTV','technician','hash',1);
+      add.run('b','second','KTV','technician','hash',0);
+      applySchema(db);
+      assert.deepEqual({...db.prepare('SELECT assignee,assignee_id FROM eqa_schedule').get()}, {assignee:'KTV',assignee_id:''});
+    } finally { db.close(); }
   });
 }

@@ -19,12 +19,18 @@ export interface TestPickerProps<T> {
   label: string;
   placeholder?: string;
   countId?: string;
+  /** Khi có nhãn này, giá trị rỗng đại diện cho toàn bộ danh sách đang lọc. */
+  allLabel?: string;
 }
 
-export function TestPicker<T>({ items, selectedId, onSelect, idOf, labelOf, keywordsOf, id, label, placeholder = 'Gõ tên xét nghiệm…', countId }: TestPickerProps<T>) {
-  const options = useMemo(() => items.map((item): SearchSelectOption => ({
-    value: idOf(item), label: labelOf(item), keywords: keywordsOf?.(item),
-  })), [items]); // eslint-disable-line react-hooks/exhaustive-deps -- các hàm nhãn là hàm thuần theo `items`
+export function TestPicker<T>({ items, selectedId, onSelect, idOf, labelOf, keywordsOf, id, label, placeholder = 'Gõ tên xét nghiệm…', countId, allLabel }: TestPickerProps<T>) {
+  const options = useMemo(() => {
+    const list = items.map((item): SearchSelectOption => ({
+      value: idOf(item), label: labelOf(item), keywords: keywordsOf?.(item),
+    }));
+    if (allLabel) list.unshift({ value: '', label: allLabel });
+    return list;
+  }, [items, allLabel]); // eslint-disable-line react-hooks/exhaustive-deps -- các hàm nhãn là hàm thuần theo `items`
   return (
     <div className="field">
       <label htmlFor={id}>{label} <span id={countId} className="hint">({items.length})</span></label>

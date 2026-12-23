@@ -307,6 +307,11 @@ export function combinedWestgardByPoint<T extends QcPointLike>(
   for (const { set, result } of singles) set.pts.forEach((point, index) => {
     const one = result.F[index] || { level: 'ok' as const, rules: [], supportRules: [] };
     const crossRules = cross.get(point) || [];
+    // Điểm không có bằng chứng không cần dựng hai tập khử trùng lặp.
+    if (!one.rules.length && !one.supportRules.length && !crossRules.length && !cross.support.has(point)) {
+      out.set(point, { level: 'ok', rules: [], supportRules: [], crossRules, z: result.zs[index] });
+      return;
+    }
     const rules = [...new Set([...one.rules, ...crossRules])];
     const supportRules = [...new Set([...one.supportRules, ...(cross.support.get(point) || [])])].filter((rule) => !rules.includes(rule));
     const level: RuleVerdict = rejectingRules(rules, actionOf).length ? 'rej' : rules.length ? 'warn' : 'ok';
@@ -350,7 +355,7 @@ export function acceptedRunPoints<T extends QcPointLike>(byPoint: ReadonlyMap<T,
   for (const [point, flag] of byPoint) if (flag.level === 'rej') excludedRuns.add(qcRunKey(point));
   const accepted = new Set<T>();
   for (const [point, flag] of byPoint) {
-    if (Number.isFinite(flag.z) && !excludedRuns.has(qcRunKey(point))) accepted.add(point);
+    if (Number.isFinite(flag.z) && (!excludedRuns.size || !excludedRuns.has(qcRunKey(point)))) accepted.add(point);
   }
   return accepted;
 }

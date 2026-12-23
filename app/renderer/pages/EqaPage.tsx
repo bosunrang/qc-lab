@@ -6,6 +6,8 @@ import { useEffect } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useEqaStore } from '../store/eqa-store';
 import { useStoreInvalidation } from '../lib/useStoreInvalidation';
+import { BusinessDayContext, useBusinessDay } from '../lib/useBusinessDay';
+import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
 import { useCatalog } from '../lib/useCatalog';
 import { PageHeader } from '../components/PageHeader';
 import { EqaOverview } from './eqa/EqaOverview';
@@ -15,6 +17,13 @@ import { EqaTestDetail } from './eqa/EqaTestDetail';
 import { EqaReports } from './eqa/EqaReports';
 import { EqaCorrective } from './eqa/EqaCorrective';
 import { eqaContextParams, type EqaNavigationContext } from './eqa/useEqaScope';
+
+const views = [
+  { key: '', label: 'Tổng quan' },
+  { key: 'lich', label: 'Lịch' },
+  { key: 'baocao', label: 'Báo cáo' },
+  { key: 'khacphuc', label: 'Khắc phục' },
+] as const;
 
 export function EqaPage() {
   const load = useEqaStore((s) => s.load);
@@ -36,40 +45,49 @@ export function EqaPage() {
     query.set('id', roundId);
     setParams(query);
   };
-  const switchView = (next: 'overview' | 'schedule' | 'reports' | 'corrective' = 'overview') => {
+  const view = views.find(item => item.key === params.get('view'))?.key ?? '';
+  const switchView = (next: typeof views[number]['key']) => {
     const query = eqaContextParams(params);
-    for (const key of ['reportRound', 'reportMachine', 'fixRound', 'fixMachine']) if (params.has(key)) query.set(key, params.get(key)!);
-    query.delete('view');
-    if (next !== 'overview') query.set('view', next === 'schedule' ? 'lich' : next === 'corrective' ? 'khacphuc' : 'baocao');
+    if (next) query.set('view', next);
     setParams(query);
   };
-  const view = params.get('view') === 'lich' ? 'schedule' : params.get('view') === 'baocao' ? 'reports' : params.get('view') === 'khacphuc' ? 'corrective' : 'overview';
 
-  useEffect(() => { void load(); }, [load]);
-  useCatalog(['tests', 'instruments']);
+  const { today, clockError, refreshDay } = useBusinessDay();
+  const catalog = useCatalog(['tests', 'instruments']);
+  useEffect(() => { if (today) void load(); }, [load, today]);
   // Tên xét nghiệm/máy hiển thị trong danh sách đọc từ danh mục.
   useStoreInvalidation(['eqa_rounds', 'eqa_schedule', 'eqa_programs', 'tests', 'instruments'], undefined, load);
 
   return (
     <div className={`eqa-page${testId ? ' is-test-detail' : ''}`}>
       <PageHeader title="Phân tích ngoại kiểm" subtitle="Nhập kết quả ngoại kiểm, đánh giá z-score và đối chiếu đánh giá của nhà cung cấp" />
-      {testId
-        ? <EqaTestDetail testId={testId} onBack={back} onOpenTest={openTest} onOpenRound={openRound} />
-        : id
-        ? <EqaRoundDetail key={id} id={id} focusedResultId={params.get('point') ?? undefined} onBack={back} onOpenTest={openTest} />
-        : <>
-          <div className="dayseg eqa-view-switch" role="group" aria-label="Chế độ xem ngoại kiểm">
-            <button type="button" aria-pressed={view === 'overview'} className={view === 'overview' ? 'on' : ''} onClick={() => switchView()}>Tổng quan</button>
-            <button type="button" aria-pressed={view === 'schedule'} className={view === 'schedule' ? 'on' : ''} onClick={() => switchView('schedule')}>Lịch</button>
-            <button type="button" aria-pressed={view === 'reports'} className={view === 'reports' ? 'on' : ''} onClick={() => switchView('reports')}>Báo cáo</button>
-            <button type="button" aria-pressed={view === 'corrective'} className={view === 'corrective' ? 'on' : ''} onClick={() => switchView('corrective')}>Khắc phục</button>
-          </div>
-          {view === 'schedule'
-            ? <EqaSchedule targetScheduleId={params.get('schedule') || ''} onOpenRound={openRound} />
-            : view === 'reports' ? <EqaReports />
-            : view === 'corrective' ? <EqaCorrective />
-            : <EqaOverview onOpen={openRound} onOpenSchedule={() => switchView('schedule')} onOpenTest={openTest} />}
-        </>}
+      {today && clockError && <div className="alert rej" role="alert">{clockError} <button type="button" className="btn ghost sm" onClick={() => void refreshDay()}>Thử lại</button></div>}
+      <RefreshNotice error={catalog.error} what="danh mục xét nghiệm và máy" onRetry={catalog.retry} />
+      {!today ? <LoadNotice state={clockError ? 'error' : 'loading'} what="ngày làm việc" error={clockError} onRetry={() => void refreshDay()} />
+        : <BusinessDayContext.Provider value={today}>
+          {testId
+            ? <EqaTestDetail testId={testId} onBack={back} onOpenTest={openTest} onOpenRound={openRound} />
+            : id
+            ? <EqaRoundDetail key={`${id}:${params.get('machine')}:${params.get('point')}`} id={id}
+                focusedResultId={params.get('point') ?? undefined} onBack={back} onOpenTest={openTest} />
+            : <>
+              <div className="config-shell-tabs eqa-view-switch" role="group" aria-label="Chế độ xem ngoại kiểm">
+                <div className="config-shell-tabs-scroll">
+                  {views.map(({ key, label }) => (
+                    <button key={key} type="button" aria-pressed={view === key}
+                      className={view === key ? 'on' : ''} onClick={() => switchView(key)}>
+                      <b>{label}</b>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {view === 'lich'
+                ? <EqaSchedule targetScheduleId={params.get('schedule') || ''} onOpenRound={openRound} />
+                : view === 'baocao' ? <EqaReports />
+                : view === 'khacphuc' ? <EqaCorrective />
+                : <EqaOverview onOpen={openRound} onOpenSchedule={() => switchView('lich')} onOpenTest={openTest} />}
+            </>}
+        </BusinessDayContext.Provider>}
     </div>
   );
 }

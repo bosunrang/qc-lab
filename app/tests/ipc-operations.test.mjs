@@ -19,7 +19,6 @@ const { createWestgardHandlers } = require('../../app-dist/main/ipc/westgard-han
 const { createSigmaHandlers } = require('../../app-dist/main/ipc/sigma-handlers.js');
 const { createNceHandlers } = require('../../app-dist/main/ipc/nce-handlers.js');
 const { createReagentHandlers } = require('../../app-dist/main/ipc/reagent-handlers.js');
-const { createMethodHandlers } = require('../../app-dist/main/ipc/method-handlers.js');
 const { createAuthHandlers } = require('../../app-dist/main/ipc/auth-handlers.js');
 const { createAuditHandlers } = require('../../app-dist/main/ipc/audit-handlers.js');
 const { createSettingsHandlers } = require('../../app-dist/main/ipc/settings-handlers.js');
@@ -38,13 +37,14 @@ const tech = { userId: 'u-tech', username: 'ktv', name: 'Ky thuat vien', role: '
 const viewer = { userId: 'u-view', username: 'xem', name: 'Nguoi xem', role: 'viewer', clientId: 'test' };
 
 /** Dựng đủ hai bảng như `main/index.ts`, với phần Electron thay bằng bản giả. */
-function setup({ backup, pickOpen = async () => null } = {}) {
+function setup({ backup, pickOpen = async () => null, pickSave = async () => null } = {}) {
   const db = openDatabase(':memory:');
   const auth = createAuthHandlers(db);
   const business = createBusinessOperations({
     auth, config: createConfigHandlers(db), audit: createAuditHandlers(db), entry: createEntryHandlers(db),
     westgard: createWestgardHandlers(db), sigma: createSigmaHandlers(db), nce: createNceHandlers(db),
-    reagent: createReagentHandlers(db), method: createMethodHandlers(db), settings: createSettingsHandlers(db, ':memory:'),
+    inventory: require('../../app-dist/main/ipc/inventory-handlers.js').createInventoryHandlers(db),
+    reagent: createReagentHandlers(db), settings: createSettingsHandlers(db, ':memory:'),
     report: createReportHandlers(db), lis: createLisHandlers(db),
   });
   let current = null;
@@ -56,7 +56,7 @@ function setup({ backup, pickOpen = async () => null } = {}) {
     firebase: { settings: () => ({ connected: false }) },
   }, {
     session,
-    pickBackupSavePath: async () => null,
+    pickBackupSavePath: pickSave,
     pickBackupOpenPath: pickOpen,
     buildXlsxBase64: async () => 'eGxzeA==',
     printHtmlToPdf: async (input) => { printed.push(input); return { ok: true, data: { path: 'x.pdf' } }; },
@@ -114,11 +114,15 @@ test('mỗi kênh chỉ đăng ký một lần, và handler IPC chạy bằng ph
   addTech(db);
   const handlers = new Map();
   registerIpcOperations({ handle: (channel, fn) => handlers.set(channel, fn) }, tables, sessionContext(() => session.get()));
-  assert.equal(handlers.size, 180);
+  assert.equal(handlers.size, 185);
+  for (const channel of ['clock:businessDay', 'westgard:printForm', 'reagent:printForm', 'report:queryIqcReport', 'config:saveTargetMatrix']) assert.ok(handlers.has(channel), channel);
+  assert.ok(![...handlers.keys()].some(channel => channel.startsWith('method:')));
 
   const signedOut = await handlers.get('nce:create')({}, NCE_INPUT);
   assert.deepEqual(signedOut, { ok: false, error: { code: 'unauthenticated', message: 'Chưa đăng nhập.' } });
   session.set(tech);
+  const denied = await handlers.get('config:saveTargetMatrix')({}, { level: 1, items: [] });
+  assert.equal(denied.error.code, 'forbidden');
   const saved = await handlers.get('nce:create')({}, NCE_INPUT);
   assert.equal(saved.ok, true);
   assert.equal(lastAudit(db).username, 'ktv');
@@ -133,23 +137,25 @@ test('máy trạm LAN chỉ nhập liệu: danh sách mở là tường minh', (
   // 2026-09-25: máy trạm chỉ nhập liệu, quản trị làm trên máy chính). Sửa có
   // chủ đích, kèm lý do ghi tại dòng tương ứng trong bảng.
   assert.deepEqual(open, [
-    'addMethodQuickValue', 'addNceAction', 'addPoint', 'addReagentQuickValue', 'analyzeLevel', 'applyLabRange', 'approveNce',
-    'attachNceRun', 'backupStatus', 'cancelEqaRound', 'cancelNce', 'cancelNceAction', 'changeOwnPassword', 'clearAvatar',
-    'completeNceAction', 'createNce', 'createReagentComparison', 'getEntryWindow', 'getEqaCorrectiveEvidence', 'getEqaInstrumentGrid', 'getEqaReport', 'getEqaRound', 'getEqaSeries', 'getFirebaseSettings', 'getLabProfile',
-    'getLicenseStatus', 'getLisSettings', 'getLoginBrand', 'getMethodEvidence', 'getMethodStudy', 'getNce', 'getNceConfig', 'getQcMonthlyReview', 'getQcMonthlyReviewSignedCopy', 'getRangeCandidate',
+    'addNceAction', 'addPoint', 'addReagentQuickValue', 'analyzeLevel', 'applyLabRange', 'approveNce',
+    'attachNceRun', 'backupStatus', 'cancelEqaRound', 'cancelNce', 'cancelNceAction', 'changeOwnPassword', 'claimEqaReminders', 'clearAvatar',
+    // Máy trạm đọc ngày của máy chủ để chuyển ca đồng thời.
+    'completeNceAction', 'createNce', 'createReagentComparison', 'getBusinessClock', 'getEntryWindow', 'getEqaCorrectiveEvidence', 'getEqaInstrumentGrid', 'getEqaReport', 'getEqaRound', 'getEqaSeries', 'getEqaWorkload', 'getFirebaseSettings', 'getInventory', 'getLabProfile',
+    'getLicenseStatus', 'getLisSettings', 'getLoginBrand', 'getMachineQcDay', 'getNce', 'getNceConfig', 'getQcMonthlyReview', 'getQcMonthlyReviewSignedCopy', 'getRangeCandidate',
     // Ngoại kiểm (2026-10-28): nhập kết quả là nhập liệu của KTV, cùng nhóm với NCE.
-    'getReportTemplateSettings', 'getSigmaEqaBias', 'getSoftwareUpdateStatus', 'getStorageInfo', 'getVoidPointAssessment', 'hasAnyUsers', 'importEqaRound', 'importLisResult',
+    // Máy trạm được lấy từng mẫu khi có quyền vào đúng trang nghiệp vụ.
+    'getReagentPrintForm', 'getReportTemplateSettings', 'getSigmaEqaBias', 'getSoftwareUpdateStatus', 'getStorageInfo', 'getVoidPointAssessment', 'getWestgardPrintForm', 'hasAnyUsers', 'importEqaRound', 'importLisResult',
     'listArchivedBlocks', 'listArchivedGroupTests', 'listEntryHistoryPoints', 'listEqaAssignees', 'listEqaAttention', 'listEqaCorrective', 'listEqaPrograms', 'listEqaRounds', 'listEqaSchedule', 'listInstruments',
-    'listLotGroups', 'listLotTransitions', 'listLots', 'listMethodQuickValues', 'listMethodStudies', 'listNce', 'listNceQueue', 'listNceUsers',
+    'listIqcReportLotGroups', 'listLotGroups', 'listLotTransitions', 'listLots', 'listNce', 'listNceQueue', 'listNceUsers',
     'listPanels', 'listParallelEntryColumns', 'listPeriodLocks', 'listPlannedTargets',
     'listPreviousEntryLotSeries', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listReagentComparisons',
     'listReagentQuickValues', 'listRuleScopes', 'listRuleSettings', 'listSigmaCohorts',
     'listSigmaPeriods', 'listTeaRefs', 'listTestLevels', 'listTestSummaries', 'listTests',
-    'listVoidedEntryPoints', 'markEqaSubmitted', 'previewEqaImport', 'previewLotRename', 'previewMethodWorkbook', 'previewNceRelease', 'pullLisQueue', 'queryPoints',
-    'queryReport', 'recordNcePatientImpact', 'recordNceTechnicalAssessment', 'rejectLisResult', 'releaseNce', 'removeEqaSchedule', 'removeMethodQuickValue', 'removeReagentQuickValue',
+    'listVoidedEntryPoints', 'markEqaSubmitted', 'previewEqaImport', 'previewLotRename', 'previewNceRelease', 'pullLisQueue', 'queryIqcReport', 'queryPoints',
+    'queryReport', 'recordNcePatientImpact', 'recordNceTechnicalAssessment', 'rejectLisResult', 'releaseNce', 'removeEqaSchedule', 'removeReagentQuickValue',
     // Xem xét ngoại kiểm là nghiệp vụ ký có cổng nce.approve ở main, dùng được tại máy trạm.
     'renameSigmaPeriod', 'returnNce', 'revertManufacturerRange', 'reviewEqaReport', 'reviewNceEffectiveness',
-    'saveEqaSchedule', 'saveMethodStudy', 'saveReagentMetadata', 'saveReagentRows', 'saveSigmaPeriod', 'saveSigmaTeaConfig', 'setAvatar',
+    'saveEqaSchedule', 'saveInventory', 'saveReagentMetadata', 'saveReagentRows', 'saveSigmaPeriod', 'saveSigmaTeaConfig', 'setAvatar',
     'setDayNote', 'submitNce', 'updateNce', 'updateNceAction', 'verifyOwnPassword', 'voidPoint',
   ]);
 });
@@ -173,6 +179,7 @@ test('LAN từ chối kênh đóng, tên kênh có namespace, đuôi tên và t�
   await auth.bootstrapAdmin({ data: { username: 'admin', name: 'Quan tri', password: 'admin12345' } });
   session.set(admin);
   for (const method of [
+    'listMethodStudies', 'saveMethodStudy', 'method:list', 'method:save',
     'login', 'logout', 'currentUser', 'bootstrapAdmin', 'auth:bootstrapAdmin', 'auth:login',
     'htmlToPdf', 'printHtmlToPdf', 'print:htmlToPdf', 'export', 'exportBackup', 'backup:export',
     'chooseFile', 'import', 'listActivity', 'resetOperationalData', 'backup:resetAll', 'config:listTests', 'constructor', '__proto__', 'toString', '',
@@ -237,6 +244,24 @@ test('phiên máy chính: đăng nhập, đăng xuất, và chưa đăng nhập 
   assert.equal(session.get(), null);
   assert.equal(lastAudit(db).type, 'Đăng xuất');
   assert.equal(desktop.currentUser.run(ctx), null);
+});
+
+test('tên bản sao lưu theo ngày máy chính, kể cả trước 7 giờ sáng ở Việt Nam', async t => {
+  const saved = [];
+  const { desktop, db } = setup({ pickSave: async name => { saved.push(name); return null; } });
+  const zone = process.env.TZ;
+  t.after(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+    db.close();
+  });
+  process.env.TZ = 'Asia/Ho_Chi_Minh';
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-31T23:59:59+07:00') });
+  for (const time of ['2026-12-31T23:59:59', '2027-01-01T00:00:00', '2027-01-01T06:59:59', '2027-01-01T07:00:00']) {
+    t.mock.timers.setTime(Date.parse(time + '+07:00'));
+    await desktop.exportBackup.run(sessionContext(() => admin));
+    assert.equal(saved.at(-1), 'qclab-backup-' + time.slice(0, 10) + '.sqlite');
+  }
 });
 
 test('phục hồi backup chỉ dùng tệp main vừa kiểm tra, không nhận đường dẫn từ renderer', async () => {

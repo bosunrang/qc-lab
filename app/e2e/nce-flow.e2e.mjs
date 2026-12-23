@@ -2,6 +2,7 @@
 // giai đoạn 3): lập hồ sơ từ hàng chờ, ghi ảnh hưởng bệnh nhân, cho phép hoạt
 // động trở lại bằng lần rerun, phân tầng, checklist, nộp duyệt; người báo cáo
 // không duyệt được, một KTV được cấp quyền duyệt thì đóng hồ sơ.
+import { checkRoles } from './ui-roles.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -43,6 +44,7 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
 
     // 1. Lập hồ sơ từ hàng chờ.
     await openPage(page, 'Khắc phục sự cố');
+    await page.getByRole('button', { name: /Lần chạy QC/ }).click();
     const queueRow = page.locator(`tr.nce-queue-item[aria-label^="Sự cố ${seeded.testName} "]`).first();
     await queueRow.getByRole('button', { name: 'Lập hồ sơ' }).click();
     const modal = page.locator('.modal[role=dialog]', { hasText: 'Lập hồ sơ NCE' });
@@ -53,27 +55,37 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     assert.match(await holdError.innerText(), /Chọn có dừng\/giữ kết quả/);
     assert.equal(await modal.locator(':scope > .modal-b > .alert.rej').count(), 0, 'lỗi lập hồ sơ nằm tại trường cần sửa');
     await modal.locator('#nceCorrection').fill('Dừng trả kết quả mức 2, chạy lại QC với lọ mới.');
-    await modal.getByLabel('Có, đã dừng/giữ').check();
+    await modal.getByLabel('Đã dừng/giữ kết quả').check();
     await modal.getByRole('button', { name: 'Lập hồ sơ' }).click();
     await page.locator('.panel-head h2', { hasText: /Hồ sơ NCE-/ }).waitFor();
     const workflow = page.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' });
     const impactStep = workflow.getByRole('button', { name: /Ảnh hưởng bệnh nhân/ });
-    await impactStep.locator('.nce-stage-status', { hasText: 'thiếu' }).waitFor();
+    await impactStep.locator('.nce-stage-status', { hasText: 'Chưa đánh giá' }).waitFor();
     await workflow.locator('.nce-workflow-missing summary').click();
     await workflow.getByRole('button', { name: /Chưa có quyết định ảnh hưởng kết quả bệnh nhân/ }).waitFor();
 
-    // Chế độ xem ưu tiên nội dung chính, trạng thái ngắn và mặc định thu gọn
-    // bảng bằng chứng QC để hồ sơ có thể quét nhanh.
+    // Giữ mô tả và trạng thái ở đầu hồ sơ, đưa các lần QC lên đầu bước ghi nhận.
     await workflow.getByRole('button', { name: /Ghi nhận sự cố/ }).click();
     const identity = section(page, 'Ghi nhận và xử lý tức thời');
-    await identity.getByRole('heading', { level: 3, name: /Lần chạy bị loại/ }).waitFor();
-    await identity.getByText('Đã dừng / giữ', { exact: true }).waitFor();
-    assert.equal(await identity.locator('.nce-identity-status > div').count(), 3, 'giai đoạn, người phụ trách và hạn nằm trong hàng thông tin gọn');
+    const summary = page.locator('.nce-dossier-summary');
+    await summary.getByRole('heading', { level: 3, name: /Lần chạy bị loại/ }).waitFor();
+    assert.equal(await identity.getByRole('heading', { level: 3, name: /Lần chạy bị loại/ }).count(), 0);
+    await summary.locator('.tag.warn', { hasText: 'Đã dừng / giữ kết quả' }).waitFor();
+    assert.equal(await summary.locator('.nce-dossier-meta dt').count(), 3);
+    assert.equal(await identity.locator('.nce-identity-status > div').count(), 4);
+    assert.match(await workflow.locator('.nce-workflow-missing summary').innerText(), /Để cho hoạt động trở lại/);
+    assert.match(await workflow.locator('.nce-stage-status').nth(1).innerText(), /0\/7 mục/);
+    await workflow.getByRole('button', { name: /Cho hoạt động trở lại/ }).click();
+    await page.getByText('Bạn có quyền quyết định cho hoạt động trở lại', { exact: true }).waitFor();
+    await workflow.getByRole('button', { name: /Ghi nhận sự cố/ }).click();
     await identity.getByText('Ngày phát hiện', { exact: true }).waitFor();
     await identity.getByText('Ngày lập hồ sơ', { exact: true }).waitFor();
     assert.equal(await identity.getByRole('region', { name: 'Dòng thời gian hồ sơ' }).count(), 0, 'dòng thời gian tổng thể chuyển sang Phê duyệt & lịch sử');
     const disclosure = identity.locator('.nce-timeline-disclosure');
-    assert.equal(await disclosure.getAttribute('open'), null, 'bằng chứng sự cố mặc định thu gọn');
+    await checkRoles(page, 'timeline');
+    assert.equal(await disclosure.evaluate(el => el.open && el.parentElement.matches('.nce-section-body > :first-child')), true);
+    await disclosure.locator(':scope > summary').click();
+    assert.equal(await disclosure.getAttribute('open'), null);
     await identity.screenshot({ path: path.join(userDataDir, 'nce-identity-seamless.png') });
     console.log(`Ảnh hồ sơ liền mạch: ${path.join(userDataDir, 'nce-identity-seamless.png')}`);
     await disclosure.locator(':scope > summary').click();
@@ -109,7 +121,7 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     const description = identity.locator('#idDesc');
     const savedDescription = await description.inputValue();
     await description.fill('');
-    await identity.getByRole('button', { name: 'Lưu' }).click();
+    await identity.getByRole('button', { name: 'Lưu', exact: true }).click();
     const descriptionError = description.locator('..').getByRole('alert');
     await descriptionError.waitFor();
     assert.match(await descriptionError.innerText(), /Mô tả sự kiện ít nhất 10 ký tự/);
@@ -123,9 +135,31 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await identity.getByRole('button', { name: 'Điền sẵn từ dữ liệu' }).click();
     assert.match(await containment.inputValue(), /^Xét nghiệm .+lô QC: M1 .+\nKhoảng nghi ngờ: /);
     await identity.locator('.nce-field-assist.is-warning', { hasText: '[cần ghi]' }).waitFor();
+    const advance = identity.getByRole('button', { name: /Lưu và tiếp tục/ });
+    await advance.click();
+    await identity.locator('#idContainment[aria-invalid=true]').waitFor();
+    assert.ok(await containment.evaluate(el => el === document.activeElement));
     await containment.fill((await containment.inputValue()).replace('[cần ghi]', '08:15 hôm nay').replace('[cần ghi]', 'phụ trách ca lúc 08:15'));
     assert.equal(await identity.locator('.nce-field-assist.is-warning').count(), 0);
-    await identity.getByRole('button', { name: 'Lưu' }).click();
+    await advance.click();
+    await page.locator('[data-toast-kind="ok"]', { hasText: 'Đã lưu hồ sơ NCE.' }).first().waitFor();
+    await workflow.getByRole('button', { name: /Kiểm tra nhanh/, pressed: true }).waitFor();
+    // Thông báo vừa lưu không được che nút của bước kế tiếp.
+    await section(page, 'Kiểm tra nhanh các yếu tố thường gặp').getByRole('button', { name: 'Sửa' }).click();
+    const actionBar = page.locator('.nce-sticky-actions:visible').first();
+    await actionBar.waitFor();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const overlap = await page.evaluate(() => {
+      const toasts = [...document.querySelectorAll('.toast')].map(el => el.getBoundingClientRect());
+      const bars = [...document.querySelectorAll('.nce-sticky-actions')].map(el => el.getBoundingClientRect()).filter(box => box.height > 0);
+      const saved = [...document.querySelectorAll('.toast')].filter(el => el.textContent.includes('Đã lưu hồ sơ NCE.')).length;
+      return { saved, hit: toasts.some(t => bars.some(b => t.left < b.right && t.right > b.left && t.top < b.bottom && t.bottom > b.top)) };
+    });
+    assert.deepEqual(overlap, { saved: 1, hit: false });
+    await page.screenshot({ path: path.join(userDataDir, 'nce-toast-above-actions.png') });
+    console.log(`Ảnh thông báo trên thanh nút: ${path.join(userDataDir, 'nce-toast-above-actions.png')}`);
+    await page.locator('.nce-sticky-actions:visible').getByRole('button', { name: 'Huỷ', exact: true }).first().click();
+    await page.getByRole('button', { name: /Bước trước/ }).click();
     await identity.getByRole('button', { name: 'Sửa' }).waitFor();
     assert.equal(await identity.getByRole('button', { name: 'Bổ sung phạm vi kiểm soát và thông báo' }).count(), 0, 'đã lưu đủ phạm vi thì không còn nút nhắc bổ sung');
 
@@ -135,6 +169,8 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await investigation.getByRole('button', { name: 'Sửa' }).click();
     // Danh sách gọn: mỗi mục là nhóm ba nút; mục có lời nhắc từ dữ liệu không
     // được đánh dấu hàng loạt nên chọn "Đạt" riêng cho mục còn trống.
+    await investigation.getByRole('button', { name: /Lưu và tiếp tục/ }).click();
+    await investigation.locator('.nce-checklist-choice button[aria-invalid=true]').first().waitFor();
     const checks = investigation.locator('[role=group][aria-label^="Kết quả:"]');
     assert.ok(await checks.count() > 0, 'có mục kiểm tra nhanh');
     const allOk = investigation.getByRole('button', { name: /là Đạt$/ });
@@ -142,19 +178,36 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     for (let i = 0; i < await checks.count(); i++) {
       if (!(await checks.nth(i).locator('[aria-pressed="true"]').count())) await checks.nth(i).getByRole('button', { name: 'Đạt', exact: true }).click();
     }
-    await investigation.getByRole('button', { name: 'Lưu' }).click();
+    assert.equal(await workflow.locator('.nce-step.is-done').filter({ hasText: 'Kiểm tra nhanh' }).count(), 0, 'không xác nhận bản nháp');
+    await investigation.getByRole('button', { name: 'Lưu', exact: true }).click();
     await investigation.getByRole('button', { name: 'Sửa' }).waitFor();
 
     // 2. Xác minh kỹ thuật sau xử lý; tín hiệu này không tự thay quyết định
     // ảnh hưởng bệnh nhân ở bước kế tiếp.
-    await page.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' }).getByRole('button', { name: /Xác minh kỹ thuật/ }).click();
+    await workflow.locator('.nce-step.is-done', { hasText: 'Kiểm tra nhanh' }).waitFor();
+    await workflow.getByRole('button', { name: /Ghi nhận sự cố/ }).click();
+    await page.getByRole('button', { name: 'Bước sau →', exact: true }).click();
+    await workflow.getByRole('button', { name: /Kiểm tra nhanh/, pressed: true }).waitFor();
+    await workflow.getByRole('button', { name: /Ghi nhận sự cố/ }).click();
+    await page.getByRole('button', { name: /Tiếp tục xử lý · Xác minh kỹ thuật/ }).click();
     const technical = section(page, 'Xác minh kỹ thuật IQC');
     await technical.screenshot({ path: path.join(userDataDir, 'nce-technical-empty.png') });
     await technical.getByRole('button', { name: 'Ghi đánh giá' }).click();
     // Mở form là số liệu định lượng đã điền sẵn từ dữ liệu QC (đơn vị %, TEa,
     // Bias, SD…); ca này là sai số ngẫu nhiên nên chuyển sang không áp dụng.
     await technical.locator('.nce-technical-prefill').waitFor();
+    assert.equal(await technical.locator('.nce-technical-prefill').evaluate(el => el.open), false);
+    await technical.locator('.nce-technical-prefill summary').click();
+    await technical.locator('.nce-technical-prefill p').first().waitFor();
+    await technical.locator('#techNature').evaluate(el => el.scrollIntoView({ block: 'center' }));
+    const bar = await technical.locator('.nce-sticky-actions').evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return { top: rect.top, gap: window.innerHeight - rect.bottom };
+    });
+    assert.ok(bar.top > 0 && Math.abs(bar.gap) <= 1, 'thanh lưu kỹ thuật bám đáy khi cuộn giữa biểu mẫu dài ' + JSON.stringify(bar));
     assert.equal(await technical.locator('#techUnit').inputValue(), '%');
+    assert.equal(await technical.locator('#techTea').getAttribute('aria-required'), 'true');
+    assert.equal(await technical.locator('.nce-sticky-actions .btn:not(.ghost)').count(), 1);
     assert.notEqual(await technical.locator('#techSd').inputValue(), '', 'SD đã điền sẵn');
     await technical.screenshot({ path: path.join(userDataDir, 'nce-technical-form.png') });
     await technical.locator('#techNature').selectOption('random');
@@ -219,6 +272,8 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await assertImpactLayout('Chưa có quyết định');
     await impact.screenshot({ path: path.join(userDataDir, 'nce-impact-empty.png') });
     await impact.getByRole('button', { name: 'Ghi quyết định' }).click();
+    assert.equal(await impact.locator('.nce-sticky-actions .btn:not(.ghost)').count(), 1);
+    assert.equal(await impact.locator('#impCount').getAttribute('aria-required'), 'true');
     async function expectImpactFieldError(id, message) {
       await impact.getByRole('button', { name: 'Ghi quyết định', exact: true }).click();
       const control = impact.locator(`#${id}`);
@@ -277,8 +332,9 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
       }
       await page.setViewportSize({ width: 1366, height: 900 });
     }
-    const option = release.locator('#relRun option', { hasText: 'chay-lai' });
+    const option = release.locator('#relRun option', { hasText: 'lần 1 (chạy lại)' });
     await option.waitFor({ state: 'attached' });
+    assert.equal(await option.getAttribute('title'), rerunId);
     await assertReleaseLayout('Chưa chọn QC xác minh');
     assert.equal(await release.locator('.nce-release-verification').count(), 0, 'chưa chọn QC thì không dựng thêm khung kết quả trống');
     await release.screenshot({ path: path.join(userDataDir, 'nce-release-empty.png') });
@@ -290,13 +346,16 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await workflow.getByRole('button', { name: /Cho hoạt động trở lại/ }).click();
     assert.equal(await release.locator('#relReason').inputValue(), 'QC chạy lại đạt cả hai mức sau khi thay lọ.');
     assert.equal(await release.locator('.nce-snapshot-table tbody tr').count(), 2, 'hiện đủ hai mức của QC xác minh');
+    await workflow.locator('.nce-stage-status.is-info', { hasText: 'Đủ điều kiện, chờ xác nhận' }).waitFor();
+    assert.equal(await workflow.locator('.nce-workflow-missing').count(), 0);
     await assertReleaseLayout('QC xác minh đạt');
     await release.screenshot({ path: path.join(userDataDir, 'nce-release-preview.png') });
     await release.getByRole('button', { name: 'Cho phép hoạt động trở lại' }).click();
     await page.locator('.modal[role=dialog]', { hasText: 'luật Westgard nhiều lần chạy và CUSUM bắt đầu chuỗi mới' }).getByRole('button', { name: 'Cho phép' }).click();
     await page.locator('.tag', { hasText: 'Đã cho chạy lại' }).first().waitFor();
     await page.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' }).getByRole('button', { name: /Cho hoạt động trở lại/ }).click();
-    assert.match(await release.innerText(), new RegExp(`lần ${rerunId}`));
+    assert.match(await release.innerText(), /lần 1 \(chạy lại\)/);
+    assert.equal(await release.locator('h3[title]').getAttribute('title'), rerunId);
     await assertReleaseLayout('Đã cho phép hoạt động trở lại');
     await release.screenshot({ path: path.join(userDataDir, 'nce-release-record.png') });
     console.log(`Ảnh cho phép hoạt động trở lại: ${path.join(userDataDir, 'nce-release-empty.png')}, ${path.join(userDataDir, 'nce-release-preview.png')}, ${path.join(userDataDir, 'nce-release-record.png')}`);
@@ -332,14 +391,13 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     }
     await page.setViewportSize({ width: 1366, height: 900 });
     // Điều kiện ngay dưới trạng thái dẫn tới phần cần bổ sung.
-    await reviewWorkspace.locator('.nce-review-missing > summary').click();
-    await reviewWorkspace.locator('.nce-review-missing button').first().click();
+    assert.equal(await reviewWorkspace.locator('.nce-review-missing').evaluate(el => el.open), true);
+    await reviewWorkspace.locator('.nce-review-missing button', { hasText: 'Chưa đánh giá nguy cơ ban đầu' }).click();
     assert.equal(await workflow.getByRole('button', { name: /Điều tra & CAPA/ }).getAttribute('aria-pressed'), 'true');
 
     // 5–6. Phân tầng, nguy cơ và CAPA.
-    await page.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' }).getByRole('button', { name: /Điều tra & CAPA/ }).click();
     const tier = section(page, 'Phân tầng và đánh giá nguy cơ');
-    await tier.getByRole('button', { name: 'Sửa' }).click();
+    await tier.locator('#riskS:focus').waitFor();
     await tier.locator('#tierSel').selectOption('low');
     await tier.locator('#tierReason').fill('Lỗi đơn lẻ do lọ QC, đã khôi phục ngay.');
     await tier.locator('#riskS').selectOption('1');
@@ -360,7 +418,7 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     assert.equal(await identity.isVisible(), true);
     await workflow.getByRole('button', { name: 'Quay về từng bước', exact: true }).click();
     await reviewWorkspace.screenshot({ path: path.join(userDataDir, 'nce-review-ready.png') });
-    await page.getByRole('button', { name: 'Nộp duyệt' }).click();
+    await page.getByRole('button', { name: 'Nộp duyệt', exact: true }).click();
     await page.locator('.tag', { hasText: 'Chờ duyệt' }).first().waitFor();
     await section(page, 'Nộp duyệt và phê duyệt').locator('.alert.info', { hasText: 'người báo cáo' }).waitFor();
     await reviewWorkspace.getByRole('heading', { name: 'Đang chờ phê duyệt', exact: true }).waitFor();
@@ -401,6 +459,27 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await login(ownerStation, ADMIN);
     const ownerErrors = watchErrors(ownerStation);
     const review = section(page, 'Nộp duyệt và phê duyệt');
+    // Huỷ bằng chứng ở trạm khác trong lúc người duyệt đang mở hồ sơ.
+    const approveButton = review.getByRole('button', { name: 'Duyệt đóng hồ sơ', exact: true });
+    await approveButton.waitFor();
+    await ownerStation.evaluate(async id => {
+      const dossier = await window.qcApi.getNce(id);
+      const saved = JSON.parse(dossier.runs.find(run => run.role === 'rerun').snapshot_json);
+      const pointId = saved.points.find(point => point.level === 2).pointId;
+      const result = await window.qcApi.voidPoint({ data: { pointId, reason: 'Đối chiếu giá trị nhập nhầm mức 2 của lần xác minh', kind: 'data-entry' } });
+      if (!result.ok) throw new Error(result.error.message);
+    }, current.id);
+    await review.locator('.nce-review-missing button', { hasText: 'thiếu mức M2' }).waitFor();
+    assert.equal(await approveButton.isDisabled(), true, 'thiếu bằng chứng thì khoá duyệt ngay');
+    assert.equal(await review.getByRole('button', { name: 'Trả lại', exact: true }).isEnabled(), true);
+    await release.getByText(/Dữ liệu QC hiện tại cần kiểm tra lại/).waitFor();
+    assert.equal(await release.locator('.nce-snapshot-table tbody tr').count(), 2, 'giữ nguyên ảnh chụp khi ra quyết định');
+    await ownerStation.evaluate(async data => {
+      const result = await window.qcApi.addPoint({ data });
+      if (!result.ok) throw new Error(result.error.message);
+    }, { testId: seeded.testId, level: 2, date: today, runId: rerunId, val: 15 });
+    await review.locator('.nce-review-missing').waitFor({ state: 'detached' });
+    assert.equal(await approveButton.isEnabled(), true, 'kiểm lại khi nhập đúng mức đã huỷ');
     const returnNote = 'Đề nghị chủ hồ sơ rà soát lại bằng chứng trước khi nộp.';
     await review.locator('#revNote').fill(returnNote);
     await section(page, 'Phê duyệt & lịch sử').screenshot({ path: path.join(userDataDir, 'nce-review-pending.png') });

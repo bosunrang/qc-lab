@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bootstrapAndLogin, launchApp, openPage } from './helpers.mjs';
+import { assertBackButton } from './back-button.mjs';
 
 const activeName = (page) => page.evaluate(() => document.activeElement?.getAttribute('name') ?? '');
 const activeText = (page) => page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
@@ -43,6 +44,7 @@ test('modal: focus, Esc theo lớp, hỏi khi bỏ dữ liệu, chặn lưu trù
     await page.keyboard.press('Escape');
     const confirm = page.locator('.confirm-modal', { hasText: 'Bỏ thay đổi chưa lưu?' });
     await confirm.waitFor();
+    assert.equal(await confirm.getAttribute('data-icon'), 'discard');
     await page.keyboard.press('Escape');
     await confirm.waitFor({ state: 'detached' });
     assert.equal(await modal.isVisible(), true, 'Esc trên hộp hỏi không đóng luôn form');
@@ -65,7 +67,10 @@ test('modal: focus, Esc theo lớp, hỏi khi bỏ dữ liệu, chặn lưu trù
     await modal.waitFor();
     await modal.locator('input[name=section]').click();
     assert.equal(await activeName(page), 'section');
-    await modal.getByText('Tên hiển thị', { exact: true }).click();
+    const nameLabel = modal.locator('label[for="instrument-name"]');
+    assert.equal(await nameLabel.innerText(), 'Tên hiển thị *');
+    assert.equal(await modal.locator('.req').count(), 1);
+    await nameLabel.click();
     assert.equal(await activeName(page), 'name', 'bấm nhãn focus vào ô tên');
     await modal.locator('button[type=submit]').click();
     await modal.locator('.field-error').waitFor();
@@ -109,6 +114,7 @@ test('modal: focus, Esc theo lớp, hỏi khi bỏ dữ liệu, chặn lưu trù
     assert.ok((await testModal.boundingBox()).width > 900, 'form xét nghiệm đủ rộng để ô tên không bị bó hẹp');
     const testNameInput = testModal.locator('input[name=name]');
     const machineGroup = testModal.locator('.assay-machine-picker');
+    assert.equal(await testModal.locator('label[for="test-name"] .req, #assay-machine-title .req').count(), 2);
     await testModal.locator('button[type=submit]').click();
     const testNameError = testModal.locator('.field:has(input[name=name]) > .field-error');
     await testNameError.waitFor();
@@ -147,6 +153,13 @@ test('modal: focus, Esc theo lớp, hỏi khi bỏ dữ liệu, chặn lưu trù
     await lotModal.locator('.field', { hasText: 'Hạn sử dụng' }).locator('.datepick').click();
     const picker = page.locator('#vnDatePicker');
     await picker.waitFor();
+    const monthTitle = picker.getByTitle('Chọn nhanh tháng/năm');
+    const initialMonth = await monthTitle.innerText();
+    await monthTitle.click();
+    const backToDays = await assertBackButton(picker, 'Quay lại chọn ngày');
+    assert.ok(await picker.evaluate(el => el.scrollWidth <= el.clientWidth), 'đầu lịch không tràn khi chọn tháng');
+    await backToDays.click();
+    assert.equal(await monthTitle.innerText(), initialMonth);
     await page.keyboard.press('Escape');
     await picker.waitFor({ state: 'detached' });
     assert.equal(await lotModal.isVisible(), true, 'Esc chỉ đóng lịch, không đóng modal');
@@ -165,4 +178,36 @@ test('modal: focus, Esc theo lớp, hỏi khi bỏ dữ liệu, chặn lưu trù
   } finally {
     await app.close();
   }
+});
+
+test('So sánh hoá chất: bấm đúp hoặc Enter hai lần chỉ tạo một phép so sánh', { timeout: 60_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    await openPage(page, 'So sánh hoá chất');
+    const modal = page.locator('.modal[role=dialog]', { hasText: 'Thêm hoá chất' });
+    const search = modal.getByRole('searchbox');
+    const names = () => page.evaluate(async () => (await window.qcApi.listReagentComparisons()).map(item => item.reagent));
+    const before = (await names()).length;
+    // Hai thao tác trong cùng một khung hình, trước khi nút kịp khoá.
+    const cases = [
+      ['Bấm đúp nút tạo', () => modal.locator('.rc-create-typed').evaluate(el => { el.click(); el.click(); })],
+      ['Enter hai lần', () => search.evaluate(el => {
+        for (let i = 0; i < 2; i++) el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      })],
+    ];
+    for (const [name, act] of cases) {
+      await page.getByRole('button', { name: '+ Thêm', exact: true }).click();
+      await search.fill(name);
+      await act();
+      await modal.waitFor({ state: 'detached' });
+      await page.waitForFunction(value => document.querySelector('#rc-reagent')?.value === value, name);
+      assert.equal((await names()).filter(item => item === name).length, 1, name);
+    }
+    await page.getByRole('button', { name: '+ Thêm', exact: true }).click();
+    await modal.locator('.rc-tea-category .refrow').first().evaluate(el => { el.click(); el.click(); });
+    await modal.waitFor({ state: 'detached' });
+    assert.equal((await names()).length, before + 3, 'bấm đúp trong danh mục cũng chỉ tạo một phép so sánh');
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
 });

@@ -11,27 +11,51 @@ import { useFormError } from '../../lib/useFormError';
 import { useEntryStore } from '../../store/entry-store';
 import { useAuthStore } from '../../store/auth-store';
 import { hasUserCapability, QC_CONFIG_DENIED_MESSAGE } from '../../../main/domain/capabilities';
-import { manualRangeDeviation, MANUAL_MEAN_SHIFT_LIMIT_SD, MANUAL_SD_RATIO_LIMIT } from '../../../main/domain/range-workflow';
+import { rangeDeviations, needsStabilityReview, MANUAL_MEAN_SHIFT_LIMIT_SD, MANUAL_SD_RATIO_LIMIT } from '../../../main/domain/range-workflow';
 import type { RangeCandidateView } from '../../../shared/qc-api';
+import { RangeComparison, RangeConditions, stabilitySummary } from './RangeComparison';
 
 export type RangeMode = 'apply' | 'revert';
 
-export function RangeWorkflowModal({ mode, testId, testName, rangeCandidate, decimals, onClose, onApplied }: {
+interface RangeProps {
   mode: RangeMode;
   testId: string;
   testName: string;
+  unit?: string;
   rangeCandidate: RangeCandidateView;
   decimals: number;
   onClose: () => void;
-  /** Gọi sau khi main đã đổi Mean/SD, để trang nạp lại mức và dữ liệu. */
-  onApplied: () => Promise<void>;
-}) {
+}
+
+export function RangeWorkflowModal(props: RangeProps) {
+  // Dữ liệu nền có thể tự làm mới khi máy khác nhập QC. Chỉ đổi bản
+  // người dùng đang đối chiếu sau khi họ chủ động yêu cầu tải lại.
+  const [snapshot, setSnapshot] = useState(props.rangeCandidate);
+  async function refresh() {
+    await useEntryStore.getState().loadRangeCandidate(snapshot.testId, snapshot.level);
+    const next = useEntryStore.getState().rangeCandidate;
+    if (!next || next.testId !== snapshot.testId || next.level !== snapshot.level ||
+        (props.mode === 'apply' ? !next.proposed : !next.canRevert)) {
+      props.onClose();
+      return;
+    }
+    setSnapshot(next);
+  }
+  return <RangeForm key={snapshot.fingerprint} {...props} rangeCandidate={snapshot}
+    outdated={props.rangeCandidate.fingerprint !== snapshot.fingerprint} refresh={refresh} />;
+}
+
+function RangeForm({ mode, testId, testName, unit, rangeCandidate, decimals, onClose, outdated, refresh }:
+  RangeProps & { outdated: boolean; refresh: () => Promise<void> }) {
   const applyLabRange = useEntryStore((s) => s.applyLabRange);
   const revertManufacturerRange = useEntryStore((s) => s.revertManufacturerRange);
   const proposed = rangeCandidate.proposed;
   const [rangeReason, setRangeReason] = useState('');
   const [rangeCauseConfirmed, setRangeCauseConfirmed] = useState(false);
   const [rangeBias, setRangeBias] = useState('');
+  const [stale, setStale] = useState(false);
+  const [reviewed, setReviewed] = useState(false);
+  const [justification, setJustification] = useState('');
   const [rangeSelection, setRangeSelection] = useState<'proposed' | 'manual'>('proposed');
   const [rangeManualMean, setRangeManualMean] = useState(() => (proposed ? proposed.mean.toFixed(decimals) : ''));
   const [rangeManualSd, setRangeManualSd] = useState(() => (proposed ? proposed.sd.toFixed(4) : ''));
@@ -41,95 +65,130 @@ export function RangeWorkflowModal({ mode, testId, testName, rangeCandidate, dec
     'invalid-manual-range': ['rangeManualMean', 'rangeManualSd'],
     'cause-not-confirmed': 'rangeCauseConfirmed',
     'bias-out-of-range': 'rangeBias',
+    'review-required': 'rangeReviewed',
+    'justification-required': 'rangeJustification',
   });
   // Main chặn bằng `qc.config`; ở đây chỉ khoá nút và nói rõ lý do, người
   // không có quyền vẫn xem được dải đề xuất.
   const canConfigure = hasUserCapability(useAuthStore((s) => s.user), 'qc.config');
-  const manualDeviation = mode === 'apply' && rangeSelection === 'manual' && proposed
-    ? manualRangeDeviation({ mean: proposed.mean, sd: proposed.sd }, { mean: Number(rangeManualMean), sd: Number(rangeManualSd) })
-    : null;
+  const applying = mode === 'apply';
+  const minimum = applying ? 10 : 5;
+  const length = rangeReason.trim().length;
+  const manual = applying && rangeSelection === 'manual';
+  const manualMean = Number(rangeManualMean), manualSd = Number(rangeManualSd);
+  const meanValid = !!rangeManualMean.trim() && Number.isFinite(manualMean);
+  const sdValid = Number.isFinite(manualSd) && manualSd > 0 && (!meanValid || Number.isFinite(Math.abs(manualMean) + 2 * manualSd));
+  const cv = meanValid && sdValid && manualMean !== 0 ? manualSd / Math.abs(manualMean) * 100 : null;
+  const changes = rangeDeviations(rangeCandidate, manual && meanValid && sdValid ? { mean: manualMean, sd: manualSd } : undefined);
+  const needsReview = needsStabilityReview(rangeCandidate.evidence);
+  const { safety } = rangeCandidate;
+  const changed = outdated || stale || testId !== rangeCandidate.testId;
+  const pending = !canConfigure ? 'Thiếu quyền cấu hình'
+    : !rangeCandidate.eligible || !proposed ? 'Chưa đủ dữ liệu'
+    : needsReview && !reviewed ? 'Cần rà soát chuỗi QC'
+    : manual && (!meanValid || !sdValid) ? 'Kiểm tra Mean và SD'
+    : changes.exceeds && justification.trim().length < 10 ? 'Cần giải trình chênh lệch'
+    : safety.needed && safety.biasThreshold == null ? 'Chưa có TEa của PXN'
+    : safety.needed && !rangeCauseConfirmed ? 'Cần xác nhận xử lý nguyên nhân'
+    : safety.needed && (!rangeBias || !Number.isFinite(Number(rangeBias)) || Math.abs(Number(rangeBias)) > safety.biasThreshold!) ? 'Cần Bias hợp lệ'
+    : length < minimum ? 'Cần ghi lý do' : '';
+
+  function chooseRange(choice: typeof rangeSelection) {
+    if (choice === rangeSelection) return;
+    formIssue.clear();
+    setJustification('');
+    setRangeSelection(choice);
+  }
 
   async function submitRangeWorkflow() {
-    const minimum = mode === 'apply' ? 10 : 5;
-    if (rangeReason.trim().length < minimum) { formIssue.set(formError(`Cần ghi lý do tối thiểu ${minimum} ký tự.`, 'rangeReasonInput')); return; }
-    const manual = mode === 'apply' && rangeSelection === 'manual';
-    const manualMean = Number(rangeManualMean), manualSd = Number(rangeManualSd);
-    if (manual && (!rangeManualMean.trim() || !rangeManualSd.trim() || !Number.isFinite(manualMean) || !Number.isFinite(manualSd) || manualSd <= 0)) {
-      formIssue.set(formError('Nhập Mean hợp lệ và SD lớn hơn 0.', !rangeManualMean.trim() || !Number.isFinite(manualMean) ? 'rangeManualMean' : 'rangeManualSd')); return;
+    if (changed) return;
+    if (length < minimum) { formIssue.set(formError(`Cần ghi lý do tối thiểu ${minimum} ký tự.`, 'rangeReasonInput')); return; }
+    if (manual && (!meanValid || !sdValid)) {
+      formIssue.set(formError('Nhập Mean hợp lệ và SD lớn hơn 0.', !meanValid ? 'rangeManualMean' : 'rangeManualSd')); return;
     }
     const verified = await reauthDialog({ title: 'Xác thực thay đổi dải QC', message: 'Nhập lại mật khẩu để xác nhận thay đổi Mean/SD đang dùng.' });
     if (!verified) return;
-    const level = rangeCandidate.level;
+    const common = { testId, level: rangeCandidate.level, reason: rangeReason.trim(), expectedFingerprint: rangeCandidate.fingerprint };
     const result = mode === 'apply'
-      ? await applyLabRange(testId, level, rangeReason.trim(), rangeCauseConfirmed, rangeBias === '' ? undefined : Number(rangeBias), manual ? manualMean : undefined, manual ? manualSd : undefined)
-      : await revertManufacturerRange(testId, level, rangeReason.trim());
+      ? await applyLabRange({ ...common, causeConfirmed: rangeCauseConfirmed, bias: rangeBias === '' ? undefined : Number(rangeBias),
+          stabilityReviewed: reviewed, justification: changes.exceeds ? justification.trim() : undefined,
+          ...(manual ? { mean: manualMean, sd: manualSd } : {}) })
+      : await revertManufacturerRange(common);
     if (!result.ok) {
+      if (result.error.code === 'range-stale') { setStale(true); return; }
       if (!formIssue.handle(result.error)) await errorDialog(result.error.message, { title: 'Chưa đổi được dải QC' });
       return;
     }
-    await onApplied();
     onClose();
   }
 
   return (
-    <Modal title={mode === 'apply' ? 'Thiết lập dải QC mới' : 'Hoàn dải QC nhà sản xuất'} onClose={onClose} size="lg" className="range-workflow-modal"
-      footer={<><button className="btn ghost" onClick={onClose}>Đóng</button><AsyncButton className={`btn ${mode === 'apply' ? 'teal' : 'danger'}`} disabled={!canConfigure || (mode === 'apply' && !rangeCandidate.eligible)} onClick={submitRangeWorkflow}>{mode === 'apply' ? (rangeSelection === 'manual' ? 'Áp dụng dải chỉnh tay' : 'Áp dụng dải đề xuất') : 'Hoàn dải'}</AsyncButton></>}>
-      <div ref={formIssue.rootRef}>
+    <Modal title={applying ? 'Thiết lập dải QC mới' : 'Hoàn dải QC nhà sản xuất'} onClose={onClose} size="lg" className="range-workflow-modal"
+      subtitle={applying && <div className="range-workflow-meta"><b>{testName || 'Xét nghiệm'}</b> · Mức {rangeCandidate.level}{rangeCandidate.lot && ` · Lô ${rangeCandidate.lot}`}</div>}
+      footer={<>
+        {changed ? <span className="range-pending" role="alert">Dữ liệu đã thay đổi. Tải lại để đối chiếu từ đầu.</span>
+          : applying && <span className={pending ? 'range-pending' : 'range-ready'} role="status">{pending || 'Có thể áp dụng'}</span>}
+        <button className="btn ghost" onClick={onClose}>Đóng</button>
+        {changed ? <AsyncButton className="btn ghost" onClick={refresh}>Tải lại dữ liệu</AsyncButton> :
+          <AsyncButton className={`btn ${applying ? 'teal' : 'danger'}`}
+            disabled={!canConfigure || (applying ? !!pending : !rangeCandidate.canRevert)}
+            onClick={submitRangeWorkflow}>{applying ? (manual ? 'Áp dụng dải chỉnh tay' : 'Áp dụng dải đề xuất') : 'Hoàn dải'}</AsyncButton>}
+      </>}>
+      <div ref={formIssue.rootRef} className="range-form">
       <FormErrorMessage rootRef={formIssue.rootRef} error={formIssue.error} id={formIssue.errorId} />
-      {mode === 'apply' && proposed && (
+      {applying && proposed && (
         <>
-          <p className="range-workflow-meta">{testName || 'Xét nghiệm'} · Mức {rangeCandidate.level}{rangeCandidate.lot ? ` · Lô ${rangeCandidate.lot}` : ''}</p>
-          <section className="range-workflow-table-section" aria-labelledby="range-conditions-title">
-            <h3 id="range-conditions-title">Điều kiện</h3>
-            <div className="range-workflow-table-wrap"><table className="range-workflow-table">
-              <thead><tr><th>Điều kiện</th><th>Hiện tại</th><th>Chuẩn kiểm tra</th><th>Kết quả</th></tr></thead>
-              <tbody>
-                <tr><td>Tổng số kết quả</td><td><b>{proposed.n}</b></td><td>≥20</td><td><span className={`tag ${proposed.n >= 20 ? 'ok' : 'rej'}`}>{proposed.n >= 20 ? 'Đạt' : 'Chưa đạt'}</span></td></tr>
-                <tr><td>Số ngày độc lập</td><td><b>{proposed.days}</b></td><td>≥20 ngày</td><td><span className={`tag ${proposed.days >= 20 ? 'ok' : 'rej'}`}>{proposed.days >= 20 ? 'Đạt' : 'Chưa đạt'}</span></td></tr>
-                <tr><td>Điểm thuộc lần chạy bị loại</td><td><b>{proposed.rejected}</b></td><td>Phải bằng 0</td><td><span className={`tag ${proposed.rejected === 0 ? 'ok' : 'rej'}`}>{proposed.rejected === 0 ? 'Đạt' : 'Chưa đạt'}</span></td></tr>
-                <tr><td>Cảnh báo 1-2s</td><td><b>{proposed.warnings}</b></td><td>Thông tin, không chặn</td><td>{proposed.warnings ? <span className="tag warn">Theo dõi</span> : <span className="tag none">Không có</span>}</td></tr>
-                <tr><td>SD đề xuất hợp lệ</td><td><b>{proposed.sd.toFixed(4)}</b></td><td>&gt;0</td><td><span className={`tag ${proposed.sd > 0 ? 'ok' : 'rej'}`}>{proposed.sd > 0 ? 'Đạt' : 'Chưa đạt'}</span></td></tr>
-              </tbody>
-            </table></div>
-          </section>
-          <section className="range-workflow-table-section" aria-labelledby="range-comparison-title">
-            <h3 id="range-comparison-title">So sánh dải kiểm soát</h3>
-            <div className="range-workflow-table-wrap"><table className="range-workflow-table range-comparison-table">
-              <thead><tr><th>Dải</th><th>Mean</th><th>SD</th><th>CV%</th><th>±2SD</th></tr></thead>
-              <tbody>
-                <tr><td>Đang dùng ({rangeCandidate.source === 'lab' ? 'PXN' : 'NSX'})</td><td><b>{rangeCandidate.current.mean?.toFixed(decimals) ?? '—'}</b></td><td><b>{rangeCandidate.current.sd?.toFixed(4) ?? '—'}</b></td><td><b>{rangeCandidate.current.cv?.toFixed(2) ?? '—'}</b></td><td>{rangeCandidate.current.mean != null && rangeCandidate.current.sd != null ? `${(rangeCandidate.current.mean - 2 * rangeCandidate.current.sd).toFixed(decimals)} – ${(rangeCandidate.current.mean + 2 * rangeCandidate.current.sd).toFixed(decimals)}` : '—'}</td></tr>
-                <tr className="range-proposed-row"><td><b>Đề xuất PXN</b></td><td><b>{proposed.mean.toFixed(decimals)}</b></td><td><b>{proposed.sd.toFixed(4)}</b></td><td><b>{proposed.cv.toFixed(2)}</b></td><td><b>{(proposed.mean - 2 * proposed.sd).toFixed(decimals)} – {(proposed.mean + 2 * proposed.sd).toFixed(decimals)}</b></td></tr>
-              </tbody>
-            </table></div>
-          </section>
-          <div className="range-workflow-note">Mean/SD đề xuất được tính trên mọi kết quả của các lần chạy không bị loại{proposed.rejected > 0 ? ` (đã bỏ ${proposed.rejected} điểm thuộc lần chạy bị loại)` : ''}; hệ thống không tự loại thêm điểm nào để làm đẹp SD.</div>
+          <div className="range-overview">
+            <RangeConditions proposed={proposed} candidate={rangeCandidate} />
+            {needsReview && <div className="alert warn range-safety-gate">
+              <b>Cần rà soát tính ổn định</b><p>{stabilitySummary(rangeCandidate.evidence)}</p>
+              <div data-field-container><label><input id="rangeReviewed" type="checkbox" checked={reviewed}
+                onChange={e => setReviewed(e.target.checked)} /> Đã rà soát chuỗi QC và xác nhận dữ liệu phù hợp để lập dải theo SOP</label></div>
+            </div>}
+            <RangeComparison candidate={rangeCandidate} proposed={proposed} decimals={decimals} unit={unit}
+              manual={manual ? { mean: meanValid ? manualMean : null, sd: sdValid ? manualSd : null, cv: Number.isFinite(cv) ? cv : null } : null} />
+          </div>
           <div className="range-apply-choice" role="group" aria-label="Chọn cách áp dụng dải">
             <span>Giá trị áp dụng</span>
-            <div className="dayseg"><button type="button" className={rangeSelection === 'proposed' ? 'on' : ''} aria-pressed={rangeSelection === 'proposed'} onClick={() => setRangeSelection('proposed')}>Dải đề xuất</button><button type="button" className={rangeSelection === 'manual' ? 'on' : ''} aria-pressed={rangeSelection === 'manual'} onClick={() => setRangeSelection('manual')}>Chỉnh thủ công</button></div>
-          </div>
-          {rangeSelection === 'manual' && <div className="range-manual-fields">
-            <label className="field"><span>Mean chốt <b>*</b></span><input id="rangeManualMean" aria-label="Mean chốt thủ công" type="number" inputMode="decimal" step="any" value={rangeManualMean} onChange={(e) => { formIssue.clear(); setRangeManualMean(e.target.value); }} /></label>
-            <label className="field"><span>SD chốt <b>*</b></span><input id="rangeManualSd" aria-label="SD chốt thủ công" type="number" inputMode="decimal" min="0" step="any" value={rangeManualSd} onChange={(e) => { formIssue.clear(); setRangeManualSd(e.target.value); }} /></label>
-          </div>}
-          {manualDeviation?.exceeds && (
-            <div className="alert warn">
-              SD chốt gấp {manualDeviation.sdRatio.toFixed(2)} lần SD quan sát, Mean lệch {manualDeviation.meanShiftSd.toFixed(2)} SD so với dải đề xuất
-              (ngưỡng cảnh báo: {MANUAL_SD_RATIO_LIMIT} lần SD, {MANUAL_MEAN_SHIFT_LIMIT_SD} SD). Giới hạn rộng hơn dữ liệu quan sát làm luật Westgard khó phát hiện lỗi;
-              ghi rõ căn cứ trong lý do. Mức lệch này được ghi vào nhật ký.
+            <div className="dayseg">
+              <button type="button" className={!manual ? 'on' : ''} aria-pressed={!manual} onClick={() => chooseRange('proposed')}>Dải đề xuất</button>
+              <button type="button" className={manual ? 'on' : ''} aria-pressed={manual} onClick={() => chooseRange('manual')}>Chỉnh thủ công</button>
             </div>
-          )}
+          </div>
+          {manual && <div className="range-manual-fields">
+            <label className="field"><span>Mean chốt <b>*</b></span><input id="rangeManualMean" aria-label="Mean chốt thủ công" type="number" inputMode="decimal" step="any" value={rangeManualMean} onChange={(e) => { formIssue.clear(); setJustification(''); setRangeManualMean(e.target.value); }} /></label>
+            <label className="field"><span>SD chốt <b>*</b></span><input id="rangeManualSd" aria-label="SD chốt thủ công" type="number" inputMode="decimal" min="0" step="any" value={rangeManualSd} onChange={(e) => { formIssue.clear(); setJustification(''); setRangeManualSd(e.target.value); }} /></label>
+          </div>}
+          {changes.exceeds && <div className="alert warn range-safety-gate">
+            <b>Vượt ngưỡng nội bộ · Mean lệch hơn {MANUAL_MEAN_SHIFT_LIMIT_SD} SD hoặc SD lớn hơn {MANUAL_SD_RATIO_LIMIT} lần</b>
+            {changes.proposal?.exceeds && <p>Đề xuất so với dải đang dùng: Mean lệch {changes.proposal.meanShiftSd.toFixed(2)} SD, SD gấp {changes.proposal.sdRatio.toFixed(2)} lần.</p>}
+            {changes.chosen?.exceeds && <p>Chỉnh tay so với dải đang dùng: Mean lệch {changes.chosen.meanShiftSd.toFixed(2)} SD, SD gấp {changes.chosen.sdRatio.toFixed(2)} lần.</p>}
+            {changes.adjusted?.exceeds && <p>SD chốt gấp {changes.adjusted.sdRatio.toFixed(2)} lần SD quan sát, Mean lệch {changes.adjusted.meanShiftSd.toFixed(2)} SD so với dải đề xuất.</p>}
+            <div data-field-container><label className="field"><span>Giải trình chênh lệch <b>*</b></span>
+              <textarea id="rangeJustification" rows={2} required minLength={10} maxLength={1000} placeholder="Nêu căn cứ chuyên môn, tối thiểu 10 ký tự"
+                value={justification} onChange={e => { formIssue.clear(); setJustification(e.target.value); }} />
+            </label></div>
+          </div>}
           {rangeCandidate.safety.needed && (
             <div className="alert warn range-safety-gate">
               <b>Cổng an toàn sai số hệ thống {rangeCandidate.safety.nceId ? `· ${rangeCandidate.safety.nceId}` : ''}</b>
               <p>TEa/4 là ngưỡng mặc định của phần mềm, không phải yêu cầu bắt buộc của ISO; áp dụng theo SOP của phòng xét nghiệm. Không đổi Mean/SD chỉ để che sai số.</p>
               <div data-field-container><label><input id="rangeCauseConfirmed" type="checkbox" checked={rangeCauseConfirmed} onChange={(e) => { formIssue.clear(); setRangeCauseConfirmed(e.target.checked); }} /> Đã xác nhận và xử lý nguyên nhân hệ thống</label></div>
-              <label className="field"><span>Bias đo được (%) · yêu cầu trong ±{rangeCandidate.safety.biasThreshold?.toFixed(2) ?? '—'}% (TEa/4)</span><input id="rangeBias" type="number" step="any" value={rangeBias} onChange={(e) => { formIssue.clear(); setRangeBias(e.target.value); }} /></label>
+              {safety.biasThreshold == null ? <p>Cần khai báo TEa của PXN trong Cấu hình chung → Bảng TEa tham chiếu trước khi đổi dải.</p> :
+                <label className="field"><span>Bias đo được (%) · yêu cầu trong ±{safety.biasThreshold.toFixed(2)}% (TEa/4)</span><input id="rangeBias" type="number" step="any" value={rangeBias} onChange={(e) => { formIssue.clear(); setRangeBias(e.target.value); }} /></label>}
             </div>
           )}
         </>
       )}
-      {mode === 'revert' && <p>Khôi phục Mean={rangeCandidate.manufacturer.mean?.toFixed(decimals) ?? '—'} và SD={rangeCandidate.manufacturer.sd?.toFixed(4) ?? '—'} của nhà sản xuất.</p>}
-      <label className="field"><span>Lý do <b>*</b></span><textarea id="rangeReasonInput" rows={3} value={rangeReason} onChange={(e) => { formIssue.clear(); setRangeReason(e.target.value); }} placeholder={mode === 'apply' ? 'Tối thiểu 10 ký tự' : 'Tối thiểu 5 ký tự'} /></label>
+      {mode === 'revert' && <p>{testName} · Mức {rangeCandidate.level} · Lô {rangeCandidate.lot}. Khôi phục Mean={rangeCandidate.manufacturer.mean?.toFixed(decimals) ?? '—'} và SD={rangeCandidate.manufacturer.sd?.toFixed(4) ?? '—'} của nhà sản xuất.</p>}
+      <label className="field range-reason">
+        <span>{applying ? 'Lý do thay đổi' : 'Lý do'} <b>*</b>
+          <small aria-hidden="true">{!length ? `Tối thiểu ${minimum} ký tự` : length < minimum ? `Còn thiếu ${minimum - length} ký tự` : `${length} ký tự`}</small>
+        </span>
+        <textarea id="rangeReasonInput" rows={applying ? 2 : 3} required minLength={minimum} maxLength={1000} value={rangeReason}
+          onChange={(e) => { formIssue.clear(); setRangeReason(e.target.value); }}
+          placeholder={applying ? 'Ghi căn cứ áp dụng dải QC mới…' : 'Tối thiểu 5 ký tự'} />
+      </label>
       {!canConfigure && <div className="alert info">{QC_CONFIG_DENIED_MESSAGE}</div>}
       </div>
     </Modal>

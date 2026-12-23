@@ -1,3 +1,4 @@
+import { checkColors } from './ui-roles.mjs';
 // Kiểm tra bước Điều tra & CAPA: các biểu mẫu, hành động và lịch sử hiệu lực
 // trên profile Electron riêng, không chạm hồ sơ của người dùng.
 import assert from 'node:assert/strict';
@@ -21,6 +22,16 @@ test('NCE CAPA: điều tra, hoàn thành hành động và giữ lịch sử đ
     await page.getByRole('region', { name: 'Danh sách hồ sơ NCE' }).locator('tbody tr', { hasText: created.record.nce_id }).getByRole('button', { name: 'Mở hồ sơ' }).click();
     const navigation = page.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' });
     const stage = (name) => navigation.getByRole('button', { name }).click();
+    await page.getByRole('button', { name: 'Xem toàn bộ hồ sơ' }).click();
+    for (const group of ['.nce-workflow-missing', '.nce-review-missing']) {
+      const details = page.locator(group);
+      if (await details.getAttribute('open') === null) await details.locator('summary').click();
+      await page.mouse.move(0, 0);
+      await checkColors(page, group + ' button', { color: '--warning-text', 'background-color': '--warning-surface' });
+      await details.locator('button').first().hover();
+      await checkColors(page, group + ' button:hover', { color: '--warning-text', 'background-color': '--warning-surface-hover' });
+    }
+    await page.getByRole('button', { name: 'Quay về từng bước' }).click();
     await stage(/Điều tra & CAPA/);
     const tier = page.getByRole('region', { name: 'Phân tầng và đánh giá nguy cơ' });
     const cause = page.getByRole('region', { name: 'Điều tra và nguyên nhân' });
@@ -55,6 +66,9 @@ test('NCE CAPA: điều tra, hoàn thành hành động và giữ lịch sử đ
     await tier.getByRole('button', { name: 'Lưu', exact: true }).click();
     assert.equal(await tier.locator('.nce-capa-toggle').getAttribute('aria-expanded'), 'false', 'lưu phân tầng thì thu gọn và chuyển sang nguyên nhân');
     assert.equal(await cause.locator('.nce-capa-toggle').getAttribute('aria-expanded'), 'true');
+    const divider = group => group.locator(':scope > .panel-head').evaluate(el => getComputedStyle(el).borderBottomWidth);
+    assert.equal(await divider(tier), '0px', 'nhóm thu gọn không có đường kẻ kép');
+    assert.equal(await divider(cause), '1px', 'nhóm đang mở có đường phân cách dưới tiêu đề');
     await expand(tier);
     await tier.locator('.nce-capa-overview').getByText('2 × 2', { exact: true }).waitFor();
     await tier.screenshot({ path: path.join(userDataDir, 'nce-capa-tier.png') });

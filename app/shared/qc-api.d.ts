@@ -197,6 +197,13 @@ export interface TestDraft {
 export interface TestLevelDraft {
   level?: number; mean?: number | null; sd?: number | null; low?: number | null; high?: number | null; qcLotId?: string;
 }
+export interface TargetMatrixDraft {
+  level: number;
+  items: {
+    testId: string; expectedLotId: string | null; qcLotId: string; planned: boolean;
+    mean: number | null; sd: number | null; low: number | null; high: number | null;
+  }[];
+}
 export interface QcLotDraft {
   groupId?: string; lotNo?: string; level?: number; description?: string; supplier?: string; program?: string;
   exp?: string; opened?: string; active?: boolean; depleted?: boolean; note?: string;
@@ -227,10 +234,18 @@ export interface ActivityEntry {
 
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string } };
 
+export interface ActivityQuery {
+  query?: string; from?: string; to?: string; page?: number; pageSize?: number;
+  actorKey?: string; includeActors?: boolean;
+}
+
 export interface ActivityPage {
   page: number; pageCount: number; offset: number; rows: ActivityEntry[]; resultFrom: number; resultTo: number;
   /** Số dòng sau khi lọc và TỔNG số dòng nhật ký (không lọc) — trang cần cả hai. */
   filteredCount: number; total: number;
+  /** Dữ liệu trình bày nằm ngoài từng bản ghi đã khoá hash. */
+  actors?: { actor_key: string; user: string; username: string }[];
+  targetLabels?: Record<string, string>;
 }
 
 export interface ActivityArchivePreview {
@@ -280,8 +295,16 @@ export interface QcPointView {
   operator_id?: string; operator_username?: string; operator_code?: string; created_at?: string;
 }
 
+/** Điểm lô đang vận hành của một máy trong ngày đã chọn. */
+export interface MachineQcPoint {
+  test_id: string; run_id: string; level: number; z: number | null;
+}
+
 export interface TestSummary {
   testId: string; testName: string; instrumentName: string; unit: string; decimalPlaces: number;
+  /** Mã hiển thị đã khai báo, có thể thiếu khi chưa liên kết danh mục. */
+  testAbbreviation?: string;
+  instrumentId?: string; instrumentSection?: string;
   levels: {
     level: number; mean: number | null; sd: number | null; qcLotId: string | null; lot: string; exp: string;
     /** Xấu nhất trong MỌI điểm của mức — dùng cho cây điều hướng Nhập QC và
@@ -292,6 +315,8 @@ export interface TestSummary {
      * phạm hôm trước mà điểm mới nhất đã đạt thì không còn nằm trong "Cần xử lý". */
     latestVerdict: 'ok' | 'warn' | 'rej'; latestRules: string[];
     pointCount: number; todayPointCount: number;
+    /** Tổng hợp theo ngày của lô đang chạy. Máy chủ cũ có thể chưa trả trường này. */
+    daily?: { date: string; evaluated: number; passed: number; rejected?: number }[];
     /** CV QUAN SÁT ĐƯỢC của các điểm QC (SD mẫu n-1 chia |mean| thực tế),
      * không phải CV suy từ Mean/SD đích. `null` khi mức chưa có điểm nào. */
     cv: number | null;
@@ -351,12 +376,27 @@ export interface VoidedQcPointView {
 }
 
 export interface RangeCandidateView {
+  fingerprint: string;
+  evidence: {
+    from: string; to: string; total: number; voided: number; excluded: number; used: number;
+    trendDates: string[]; shiftDates: string[]; shiftRule: '10x' | '12x';
+    systematicRules: string[]; noTarget: number; longestSeries: number;
+  };
   testId: string; level: number; lot: string; source: 'mfg' | 'lab';
   current: { mean: number | null; sd: number | null; cv: number | null };
   manufacturer: { mean: number | null; sd: number | null };
   proposed: { n: number; days: number; mean: number; sd: number; cv: number; rejected: number; warnings: number } | null;
   safety: { needed: boolean; nceId: string | null; tea: number | null; biasThreshold: number | null };
   eligible: boolean; canRevert: boolean;
+}
+
+export interface RangeChange {
+  testId: string; level: number; reason: string; expectedFingerprint: string;
+}
+
+export interface ApplyRangeChange extends RangeChange {
+  causeConfirmed?: boolean; bias?: number; mean?: number; sd?: number;
+  stabilityReviewed?: boolean; justification?: string;
 }
 
 /** Cột lô mới chỉ xuất hiện khi hồ sơ chuyển lô đang `active`. Điểm trong
@@ -398,6 +438,9 @@ export interface EntryWindow {
  * xét nghiệm nào) — panel "Cấu hình chung của luật" trang Phân tích Westgard. */
 /** `custom`: luật đã đặt riêng ở cấu hình chung; không thì theo mặc định số mức QC (WG-26). */
 export interface RuleSetting { id: string; desc: string; on: boolean; custom: boolean; fix: string; alert: boolean; }
+
+/** Một xét nghiệm chỉ xuất hiện một lần trong mỗi nhóm, dù có nhiều mức QC. */
+export interface ArchivedGroupTest { group_id: string; id: string; label: string }
 
 /** Phân tích Westgard cho một lô thuộc nhóm lô đã dừng/lưu trữ. Kết quả được
  * tính lại theo bộ luật đang bật, dùng Mean/SD đã chốt của lô thay vì
@@ -663,9 +706,15 @@ export interface StorageInfo {
   storageMode: 'file' | 'memory' | 'browser-preview';
 }
 /** Loại báo cáo có biểu mẫu kiểm soát tài liệu riêng. */
-export type ReportFormKind = 'iqc' | 'westgard' | 'sigma' | 'reagent' | 'method' | 'review' | 'eqa';
-/** Thông tin kiểm soát tài liệu in ở đầu PDF. `effectiveDate` là `YYYY-MM-DD` hoặc rỗng. */
+export type ReportFormKind = 'iqc' | 'westgard' | 'sigma' | 'reagent' | 'review' | 'eqa' | 'vtth';
+/** Thông tin kiểm soát tài liệu ở đầu báo cáo. `effectiveDate` là `YYYY-MM-DD` hoặc rỗng. */
 export interface ReportForm { formCode: string; version: string; effectiveDate: string }
+export type ReportNceRow = Pick<NceRecordRow, 'nce_id' | 'detected_at' | 'source' | 'description' | 'error_class' | 'tier' | 'due_date' | 'status'>;
+export interface ExportTableInput {
+  sheetName: string; headers: string[]; rows: (string | number | null)[][];
+  heading?: string[];
+  appendix?: { title: string; headers: string[]; rows: string[][] };
+}
 export type ReportTemplateSettings = Record<ReportFormKind, ReportForm>;
 /** Một dòng biên bản xem xét QC tháng: một xét nghiệm × mức × lô (GV4 mục 2). */
 export interface QcMonthlyReviewRow {
@@ -690,6 +739,8 @@ export interface QcMonthlyReviewData {
   open_items: string;
 }
 export interface QcMonthlyReview extends QcMonthlyReviewData {
+  /** Lần chạy cần lập hồ sơ, tách khỏi danh sách NCE đã có. */
+  unreviewed_runs: string;
   /** Các lần ký, cũ trước; lần cuối là kết luận hiện hành. */
   signatures: QcMonthlyReviewSignature[];
   /** Đã ký nhưng số liệu tháng đổi sau lần ký cuối: kết luận chỉ áp dụng cho
@@ -714,6 +765,14 @@ export interface FirebaseConnectResult { state: 'pushed' | 'in-sync' | 'conflict
 export interface FirebaseSyncResult { state: 'pushed' | 'pulled'; remoteUpdatedAt: string }
 
 export interface PeriodLockRow { id: string; ym: string; locked_at: string; locked_by: string; note: string }
+
+export interface IqcReportLotGroup {
+  id: string;
+  label: string;
+  kind: 'current' | 'parallel' | 'history' | 'all';
+  /** Nhận diện nhóm chung khi các xét nghiệm dùng các mức khác nhau của cùng nhóm. */
+  group?: { id: string; label: string };
+}
 
 export interface ReportPointRow {
   id: string; test_id: string; level: number; date: string; run_id: string; val: number;
@@ -741,6 +800,8 @@ export interface EqaRoundDraft {
   reportCode: string; reportDate: string; assignedLevel: string;
 }
 export interface EqaRowDraft {
+  /** Máy PXN đã chọn, tách biệt với nhãn nhóm thiết bị của PDF. */
+  instrumentId?: string;
   ref: string; code: string; instrument: string; sample: string; unit: string;
   result: number | null; assigned: number | null; sigmaP: number | null; zProvider: number | null;
   method: string; peerGroup: string; peer: EqaPeerView;
@@ -751,7 +812,11 @@ export interface EqaCheckedRowDraft extends EqaRowDraft {
   testId: string | null; z: number | null; pct: number | null; zOfficial: number | null; cls: EqaClassView | null;
   providerCheck: EqaProviderCheckView; errors: string[]; warnings: string[];
 }
-export interface EqaSourceFileDraft { fileName: string; sha256: string; creationDate: string }
+export interface EqaSourceFileDraft {
+  fileName: string; sha256: string; creationDate: string;
+  /** Máy và mẫu đã xác nhận cho từng tệp trước khi gộp đợt. */
+  report?: { instrumentId: string; samples: string[]; reportCode: string; reportDate: string; assignedLevel: string };
+}
 export interface EqaImportInput {
   round: EqaRoundDraft; rows: EqaRowDraft[]; source: 'pdf'; sourceName?: string;
   sourceFiles?: EqaSourceFileDraft[];
@@ -764,7 +829,8 @@ export interface EqaImportInput {
 }
 export interface EqaImportPreview {
   round: EqaRoundDraft; round_errors: string[]; rows: EqaCheckedRowDraft[];
-  pairs: { code: string; instrument: string; test_id: string | null; suggestions: string[]; rows: number }[];
+  pairs: { code: string; instrument: string; instrument_id: string | null; test_id: string | null;
+    mappingIssue?: 'invalid' | 'duplicate'; suggestions: string[]; rows: number }[];
   blocking: number;
   counts: { total: number; ok: number; warn: number; rej: number; accept_pct: number | null };
   /** Kỳ cùng chương trình/năm/đợt đã có trong CSDL: máy đang có kết quả,
@@ -787,7 +853,11 @@ export interface EqaRoundRow {
   /** Máy đã có kết quả ở đợt khác cùng chương trình–năm nhưng chưa có ở đợt này. */
   missing_instruments: { instrument_id: string; instrument_name: string }[];
 }
-export interface EqaInstrumentSummary { instrument_id: string; instrument_name: string; total: number; ok: number; warn: number; rej: number; accept_pct: number | null }
+export interface EqaInstrumentSummary {
+  instrument_id: string; instrument_name: string; total: number; ok: number; warn: number; rej: number; accept_pct: number | null;
+  /** Ngày báo cáo riêng của máy khi đọc danh sách đợt. */
+  report_date?: string;
+}
 /** Một xét nghiệm của một máy qua các đợt đang dùng trong một chương trình–năm. */
 export interface EqaInstrumentGridRow {
   test_id: string; test_name: string; unit: string;
@@ -847,7 +917,7 @@ export interface EqaScheduleRow {
   /** Mỗi lịch có loại mẫu và ngày riêng cho nhóm máy đã chọn của đợt. */
   id: string; program_id: string; program_name: string; provider: string; sample_type: string;
   year: number; round: string; round_no: number;
-  receive_date: string; run_date: string; due_date: string; assignee: string; note: string;
+  receive_date: string; run_date: string; due_date: string; assignee: string; assignee_id: string; note: string;
   /** Đợt có khai máy: lần nộp cuối khi đã đủ máy, ngược lại rỗng. */
   submitted_at: string; submitted_by: string;
   /** Máy chạy mẫu; rỗng = đợt không khai máy, "đã nộp" ghi cho cả đợt. */
@@ -865,7 +935,7 @@ export interface EqaProgramOption {
 }
 export interface EqaScheduleInput {
   programId?: string; programName?: string; provider?: string; year: number; round: string;
-  receiveDate?: string; runDate?: string; dueDate: string; assignee?: string; note?: string;
+  receiveDate?: string; runDate?: string; dueDate: string; assignee?: string; assigneeId?: string; note?: string;
   sampleType?: string; instrumentIds?: string[];
 }
 /** Thông tin tối thiểu của tài khoản đang hoạt động để chọn người phụ trách. */
@@ -873,6 +943,10 @@ export interface EqaAssigneeOption { id: string; name: string; username: string 
 export interface EqaDecisionRow { id: string; type: string; payload_json: string; actor_name: string; decided_at: string }
 /** Không truyền instrumentId khi xem tất cả máy trong phạm vi. */
 export interface EqaReportScope { programId: string; year: number; roundId?: string; instrumentId?: string }
+export interface EqaWorkload {
+  rounds: { round_id: string; state: 'pending' | 'preliminary' | 'analysis' }[];
+  required: number; ongoing: number; closed: number;
+}
 export interface EqaNceSource {
   round: EqaRoundRow; result: EqaResultRow; fingerprint: string;
   required: boolean; reasons: string[];
@@ -930,108 +1004,70 @@ export interface SoftwareUpdateStatus {
   percent: number; transferred: number; total: number; message: string;
 }
 
-export type MethodStatus = 'draft' | 'collecting' | 'review' | 'signed' | 'cancelled';
-export type MethodDecision = 'pass' | 'fail' | 'inconclusive';
-export interface MethodLevelPlan {
-  material: string; lot: string; supplier: string; sampleCode: string;
-  claimKind: 'sd' | 'cv'; repeatClaim: string; labClaim: string; precisionSource: string;
-  target: string; targetSource: string; uncertaintyKind: 'standard' | 'expanded' | 'peer' | 'unsupported';
-  /** `peer`: `uncertainty` là SD nhóm, `peerCount` là số phòng xét nghiệm của nhóm. */
-  uncertainty: string; coverage: string; peerCount?: string; biasKind: 'absolute' | 'percent'; biasLimit: string; biasSource: string;
+export interface InventoryItem {
+  id: string; code: string; name: string; source_code: string; category: string; unit: string; supplier: string;
+  track_lot: number; track_expiry: number; decimals: number; active: number; row_version: number;
 }
-export type MethodQuickValueType = 'specimen' | 'principle' | 'reagent';
+export interface InventoryLot { id: string; item_id: string; lot: string; expiry: string }
+export type StockKind = 'in' | 'out' | 'dispose' | 'opening' | 'count' | 'reverse' | 'void';
+export interface InventoryVoucher {
+  id: string; seq: number; number: string; day: string; kind: StockKind; recipient: string; note: string;
+  actor: string; created_at: string; reverse_of: string | null; replaces_id: string | null; correction: string; row_version: number;
+  source_id: string | null; source_row: number; batch_id: string; source_name: string;
+}
+export interface InventoryLine {
+  id: string; voucher_id: string; position: number; lot_id: string; item_name: string; delta: number;
+  /** Tính khi đọc lịch sử, không lưu vào ghi chú chung của phiếu. */
+  is_first_out?: boolean;
+}
+export interface InventoryUsage {
+  id: string; line_id: string; amount: number; opened: string; ended: string; operator: string;
+  result: string; evidence: string; note: string; row_version: number;
+}
+export interface InventoryJournalQuery {
+  from: string; to: string; kind: string; page: number;
+}
+export interface InventoryCountRow {
+  lot_id: string; item_name: string; lot: string; expiry: string; unit: string;
+  book: number; actual: number | null; note: string;
+}
+export interface InventoryCount {
+  id: string; day: string; created_by: string; created_at: string; updated_by: string; updated_at: string;
+  voucher_id: string | null; row_version: number; rows: InventoryCountRow[];
+}
+export interface CountDraft {
+  kind: 'countDraft'; id: string; day: string;
+  rows: { lotId: string; quantity: string; note: string }[];
+}
+export interface InventoryData {
+  /** Chỉ có khi đọc một trang nhật ký. Không được dùng phần này để tính tồn hoặc xuất sổ. */
+  journal?: { page: number; total: number; active: number };
+  counts: InventoryCount[];
+  revision: number; today: string; items: InventoryItem[]; lots: InventoryLot[]; vouchers: InventoryVoucher[];
+  lines: InventoryLine[]; usages: InventoryUsage[]; aliases: { name: string; item_id: string }[];
+}
+export interface InventoryLineDraft { itemId: string; lot: string; expiry: string; quantity: string }
+export type InventoryDraft =
+  | CountDraft
+  | { kind: 'item'; id: string; name: string; code?: string; category: string; unit: string; sourceCode: string; supplier?: string;
+      trackLot: boolean; trackExpiry: boolean; decimals: number; active: boolean }
+  | { kind: 'in' | 'out' | 'dispose' | 'count' | 'opening'; number: string; day: string; recipient: string; note: string; lines: InventoryLineDraft[] }
+  | { kind: 'reverse' | 'request'; voucherId: string; reason: string }
+  | { kind: 'usage'; id: string; lineId: string; quantity: string; opened: string; ended: string; operator: string; result: string; evidence: string; note: string };
+export type InventoryAdminDraft = InventoryDraft | { kind: 'deleteItem'; id: string }
+  | { kind: 'closeCount'; id: string }
+  | { kind: 'editMovement'; voucherId: string; lineId: string; day: string; note: string; line: InventoryLineDraft }
+  | { kind: 'deleteMovement'; voucherId: string; lineId: string };
+export interface InventoryRequest { requestId: string; revision: number }
+export interface InventoryImport {
+  content: string;
+}
+export interface InventoryReview {
+  catalog_rows: { row: number; name: string; unit: string; source_code: string; category: string; existing: boolean; error: string }[];
+  revision: number; duplicates: number; new_items: number; ready: boolean; backup_path?: string;
+}
 
-export interface MethodPlan {
-  scope: string; specimen: string; principle: string; reagent: string; reagentLot: string;
-  calibration: string; ifu: string; sop: string; plannedDate: string;
-  statisticalException: boolean; approvePlan: boolean; independentReviewer: boolean;
-  /** 2–3 mức; số phần tử của `MethodRun.values` luôn bằng số mức. */
-  levels: MethodLevelPlan[];
-}
-export interface MethodRun {
-  date: string; qc: '' | 'pass' | 'fail'; note: string; values: string[][];
-}
-export interface MethodPrecision {
-  observed: number; claim: number; uvl: number; df: number; decision: 'claim' | 'uvl' | 'fail';
-}
-export interface MethodLevelResult {
-  level: number; n: number; mean: number; runMeans: number[];
-  ssWithin: number; ssBetween: number; msWithin: number; msBetween: number;
-  betweenVariance: number; truncatedBetween: boolean; sdRepeat: number; sdLab: number;
-  /** `null` khi giá trị ấn định hoặc trung bình không dương, CV không có nghĩa. */
-  cvRepeat: number | null; cvLab: number | null; repeat: MethodPrecision; lab: MethodPrecision;
-  bias: number; biasPercent: number | null; biasLimit: number; biasWithinLimit: boolean;
-  biasInterval: { lower: number; upper: number; halfWidth: number; seMean: number; seTarget: number; df: number | null; detected: boolean; sensitive: boolean } | null;
-  flaggedRuns: number[]; decision: MethodDecision; needsRationale: boolean;
-}
-export interface MethodCalculation {
-  version: string; validRuns: number; issues: string[]; levels: MethodLevelResult[];
-  decision: MethodDecision; needsRationale: boolean;
-  /** Cảnh báo không chặn kết luận, cần giải trình khi gửi xem xét. Bản tính trước 1.1 không có trường này. */
-  notices?: string[];
-}
-/** Quy định SOP cấp phòng xét nghiệm, người có quyền `method.approve` đặt. */
-export interface MethodPolicy {
-  approvePlan: boolean; independentSigner: boolean;
-}
-export interface MethodCandidate {
-  id: string; test_name: string; instrument_id: string; instrument_name: string; unit: string; principle: string; reagent: string;
-}
-export interface MethodAssay {
-  tea_ref_key: string; name: string; unit: string; section: string;
-}
-export interface MethodSummary extends MethodCandidate {
-  study_code: string; revision: number; previous_id: string; status: MethodStatus; test_id: string;
-  owner_name: string; created_at: string; updated_at: string; valid_runs: number; row_version: number;
-}
-export interface MethodReview {
-  decision: MethodDecision; rationale: string; action: string; nceRef: string;
-}
-export interface MethodEvent {
-  id: string; kind: string; actor_name: string; created_at: string; note: string;
-  previous_runs?: MethodRun[]; source?: { name: string; hash: string };
-}
-export interface MethodSnapshot {
-  study: MethodSummary; plan: MethodPlan; runs: MethodRun[]; calculation: MethodCalculation;
-  review: MethodReview; events: MethodEvent[]; signedAt: string; signer: string; signerId: string;
-  identity: { name: string; dept: string; address: string; logo_data: string }; template: string; fingerprint: string;
-  /** Bản ký cũ chỉ có `template`; không thêm trường vào bản chụp cũ vì sẽ đổi dấu vân tay. */
-  form?: ReportForm;
-}
-export interface MethodRelease {
-  effectiveDate: string; evidence: string; by: string; at: string;
-}
-export interface MethodDetail {
-  study: MethodSummary; plan: MethodPlan; runs: MethodRun[]; calculation: MethodCalculation;
-  events: MethodEvent[]; signed: MethodSnapshot | null; release: MethodRelease | null;
-  /** Biểu mẫu hiện hành khi chưa ký, hoặc thông tin biểu mẫu lấy từ bản ký. */
-  form: ReportForm;
-}
-export type MethodCommand =
-  | { action: 'create'; testId: string }
-  | { action: 'create'; teaRefKey: string; instrumentId: string; unit?: string }
-  | ({ id: string; rowVersion: number } & (
-      | { action: 'save-plan' | 'freeze'; plan: MethodPlan }
-      | { action: 'save-runs' | 'submit'; runs: MethodRun[]; reason: string }
-      | { action: 'import'; name: string; content: string; reason: string }
-      | { action: 'attach'; name: string; content: string; reason: string }
-      | { action: 'sign'; review: MethodReview }
-      | { action: 'return' | 'cancel' | 'revise'; reason: string }
-      | { action: 'release'; effectiveDate: string; evidence: string }
-    ));
 export interface QcApi {
-  listMethodQuickValues(input: { type: MethodQuickValueType }): Promise<IpcResult<string[]>>;
-  addMethodQuickValue(input: { type: MethodQuickValueType; value: string }): Promise<IpcResult<{ items: string[]; value: string }>>;
-  removeMethodQuickValue(input: { type: MethodQuickValueType; value: string }): Promise<IpcResult<{ items: string[] }>>;
-  listMethodStudies(): Promise<{
-    studies: MethodSummary[]; candidates: MethodCandidate[]; assays: MethodAssay[];
-    instruments: Pick<Instrument, 'id' | 'name'>[]; policy: MethodPolicy;
-  }>;
-  getMethodStudy(id: string): Promise<MethodDetail | null>;
-  previewMethodWorkbook(input: { id: string; content: string }): Promise<IpcResult<{ runs: MethodRun[]; replaced: number; added: number }>>;
-  getMethodEvidence(input: { id: string; eventId: string }): Promise<IpcResult<{ name: string; content: string }>>;
-  saveMethodStudy(input: MethodCommand): Promise<IpcResult<MethodDetail>>;
-  saveMethodPolicy(input: { policy: MethodPolicy }): Promise<IpcResult<MethodPolicy>>;
   getLicenseStatus(): Promise<SoftwareLicenseStatus>;
   activateSoftware(input: { data: { activationCode: string } }): Promise<IpcResult<SoftwareLicenseStatus>>;
   getSoftwareUpdateStatus(): Promise<SoftwareUpdateStatus>;
@@ -1045,10 +1081,10 @@ export interface QcApi {
   logout(): Promise<IpcResult<null>>;
   listUsers(): Promise<IpcResult<PublicUser[]>>;
   /** `initials` giữ để tương thích API cũ nhưng bị main bỏ qua: mã luôn suy từ họ tên. */
-  createUser(input: { data: { username: string; name: string; initials?: string; role: string; password: string; pagePerms?: string[] } }): Promise<IpcResult<PublicUser>>;
-  /** `initials` giữ để tương thích API cũ nhưng bị main bỏ qua; `pagePerms`
-   * bỏ trống = GIỮ NGUYÊN giá trị đang có (không phải xoá). */
-  updateUser(input: { id: string; data: { name: string; role: string; active: boolean; initials?: string; pagePerms?: string[] } }): Promise<IpcResult<PublicUser>>;
+  createUser(input: { data: { username: string; name: string; initials?: string; role: string; password: string; pagePerms?: string[]; capabilities?: string[] } }): Promise<IpcResult<PublicUser>>;
+  /** Main tự tính mã viết tắt. Bỏ qua danh sách quyền để giữ nguyên khi sửa tên.
+   * Chuyển sang vai trò chỉ xem luôn thu hồi quyền nghiệp vụ. */
+  updateUser(input: { id: string; data: { name: string; role: string; active: boolean; initials?: string; pagePerms?: string[]; capabilities?: string[] } }): Promise<IpcResult<PublicUser>>;
   /** Cấp/thu quyền NCE cho một tài khoản (chỉ quản trị viên). */
   setUserNceCapabilities(input: { id: string; capabilities: string[] }): Promise<IpcResult<PublicUser>>;
   deleteUser(input: { id: string }): Promise<IpcResult<{ id: string }>>;
@@ -1066,6 +1102,7 @@ export interface QcApi {
   saveTest(input: { id?: string; data: TestDraft }): Promise<IpcResult<Test>>;
   listTestLevels(testId: string): Promise<TestLevel[]>;
   saveTestLevel(input: { testId: string; data: TestLevelDraft }): Promise<IpcResult<TestLevel>>;
+  saveTargetMatrix(input: TargetMatrixDraft): Promise<IpcResult<{ saved: number }>>;
   listPlannedTargets(): Promise<PlannedTarget[]>;
   /** Lưu (upsert) Mean/SD dự kiến cho các (xét nghiệm, mức, lô) trong `items`
    * và bỏ những mục nêu trong `remove`. Không đụng tới mức QC đang chạy. */
@@ -1130,13 +1167,14 @@ export interface QcApi {
    * liệu nhạy cảm — cổng quyền nằm ở main, xem `audit-handlers.ts`. Với
    * `verifyActivityChainNow`, `.ok` ngoài là cổng quyền, `.data.ok` mới là
    * kết luận chuỗi hash. */
-  queryActivity(input: { query?: string; from?: string; to?: string; page?: number; pageSize?: number }): Promise<IpcResult<ActivityPage>>;
+  queryActivity(input: ActivityQuery): Promise<IpcResult<ActivityPage>>;
   previewArchiveActivity(input: { data: { months: 12 | 24 | 36 } }): Promise<IpcResult<ActivityArchivePreview>>;
   exportActivityCsv(input: { query?: string; from?: string; to?: string }): Promise<IpcResult<string>>;
   verifyActivityChainNow(): Promise<IpcResult<{ ok: boolean; checked: number; unhashed: number; brokenIndex: number; reason: string }>>;
   archiveActivity(input: { data: { months: 12 | 24 | 36 } }): Promise<IpcResult<{ removedCount: number; retainedCount: number; cutoffIso: string }>>;
   queryPoints(testId: string, level: number): Promise<QcPointView[]>;
   getEntryWindow(testId: string, request: EntryWindowRequest): Promise<EntryWindow>;
+  getMachineQcDay(instrumentId: string, date: string): Promise<MachineQcPoint[]>;
   /** Mọi điểm chưa hủy của xét nghiệm, gồm cả các lô lịch sử. */
   listEntryHistoryPoints(testId: string): Promise<HistoryQcPointView[]>;
   listVoidedEntryPoints(testId: string): Promise<VoidedQcPointView[]>;
@@ -1147,8 +1185,8 @@ export interface QcApi {
   /** `mean` + `sd` chỉ được gửi cùng nhau khi người duyệt chọn điều chỉnh
    * thủ công dải đề xuất. Main vẫn áp đầy đủ cổng 20/20, run bị loại và an
    * toàn sai số hệ thống; đây không phải đường bỏ qua điều kiện lập dải. */
-  applyLabRange(input: { data: { testId: string; level: number; reason: string; causeConfirmed?: boolean; bias?: number; mean?: number; sd?: number } }): Promise<IpcResult<RangeCandidateView>>;
-  revertManufacturerRange(input: { data: { testId: string; level: number; reason: string } }): Promise<IpcResult<RangeCandidateView>>;
+  applyLabRange(input: { data: ApplyRangeChange }): Promise<IpcResult<RangeCandidateView>>;
+  revertManufacturerRange(input: { data: RangeChange }): Promise<IpcResult<RangeCandidateView>>;
   /** Điểm làm đổi kết luận của lần chạy đã có (nhập lùi ngày): đổi trạng thái
    * loại bỏ thì cần `retroReason` ≥10 ký tự, thiếu thì trả lỗi
    * `retro-reason-required`; lần chạy đổi kết luận thuộc kỳ đã khoá thì trả
@@ -1162,6 +1200,7 @@ export interface QcApi {
    * ≥10 ký tự (`reason-required-retro`); chạm kỳ đã khoá thì `retro-locked`. */
   voidPoint(input: { data: { pointId: string; reason: string; kind?: 'analytical' | 'data-entry' | 'other'; openNce?: boolean } }): Promise<IpcResult<{ id: string; nceId: string | null; reusedAction: boolean; retroChanges: QcRunConclusionChange[] }>>;
   setDayNote(input: { data: { testId: string; date: string; note: string } }): Promise<IpcResult<{ note: string; updated: number }>>;
+  getBusinessClock(): Promise<{ today: string; untilMidnight: number }>;
   listTestSummaries(): Promise<TestSummary[]>;
   analyzeLevel(testId: string, level: number): Promise<LevelAnalysis>;
   saveRuleAction(testId: string, ruleId: string, action: 'inactive' | 'alert' | 'reject' | ''): Promise<IpcResult<{ ruleId: string; action: 'inactive' | 'alert' | 'reject' | '' }>>;
@@ -1170,7 +1209,8 @@ export interface QcApi {
   saveRuleSetting(ruleId: string, on: boolean): Promise<IpcResult<{ ruleId: string; on: boolean }>>;
   resetRuleSettings(levelCount?: number): Promise<IpcResult<RuleSetting[]>>;
   listArchivedBlocks(testId: string, groupId: string): Promise<ArchivedBlock[]>;
-  listArchivedGroupTests(groupId: string): Promise<{ id: string; label: string }[]>;
+  /** Bỏ trống mã nhóm để lọc theo máy trên toàn bộ nhóm đã dừng hoặc lưu trữ. */
+  listArchivedGroupTests(groupId?: string): Promise<ArchivedGroupTest[]>;
   /** Chuỗi lô cũ của từng mức đang vận hành — công tắc "Xem lô cũ" trên trang
    * Phân tích Westgard. Cùng hình dạng `ArchivedBlock` với tab nhóm lô đã dừng. */
   listPreviousLotBlocks(testId: string): Promise<ArchivedBlock[]>;
@@ -1196,6 +1236,7 @@ export interface QcApi {
   getEqaRound(id: string): Promise<EqaRoundView | null>;
   /** Có reviewId: đọc số liệu và chữ ký đã chụp tại thời điểm ký phiếu đó. */
   getEqaReport(scope: EqaReportScope, reviewId?: string): Promise<EqaReportView>;
+  getEqaWorkload(scope: EqaReportScope): Promise<EqaWorkload>;
   listEqaCorrective(scope: EqaReportScope): Promise<EqaCorrectiveRow[]>;
   getEqaCorrectiveEvidence(input: { resultId: string; runDate?: string }): Promise<EqaNceEvidence>;
   reviewEqaReport(input: { data: EqaReviewDraft }): Promise<IpcResult<EqaReportView>>;
@@ -1205,6 +1246,7 @@ export interface QcApi {
   listEqaAttention(input?: { programId?: string; year?: number; instrumentId?: string }): Promise<EqaAttentionRow[]>;
   getEqaInstrumentGrid(input: { programId: string; year: number; instrumentId: string }): Promise<EqaInstrumentGridRow[]>;
   listEqaSchedule(): Promise<EqaScheduleRow[]>;
+  claimEqaReminders(): Promise<IpcResult<EqaScheduleRow[]>>;
   listEqaPrograms(): Promise<EqaProgramOption[]>;
   listEqaAssignees(): Promise<EqaAssigneeOption[]>;
   saveEqaSchedule(input: { id?: string; data: EqaScheduleInput }): Promise<IpcResult<EqaScheduleRow>>;
@@ -1233,6 +1275,11 @@ export interface QcApi {
   approveNce(input: { data: NceWriteBase & { note?: string } }): Promise<IpcResult<NceDossierView>>;
   returnNce(input: { data: NceWriteBase & { note: string } }): Promise<IpcResult<NceDossierView>>;
   cancelNce(input: { data: NceWriteBase & { reason: string } }): Promise<IpcResult<NceDossierView>>;
+  getInventory(query?: InventoryJournalQuery): Promise<IpcResult<InventoryData>>;
+  saveInventoryAdmin(input: InventoryRequest & { draft: InventoryAdminDraft; expectedToday?: string }): Promise<IpcResult<string>>;
+  saveInventory(input: InventoryRequest & { draft: InventoryDraft; expectedToday?: string }): Promise<IpcResult<string>>;
+  previewInventoryImport(input: InventoryImport): Promise<IpcResult<InventoryReview>>;
+  commitInventoryImport(input: InventoryRequest & InventoryImport): Promise<IpcResult<InventoryReview>>;
   listReagentComparisons(): Promise<ReagentComparisonView[]>;
   createReagentComparison(input: { data: { name?: string; unit?: string } }): Promise<IpcResult<ReagentComparisonView>>;
   saveReagentMetadata(input: { id: string; data: { reagent?: string; lotOld?: string; lotNew?: string; date?: string; operator?: string; sampleType?: string; unit?: string; biasTarget?: number; alpha?: number; coverageConfirmed?: boolean } }): Promise<IpcResult<ReagentComparisonView>>;
@@ -1247,6 +1294,8 @@ export interface QcApi {
   getLoginBrand(): Promise<LoginBrand>;
   saveLabProfile(input: { data: { name?: string; dept?: string; address?: string; brandTitle?: string; brandSub?: string; logoText?: string; logoData?: string; clearLogo?: boolean } }): Promise<IpcResult<LabProfile>>;
   getStorageInfo(): Promise<StorageInfo>;
+  getWestgardPrintForm(): Promise<ReportForm>;
+  getReagentPrintForm(): Promise<ReportForm>;
   getReportTemplateSettings(): Promise<ReportTemplateSettings>;
   saveReportTemplateSettings(input: { data: { kind: ReportFormKind; formCode?: string; version?: string; effectiveDate?: string } }): Promise<IpcResult<ReportTemplateSettings>>;
   getFirebaseSettings(): Promise<FirebaseSettings>;
@@ -1257,14 +1306,16 @@ export interface QcApi {
   /** `acknowledge`: đã xem việc còn tồn của kỳ (lỗi `period-open-items`) và vẫn khoá. */
   getQcMonthlyReview(ym: string): Promise<QcMonthlyReview>;
   getQcMonthlyReviewSignedCopy(ym: string, signatureId: string): Promise<IpcResult<QcMonthlyReviewSignedCopy>>;
-  signQcMonthlyReview(input: { data: { ym: string; conclusion: QcReviewConclusion; note?: string } }): Promise<IpcResult<QcMonthlyReviewSignature>>;
+  signQcMonthlyReview(input: { data: { ym: string; expectedReview?: string; conclusion: QcReviewConclusion; note?: string } }): Promise<IpcResult<QcMonthlyReviewSignature>>;
   lockPeriod(input: { data: { ym: string; note?: string; acknowledge?: boolean } }): Promise<IpcResult<PeriodLockRow>>;
   unlockPeriod(input: { data: { ym: string; note: string } }): Promise<IpcResult<{ ym: string }>>;
+  listIqcReportLotGroups(testId: string): Promise<IqcReportLotGroup[]>;
+  queryIqcReport(input: { testId: string; from: string; to: string; withNce: boolean; lotGroupId?: string }): Promise<{ points: ReportPointRow[]; nce: ReportNceRow[] | null }>;
   queryReport(input: { testId: string; from?: string; to?: string }): Promise<ReportPointRow[]>;
   /** Excel thật qua `exceljs` (main process), trả base64 để
    * renderer tự tạo Blob + tải về, không cần hộp thoại lưu file native (nhẹ
    * hơn, khớp cơ chế `downloadCsv` đã dùng ở Audit/Report). */
-  exportTableXlsx(input: { sheetName: string; headers: string[]; rows: (string | number | null)[][] }): Promise<IpcResult<string>>;
+  exportTableXlsx(input: ExportTableInput): Promise<IpcResult<string>>;
 
   printHtmlToPdf(input: { html: string; defaultFileName: string; pageNumbers?: boolean }): Promise<IpcResult<{ path: string }>>;
   /** Xuất toàn bộ dữ liệu ra một tệp backup SQLite. Main mở hộp thoại lưu;

@@ -61,7 +61,7 @@ test('KTV không có qc.config bị chặn lập dải, hoàn dải và cấu h�
 test('Cấp qc.config thì KTV làm được; thu hồi thì bị chặn ngay ở lần ghi kế tiếp', (t) => {
   const { db, entry, sigma, auth, assay } = fixture(t);
   assert.deepEqual(auth.setNceCapabilities({ id: tech.userId, capabilities: ['qc.config'] }, admin).data.capabilities, ['qc.config']);
-  assert.equal(entry.applyLabRange({ data: { testId: assay.id, level: 1, reason } }, tech).ok, true);
+  assert.equal(entry.applyLabRange({ data: { testId: assay.id, level: 1, expectedFingerprint: entry.rangeCandidate(assay.id, 1).data.fingerprint, reason } }, tech).ok, true);
   assert.equal(sigma.saveTeaConfig({ testId: assay.id, source: 'clia' }, tech).ok, true);
   const grant = listActivity(db).find((row) => row.type === 'Phân quyền nghiệp vụ');
   assert.match(grant.detail, /không có quyền riêng → qc\.config/);
@@ -86,8 +86,13 @@ test('Mean/SD chỉnh tay lệch xa dải đề xuất được ghi rõ vào nh�
   const { db, entry, assay } = fixture(t);
   const proposed = entry.rangeCandidate(assay.id, 1).data.proposed;
   const wide = { mean: proposed.mean, sd: proposed.sd * 3 };
-  assert.equal(entry.applyLabRange({ data: { testId: assay.id, level: 1, reason, mean: wide.mean, sd: wide.sd } }, admin).ok, true);
+  const data = { testId: assay.id, level: 1, expectedFingerprint: entry.rangeCandidate(assay.id, 1).data.fingerprint, reason, ...wide };
+  for (const justification of [undefined, ' 123456789 ', 1234567890]) {
+    assert.equal(entry.applyLabRange({ data: { ...data, justification } }, admin).error.code, 'justification-required');
+  }
+  assert.equal(entry.applyLabRange({ data: { ...data, justification: 'Đã đối chiếu hồ sơ thẩm định' } }, admin).ok, true);
   const row = listActivity(db).find((item) => item.type === 'Thiết lập dải QC mới');
+  assert.match(row.detail, /Giải trình vượt ngưỡng: Đã đối chiếu hồ sơ thẩm định/);
   assert.match(row.detail, /chỉnh thủ công \(đề xuất Mean/);
   assert.match(row.detail, /SD tay gấp 3\.00 lần/);
   assert.match(row.detail, /VƯỢT NGƯỠNG CẢNH BÁO/);

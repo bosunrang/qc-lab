@@ -1,0 +1,872 @@
+import './helpers/renderer-imports.mjs';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+const require = createRequire(import.meta.url);
+const { openDatabase } = require('../../app-dist/main/db/open-database.js');
+const { createInventoryHandlers } = require('../../app-dist/main/ipc/inventory-handlers.js');
+const { applySchema } = require('../../app-dist/main/db/schema.js');
+const { availableStock, movementBalances, stockLedger, stockAmount, daysLeft } = require('../../app-dist/main/domain/inventory.js');
+const { countIssue } = require('../../app-dist/main/domain/inventory-count.js');
+const { dumpAllTables, recordsLostByRestore, restoreAllTables, restoreAllTablesFromFile } = require('../../app-dist/main/db/table-io.js');
+const { writeSafetySnapshot } = require('../../app-dist/main/db/sqlite-backup.js');
+
+const admin = { userId:'admin', name:'Thủ kho', username:'admin', role:'admin', clientId:'master' };
+const tech = { ...admin,userId:'ktv',role:'technician',clientId:'station' };
+const viewer = { ...tech,role:'viewer' };
+const product = { kind:'item', id:'', code:'001', name:'Vật tư A', category:'Chung', unit:'Hộp', sourceCode:'N',
+  active:true, trackLot:true, trackExpiry:true, decimals:0 };
+const row = (itemId, quantity, lot='0001', expiry='2099-12-31') => ({itemId, quantity:String(quantity), lot, expiry});
+const voucher = (kind, lines, day='2025-01-02') => ({kind,lines,day,number:'',recipient:'',note:'Đã đối chiếu'});
+function setup(t) {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  let copies = 0, seq = 0;
+  const api = createInventoryHandlers(db, () => { copies++; return 'pre-inventory-test.sqlite'; });
+  const data = () => api.read().data;
+  const request = (draft) => ({ requestId:'request-'+(++seq),revision:data().revision,draft });
+  const save = draft => {
+    const r = api.save(request(draft),admin);
+    assert.ok(r.ok,r.error?.message);
+    return r.data;
+  };
+  const total = () => stockLedger(data(),'','2099-01-01').lots.map(l => l.end);
+  return { db, api, data, request, save, total, copies:() => copies };
+}
+
+test('kho · kiểm ngày máy chủ khi ghi nhưng vẫn cho nhập bù và thử lại cùng lệnh', t => {
+  const {data,save,api,request} = setup(t);
+  const id = save(product);
+  const cmd = request(voucher('in',[row(id,3)]));
+  const stale = {...cmd,expectedToday:'2000-01-01'};
+  assert.equal(api.post(stale,tech).error.code,'inventory.day');
+  assert.equal(data().vouchers.length,0);
+  const result = api.post({...cmd,expectedToday:data().today},tech);
+  assert.ok(result.ok,result.error?.message);
+  assert.deepEqual(api.post(stale,tech),result);
+  assert.equal(data().vouchers[0].day,cmd.draft.day);
+  assert.equal(data().vouchers.length,1);
+});
+
+test('kho · Lô mới theo từng mặt hàng và số lô, chỉ ở dòng xuất sử dụng đầu tiên', t => {
+  const { data, save } = setup(t);
+  const a = save(product);
+  const b = save({...product,name:'Vật tư B',code:'002'});
+  const c = save({...product,name:'Vật tư C',code:'003',trackLot:false,trackExpiry:false});
+  save(voucher('in',[row(a,8),row(a,4,'0002'),row(b,3),row(c,4,'','')]));
+  save(voucher('dispose',[row(a,1)]));
+  const first = save(voucher('out',[row(a,1),row(a,1),row(b,1),row(c,1,'','')]));
+  const next = save(voucher('out',[row(a,1),row(a,1,'0002'),row(b,1)]));
+  const snapshot = data();
+  const marked = snapshot.lines.filter(l => l.is_first_out);
+  assert.equal(marked.length,3);
+  assert.deepEqual(marked.filter(l => l.voucher_id === first).map(l => l.position),[1,3]);
+  assert.deepEqual(marked.filter(l => l.voucher_id === next).map(l => l.position),[2]);
+  assert.equal(snapshot.vouchers.find(v => v.id === first).note,'Đã đối chiếu');
+});
+
+test('kho · Lô mới theo ngày nghiệp vụ, giữ thứ tự khi sửa và chuyển sang lần xuất kế nếu xoá hoặc đảo', t => {
+  const { data, save, api } = setup(t);
+  const a = save(product);
+  save(voucher('in',Array.from({length:200},() => row(a,1))));
+  const issue = day => save(voucher('out',[row(a,1)],day));
+  const lineId = id => data().lines.find(l => l.voucher_id === id).id;
+  const marked = snapshot => snapshot.lines.filter(l => l.is_first_out).map(l => l.voucher_id);
+  const later = issue('2025-01-04');
+  const first = issue('2025-01-03');
+  const second = issue('2025-01-03');
+  const page = from => api.read({from,to:'2025-01-04',kind:'out',page:1}).data;
+  assert.deepEqual(marked(data()),[first]);
+  assert.deepEqual(marked(page('2025-01-04')),[]);
+  const revise = (id,n) => save({kind:'editMovement',voucherId:id,lineId:lineId(id),day:'2025-01-03',line:row(a,n),note:'Giao ca'});
+  const edited = revise(revise(first,2),3);
+  assert.deepEqual(marked(page('')),[edited]);
+  save({kind:'deleteMovement',voucherId:edited,lineId:lineId(edited)});
+  assert.deepEqual(marked(data()),[second]);
+  save({kind:'reverse',voucherId:second,reason:'Trả lại'});
+  assert.deepEqual(marked(page('')),[later]);
+  assert.deepEqual(marked(data()),[later]);
+});
+
+test('kho · phân trang SQLite khớp sổ đầy đủ sau đổi ngày, sửa nhiều lần, đảo và xoá phiếu', t => {
+  const {db,data,save,api,total} = setup(t);
+  const item = save(product);
+  const submit = (kind,n,day) => save(voucher(kind,[row(item,n)],day));
+  const first = submit('in',6);
+  const second = submit('in',2);
+  const getLine = id => db.prepare('SELECT id FROM inventory_lines WHERE voucher_id=?').get(id).id;
+  for (let n=0;n<207;n++) submit(n%2 ? 'out' : 'in',n%2 ? 1 : 2,'2025-01-03');
+  const revise = (id,n) => save({kind:'editMovement',voucherId:id,lineId:getLine(id),day:'2025-01-04',line:row(item,n),note:'Giao ca'});
+  const latest = revise(revise(first,5),4);
+  save({kind:'deleteMovement',voucherId:second,lineId:getLine(second)});
+  const reversed = submit('out',1,'2025-01-04');
+  save({kind:'reverse',voucherId:reversed,reason:'Đã nhận lại'});
+  const all = data();
+  const ledger = stockLedger(all,'',all.today);
+  const ids = new Set(all.vouchers.map(v => v.reverse_of));
+  for (const kind of ['','in','out']) {
+    const expected = ledger.movements.filter(e => !kind || e.voucher.kind === kind)
+      .sort((a,b) => b.voucher.day.localeCompare(a.voucher.day) || b.voucher.seq-a.voucher.seq || a.line.position-b.line.position);
+    const collected = [];
+    for (let page=1;page<=Math.ceil(expected.length/50);page++) {
+      const result = api.read({from:'',to:all.today,kind,page});
+      assert.ok(result.ok,result.error?.message);
+      const part = result.data;
+      assert.deepEqual(part.journal,{page,total:expected.length,active:expected.filter(e => !ids.has(e.voucher.id)).length});
+      assert.throws(() => stockLedger(part,'',all.today),/đủ lịch sử/);
+      assert.ok(part.lines.length <= 50);
+      collected.push(...part.lines.map(line => line.id));
+    }
+    assert.deepEqual(collected,expected.map(e => e.line.id));
+  }
+  const query = {from:'2025-01-04',to:'2025-01-04',kind:'in',page:200};
+  const part = api.read(query).data;
+  assert.equal(part.journal.page,1);
+  assert.equal(part.lines.length,1);
+  assert.equal(part.lines[0].voucher_id,latest);
+  assert.ok(part.vouchers.some(v => v.id === first),'giữ phiếu tạo ban đầu ở ngoài kỳ');
+  assert.equal(api.read({...query,kind:'khác'}).ok,false);
+  assert.equal(api.read({...query,page:-1}).ok,false);
+  assert.equal(api.read({...query,to:'2025-01-01'}).ok,false);
+  const balance = total()[0];
+  submit('out',balance/1000,all.today);
+  assert.deepEqual(total(),[0]);
+  assert.throws(() => submit('out',1,all.today),/không đủ tồn/);
+  assert.deepEqual(total(),[0]);
+});
+
+test('kho · giữ quyền tài khoản cũ, chặn ghi ngoài vai trò và lệnh quản trị ở cổng nhập liệu', t => {
+  const {db,api,request} = setup(t);
+  db.exec("UPDATE app_meta SET value='19' WHERE key='schemaVersion'; INSERT INTO users(id,username,role) VALUES('t','t','technician')");
+  applySchema(db);
+  assert.ok(!JSON.parse(db.prepare("SELECT page_perms_json FROM users WHERE id='t'").get().page_perms_json).includes('inventory'));
+  assert.equal(api.save(request(product),tech).error.code,'forbidden');
+  assert.equal(api.post(request(product),admin).ok,false);
+  assert.equal(api.post(request(voucher('out',[])),viewer).error.code,'forbidden');
+});
+
+test('kho · chỉ quản trị được xoá mặt hàng chưa có phiếu, xoá cả tên cũ và ghi nhật ký một lần', t => {
+  const {db,api,data,save,request} = setup(t);
+  const id = save(product);
+  const draft = {kind:'deleteItem',id};
+  const stale = request(draft);
+  save({...product,id,name:'Mặt hàng đổi tên'});
+  assert.equal(api.save(stale,admin).ok,false);
+  assert.equal(api.save(request({...draft,id:'  '}),admin).ok,false);
+  const input = request(draft);
+  assert.equal(api.save(input,tech).error.code,'forbidden');
+  assert.equal(api.post(input,admin).ok,false);
+  assert.equal(data().aliases.length,1);
+  const result = api.save(input,admin);
+  assert.ok(result.ok,result.error?.message);
+  assert.deepEqual(api.save(input,admin),result);
+  assert.equal(data().revision,input.revision+1);
+  assert.equal(data().items.length,0);
+  assert.equal(data().aliases.length,0);
+  assert.equal(api.save(request(draft),admin).ok,false);
+  const log = db.prepare("SELECT detail FROM activity WHERE type='inventory.deleteItem' AND target=?").all(id);
+  assert.equal(log.length,1);
+  assert.match(log[0].detail,/Mặt hàng đổi tên/);
+  save(product);
+});
+
+test('kho · chặn xoá mặt hàng từng có giao dịch dù không theo dõi lô và đã xuất hết', t => {
+  const {data,save,total} = setup(t);
+  const id = save({...product,trackLot:false,trackExpiry:false});
+  const lines = [row(id,1,'','')];
+  save(voucher('in',lines));
+  save(voucher('out',lines));
+  assert.deepEqual(total(),[0]);
+  const before = data();
+  assert.throws(() => save({kind:'deleteItem',id}),/đã phát sinh giao dịch/);
+  assert.deepEqual(data(),before);
+});
+
+test('kho · lỗi nhật ký khi xoá giữ nguyên mặt hàng và tên đối chiếu', t => {
+  const {db,data,save} = setup(t);
+  const id = save(product);
+  save({...product,id,name:'Mặt hàng đổi tên'});
+  const before = data();
+  db.exec("CREATE TRIGGER bad_audit BEFORE INSERT ON activity BEGIN SELECT RAISE(ABORT,'audit'); END");
+  assert.throws(() => save({kind:'deleteItem',id}));
+  assert.deepEqual(data(),before);
+});
+
+test('kho · tự cấp mã duy nhất, bỏ qua mã cũ và giữ nguyên mã khi đổi thông tin', t => {
+  const { save, data } = setup(t);
+  save({ ...product,code:'vt-00001' });
+  const draft = { ...product,code:undefined,name:'Vật tư B',sourceCode:'00025' };
+  const id = save(draft);
+  save({ ...draft,code:'',name:'Vật tư C',sourceCode:'' });
+  const current = () => data().items.find(i => i.id === id);
+  assert.equal(current().code,'VT-00002');
+  assert.equal(current().source_code,'00025');
+  assert.equal(data().items.find(i => i.name === 'Vật tư C').code,'VT-00003');
+  save({ ...draft,id,name:'Vật tư đổi tên',sourceCode:'00701',decimals:2,active:false });
+  assert.equal(current().code,'VT-00002');
+  assert.equal(current().source_code,'00701');
+  assert.equal(current().decimals,2);
+  assert.equal(current().active,0);
+});
+
+test('kho · nâng cấp danh mục giữ ĐVT và lưu đơn vị cung cấp riêng cả khi đã nhập kho', t => {
+  const { db, data, save } = setup(t);
+  const id = save(product);
+  db.exec("ALTER TABLE inventory_items DROP COLUMN supplier; UPDATE app_meta SET value='20' WHERE key='schemaVersion'");
+  applySchema(db);
+  assert.equal(data().items[0].unit, 'Hộp');
+  assert.equal(data().items[0].supplier, '');
+  save(voucher('in',[row(id,1)]));
+  save({...product,id,supplier:'  Nhà cung cấp A  '});
+  save({...product,id,name:'Tên mới'});
+  assert.equal(data().items[0].supplier, 'Nhà cung cấp A');
+  assert.equal(data().items[0].unit, 'Hộp');
+  assert.throws(() => save({...product,id,supplier:'X'.repeat(251)}), /Đơn vị cung cấp/);
+  save({...product,id,supplier:''});
+  assert.equal(data().items[0].supplier, '');
+});
+
+test('kho · tạo và sửa phiếu nhập cùng kiểm hạn, lỗi không để lại lô hay phiếu huỷ', t => {
+  const {api,request,save,data} = setup(t);
+  const item = save(product);
+  const before = data();
+  const expired = row(item,1,'B','2025-01-01');
+  const create = api.post(request(voucher('in',[row(item,2,'A'),expired])),tech);
+  assert.equal(create.error.code,'inventory.expiry');
+  assert.match(create.error.message,/Dòng 2/);
+  assert.deepEqual(data(),before);
+
+  const voucherId = save(voucher('in',[row(item,1,'B','2025-01-02')]));
+  const recorded = data();
+  const edit = api.save(request({kind:'editMovement',voucherId,lineId:recorded.lines[0].id,
+    day:'2025-01-03',note:'',line:row(item,1,'B','2025-01-02')}),admin);
+  assert.equal(edit.error.code,'inventory.expiry');
+  assert.deepEqual(data(),recorded);
+});
+
+test('kho · trả mã đúng ô cho danh mục, dòng phiếu và sổ sử dụng', t => {
+  const {api,request,save,data} = setup(t);
+  const item = save(product);
+  save(voucher('in',[row(item,2)]));
+  const out = save(voucher('out',[row(item,1)]));
+  const before = data();
+  const usage = {kind:'usage',id:'',lineId:before.lines.find(l => l.voucher_id === out).id,quantity:'1',
+    opened:'2025-01-03',ended:'',operator:'An',result:'',evidence:'',note:''};
+  for (const [draft,field] of [
+    [{...product,name:' '},'name'],[{...product,unit:''},'unit'],[{...product,code:'002'},'name'],
+    [voucher('in',[row(item,'x')]),'quantity'],[voucher('in',[row(item,'1,5')]),'quantity'],
+    [voucher('in',[row(item,1,'')]),'lot'],[{...usage,operator:''},'operator'],
+    [{...usage,quantity:'2'},'quantity'],[{...usage,opened:'2025-01-01'},'opened'],
+    [{...usage,ended:'2025-01-02'},'ended'],[{...usage,result:'Đạt'},'evidence'],
+  ]) assert.equal(api.save(request(draft),admin).error.code,'inventory.' + field);
+  assert.deepEqual(data(),before);
+});
+
+test('kho · giữ mã và lô có số 0 đầu, tách mặt hàng, kiểm số lẻ và hạn', t => {
+  const {save,data,total} = setup(t);
+  const a = save(product);
+  const b = save({...product,name:'Vật tư B',code:'002',decimals:2});
+  const c = save({...product,name:'Vật tư C',code:'003',trackLot:false,trackExpiry:false});
+  assert.throws(() => save(voucher('in',[row(a,1,'0001','')])));
+  save(voucher('in',[row(a,7),row(b,'1,25'),row(c,8,'','')]));
+  assert.deepEqual(total(),[7000,1250,8000]);
+  assert.equal(data().lots[0].lot,'0001');
+  assert.throws(() => save(voucher('in',[row(a,1,'0001','2099-11-30')])),/2099-12-31/);
+  assert.throws(() => save(voucher('out',[row(b,0.011)])));
+  assert.throws(() => stockAmount('0',3));
+  save({...product,id:a,name:'Vật tư đổi tên'});
+  assert.equal(data().aliases[0].name,product.name);
+  assert.ok(data().lines.some(l => l.item_name === product.name));
+  assert.throws(() => save({...product,id:a,unit:'Chai'}));
+  save(voucher('in',[row(a,1,'cũ','2025-01-20')]));
+  assert.throws(() => save(voucher('out',[row(a,1,'cũ','2025-01-20')],'2025-01-21')),/hết hạn/);
+  for (const days of [-1,0,30,31,90,91]) {
+    const end = new Date(Date.parse('2026-01-01') + days*86400000).toISOString().slice(0,10);
+    assert.equal(daysLeft(end,'2026-01-01'),days);
+    const lot = { end:1234, item:{ active:1,track_expiry:1 }, expiry:end };
+    assert.equal(availableStock(lot,'2026-01-01'),days < 0 ? 0 : 1234);
+    assert.equal(availableStock({...lot,expiry:''},'2026-01-01'),0);
+  }
+});
+
+test('kho · xuất bù và sửa phiếu kiểm hạn theo ngày giao dịch, kể cả ngày cuối', t => {
+  const {save,data,total} = setup(t);
+  const item = save(product);
+  const line = n => row(item,n,'001','2025-12-12');
+  save(voucher('in',[line(7)],'2025-12-09'));
+  const issue = save(voucher('out',[line(2)],'2025-12-10'));
+  const edit = {kind:'editMovement',voucherId:issue,lineId:data().lines.find(l => l.voucher_id===issue).id,
+    day:'2025-12-10',line:line(3),note:'Sửa số lượng'};
+  assert.throws(() => save({...edit,day:'2025-12-13'}),/hết hạn/);
+  save(edit);
+  save(voucher('out',[line(1)],'2025-12-12'));
+  assert.throws(() => save(voucher('out',[line(1)],data().today)),/hết hạn/);
+  assert.deepEqual(total(),[3000]);
+});
+
+test('kho · xuất huỷ lô hết hạn tách khỏi xuất sử dụng, cần lý do, theo mốc kiểm kê và huỷ phiếu tại ngày gốc', t => {
+  const {db,api,request,save,data,total} = setup(t);
+  const item = save(product);
+  const line = n => row(item,n,'H1','2025-03-31');
+  save(voucher('in',[line(6)],'2025-01-02'));
+  save(voucher('out',[line(1)],'2025-02-01'));
+  const dispose = (n,day,note='Hết hạn') => ({...voucher('dispose',[line(n)],day),note});
+  // Hàng đã hết hạn không xuất sử dụng được nhưng vẫn huỷ được.
+  assert.throws(() => save(voucher('out',[line(1)],'2025-04-02')),/hết hạn/);
+  assert.throws(() => save(dispose(1,'2025-04-02','')),/lý do huỷ/);
+  assert.equal(api.post(request(dispose(1,'2025-04-02')),tech).ok,false);
+  assert.throws(() => save(dispose(6,'2025-04-02')),/không đủ tồn/);
+  assert.throws(() => save({...dispose(1,'2025-04-02'),lines:[row(item,1,'KHÔNG CÓ','2025-03-31')]}),/Không có lô/);
+  // Hàng ngừng dùng vẫn được huỷ phần tồn còn lại.
+  save({...product,id:item,active:false});
+  const first = save(dispose(2,'2025-04-02'));
+  const ledger = stockLedger(data(),'2025-04-01','2025-04-30').lots[0];
+  assert.deepEqual([ledger.start,ledger.incoming,ledger.outgoing,ledger.disposed,ledger.adjustment,ledger.end],[5000,0,0,2000,0,3000]);
+  assert.equal(data().vouchers.find(v => v.id===first).number.slice(0,3),'XH-');
+  // Mốc kiểm kê khoá cả lập mới lẫn huỷ phiếu xuất huỷ trước ngày chốt.
+  save(voucher('count',[line(3)],'2025-04-05'));
+  assert.throws(() => save(dispose(1,'2025-04-04')),/chốt kiểm kê/);
+  const cancel = voucherId => save({kind:'reverse',voucherId,reason:'Ghi nhầm lô'});
+  assert.throws(() => cancel(first),/chốt kiểm kê/);
+  const second = save(dispose(1,'2025-04-06'));
+  assert.deepEqual(total(),[2000]);
+  assert.equal(api.save(request({kind:'reverse',voucherId:second,reason:'Sai'}),tech).ok,false);
+  cancel(second);
+  assert.deepEqual(total(),[3000]);
+  // Phiếu huỷ bỏ lượng huỷ từ ngày gốc, không ghi nhập giả vào hôm nay.
+  const after = stockLedger(data(),'2025-04-06',data().today).lots[0];
+  assert.deepEqual([after.disposed,after.adjustment],[0,0]);
+  assert.throws(() => cancel(second),/không hợp lệ/);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM activity WHERE type='inventory.cancelDispose'").get().n,1);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM activity WHERE type='inventory.dispose'").get().n,2);
+  const page = api.read({from:'',to:data().today,kind:'dispose',page:1});
+  assert.ok(page.ok,page.error?.message);
+});
+
+test('kho · nháp không trừ tồn, phân quyền, không coi ô trống là 0, chốt và huỷ có lý do', t => {
+  const {db,save,api,request,data,total} = setup(t);
+  const item = save(product);
+  const receipt = save(voucher('in',[row(item,10)]));
+  const line = data().lines.find(l => l.voucher_id===receipt);
+  const draft = {kind:'countDraft',id:'',day:data().today,rows:[{lotId:line.lot_id,quantity:'',note:''}]};
+  assert.equal(api.post(request(draft),viewer).ok,false);
+  const first = api.post(request(draft),tech);
+  assert.ok(first.ok,first.error?.message);
+  const id = first.data;
+  assert.equal(data().counts[0].rows[0].actual,null);
+  const close = {kind:'closeCount',id};
+  assert.throws(() => save(close),/Chưa nhập/);
+  const zero = {...draft,id,rows:[{...draft.rows[0],quantity:'0'}]};
+  save(zero);
+  assert.throws(() => save(close),/giải trình/);
+  zero.rows[0].note='Hư hỏng';
+  save(zero);
+  assert.deepEqual(total(),[10000]);
+  const cmd = request(close);
+  assert.equal(api.post(cmd,tech).ok,false);
+  assert.equal(api.save(cmd,tech).ok,false);
+  const done = api.save(cmd,admin);
+  assert.ok(done.ok,done.error?.message);
+  assert.deepEqual(api.save(cmd,admin),done);
+  assert.deepEqual(total(),[0]);
+  assert.throws(() => save(close),/chốt/);
+  assert.throws(() => save(zero),/nháp/);
+  assert.throws(() => save(voucher('in',[row(item,1)],data().today)),/chốt kiểm kê/);
+  assert.throws(() => save({kind:'deleteMovement',voucherId:receipt,lineId:line.id}),/chốt kiểm kê/);
+  const cancel = {kind:'reverse',voucherId:done.data,reason:'Đếm lại'};
+  assert.throws(() => save({...cancel,reason:''}),/lý do/);
+  assert.equal(api.save(request(cancel),tech).ok,false);
+  const backup = dumpAllTables(db);
+  save(cancel);
+  assert.deepEqual(total(),[10000]);
+  assert.throws(() => save(cancel),/không hợp lệ/);
+  save(voucher('in',[row(item,1)],data().today));
+  const restored = openDatabase(':memory:');
+  t.after(() => restored.close());
+  restoreAllTables(restored,backup);
+  const snapshot = createInventoryHandlers(restored).read().data;
+  assert.deepEqual(snapshot.counts,data().counts);
+  assert.equal(stockLedger(snapshot,'',snapshot.today).lots[0].end,0);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM activity WHERE type='inventory.cancelCount'").get().n,1);
+});
+
+test('kho · kiểm kê cố định số thực đếm của riêng từng lô và chặn thay đổi qua cả hai phía khi sửa', t => {
+  const {save,data} = setup(t);
+  const item = save(product);
+  const incoming = (qty,day,lot) => save(voucher('in',[row(item,qty,lot)],day));
+  incoming(10,'2025-01-01');
+  const id = incoming(4,'2025-01-02');
+  save(voucher('out',[row(item,3)],'2025-01-03'));
+  const first = save(voucher('count',[row(item,9)],'2025-01-04'));
+  assert.equal(data().counts[0].rows[0].actual,9000);
+  const change = (voucherId,day,lot) => save({kind:'editMovement',voucherId,
+    lineId:data().lines.find(l => l.voucher_id===voucherId).id,day,line:row(item,6,lot),note:''});
+  assert.throws(() => change(id,'2025-01-02'),/chốt kiểm kê/);
+  assert.throws(() => change(id,'2025-01-06','B'),/chốt kiểm kê/);
+  assert.throws(() => incoming(2,'2025-01-04'),/chốt kiểm kê/);
+  const b = incoming(2,'2025-01-02','B');
+  assert.throws(() => change(b,'2025-01-03'),/chốt kiểm kê/);
+  assert.equal(stockLedger(data(),'','2025-01-04').lots.find(l => l.lot==='0001').end,9000);
+  incoming(1,'2025-01-05');
+  const second = save(voucher('count',[row(item,10)],'2025-01-06'));
+  const undo = voucherId => save({kind:'reverse',voucherId,reason:'Sai phiếu'});
+  assert.match(countIssue(data(),data().counts.find(c => c.voucher_id===first)),/mới hơn/);
+  assert.throws(() => undo(first),/mới hơn/);
+  undo(second);
+  assert.equal(countIssue(data(),data().counts.find(c => c.voucher_id===first)),'');
+  assert.throws(() => incoming(1,'2025-01-04'),/chốt kiểm kê/);
+  undo(first);
+  change(id,'2025-01-02');
+});
+
+test('kho · giữ dữ liệu kiểm kê cũ khi nâng cấp và không huỷ chốt nếu gây âm tồn', t => {
+  const {db,save,data,total} = setup(t);
+  const id = save(product);
+  save(voucher('in',[row(id,2)]));
+  const count = save(voucher('count',[row(id,7)],'2025-01-03'));
+  const expected = data().counts[0];
+  db.exec("DROP TABLE inventory_counts; UPDATE app_meta SET value='23' WHERE key='schemaVersion'");
+  applySchema(db);
+  assert.deepEqual(data().counts[0],expected);
+  save(voucher('out',[row(id,5)],'2025-01-04'));
+  assert.match(countIssue(data(),expected),/không đủ tồn/);
+  assert.throws(() => save({kind:'reverse',voucherId:count,reason:'Nhập sai'}),/không đủ tồn/);
+  assert.throws(() => save(voucher('out',[row(id,1)],'2025-01-03')),/chốt kiểm kê/);
+  assert.equal(data().vouchers.length,3);
+  assert.deepEqual(total(),[2000]);
+});
+
+test('kho · nháp nhiều lô giữ số lẻ, chặn trùng lô, lỗi nhật ký không để lại phiếu chốt', t => {
+  const {db,api,request,save,data,total} = setup(t);
+  const id = save({...product,decimals:2});
+  save(voucher('in',[row(id,2),row(id,3,'0002')]));
+  const rows = data().lots.map(l => ({lotId:l.id,quantity:'1,23',note:'Kiểm đếm'}));
+  const draft = {kind:'countDraft',id:'',day:data().today,rows};
+  assert.throws(() => save({...draft,rows:[rows[0],rows[0]]}),/lặp/);
+  assert.throws(() => save({...draft,rows:[{...rows[0],quantity:'1,234'}]}),/thập phân/);
+  const saved = save(draft);
+  const command = request({kind:'closeCount',id:saved});
+  db.exec("CREATE TRIGGER count_audit BEFORE INSERT ON activity BEGIN SELECT RAISE(ABORT,'audit'); END");
+  assert.equal(api.save(command,admin).ok,false);
+  assert.equal(data().counts[0].voucher_id,null);
+  assert.deepEqual(total(),[2000,3000]);
+  db.exec('DROP TRIGGER count_audit');
+  assert.ok(api.save(command,admin).ok);
+  assert.deepEqual(total(),[1230,1230]);
+});
+
+test('kho · từ chối chốt nháp lệch tồn sổ và hoàn tác nếu điều chỉnh làm âm tồn về sau', t => {
+  const {save,data,total} = setup(t);
+  const item = save(product);
+  save(voucher('in',[row(item,10)]));
+  const draft = {kind:'countDraft',id:'',day:'2025-01-04',rows:[{lotId:data().lots[0].id,quantity:'1',note:'Lệch'}]};
+  const id = save(draft);
+  save(voucher('in',[row(item,2)],'2025-01-03'));
+  assert.match(countIssue(data(),data().counts[0]),/đã thay đổi/);
+  assert.throws(() => save({kind:'closeCount',id}),/đã thay đổi/);
+  save({...draft,id});
+  assert.equal(countIssue(data(),data().counts[0]),'');
+  save(voucher('out',[row(item,5)],'2025-01-05'));
+  save(voucher('in',[row(item,5)],'2025-01-05'));
+  assert.match(countIssue(data(),data().counts[0]),/không đủ tồn/);
+  assert.throws(() => save({kind:'closeCount',id}),/không đủ tồn/);
+  assert.equal(data().counts[0].voucher_id,null);
+  assert.deepEqual(total(),[12000]);
+});
+
+test('kho · giữ ngày kiểm kê và từ chối sửa hoặc chốt phiên bản nháp đã cũ', t => {
+  const {api,save,request,data,total} = setup(t);
+  const item = save(product);
+  save(voucher('in',[row(item,6)]));
+  const line = {lotId:data().lots[0].id,quantity:'6',note:''};
+  const draft = {kind:'countDraft',id:'',day:'2025-01-03',rows:[line]};
+  const id = save(draft);
+  const oldEdit = request({...draft,id});
+  const oldClose = request({kind:'closeCount',id});
+  assert.equal(data().counts[0].row_version,1);
+  assert.throws(() => save({...draft,id,day:'2025-01-04'}),/đổi ngày/);
+  save({...draft,id,rows:[{...line,quantity:'4',note:'Hỏng'}]});
+  assert.equal(data().counts[0].row_version,2);
+  assert.match(api.post(oldEdit,tech).error.message,/vừa thay đổi/);
+  assert.match(api.save(oldClose,admin).error.message,/vừa thay đổi/);
+  assert.deepEqual(total(),[6000]);
+  save({kind:'closeCount',id});
+  assert.deepEqual(total(),[4000]);
+});
+
+test('kho · đối chiếu lại từng dòng đã lưu khi chốt, kể cả sau khi khôi phục dữ liệu', t => {
+  const {db,save,data,total} = setup(t);
+  const item = save(product);
+  save(voucher('in',[row(item,6)]));
+  const id = save({kind:'countDraft',id:'',day:data().today,rows:[{lotId:data().lots[0].id,quantity:'4',note:'Hỏng'}]});
+  const line = data().counts[0].rows[0];
+  for (const [rows,error] of [
+    [[line,line],/lặp/], [[{...line,actual:4200}],/không hợp lệ/], [[{...line,unit:'Chai'}],/đã thay đổi/],
+  ]) {
+    db.prepare('UPDATE inventory_counts SET lines_json=? WHERE id=?').run(JSON.stringify(rows),id);
+    assert.match(countIssue(data(),data().counts[0]),error);
+    assert.throws(() => save({kind:'closeCount',id}),error);
+    assert.deepEqual(total(),[6000]);
+  }
+});
+
+test('kho · cộng cùng lô, ghi lùi, đảo phiếu và kiểm kê không tạo tồn âm', t => {
+  const {save,data,total} = setup(t);
+  const a = save(product);
+  const receipt = save(voucher('in',[row(a,8)]));
+  assert.throws(() => save(voucher('out',[row(a,6),row(a,3)])),/dòng 2/);
+  const issue = save(voucher('out',[row(a,3)],'2025-02-01'));
+  assert.throws(() => save(voucher('out',[row(a,6)],'2025-01-05')));
+  assert.throws(() => save({kind:'reverse',voucherId:receipt,reason:'Sai số'}));
+  assert.equal(data().vouchers.length,2);
+  const monthly = stockLedger(data(),'2025-02-01','2025-02-28').lots[0];
+  assert.deepEqual([monthly.start,monthly.incoming,monthly.outgoing,monthly.end],[8000,0,3000,5000]);
+  save({kind:'request',voucherId:issue,reason:'Kiểm tra lại'});
+  const reverse = {kind:'reverse',voucherId:issue,reason:'Sai lô'};
+  save(reverse);
+  assert.throws(() => save(reverse));
+  assert.deepEqual(total(),[8000]);
+  assert.throws(() => save(voucher('opening',[row(a,1)])));
+  save(voucher('count',[row(a,6)],data().today));
+  assert.deepEqual(total(),[6000]);
+});
+
+test('kho · tách chốt đầu, kiểm kê và đảo phiếu khỏi lượng nhập xuất theo kỳ', t => {
+  const {save,data} = setup(t);
+  const a = save(product);
+  save(voucher('opening',[row(a,10)],'2025-01-01'));
+  save(voucher('in',[row(a,4)],'2025-01-02'));
+  const issue = save(voucher('out',[row(a,3)],'2025-01-03'));
+  save(voucher('count',[row(a,9)],'2025-01-04'));
+  save({kind:'reverse',voucherId:issue,reason:'Đã nhận lại'});
+  function check(from,to,expected) {
+    const {start,incoming,outgoing,adjustment,end} = stockLedger(data(),from,to).lots[0];
+    assert.deepEqual([start,incoming,outgoing,adjustment,end],expected.map(n => n * 1000));
+    assert.equal(start + incoming - outgoing + adjustment,end);
+  }
+  check('','2025-01-01',[0,0,0,10,10]);
+  check('2025-01-02','2025-01-04',[10,4,3,-2,9]);
+  check('2025-01-05',data().today,[9,0,0,3,12]);
+  check('',data().today,[0,4,3,11,12]);
+});
+
+test('kho · giới hạn xuất lùi ngày tính cả số dư thấp nhất trước lần bổ sung hàng', t => {
+  const {save,data,total} = setup(t);
+  const a = save(product);
+  save(voucher('in',[row(a,10),row(a,2,'0002')]));
+  save(voucher('out',[row(a,8)],'2025-01-04'));
+  save(voucher('in',[row(a,20)],'2025-01-04'));
+  const ledger = stockLedger(data(),'',data().today);
+  const limits = movementBalances(ledger,'2025-01-03');
+  const first = limits.get(ledger.lots[0].id);
+  assert.deepEqual([first.onHand,first.before,first.minimum],[10000,10000,2000]);
+  assert.equal(limits.get(ledger.lots[1].id).minimum,2000);
+  assert.throws(() => save(voucher('out',[row(a,3)],'2025-01-03')),/không đủ tồn/);
+  save(voucher('out',[row(a,2)],'2025-01-03'));
+  assert.deepEqual(total(),[20000,2000]);
+});
+
+test('kho · sửa phiếu nhập phát hiện thiếu tồn lô cũ dù đã được bổ sung trước ngày mới', t => {
+  const {save,data,total} = setup(t);
+  const item = save(product);
+  const receipt = save(voucher('in',[row(item,5)]));
+  save(voucher('out',[row(item,4)],'2025-01-03'));
+  save(voucher('in',[row(item,10)],'2025-01-04'));
+  const ledger = stockLedger(data(),'',data().today);
+  const {line} = ledger.movements[0];
+  const at = day => movementBalances(ledger,day,line.id).get(line.lot_id);
+  assert.equal(at('2025-01-02').shortBefore,false);
+  assert.equal(at('2025-01-02').minimum,-4000);
+  assert.equal(at('2025-01-04').shortBefore,true);
+  assert.equal(at('2025-01-04').before,6000);
+  const edit = {kind:'editMovement',voucherId:receipt,lineId:line.id,note:'Đổi phiếu'};
+  assert.throws(() => save({...edit,day:'2025-01-04',line:row(item,5)}),/không đủ tồn/);
+  assert.throws(() => save({...edit,day:'2025-01-02',line:row(item,5,'khác')}),/không đủ tồn/);
+  assert.deepEqual(total(),[11000]);
+});
+
+test('kho · sửa phiếu giữ vị trí trong ngày và chỉ hoàn lượng của dòng được chọn', t => {
+  const {save,data} = setup(t);
+  const a = save(product);
+  save(voucher('in',[row(a,10)]));
+  const id = save(voucher('out',[row(a,3),row(a,5)],'2025-01-03'));
+  save(voucher('in',[row(a,20)],'2025-01-03'));
+  const ledger = stockLedger(data(),'',data().today);
+  const { line } = ledger.movements.find(e => e.voucher.id === id);
+  const at = day => movementBalances(ledger,day,line.id).get(line.lot_id);
+  assert.equal(at('2025-01-02').minimum,5000);
+  assert.equal(at('2025-01-03').onHand,22000);
+  assert.equal(at('2025-01-03').minimum,5000);
+  assert.equal(at('2025-01-04').minimum,25000);
+  const edit = {kind:'editMovement',voucherId:id,lineId:line.id,day:'2025-01-03',note:'Đã đối chiếu'};
+  assert.throws(() => save({...edit,line:row(a,6)}),/không đủ tồn/);
+  save({...edit,line:row(a,5)});
+});
+
+test('kho · sửa và xoá giao dịch giữ chứng từ gốc, tính lại đúng thứ tự và không nhân đôi biến động', t => {
+  const {db,data,api,request,save,total} = setup(t);
+  const a = save(product);
+  const receipt = save(voucher('in',[row(a,8)]));
+  const issue = save(voucher('out',[row(a,5)]));
+  db.exec("ALTER TABLE inventory_vouchers DROP COLUMN replaces_id; UPDATE app_meta SET value='21' WHERE key='schemaVersion'");
+  applySchema(db);
+  const lineId = id => data().lines.find(l => l.voucher_id === id).id;
+  const change = {kind:'editMovement',voucherId:receipt,lineId:lineId(receipt),day:'2025-01-02',line:row(a,6),note:'Đã sửa'};
+  const remove = id => ({kind:'deleteMovement',voucherId:id,lineId:lineId(id)});
+  assert.equal(api.save(request(change),tech).ok,false);
+  assert.equal(api.post(request(change),admin).ok,false);
+  assert.equal(api.post(request(remove(issue)),tech).ok,false);
+  assert.throws(() => save({kind:'request',voucherId:receipt,reason:'  '}),/lý do/);
+  assert.throws(() => save({...change,lineId:lineId(issue)}),/không thuộc/);
+  const before = data();
+  assert.throws(() => save(remove(receipt)),/không đủ tồn/);
+  assert.throws(() => save({...change,line:row(a,4)}),/không đủ tồn/);
+  assert.throws(() => save({...change,day:'2025-01-03'}),/không đủ tồn/);
+  assert.throws(() => save({...change,line:row(a,6,'khác')}),/không đủ tồn/);
+  assert.deepEqual(data(),before);
+  const update = request(change);
+  const result = api.save(update,admin);
+  assert.ok(result.ok,result.error?.message);
+  assert.deepEqual(api.save(update,admin),result);
+  const replacement = data().vouchers.find(v => v.id === result.data);
+  assert.equal(replacement.replaces_id,receipt);
+  assert.equal(replacement.note,'Đã sửa');
+  assert.equal(data().vouchers.find(v => v.reverse_of === receipt).note,'');
+  const ledger = stockLedger(data(),'2025-01-01','2025-01-31');
+  assert.deepEqual(ledger.movements.map(m => m.line.delta),[6000,-5000]);
+  assert.deepEqual(ledger.archived.map(m => m.line.delta),[8000]);
+  assert.deepEqual(total(),[1000]);
+  assert.throws(() => save(change));
+  assert.throws(() => save(remove(receipt)));
+  const again = save({...change,voucherId:result.data,lineId:lineId(result.data),line:row(a,9)});
+  const corrected = save({...change,voucherId:issue,lineId:lineId(issue),line:row(a,9)});
+  assert.deepEqual(total(),[0]);
+  save(remove(corrected));
+  assert.deepEqual(total(),[9000]);
+  save(remove(again));
+  assert.equal(stockLedger(data(),'',data().today).movements.length,0);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM activity WHERE type='inventory.editMovement'").get().n,3);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM activity WHERE type='inventory.deleteMovement'").get().n,2);
+});
+
+test('kho · giữ người tạo qua nhiều lần sửa và đổi kỳ, không đổi tác giả của từng phiên bản', t => {
+  const {api,data,request,save} = setup(t);
+  const item = save(product);
+  const first = api.post(request(voucher('in',[row(item,5)])),{...tech,name:'Người tạo'});
+  assert.ok(first.ok,first.error?.message);
+  function revise(id,day,quantity,actor) {
+    const lineId = data().lines.find(l => l.voucher_id === id).id;
+    const result = api.save(request({kind:'editMovement',voucherId:id,lineId,day,line:row(item,quantity),note:''}),actor);
+    assert.ok(result.ok,result.error?.message);
+    return result.data;
+  }
+  const second = revise(first.data,'2025-01-03',6,admin);
+  const last = revise(second,'2025-02-01',7,{...admin,userId:'admin2',name:'Người sửa cuối'});
+  const snapshot = data();
+  const original = snapshot.vouchers.find(v => v.id === first.data);
+  const ledger = stockLedger(snapshot,'2025-02-01','2025-02-28');
+  assert.equal(ledger.movements.length,1);
+  assert.equal(ledger.movements[0].voucher.actor,'Người sửa cuối');
+  assert.equal(original.actor,'Người tạo');
+  assert.equal(ledger.origins.get(last),original);
+  assert.equal(ledger.origins.get(second),original);
+  assert.equal(snapshot.vouchers.find(v => v.id === second).actor,admin.name);
+  assert.equal(ledger.origins.size,2);
+});
+
+test('kho · sửa và xoá đúng dòng phiếu cũ, bảo vệ sổ sử dụng và hoàn tác khi lỗi nhật ký', t => {
+  const {db,data,save,total} = setup(t);
+  const a = save(product);
+  const id = save(voucher('in',[row(a,8),row(a,2,'B')]));
+  const edit = {kind:'editMovement',voucherId:id,lineId:data().lines[1].id,day:'2025-01-02',note:'Đã đối chiếu',line:row(a,4,'B')};
+  const next = save(edit);
+  assert.deepEqual(total(),[8000,4000]);
+  const second = data().lines.find(l => l.voucher_id === next && l.position === 2);
+  const remove = {kind:'deleteMovement',voucherId:next,lineId:second.id};
+  const before = data();
+  db.exec("CREATE TRIGGER bad_audit BEFORE INSERT ON activity BEGIN SELECT RAISE(ABORT,'audit'); END");
+  assert.throws(() => save(remove));
+  assert.deepEqual(data(),before);
+  db.exec('DROP TRIGGER bad_audit');
+  save(remove);
+  assert.deepEqual(total(),[8000]);
+  const issue = save(voucher('out',[row(a,2)]));
+  const lineId = data().lines.find(l => l.voucher_id === issue).id;
+  save({kind:'usage',id:'',lineId,opened:'2025-01-03',ended:'',operator:'Thủ kho',quantity:'1',note:'',evidence:'',result:''});
+  assert.throws(() => save({...remove,voucherId:issue,lineId}),/sổ sử dụng/);
+  assert.throws(() => save({...edit,voucherId:issue,lineId}),/sổ sử dụng/);
+  assert.deepEqual(total(),[6000]);
+});
+
+test('kho · gửi lặp, hai máy cùng xuất và lỗi nhật ký không sinh phiếu dở dang', t => {
+  const {db,api,save,request,data,total} = setup(t);
+  const a = save(product);
+  save(voucher('opening',[row(a,2)]));
+  const one = request(voucher('out',[row(a,1)]));
+  const two = request(voucher('out',[row(a,2)]));
+  const first = api.post(one,tech);
+  assert.ok(first.ok);
+  assert.deepEqual(api.post(one,tech),first);
+  assert.equal(api.post(two,tech).ok,false);
+  assert.equal(api.post({...one,draft:two.draft},tech).ok,false);
+  db.exec("CREATE TRIGGER bad_audit BEFORE INSERT ON activity BEGIN SELECT RAISE(ABORT,'audit'); END");
+  assert.throws(() => save(voucher('in',[row(a,4,'0002')])));
+  assert.equal(data().vouchers.length,2);
+  assert.equal(data().lots.length,1);
+  assert.deepEqual(total(),[1000]);
+});
+
+test('kho · mở từng hộp không trừ kho lần nữa, cần căn cứ QC và giữ phiếu đã sử dụng', t => {
+  const {save,data,total} = setup(t);
+  const a = save(product);
+  save(voucher('in',[row(a,3)]));
+  const id = save(voucher('out',[row(a,2)]));
+  const d = {kind:'usage',id:'',lineId:data().lines.find(l => l.voucher_id === id).id,opened:'2025-01-03',ended:'',operator:'Thủ kho',quantity:'1',note:'',evidence:'',result:''};
+  assert.throws(() => save({...d,result:'Đạt'}));
+  const use = save(d);
+  save({...d,id:use,ended:'2025-01-04'});
+  save({...d,opened:'2025-01-04'});
+  assert.throws(() => save(d));
+  assert.throws(() => save({kind:'reverse',voucherId:id,reason:'Sai'}));
+  assert.equal(data().usages.length,2);
+  assert.deepEqual(total(),[1000]);
+});
+
+test('kho · phục hồi SQLite và gói bảng, phát hiện bản thiếu phiếu', t => {
+  const {db,save,total,data} = setup(t);
+  const dir = mkdtempSync(join(tmpdir(),'qc-stock-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const old = dumpAllTables(db);
+  const a = save(product);
+  save(voucher('in',[row(a,4)]));
+  const file = writeSafetySnapshot(db,dir,'inventory-test');
+  const saved = dumpAllTables(db);
+  assert.ok(recordsLostByRestore(db,{kind:'json',data:old}).some(r => r.table === 'inventory_lines'));
+  const other = setup(t);
+  restoreAllTablesFromFile(other.db,file);
+  assert.deepEqual(other.total(),total());
+  restoreAllTables(other.db,saved);
+  assert.deepEqual(other.data(),data());
+});
+
+test('kho · danh mục Product_Master độc lập giữ mã, bỏ qua tên cũ và không phát sinh phiếu', async t => {
+  const {api,db,data,save,copies} = setup(t);
+  const itemId = save(product);
+  save(voucher('in',[row(itemId,7)]));
+  save({...product,id:itemId,name:'Tên đã cập nhật',supplier:'Nhà cung cấp'});
+  const before = data();
+  const ExcelJS = require('exceljs');
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet('Product_Master');
+  sheet.addRow(['STT','Tên sản phẩm','ĐVT','Mã hàng','Nhóm']);
+  sheet.addRow([1,product.name,'Hộp','Khác','Khác']);
+  sheet.addRow([2,'00123 Sản phẩm A','Hộp','0007','Nhóm thử']);
+  sheet.addRow([3,'00124 Sản phẩm B','Hộp','0007','Nhóm thử']);
+  const input = {revision:before.revision,requestId:'catalog-001',content:(await book.xlsx.writeBuffer()).toString('base64')};
+  assert.equal((await api.preview(input,tech)).ok,false);
+  const preview = await api.preview(input,admin);
+  assert.ok(preview.ok,preview.error?.message);
+  const review = preview.data;
+  assert.deepEqual([review.catalog_rows.length,review.new_items,review.duplicates],[3,2,1]);
+  assert.deepEqual(review.catalog_rows.map(r => r.existing),[true,false,false]);
+  assert.equal((await api.import(input,tech)).ok,false);
+  assert.deepEqual(data(),before);
+  const saved = await api.import(input,admin);
+  assert.ok(saved.ok,saved.error?.message);
+  assert.deepEqual(await api.import(input,admin),saved);
+  const after = data();
+  assert.deepEqual(after.items.find(i => i.id === itemId),before.items[0]);
+  assert.deepEqual(after.items.filter(i => i.id !== itemId).map(i => [i.name,i.unit,i.source_code,i.category]),[
+    ['00123 Sản phẩm A','Hộp','0007','Nhóm thử'],['00124 Sản phẩm B','Hộp','0007','Nhóm thử'],
+  ]);
+  for (const key of ['lots','lines','vouchers','usages','aliases']) assert.deepEqual(after[key],before[key]);
+  const again = await api.import({...input,requestId:'catalog-002',revision:after.revision},admin);
+  assert.equal(again.data.duplicates,3);
+  assert.equal(again.data.new_items,0);
+  assert.deepEqual(data(),after);
+  assert.equal(copies(),1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM activity WHERE type='inventory.import'").get().n,1);
+});
+
+test('kho · giữ số 0 theo định dạng mã Excel và phát hiện trang giao dịch bất kể hoa thường', async t => {
+  const {api,data,copies} = setup(t);
+  const ExcelJS = require('exceljs');
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet('Product_Master');
+  sheet.addRow(['STT','Tên sản phẩm','ĐVT','Mã hàng','Nhóm']);
+  sheet.addRow([1,'Hàng thử','Hộp',17,'Chung']);
+  const code = sheet.getCell('D2');
+  code.numFmt = '00000';
+  const input = async () => ({revision:0,requestId:'catalog-code',content:(await book.xlsx.writeBuffer()).toString('base64')});
+  const preview = await api.preview(await input(),admin);
+  assert.equal(preview.data.catalog_rows[0].source_code,'00017');
+  code.value = 1234567890123456;
+  assert.match((await api.import(await input(),admin)).error.message,/dòng 2.*văn bản/);
+  code.value = '1234567890123456';
+  const extra = book.addWorksheet('in_out');
+  for (const name of ['in_out','INOUT_REPORT']) {
+    extra.name = name;
+    assert.equal((await api.import(await input(),admin)).ok,false);
+  }
+  assert.equal(copies(),0);
+  assert.equal(data().items.length,0);
+  book.removeWorksheet(extra.id);
+  assert.ok((await api.import(await input(),admin)).ok);
+  assert.equal(data().items[0].source_code,code.value);
+});
+
+test('kho · danh mục có dòng lỗi không được ghi một phần hoặc bỏ qua trang giao dịch sai mẫu', async t => {
+  const {api,data,save,copies} = setup(t);
+  save(product);
+  const before = data();
+  const ExcelJS = require('exceljs');
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet('Product_Master');
+  sheet.addRow(['STT','Tên sản phẩm','ĐVT','Mã hàng','Nhóm']);
+  sheet.addRow([1,'Sản phẩm mới','Hộp','A','Chung']);
+  sheet.addRow([2,product.name,'Chai','B','Chung']);
+  sheet.addRow([3,'Sản phẩm mới','Hộp','A','Chung']);
+  sheet.addRow([4,'Thiếu nhóm','Hộp','C','']);
+  const input = {revision:before.revision,requestId:'catalog-err',content:(await book.xlsx.writeBuffer()).toString('base64')};
+  const review = (await api.preview(input,admin)).data;
+  assert.equal(review.ready,false);
+  assert.deepEqual(review.catalog_rows.filter(r=>r.error).map(i => i.row),[3,4,5]);
+  assert.equal((await api.import(input,admin)).ok,false);
+  book.addWorksheet('In_Out').addRow(['Sai mẫu']);
+  input.content = (await book.xlsx.writeBuffer()).toString('base64');
+  assert.equal((await api.preview(input,admin)).ok,false);
+  assert.deepEqual(data(),before);
+  assert.equal(copies(),0);
+});
+
+test('kho · không cho nhập giao dịch từ báo cáo Excel kể cả khi kèm danh mục', async t => {
+  const {api,data,copies} = setup(t);
+  const {buildJournalExcel} = await import('../renderer/pages/inventory/inventory-excel.ts');
+  const report = await buildJournalExcel({ title:'Lịch sử nhập xuất', subtitle:'Thử', rows:[{
+    voucher:{number:'NK-01',kind:'in',day:'2025-01-01',note:''},
+    actor:'Thủ kho',label:'Nhập',quantity:5000,status:'',active:true,
+    line:{item_name:'Vật tư thử'},lot:{lot:'0001',expiry:'2027-01-01',item:{unit:'Hộp',category:'Chung',source_code:'001'}},
+  }] });
+  const bytes = Buffer.from(await report.arrayBuffer());
+  const before = data();
+  async function reject(buffer) {
+    const input = {revision:before.revision,requestId:'catalog-only',content:buffer.toString('base64')};
+    const preview = await api.preview(input,admin);
+    assert.equal(preview.ok,false);
+    assert.match(preview.error.message,/Product_Master/);
+    assert.equal((await api.import(input,admin)).ok,false);
+  }
+  await reject(bytes);
+  const ExcelJS = require('exceljs');
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(bytes);
+  const sheet = book.addWorksheet('Product_Master');
+  sheet.addRow(['STT','Tên sản phẩm','ĐVT','Mã hàng','Nhóm']);
+  sheet.addRow([1,'Vật tư thử','Hộp','001','Chung']);
+  await reject(await book.xlsx.writeBuffer());
+  assert.equal(copies(),0);
+  assert.deepEqual(data(),before);
+});

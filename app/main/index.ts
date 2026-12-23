@@ -14,9 +14,10 @@ import { createEntryHandlers } from './ipc/entry-handlers';
 import { createWestgardHandlers } from './ipc/westgard-handlers';
 import { createSigmaHandlers } from './ipc/sigma-handlers';
 import { createNceHandlers } from './ipc/nce-handlers';
+import { createInventoryHandlers } from './ipc/inventory-handlers';
+import { writeSafetySnapshot } from './db/sqlite-backup';
 import { createReagentHandlers } from './ipc/reagent-handlers';
 import { createEqaHandlers } from './ipc/eqa-handlers';
-import { createMethodHandlers } from './ipc/method-handlers';
 import { createAuthHandlers, type PublicUser } from './ipc/auth-handlers';
 import { createAuditHandlers } from './ipc/audit-handlers';
 import { createSettingsHandlers } from './ipc/settings-handlers';
@@ -226,9 +227,9 @@ async function createWindow(): Promise<void> {
   const westgard = createWestgardHandlers(db);
   const sigma = createSigmaHandlers(db);
   const nce = createNceHandlers(db);
+  const inventory = createInventoryHandlers(db, () => writeSafetySnapshot(db, userDataDir, 'pre-inventory-import'));
   const reagent = createReagentHandlers(db);
   const eqa = createEqaHandlers(db);
-  const method = createMethodHandlers(db);
   const auth = createAuthHandlers(db);
   const audit = createAuditHandlers(db);
   const settings = createSettingsHandlers(db, dbPath);
@@ -371,7 +372,7 @@ async function createWindow(): Promise<void> {
     electronVersion: process.versions.electron,
   });
   const operationTables = [
-    createBusinessOperations({ auth, config, audit, entry, westgard, sigma, nce, reagent, eqa, method, settings, report, lis }),
+    createBusinessOperations({ auth, config, audit, entry, westgard, sigma, nce, inventory, reagent, eqa, settings, report, lis }),
     desktopOperations,
     softwareOperations,
   ];

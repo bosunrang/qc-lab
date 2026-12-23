@@ -3,6 +3,10 @@
 // và `rangeCandidate`, mỗi lời gọi từng tự đánh giá lại toàn bộ các mức. Kết
 // quả giữ lại chỉ được dùng khi CSDL chắc chắn chưa đổi.
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 
@@ -13,11 +17,12 @@ const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handlers.js');
 const { createWestgardHandlers } = require('../../app-dist/main/ipc/westgard-handlers.js');
 const { createEntryHandlers } = require('../../app-dist/main/ipc/entry-handlers.js');
+const { isoLocalDateAfter } = require('../../app-dist/main/domain/local-date.js');
 
 const actor = { userId: 'u1', username: 'admin', name: 'Quản trị', role: 'admin', clientId: 'test' };
 
-function scenario() {
-  const db = openDatabase(':memory:');
+function scenario(file = ':memory:') {
+  const db = openDatabase(file);
   const config = createConfigHandlers(db);
   const inst = config.saveInstrument({ data: { name: 'Máy A' } }, actor).data;
   const t = config.saveTest({ data: { name: 'Natri', instrumentId: inst.id, unit: 'mmol/L' } }, actor).data;
@@ -35,6 +40,79 @@ function scenario() {
 
 const idsOf = (evaluation) => evaluation.levels.flatMap((level) => level.pts.map((point) => point.id));
 
+test('Tổng quan ưu tiên mã xét nghiệm, sau đó tới danh mục PXN và danh mục có sẵn', () => {
+  const { db, testId, westgard } = scenario();
+  try {
+    const summary = () => westgard.listTestSummaries().find(t => t.testId === testId);
+    const initial = summary();
+    assert.equal(initial.testAbbreviation, '');
+    db.prepare("UPDATE tests SET tea_ref_key='qclab-sodium' WHERE id=?").run(testId);
+    assert.equal(summary().testAbbreviation, 'Na');
+    db.prepare("INSERT INTO tea_refs(id,analyte_id,name,abbreviation) VALUES ('ref-na','qclab-sodium','Natri','NA-X')").run();
+    assert.equal(summary().testAbbreviation, 'NA-X');
+    db.prepare("UPDATE tests SET abbreviation='NA-PXN' WHERE id=?").run(testId);
+    assert.deepEqual(summary(), { ...initial, testAbbreviation: 'NA-PXN' });
+  } finally {
+    db.close();
+  }
+});
+
+test('Z theo máy dùng đích của từng điểm như Levey-Jennings, bỏ ngày khác, lô cũ, điểm huỷ và panel dừng', () => {
+  const { db, testId, ins, entry } = scenario();
+  const machine = db.prepare('SELECT instrument_id FROM tests WHERE id=?').get(testId).instrument_id;
+  const date = '2026-06-02';
+  ins.run('snap', testId, 1, date, 'Mẻ 9', 108, 'LOT-1', 102, 3);
+  ins.run('near', testId, 1, date, 'Mẻ 10', 105.9999, 'LOT-1', 100, 2);
+  ins.run('absent', testId, 2, date, 'Mẻ 10', 200, 'LOT-2', 200, 4);
+  ins.run('other', testId, 1, date, 'Mẻ 11', 102, 'LOT-X', 100, 2);
+  db.prepare("UPDATE qc_points SET voided=1 WHERE id='absent'").run();
+  const rows = entry.getMachineQcDay(machine, date);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(Object.keys(rows[0]).sort(), ['level', 'run_id', 'test_id', 'z']);
+  assert.equal(rows[0].z, 2);
+  assert.ok(rows[1].z < 3 && rows[1].z > 2.99);
+  const window = entry.getEntryWindow(testId, { worksheetFrom: date, worksheetTo: date, chartFrom: date, chartTo: date, previousLots: {} });
+  assert.deepEqual(rows.map(row => row.z), window.current[1].points.map(p => p.chartZ));
+  assert.deepEqual(entry.getMachineQcDay('khác', date), []);
+  assert.throws(() => entry.getMachineQcDay(machine, '2026-02-30'), /không hợp lệ/);
+  db.prepare('UPDATE test_levels SET sd=NULL WHERE test_id=?').run(testId);
+  assert.deepEqual(entry.getMachineQcDay(machine, date).map(row => row.z), [null, null]);
+  db.prepare("UPDATE qc_panels SET active=0 WHERE id='p1'").run();
+  assert.deepEqual(entry.getMachineQcDay(machine, date), []);
+  db.close();
+});
+
+test('Tổng quan chỉ tổng hợp điểm chưa huỷ của lô đang chạy trong 30 ngày, loại đúng cả lần chạy', () => {
+  const { db, ins, westgard, testId } = scenario();
+  const today = isoLocalDateAfter(0), start = isoLocalDateAfter(-29);
+  ins.run('old', testId, 1, isoLocalDateAfter(-30), '1', 100, 'LOT-1', 100, 2);
+  ins.run('valid', testId, 1, start, '1', 100, 'LOT-1', 100, 2);
+  ins.run('void', testId, 1, start, '2', 101, 'LOT-1', 100, 2);
+  db.prepare("UPDATE qc_points SET voided=1 WHERE id='void'").run();
+  ins.run('inactive', testId, 1, start, '3', 100, 'LOT-X', 100, 2);
+  ins.run('invalid-z', testId, 1, start, '4', 102, 'LOT-1', 100, Number.MIN_VALUE);
+  ins.run('pair', testId, 1, today, '1', 100, 'LOT-1', 100, 2);
+  ins.run('reject', testId, 2, today, '1', 216, 'LOT-2', 200, 4);
+  const [a,b] = westgard.listTestSummaries().find(test => test.testId === testId).levels;
+  assert.deepEqual(a.daily, [{ date: start, evaluated: 1, passed: 1, rejected: 0 }, { date: today, evaluated: 1, passed: 0, rejected: 1 }]);
+  assert.deepEqual(b.daily, [{ date: today, evaluated: 1, passed: 0, rejected: 1 }]);
+  db.close();
+});
+
+test('Tổng quan tách cảnh báo CUSUM khỏi điểm đạt và lần chạy bị loại', () => {
+  const { db, ins, westgard, testId } = scenario();
+  try {
+    db.prepare('UPDATE tests SET cusum_on=1,cusum_k=0.5,cusum_h=1 WHERE id=?').run(testId);
+    const today = isoLocalDateAfter(0);
+    ins.run('cusum', testId, 1, today, '1', 103.6, 'LOT-1', 100, 2);
+    const [level] = westgard.listTestSummaries().find(t => t.testId === testId).levels;
+    assert.ok(level.latestRules.includes('CUSUM +h'));
+    assert.deepEqual(level.daily.find(d => d.date === today), { date: today, evaluated: 1, passed: 0, rejected: 0 });
+  } finally {
+    db.close();
+  }
+});
+
 test('các lời gọi liền nhau dùng chung một lượt đánh giá', () => {
   const { db, testId } = scenario();
   const first = activeEvaluationOf(db, testId);
@@ -48,6 +126,25 @@ test('ghi thẳng bằng SQL, không báo thay đổi: vẫn tính lại', () =>
   assert.deepEqual(idsOf(activeEvaluationOf(db, testId)), ['a1', 'a2', 'b1']);
   db.prepare("UPDATE qc_points SET voided=1 WHERE id='a2'").run();
   assert.deepEqual(idsOf(activeEvaluationOf(db, testId)), ['a1', 'b1']);
+});
+
+test('kết nối thứ hai vừa ghi, Tổng quan và phân tích đều phải thấy thay đổi', t => {
+  const dir = mkdtempSync(join(tmpdir(),'qc-evaluation-'));
+  const file = join(dir,'cache.sqlite');
+  const { db, testId, westgard } = scenario(file);
+  const other = new DatabaseSync(file);
+  t.after(() => {
+    other.close();
+    db.close();
+    rmSync(dir,{recursive:true,force:true});
+  });
+  const before = westgard.listTestSummaries();
+  assert.deepEqual(idsOf(activeEvaluationOf(db,testId)), ['a1','b1']);
+  other.prepare("UPDATE qc_points SET voided=1 WHERE id='a1'").run();
+  const after = westgard.listTestSummaries();
+  assert.notDeepEqual(after,before);
+  assert.deepEqual(after,createWestgardHandlers(db).listTestSummaries());
+  assert.deepEqual(idsOf(activeEvaluationOf(db,testId)), ['b1']);
 });
 
 test('kết quả tính giữa transaction bị huỷ không được giữ lại', () => {

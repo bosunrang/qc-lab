@@ -1,3 +1,4 @@
+import { qcMeasurement } from '../../lib/westgard-view';
 // Hộp thoại huỷ điểm QC. Tự giữ trạng thái form (loại huỷ, lý do, có mở NCE
 // không): trước khi tách (2026-09-26), mỗi ký tự gõ vào ô lý do làm vẽ lại cả
 // bảng nhập 31 ngày và mọi biểu đồ của trang.
@@ -6,7 +7,7 @@ import { Modal } from '../../components/Modal';
 import { useEntryStore } from '../../store/entry-store';
 import { voidNceChoice, voidReasonMinimum, type VoidKind } from '../../../main/domain/entry-validation';
 import { describeRunChanges, RETRO_REASON_MIN } from '../../../main/domain/run-conclusion-change';
-import { formatQcValue, vnDate } from './shared';
+import { vnDate } from './shared';
 import type { QcPointView, VoidPointAssessment } from '../../../shared/qc-api';
 import { ERROR_CLASS_LABEL } from '../../../main/domain/westgard-rules';
 import { AsyncButton } from '../../components/AsyncButton';
@@ -65,7 +66,7 @@ export function VoidPointModal({ point, decimals, onClose, onVoided }: {
   return (
     <Modal title="Huỷ điểm QC" onClose={onClose}
       footer={<><button className="btn ghost" onClick={onClose}>Đóng</button><AsyncButton className="btn danger" onClick={submitVoid}>Huỷ điểm này</AsyncButton></>}>
-      <div className="void-point-summary">Ngày {vnDate(point.date)} · Mức {point.level} · Giá trị {formatQcValue(point.val, decimals)}</div>
+      <div className="void-point-summary">Ngày {vnDate(point.date)} · Mức {point.level} · Giá trị {qcMeasurement(point.val, decimals)}</div>
       <div className="field" role="status" aria-live="polite">
         {assessment ? <>
           <div><strong>Phân loại theo Westgard:</strong> {assessment.error_class ? ERROR_CLASS_LABEL[assessment.error_class] : 'Chưa đủ căn cứ phân loại'}</div>

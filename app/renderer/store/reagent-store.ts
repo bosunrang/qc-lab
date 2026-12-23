@@ -12,10 +12,15 @@ interface ReagentState {
   remove: (id: string) => Promise<IpcResult<{ id: string }>>;
 }
 
+let readVersion = 0;
 export const useReagentStore = create<ReagentState>((set, get) => ({
   comparisons: [],
 
-  load: async () => set({ comparisons: await window.qcApi.listReagentComparisons() }),
+  load: async () => {
+    const version = ++readVersion;
+    const comparisons = await window.qcApi.listReagentComparisons();
+    if (version === readVersion) set({ comparisons });
+  },
   create: async (name, unit) => {
     const result = await window.qcApi.createReagentComparison({ data: { name, unit } });
     if (result.ok) await get().load();
@@ -31,6 +36,8 @@ export const useReagentStore = create<ReagentState>((set, get) => ({
   },
   saveRows: async (id, rows) => {
     const result = await window.qcApi.saveReagentRows({ id, rows });
+    // Phản ánh ngay cặp đã lưu khi người dùng chuyển nhanh sang ô tiếp theo.
+    if (result.ok) set(state => ({ comparisons: state.comparisons.map(item => item.id === id ? result.data : item) }));
     return result;
   },
   remove: async (id) => {

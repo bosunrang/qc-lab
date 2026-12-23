@@ -80,10 +80,18 @@ export function validateNceReleaseInput(raw: unknown, source: NceSource): NceVal
 
 /** Kết luận và nhóm nguyên nhân của hồ sơ ngoại kiểm (N-11). Khi nộp duyệt, cổng
  * CAPA chung đã báo thiếu kết luận nên chỉ kiểm nhóm để không lặp thông báo. */
-function nceEqaCauseMissing(dossier: Pick<NceDossier, 'causeStatus' | 'causeCategory'>, requireStatus = true): NceMissing[] {
+export function nceEqaCauseMissing(dossier: { causeStatus: NceDossier['causeStatus']; causeCategory: string }, requireStatus = true): NceMissing[] {
   if (!dossier.causeStatus) return !requireStatus ? [] : [{ code: 'cause-eqa-status', message: 'Kết luận nguyên nhân ngoại kiểm: đã xác định, nghi ngờ hoặc chưa xác định.' }];
   if (dossier.causeStatus !== 'undetermined' && !['eqa_administrative', 'eqa_technical', 'eqa_program'].includes(dossier.causeCategory)) return [{ code: 'cause-eqa-category', message: 'Phân loại nguyên nhân ngoại kiểm: hành chính, kỹ thuật hoặc chương trình/mẫu.' }];
   return [];
+}
+
+export function iqcContainmentMissing(dossier: Pick<NceDossier, 'holdResults' | 'containmentNote'>): NceMissing[] {
+  const missing: NceMissing[] = [];
+  if (dossier.holdResults === false) missing.push({ code: 'hold-iqc', message: 'Nội kiểm ngoài kiểm soát phải dừng/giữ kết quả liên quan cho đến khi đánh giá xong.' });
+  if (textLength(dossier.containmentNote) < 10) missing.push({ code: 'containment', message: 'Ghi phạm vi kết quả đã giữ, thiết bị/khu vực bị ảnh hưởng và người đã được thông báo.' });
+  else if (dossier.containmentNote.includes(NCE_DRAFT_BLANK)) missing.push({ code: 'containment-blank', message: `Bổ sung các chỗ ${NCE_DRAFT_BLANK} trong phạm vi kiểm soát và thông báo (giữ kết quả từ lúc nào, đã báo cho ai).` });
+  return missing;
 }
 
 /** Còn thiếu gì để cho chạy lại. `rerun` là kết quả `checkNceRerun()` cho lần
@@ -103,9 +111,7 @@ export function nceReleaseMissing(
   // Ngoại kiểm: phân loại nguyên nhân là căn cứ của phạm vi rà soát bệnh nhân (N-12).
   if (dossier.eqaLinked) missing.push(...nceEqaCauseMissing(dossier));
   if (dossier.source === 'iqc') {
-    if (dossier.holdResults === false) missing.push({ code: 'hold-iqc', message: 'Nội kiểm ngoài kiểm soát phải dừng/giữ kết quả liên quan cho đến khi đánh giá xong.' });
-    if (textLength(dossier.containmentNote) < 10) missing.push({ code: 'containment', message: 'Ghi phạm vi kết quả đã giữ, thiết bị/khu vực bị ảnh hưởng và người đã được thông báo.' });
-    else if (dossier.containmentNote.includes(NCE_DRAFT_BLANK)) missing.push({ code: 'containment-blank', message: `Bổ sung các chỗ ${NCE_DRAFT_BLANK} trong phạm vi kiểm soát và thông báo (giữ kết quả từ lúc nào, đã báo cho ai).` });
+    missing.push(...iqcContainmentMissing(dossier));
     // Diễn biến/mốc thời gian: app tự dựng từ dữ liệu đã lưu (domain/nce/timeline.ts,
     // quyết định 10/11/2026), ô ghi thêm là tuỳ chọn nên không còn là cổng.
     if (!dossier.runs.some((run) => run.role === 'trigger')) missing.push({ code: 'no-trigger', message: 'Hồ sơ nội kiểm chưa gắn lần chạy bị loại.' });

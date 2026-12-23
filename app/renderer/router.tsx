@@ -1,24 +1,28 @@
-import { useEffect, type ReactElement } from 'react';
+import { lazy, Suspense, useEffect, type ReactElement } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { createHashRouter, RouterProvider, Routes, Route, Navigate, useRouteError } from 'react-router-dom';
 import { DashboardPage } from './pages/DashboardPage';
-import { ManagePage } from './pages/ManagePage';
-import { EntryPage } from './pages/EntryPage';
-import { WestgardPage } from './pages/WestgardPage';
-import { SigmaPage } from './pages/SigmaPage';
-import { ActionsPage } from './pages/ActionsPage';
-import { ReagentPage } from './pages/ReagentPage';
-import { EqaPage } from './pages/EqaPage';
-import { MethodPage } from './pages/MethodPage';
-import { UsersPage } from './pages/UsersPage';
-import { AuditPage } from './pages/AuditPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { ReportPage } from './pages/ReportPage';
 import { LoginPage } from './pages/LoginPage';
 import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { AppShell } from './components/AppShell';
+import { EqaLoginReminder } from './components/EqaLoginReminder';
+import { PageHeader } from './components/PageHeader';
 import { useAuthStore } from './store/auth-store';
 import { PAGE_DEFS, canUserAccessPage, firstAccessPath } from './lib/permissions';
+
+// Đăng nhập và Tổng quan sẵn sàng ngay. Mỗi phân hệ còn lại chỉ nạp khi mở lần đầu.
+const ManagePage = lazy(() => import('./pages/ManagePage').then(module => ({ default: module.ManagePage })));
+const EntryPage = lazy(() => import('./pages/EntryPage').then(module => ({ default: module.EntryPage })));
+const WestgardPage = lazy(() => import('./pages/WestgardPage').then(module => ({ default: module.WestgardPage })));
+const SigmaPage = lazy(() => import('./pages/SigmaPage').then(module => ({ default: module.SigmaPage })));
+const ActionsPage = lazy(() => import('./pages/ActionsPage').then(module => ({ default: module.ActionsPage })));
+const ReagentPage = lazy(() => import('./pages/ReagentPage').then(module => ({ default: module.ReagentPage })));
+const EqaPage = lazy(() => import('./pages/EqaPage').then(module => ({ default: module.EqaPage })));
+const UsersPage = lazy(() => import('./pages/UsersPage').then(module => ({ default: module.UsersPage })));
+const InventoryPage = lazy(() => import('./pages/InventoryPage').then(module => ({ default: module.InventoryPage })));
+const AuditPage = lazy(() => import('./pages/AuditPage').then(module => ({ default: module.AuditPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then(module => ({ default: module.SettingsPage })));
+const ReportPage = lazy(() => import('./pages/ReportPage').then(module => ({ default: module.ReportPage })));
 
 // Trang nào ứng với id nào — id/route/nhãn/vai trò đọc từ PAGE_DEFS
 // (lib/permissions.ts), file này chỉ ghép id → component. Thiếu 1 id ở đây
@@ -29,9 +33,9 @@ const PAGE_ELEMENTS: Record<string, ReactElement> = {
   entry: <EntryPage />,
   westgard: <WestgardPage />,
   sigma: <SigmaPage />,
+  inventory: <InventoryPage />,
   reagent: <ReagentPage />,
   eqa: <EqaPage />,
-  method: <MethodPage />,
   actions: <ActionsPage />,
   report: <ReportPage />,
   manage: <ManagePage />,
@@ -48,8 +52,16 @@ const PAGE_ELEMENTS: Record<string, ReactElement> = {
 // trang admin với vai trò KTV hoặc chỉ-xem (sidebar ẩn mục đó nhưng route
 // vẫn mở). Không có quyền thì điều hướng về trang đầu tiên vai trò đó vào
 // được, không hiện trang trắng.
+// Dùng lịch sử hash có hỗ trợ useBlocker để bảo vệ cả thao tác quay lại của trình duyệt.
+function RouteError(): never { throw useRouteError(); }
+const router = createHashRouter([{ path: '*', element: <SessionRoutes />, errorElement: <RouteError /> }]);
+
 export function AppRouter() {
-  const { status, user, init } = useAuthStore(useShallow((s) => ({ status: s.status, user: s.user, init: s.init })));
+  return <RouterProvider router={router} />;
+}
+
+function SessionRoutes() {
+  const { status, user, init, signedInHere } = useAuthStore(useShallow((s) => ({ status: s.status, user: s.user, init: s.init, signedInHere: s.signedInHere })));
 
   useEffect(() => { init(); }, [init]);
 
@@ -60,22 +72,25 @@ export function AppRouter() {
   if (status !== 'logged-in') return <LoginPage />;
   // Main chặn mọi thao tác khác tới khi đổi mật khẩu xong (GV5).
   if (user?.mustChangePassword) return <ChangePasswordPage />;
+  const firstPath = firstAccessPath(user);
+  if (!firstPath) return <PageHeader title="Tài khoản chưa có thẻ được phép dùng" subtitle="Vui lòng liên hệ quản trị viên để cấp quyền." />;
 
   return (
-    <HashRouter>
+    <>
       <Routes>
         <Route element={<AppShell />}>
           {PAGE_DEFS.map((def) => (
             <Route
               key={def.id}
               path={def.path}
-              element={canUserAccessPage(def.id, user) ? PAGE_ELEMENTS[def.id] : <Navigate to={firstAccessPath(user)} replace />}
+              element={canUserAccessPage(def.id, user) ? <Suspense fallback={<PageHeader title={def.label} subtitle="Đang mở trang…" />}>{PAGE_ELEMENTS[def.id]}</Suspense> : <Navigate to={firstPath} replace />}
             />
           ))}
-          <Route path="*" element={<Navigate to={firstAccessPath(user)} replace />} />
+          <Route path="*" element={<Navigate to={firstPath} replace />} />
         </Route>
       </Routes>
-    </HashRouter>
+      {signedInHere && user && canUserAccessPage('eqa', user) && <EqaLoginReminder key={user.id} user={user} />}
+    </>
   );
 }
 

@@ -90,6 +90,11 @@ export function createReagentHandlers(db: Db) {
     const id = cleanId(payload.id);
     const existing = db.prepare('SELECT * FROM reagent_tests WHERE id=?').get(id) as ReagentComparisonRow | undefined;
     if (!existing) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy phép so sánh.' } };
+    // Chỉ khôi phục dữ liệu cũ khi đọc. Gói ghi sai không được thay cả bảng bằng năm dòng trắng.
+    if (!Array.isArray(payload.rows) || payload.rows.some(row => !Array.isArray(row) || row.length !== 2
+      || row.some(value => typeof value !== 'string' || (value !== '' && (!value.trim() || !Number.isFinite(Number(value))))))) {
+      return { ok: false, error: { code: 'invalid-rows', message: 'Mỗi mẫu cần hai ô kết quả dạng số hoặc để trống.' } };
+    }
     const rows = prepareReagentRows(payload.rows);
     const rowsJson = JSON.stringify(rows);
     if (rowsJson === existing.rows_json) return w.noChange(toView(existing));

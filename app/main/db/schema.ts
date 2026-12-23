@@ -13,7 +13,7 @@ import { eqaRoundNumber } from '../domain/eqa/evaluation';
 import { eqaNceSourceKey, type EqaSourceKeyInput } from '../domain/eqa/source-key';
 
 /** Phiên bản schema hiện tại = `version` của bước cuối trong `MIGRATIONS`. */
-export const SCHEMA_VERSION = 19;
+export const SCHEMA_VERSION = 24;
 
 const LIS_IMPORTS_SQL = `
 CREATE TABLE IF NOT EXISTS lis_imports (
@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS lab (
   logo_data TEXT NOT NULL DEFAULT ''
 );
 
+-- Chỉ giữ cấu trúc để sao lưu và phục hồi nguyên vẹn hồ sơ từ các phiên bản cũ.
 CREATE TABLE IF NOT EXISTS method_studies (
   id TEXT PRIMARY KEY,
   study_code TEXT NOT NULL,
@@ -577,6 +578,7 @@ CREATE TABLE IF NOT EXISTS eqa_schedule (
   run_date TEXT NOT NULL DEFAULT '',
   due_date TEXT NOT NULL,
   assignee TEXT NOT NULL DEFAULT '',
+  assignee_id TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL DEFAULT '',
   submitted_at TEXT NOT NULL DEFAULT '',
   submitted_by TEXT NOT NULL DEFAULT '',
@@ -641,6 +643,52 @@ CREATE TABLE IF NOT EXISTS users (
   -- Quyền nghiệp vụ NCE cấp riêng cho KTV (nce.release, nce.approve); quản
   -- trị viên mặc nhiên có cả hai (domain/nce/permissions.ts).
   capabilities_json TEXT NOT NULL DEFAULT '[]'
+);
+
+-- Kho chung. Số lượng tính bằng một phần nghìn đơn vị cơ sở.
+CREATE TABLE IF NOT EXISTS inventory_items (
+  id TEXT PRIMARY KEY, code TEXT NOT NULL COLLATE NOCASE UNIQUE, name TEXT NOT NULL UNIQUE,
+  source_code TEXT NOT NULL, category TEXT NOT NULL, unit TEXT NOT NULL, supplier TEXT NOT NULL DEFAULT '',
+  track_lot INTEGER NOT NULL,
+  track_expiry INTEGER NOT NULL, decimals INTEGER NOT NULL, active INTEGER NOT NULL, row_version INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS inventory_aliases (
+  id TEXT PRIMARY KEY, item_id TEXT NOT NULL REFERENCES inventory_items(id), name TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS inventory_lots (
+  id TEXT PRIMARY KEY, item_id TEXT NOT NULL REFERENCES inventory_items(id), lot TEXT NOT NULL, expiry TEXT NOT NULL,
+  UNIQUE(item_id, lot)
+);
+CREATE TABLE IF NOT EXISTS inventory_vouchers (
+  id TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, number TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  day TEXT NOT NULL, kind TEXT NOT NULL, recipient TEXT NOT NULL, note TEXT NOT NULL, actor TEXT NOT NULL,
+  created_at TEXT NOT NULL, reverse_of TEXT UNIQUE REFERENCES inventory_vouchers(id), correction TEXT NOT NULL DEFAULT '',
+  replaces_id TEXT REFERENCES inventory_vouchers(id),
+  row_version INTEGER NOT NULL DEFAULT 1, source_id TEXT UNIQUE, source_row INTEGER NOT NULL DEFAULT 0,
+  batch_id TEXT NOT NULL DEFAULT '', source_name TEXT NOT NULL DEFAULT '', source_json TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS inventory_lines (
+  id TEXT PRIMARY KEY, voucher_id TEXT NOT NULL REFERENCES inventory_vouchers(id), position INTEGER NOT NULL,
+  lot_id TEXT NOT NULL REFERENCES inventory_lots(id), item_name TEXT NOT NULL, delta INTEGER NOT NULL,
+  UNIQUE(voucher_id,position)
+);
+CREATE INDEX IF NOT EXISTS inventory_line_lot ON inventory_lines(lot_id);
+CREATE INDEX IF NOT EXISTS inventory_day_seq ON inventory_vouchers(day DESC,seq DESC);
+CREATE TABLE IF NOT EXISTS inventory_usages (
+  id TEXT PRIMARY KEY, line_id TEXT NOT NULL REFERENCES inventory_lines(id), amount INTEGER NOT NULL CHECK(amount>0),
+  opened TEXT NOT NULL, ended TEXT NOT NULL, operator TEXT NOT NULL, result TEXT NOT NULL,
+  evidence TEXT NOT NULL, note TEXT NOT NULL, row_version INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS inventory_commands (
+  id TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, actor_id TEXT NOT NULL, content TEXT NOT NULL, result TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inventory_batches (
+  id TEXT PRIMARY KEY, actor TEXT NOT NULL, created_at TEXT NOT NULL, decisions TEXT NOT NULL, summary TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS inventory_counts (
+  id TEXT PRIMARY KEY, day TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL, updated_at TEXT NOT NULL, lines_json TEXT NOT NULL,
+  voucher_id TEXT UNIQUE REFERENCES inventory_vouchers(id), row_version INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS reagent_tests (
@@ -981,6 +1029,50 @@ const MIGRATIONS: Migration[] = [
     up(db) {
       // Bản xem trước schema 18 có thể đã lưu lịch sử khi bảng chỉ chứa tên.
       addColumnIfMissing(db, 'method_study_events', 'actor_id', "TEXT NOT NULL DEFAULT ''");
+    },
+  },
+  {
+    version: 20,
+    name: 'Kho vật tư và hoá chất dùng chung',
+    up(db) {
+      // Giữ phạm vi cũ của tài khoản ngoài quản trị đang dùng quyền mặc định.
+      const viewer = ['dash','entry','westgard','sigma','reagent','eqa','report'];
+      const grant = db.prepare("UPDATE users SET page_perms_json=? WHERE role=? AND (page_perms_json IS NULL OR page_perms_json='')");
+      grant.run(JSON.stringify(viewer), 'viewer');
+      grant.run(JSON.stringify([...viewer, 'actions']), 'technician');
+    },
+  },
+  {
+    version: 21,
+    name: 'Đơn vị cung cấp trong danh mục mặt hàng',
+    up(db) {
+      addColumnIfMissing(db, 'inventory_items', 'supplier', "TEXT NOT NULL DEFAULT ''");
+    },
+  },
+  {
+    version: 22,
+    name: 'Liên kết phiếu nhập xuất thay thế với phiếu gốc',
+    up(db) {
+      addColumnIfMissing(db, 'inventory_vouchers', 'replaces_id', 'TEXT REFERENCES inventory_vouchers(id)');
+    },
+  },
+  {
+    version: 23,
+    name: 'Gắn người phụ trách lịch ngoại kiểm với tài khoản nhận nhắc hạn',
+    up(db) {
+      addColumnIfMissing(db, 'eqa_schedule', 'assignee_id', "TEXT NOT NULL DEFAULT ''");
+      // Không suy đoán khi trùng tên, kể cả với tài khoản đã ngừng hoạt động.
+      db.exec(`UPDATE eqa_schedule SET assignee_id=COALESCE((
+        SELECT CASE WHEN COUNT(*)=1 AND MAX(active)=1 THEN MAX(id) END FROM users
+        WHERE COALESCE(NULLIF(name,''),username)=eqa_schedule.assignee
+      ),'') WHERE assignee<>'' AND assignee_id=''`);
+    },
+  },
+  {
+    version: 24,
+    name: 'Phiếu kiểm kê theo lô và mốc chốt cuối ngày',
+    up(db) {
+      db.exec("CREATE INDEX IF NOT EXISTS inventory_count_days ON inventory_vouchers(day) WHERE kind='count'");
     },
   },
 ];

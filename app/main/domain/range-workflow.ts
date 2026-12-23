@@ -1,4 +1,6 @@
-import { stats, type StatsResult } from './westgard-engine';
+import { stats, westgard, type StatsResult } from './westgard-engine';
+import { WG_RULE_BY_ID } from './westgard-rules';
+import type { RangeCandidateView } from '../../shared/qc-api';
 
 export interface RangeCandidatePoint {
   date: string;
@@ -64,8 +66,64 @@ export function manualRangeDeviation(proposed: { mean: number; sd: number }, man
 }
 
 export function validateRangeReason(value: unknown, minimum: number): string | null {
-  const reason = String(value ?? '').trim();
+  const reason = typeof value === 'string' ? value.trim() : '';
   return reason.length >= minimum ? reason.slice(0, 1000) : null;
+}
+
+type RangeEvidence = RangeCandidateView['evidence'];
+
+/** Đọc theo thứ tự ngày và lần chạy. Chỉ rà soát bổ sung, không thay kết
+ * luận Westgard, không ghép hai đoạn ở hai phía của một lần chạy bị loại. */
+export function rangeEvidence(points: readonly (RangeCandidatePoint & {
+  rules: readonly string[]; target: string; epoch: number; z: number;
+})[], levelCount: number, voided: number): RangeEvidence {
+  const shiftRule = levelCount >= 3 ? '12x' : '10x';
+  const trendDates = new Set<string>(), shiftDates = new Set<string>(), systematic = new Set<string>();
+  let from = '', to = '', used = 0, noTarget = 0, longestSeries = 0;
+  let series: { val: number; date: string }[] = [];
+  const finish = () => {
+    longestSeries = Math.max(longestSeries, series.length);
+    if (series.length >= 7) {
+      // Z đã theo Mean/SD của chính điểm đó. Chỉ dùng hai luật sàng lọc.
+      const { F } = westgard(series, 0, 1, id => id === '7T' || id === shiftRule);
+      F.forEach(({ rules }, i) => {
+        if (rules.includes('7T')) trendDates.add(series[i].date);
+        if (rules.includes(shiftRule)) shiftDates.add(series[i].date);
+      });
+    }
+    series = [];
+  };
+  for (const [i, point] of points.entries()) {
+    for (const rule of point.rules) if (WG_RULE_BY_ID[rule]?.err === 'SE') systematic.add(rule);
+    if (point.runRejected || point.verdict === 'rej') { finish(); continue; }
+    used++;
+    if (!from) from = point.date;
+    to = point.date;
+    if (!Number.isFinite(point.z)) { noTarget++; finish(); continue; }
+    if (i && (points[i - 1].target !== point.target || points[i - 1].epoch !== point.epoch)) finish();
+    series.push({ val: point.z, date: point.date });
+  }
+  finish();
+  return { from, to, total: points.length + voided, voided, excluded: points.length - used, used,
+    trendDates: [...trendDates], shiftDates: [...shiftDates], shiftRule,
+    systematicRules: [...systematic].sort(), noTarget, longestSeries };
+}
+
+export function needsStabilityReview(evidence: RangeEvidence): boolean {
+  return !!(evidence.trendDates.length || evidence.shiftDates.length || evidence.systematicRules.length
+    || evidence.noTarget || evidence.longestSeries < parseInt(evidence.shiftRule, 10));
+}
+
+/** Dùng cùng ngưỡng nội bộ cho cả thay đổi so với dải hiện hành và
+ * chỉnh tay so với số liệu quan sát. Không làm tròn trước khi so sánh. */
+export function rangeDeviations(candidate: RangeCandidateView, manual?: { mean: number; sd: number }) {
+  const { current, proposed } = candidate;
+  const againstCurrent = (next: { mean: number; sd: number } | null) =>
+    next && current.mean != null && current.sd != null ? manualRangeDeviation({ mean: current.mean, sd: current.sd }, next) : null;
+  const proposal = againstCurrent(proposed);
+  const chosen = manual ? againstCurrent(manual) : null;
+  const adjusted = manual && proposed ? manualRangeDeviation(proposed, manual) : null;
+  return { proposal, chosen, adjusted, exceeds: !!(proposal?.exceeds || chosen?.exceeds || adjusted?.exceeds) };
 }
 
 

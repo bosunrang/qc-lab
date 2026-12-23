@@ -58,12 +58,16 @@ export function reviewRowGroups(rows: QcMonthlyReviewData['rows']) {
   return groups;
 }
 
+export function reviewAttention(row: QcMonthlyReviewData['rows'][number], column: number) {
+  return (column === 6 && row.rejected > 0) || (column === 14 && row.voided > 0);
+}
+
 function reviewPrintBody(rows: QcMonthlyReviewData['rows']): string {
   return reviewRowGroups(rows).map((group) => `<tbody class="review-group">${group.map(({ row, machineSpan, testSpan }) => {
     const cells = reviewRowCells(row);
     const machineCell = machineSpan ? `<td rowspan="${machineSpan}">${escapeHtml(cells[0])}</td>` : '';
     const testCell = testSpan ? `<td rowspan="${testSpan}">${escapeHtml(cells[1])}</td>` : '';
-    return `<tr>${machineCell}${testCell}${cells.slice(2).map((cell) => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`;
+    return `<tr>${machineCell}${testCell}${cells.slice(2).map((cell, index) => `<td${reviewAttention(row, index + 2) ? ' class="attention"' : ''}>${escapeHtml(cell)}</td>`).join('')}</tr>`;
   }).join('')}</tbody>`).join('');
 }
 
@@ -78,11 +82,12 @@ function renderMonthlyReview(identity: PrintIdentity | null, review: QcMonthlyRe
   return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Biên bản xem xét QC tháng</title>
   <style>
     @page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}
-    body{color:#183843;margin:0;}
-    h2{color:#215968;margin:12px 0 5px;break-after:avoid;}
-    p{margin:4px 0}p.meta{color:#506674;}
-    table{width:100%;border-collapse:collapse;} table:has(.review-group){font-size:var(--report-size-dense)} th,td{border:1px solid #c9d9d6;padding:3px 5px;text-align:center;vertical-align:middle;overflow-wrap:anywhere;}
-    th{background:#e9f1f2;print-color-adjust:exact;-webkit-print-color-adjust:exact;} thead{display:table-header-group} tr{break-inside:avoid}
+    body{color:var(--report-body-text);margin:0;}
+    h2{color:var(--report-heading-text);margin:12px 0 5px;break-after:avoid;}
+    p{margin:4px 0}p.meta{color:var(--report-muted-text);}
+    table{width:100%;border-collapse:collapse;} table:has(.review-group){font-size:var(--report-size-dense)} th,td{border:1px solid var(--report-table-border);padding:3px 5px;text-align:center;vertical-align:middle;overflow-wrap:anywhere;}
+    th{background:var(--report-table-head);print-color-adjust:exact;-webkit-print-color-adjust:exact;} thead{display:table-header-group} tr{break-inside:avoid}
+    td.attention{background:var(--report-warn-surface);color:var(--report-warn-text);print-color-adjust:exact}
     .review-group{break-inside:avoid;}
     ${DOCUMENT_CSS}
   </style></head><body>

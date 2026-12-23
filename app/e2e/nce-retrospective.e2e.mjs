@@ -21,7 +21,10 @@ test('NCE hồi cứu: đính chính có lịch sử, giải thích QC bị lọ
       }
       return day;
     }, seeded.testId);
+    // Đồng hồ máy trạm lệch một ngày, ngày hồ sơ vẫn theo máy chủ.
+    await page.clock.setFixedTime(new Date(new Date(today + 'T12:00:00').getTime() + 86400000));
     await openPage(page, 'Khắc phục sự cố');
+    await page.getByRole('button', { name: /Lần chạy QC/ }).click();
     await page.locator(`tr.nce-queue-item[aria-label^="Sự cố ${seeded.testName} "]`).getByRole('button', { name: 'Lập hồ sơ' }).click();
     const modal = page.getByRole('dialog');
     await modal.getByLabel(/Nhập hồi cứu/).check();
@@ -29,7 +32,7 @@ test('NCE hồi cứu: đính chính có lịch sử, giải thích QC bị lọ
     await modal.getByLabel(/Nhập hồi cứu/).uncheck();
     assert.equal(await modal.locator('#nceDetected').inputValue(), today.split('-').reverse().join('/'));
     await modal.locator('#nceCorrection').fill('Giữ kết quả và thay lọ QC theo nhật ký');
-    await modal.getByLabel('Có, đã dừng/giữ').check();
+    await modal.getByLabel('Đã dừng/giữ kết quả').check();
     await modal.getByRole('button', { name: 'Lập hồ sơ', exact: true }).click();
     await page.locator('.nce-dossier-summary').waitFor();
     const stage = async (name) => page.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' }).getByRole('button', { name }).click();

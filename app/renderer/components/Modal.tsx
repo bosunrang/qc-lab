@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useFocusTrap } from './useFocusTrap';
 import { ModalBusyContext } from './AsyncButton';
@@ -28,8 +28,11 @@ function primaryButton(box: HTMLElement | null): HTMLButtonElement | null {
  * Trước 2026-09-24 có 16 độ rộng khác nhau, từ 400 đến 1160px. */
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl';
 
-export function Modal({ title, onClose, children, footer, size = 'md', className, guardUnsaved = true, busy = false }: {
-  title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; size?: ModalSize;
+export function Modal({ title, subtitle, onClose, children, footer, size = 'md', placement, className, guardUnsaved = true, busy = false }: {
+  title: string; onClose: () => void; children: ReactNode; footer?: ReactNode | ((requestClose: () => void) => ReactNode); size?: ModalSize;
+  subtitle?: ReactNode;
+  /** Mặc định mở ở giữa. Khung bên phải giữ nguyên cách đóng và quản lý tiêu điểm. */
+  placement?: 'center' | 'right';
   /** Chỉ cho bố cục bên trong modal; độ rộng lấy theo `size`. */
   className?: string;
   /** Hỏi trước khi Esc/✕/bấm ra nền bỏ những gì người dùng đã gõ. Tắt cho
@@ -40,6 +43,7 @@ export function Modal({ title, onClose, children, footer, size = 'md', className
   busy?: boolean;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   // Ref, không phải state: đổi cờ không cần vẽ lại modal.
   const dirtyRef = useRef(false);
   const busyRef = useRef(0);
@@ -49,15 +53,15 @@ export function Modal({ title, onClose, children, footer, size = 'md', className
   useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
   useEffect(() => { busyPropRef.current = busy; }, [busy]);
 
-  /** Esc, nút ✕ và bấm ra nền đi qua đây (U3, U7); nút "Huỷ/Đóng" ở chân
-   * form gọi thẳng `onClose` vì đó là chủ ý bỏ. */
+  /** Esc, nút ✕ và bấm ra nền đi qua đây. Chân biểu mẫu có thể dùng cùng
+   * cơ chế xác nhận bằng cách nhận requestClose khi dựng các nút. */
   const requestClose = useCallback(async () => {
     const decision = decideModalClose({ busy: busyRef.current > 0 || busyPropRef.current, dirty: dirtyRef.current, guarded: guardUnsaved });
     if (decision === 'ignore' || confirmingRef.current) return;
     if (decision === 'confirm') {
       confirmingRef.current = true;
-      const discard = await confirmDialog('Những gì bạn vừa nhập trong biểu mẫu chưa được lưu.', {
-        title: 'Bỏ thay đổi chưa lưu?', confirmLabel: 'Bỏ thay đổi', cancelLabel: 'Tiếp tục sửa',
+      const discard = await confirmDialog('Nếu đóng bây giờ, bạn sẽ mất những thay đổi vừa nhập trong biểu mẫu.', {
+        title: 'Bỏ thay đổi chưa lưu?', intent: 'discard', confirmLabel: 'Bỏ thay đổi', cancelLabel: 'Tiếp tục sửa',
       });
       confirmingRef.current = false;
       if (!discard) return;
@@ -100,16 +104,21 @@ export function Modal({ title, onClose, children, footer, size = 'md', className
 
   return createPortal(
     // Bấm ra nền khi có lớp khác đè lên (lịch chọn ngày) chỉ đóng lớp đó.
-    <div className="modal-bg" onMouseDown={(e) => { if (e.target === e.currentTarget && trap.isTop()) void requestClose(); }}>
-      <div className={`modal${size === 'md' ? '' : ` modal-${size}`}${className ? ' ' + className : ''}`} ref={boxRef} role="dialog" aria-modal="true" aria-labelledby="modal-title"
+    <div className="modal-bg" data-placement={placement} onMouseDown={(e) => {
+      if (e.target !== e.currentTarget || !trap.isTop()) return;
+      // Tránh để thao tác nhấn nền lấy mất tiêu điểm vừa trả về nút mở khung.
+      e.preventDefault();
+      void requestClose();
+    }}>
+      <div className={`modal${size === 'md' ? '' : ` modal-${size}`}${className ? ' ' + className : ''}`} ref={boxRef} role="dialog" aria-modal="true" aria-labelledby={titleId}
         onKeyDown={onKeyDown} onInputCapture={markDirty} onChangeCapture={markDirty}>
         <div className="modal-h">
-          <h3 id="modal-title">{title}</h3>
+          {subtitle ? <div className="modal-heading"><h3 id={titleId}>{title}</h3>{subtitle}</div> : <h3 id={titleId}>{title}</h3>}
           <button type="button" className="modal-close" aria-label="Đóng hộp thoại" onClick={() => { void requestClose(); }}>✕</button>
         </div>
         <ModalBusyContext.Provider value={reportBusy}>
           <div className="modal-b">{children}</div>
-          {footer && <div className="modal-f">{footer}</div>}
+          {footer && <div className="modal-f">{typeof footer === 'function' ? footer(requestClose) : footer}</div>}
         </ModalBusyContext.Provider>
       </div>
     </div>,

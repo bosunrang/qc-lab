@@ -26,6 +26,7 @@ interface SettingsState {
   storage: StorageInfo | null;
   backup: BackupStatus | null;
   lis: LisGatewaySettings | null;
+  lisError: string;
   lisQueue: { pending: LisQueueRecord[]; unresolved: LisQueueRecord[] } | null;
   firebase: FirebaseSettings | null;
 
@@ -54,12 +55,14 @@ interface SettingsState {
   disconnectFirebase: () => Promise<IpcResult<null>>;
 }
 
+let queueVersion = 0;
+let lisVersion = 0;
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   profile: null,
   storage: null,
   backup: null,
   lis: null,
-  lisQueue: null,
+  lisQueue: null, lisError: '',
   firebase: null,
 
   loadAll: async () => {
@@ -105,15 +108,33 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     return result;
   },
 
-  loadLis: async () => set({ lis: await window.qcApi.getLisSettings() }),
+  loadLis: async () => {
+    const request = ++lisVersion;
+    const lis = await window.qcApi.getLisSettings();
+    if (request !== lisVersion) return;
+    const prev = get().lis;
+    if (prev?.enabled !== lis.enabled || prev.url !== lis.url || prev.token !== lis.token) {
+      ++queueVersion;
+      set({ lis, lisQueue: null, lisError: '' });
+    }
+  },
   saveLis: async (data) => {
     const result = await window.qcApi.saveLisSettings({ data });
-    if (result.ok) set({ lis: result.data });
+    if (result.ok) {
+      ++lisVersion;
+      ++queueVersion;
+      set({ lis: result.data, lisQueue: null, lisError: '' });
+    }
     return result;
   },
   pullLisQueue: async () => {
-    const result = await window.qcApi.pullLisQueue();
-    set({ lisQueue: result.ok ? result.data : null });
+    // Không đưa hàng chờ của Gateway cũ trở lại sau khi đổi cấu hình hoặc tắt LIS.
+    const version = ++queueVersion;
+    const result = await window.qcApi.pullLisQueue().catch(() => ({
+      ok: false as const, error: { code: 'offline', message: 'Không tải được hàng chờ LIS. Kiểm tra kết nối và thử lại.' },
+    }));
+    if (version !== queueVersion) return { ok: false, error: { code: 'superseded', message: 'Yêu cầu đã được thay thế.' } };
+    set({ lisQueue: result.ok ? result.data : null, lisError: result.ok ? '' : result.error.message });
     return result;
   },
   importLisResult: async (record) => {

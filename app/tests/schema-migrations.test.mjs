@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url);
 
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { applySchema, readSchemaVersion, SCHEMA_VERSION } = require('../../app-dist/main/db/schema.js');
-const { dumpAllTables, restoreAllTables } = require('../../app-dist/main/db/table-io.js');
+const { dumpAllTables, restoreAllTables, recordsLostByRestore } = require('../../app-dist/main/db/table-io.js');
 
 const columns = (db, table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
 
@@ -71,6 +71,35 @@ test('phục hồi dữ liệu cũ: cột thiếu nhận mặc định, dữ li�
   assert.equal(target.prepare("SELECT avatar FROM users WHERE id='u1'").get().avatar, '', 'cột thiếu nhận giá trị mặc định');
   assert.equal(target.prepare("SELECT error_type FROM actions WHERE id='a1'").get().error_type, 'SE', 'chuẩn hoá ngay, không đợi khởi động lại');
   assert.equal(readSchemaVersion(target), SCHEMA_VERSION);
+});
+
+test('phục hồi giữ nguyên hồ sơ đã ký và tệp của phân hệ đã gỡ', () => {
+  const source = openDatabase(':memory:');
+  const target = openDatabase(':memory:');
+  try {
+    const empty = dumpAllTables(target);
+    source.exec(`
+      INSERT INTO method_studies
+        (id,study_code,revision,test_id,test_name,instrument_id,instrument_name,unit,principle,reagent,
+         owner_name,status,created_at,updated_at,plan_json,runs_json,signed_json)
+        VALUES ('s','HS-01',1,'','Na','i','Máy','mmol/L','','','KTV','signed',
+                '2026-11-01','2026-11-02','{}','[]','{"template":"BM-01 v1"}');
+      INSERT INTO method_study_events
+        (id,study_id,seq,kind,actor_name,created_at,note,source_name,source_content)
+        VALUES ('e','s',1,'attach','KTV','2026-11-01','','nguon.xlsx','YWJj');
+    `);
+    const saved = dumpAllTables(source);
+    restoreAllTables(target, saved);
+    const restored = dumpAllTables(target);
+    const losses = recordsLostByRestore(target, { kind: 'json', data: empty });
+    for (const table of ['method_studies', 'method_study_events']) {
+      assert.deepEqual(restored[table], saved[table]);
+      assert.equal(losses.find(loss => loss.table === table)?.count, 1);
+    }
+  } finally {
+    source.close();
+    target.close();
+  }
 });
 
 test('phục hồi dữ liệu từ phiên bản mới hơn: huỷ cả lần phục hồi', () => {

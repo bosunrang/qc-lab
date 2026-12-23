@@ -1,9 +1,9 @@
-// Thông báo (U8 của đánh giá 2026-10-31): lưu thành công là dòng tự tắt, lỗi là
-// hộp thoại kiểu `error`. Logic thuần, test thẳng trên `.ts` như modal-layers.
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import { dismissToast, showToast, toastDuration, toastStore } from '../renderer/state/toast-store.ts';
-import { closeDialog, dialogStore, errorDialog, reportFormError } from '../renderer/state/dialog-store.ts';
+import {
+  choiceDialog, closeDialog, confirmDialog, dialogStore, errorDialog, reasonDialog, reauthDialog, reportFormError,
+} from '../renderer/state/dialog-store.ts';
 
 test('dòng báo thành công tự tắt, giữ tối đa 3 dòng', () => {
   mock.timers.enable({ apis: ['setTimeout'] });
@@ -17,6 +17,22 @@ test('dòng báo thành công tự tắt, giữ tối đa 3 dòng', () => {
   } finally {
     mock.timers.reset();
   }
+});
+
+test('câu trùng thay dòng đang hiện và tính lại thời gian, khác mức thì giữ riêng', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    showToast('Đã lưu hồ sơ NCE.');
+    mock.timers.tick(3000);
+    showToast('Đã lưu hồ sơ NCE.');
+    assert.equal(toastStore.getState().toasts.length, 1);
+    mock.timers.tick(3000);
+    assert.equal(toastStore.getState().toasts.length, 1, 'hẹn giờ của dòng cũ không tắt dòng mới');
+    showToast('Đã lưu hồ sơ NCE.', 'warn');
+    assert.deepEqual(toastStore.getState().toasts.map((t) => t.kind), ['ok', 'warn']);
+    mock.timers.tick(4000);
+    assert.equal(toastStore.getState().toasts.length, 0);
+  } finally { mock.timers.reset(); }
 });
 
 test('thời gian hiện theo độ dài câu, trong khoảng 4–8 giây', () => {
@@ -37,12 +53,32 @@ test('thông báo nhập QC giữ mức cảnh báo và loại bỏ, không hi�
   } finally { mock.timers.reset(); }
 });
 
-test('errorDialog mở hộp thoại kiểu lỗi, giữ tiêu đề', () => {
-  void errorDialog('Tên máy xét nghiệm này đã tồn tại.', { title: 'Chưa lưu được' });
+test('đóng hộp thoại trả đúng kết quả huỷ cho từng loại', async () => {
+  for (const [open, cancelled] of [
+    [() => confirmDialog('Xác nhận xoá?'), false],
+    [() => reauthDialog(), false],
+    [() => choiceDialog({ message: 'Chọn thao tác', options: [{ key: 'save', label: 'Lưu' }] }), null],
+    [() => reasonDialog({ message: 'Nhập lý do', minLength: 10 }), null],
+  ]) {
+    const result = open();
+    closeDialog();
+    assert.equal(await result, cancelled);
+    assert.equal(dialogStore.getState().dialog.kind, 'none');
+  }
+});
+
+test('kết quả xác thực đến muộn không đóng thông báo lỗi mở sau đó', async () => {
+  const auth = reauthDialog();
+  const previous = dialogStore.getState().dialog;
+  closeDialog();
+  const pending = errorDialog('Tên máy xét nghiệm này đã tồn tại.', { title: 'Chưa lưu được' });
+  previous.resolve(true);
+  assert.equal(await auth, false);
   const dialog = dialogStore.getState().dialog;
   assert.equal(dialog.kind, 'info');
   assert.deepEqual(dialog.opts, { title: 'Chưa lưu được', type: 'error' });
   closeDialog();
+  await pending;
 });
 
 test('lỗi nhập liệu giữ trường cần focus, không mở hộp thoại', async () => {
@@ -65,7 +101,7 @@ test('lỗi thao tác xoá lỗi đầu form và chờ xác nhận hộp thoại
   assert.equal(dialog.message, 'Thao tác không được mở qua mạng nội bộ.');
   assert.equal(completed, false, 'chưa cho lưu lại trong khi đang đọc lỗi');
   dialog.resolve();
-  closeDialog();
   await pending;
+  assert.equal(dialogStore.getState().dialog.kind, 'none');
   assert.equal(completed, true);
 });

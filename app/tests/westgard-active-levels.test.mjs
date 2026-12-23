@@ -45,6 +45,20 @@ function scenario({ groupBStatus, groupBActive = 1, panelActive = 1 }) {
   return { db, test, westgard: createWestgardHandlers(db) };
 }
 
+// Dữ liệu cũ thiếu SD hoặc SD bằng 0 không có Z hợp lệ để dựng CUSUM.
+for (const sd of [null, 0]) {
+  const { db, westgard, test } = scenario({ groupBStatus: '' });
+  db.prepare('UPDATE test_levels SET sd=? WHERE test_id=? AND level=1').run(sd, test.id);
+  db.prepare('UPDATE tests SET cusum_on=1 WHERE id=?').run(test.id);
+  const analysis = westgard.analyzeLevel(test.id, 1);
+  assert.equal(analysis.points[0].verdict, 'none');
+  assert.equal(analysis.points[0].accepted, false);
+  assert.equal(analysis.points[0].runRejected, false);
+  assert.equal(analysis.points[0].cusumSignal, null);
+  assert.equal(Number.isFinite(analysis.points[0].z), false);
+  db.close();
+}
+
 // 1) Nhóm lô của mức 2 CÒN vận hành → 2-2s liên mức nổ đúng (đối chứng: chứng
 //    minh dữ liệu thật sự đủ điều kiện nổ luật, nên các nhánh dưới không phải
 //    "không nổ vì thiếu dữ liệu").

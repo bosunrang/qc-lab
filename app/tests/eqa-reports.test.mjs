@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
+import { annualSummary } from '../renderer/pages/eqa/annual-model.ts';
 import { eqaReportDraftKey, initialEqaReportDraft, sameEqaReportDraft } from '../renderer/lib/eqa-report-draft.ts';
 const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
@@ -10,6 +11,7 @@ const { createEqaHandlers } = require('../../app-dist/main/ipc/eqa-handlers.js')
 const { isoLocalDate } = require('../../app-dist/main/domain/local-date.js');
 const { setBroadcastWindow } = require('../../app-dist/main/ipc/shared.js');
 const { eqaPaperModel, assertCompactEqaPaper } = require('../../app-dist/main/domain/eqa/report-form.js');
+const { mergeEqaSources } = require('../../app-dist/main/domain/eqa/import.js');
 const admin = { userId: 'admin', username: 'admin', name: 'Người ký thật', role: 'admin', clientId: 'test' };
 const tech = { ...admin, userId: 'tech', role: 'technician' };
 const must = (r) => { assert.equal(r.ok, true, JSON.stringify(r)); return r.data; };
@@ -158,6 +160,39 @@ test('đủ số đợt tối thiểu hoặc sửa TEa không làm chữ ký đ�
   } finally { db.close(); }
 });
 
+test('tổng kết năm đếm riêng số mẫu và số đợt, bao phủ theo ngày của từng máy', () => {
+  const { db, c, eqa, input, scope, machine } = setup(2.5);
+  try {
+    const b = must(c.saveInstrument({ data: { name: 'Máy B' } }, admin));
+    const testB = must(c.saveTest({ data: { name: 'Glucose', instrumentId: b.id } }, admin));
+    must(eqa.importEqaRound({ data: { ...input, rows: [{ ...input.rows[0], sample: 'M2' }] } }, admin));
+    must(eqa.importEqaRound({ data: { ...input, round: { ...input.round, reportDate: '2001-01-01' },
+      rows: [{ ...input.rows[0], instrument: b.name }], mappings: [{ code: 'GLUC', instrument: b.name, testId: testB.id }] } }, admin));
+    const annual = { programId: scope.programId, year: scope.year };
+    const report = eqa.getEqaReport(annual);
+    assert.deepEqual(report.coverage.missing.map(t => t.test_id), [testB.id]);
+    const summary = annualSummary(report, eqa.getEqaWorkload(annual));
+    assert.deepEqual(summary.sections[1].rows.find(row => row[1] === machine.name), ['Glucose', machine.name, 1, 2, 0, '0.0%', 1, 0]);
+    assert.throws(() => annualSummary(report, { rounds: [] }), /Tải lại/);
+  } finally { db.close(); }
+});
+
+test('công việc theo máy nhận chữ ký tất cả máy và mở lại khi dữ liệu thay đổi', () => {
+  const { db, eqa, input, machine, round, scope, draft } = setup(3.5);
+  try {
+    const read = () => eqa.getEqaWorkload({ ...scope, instrumentId: machine.id });
+    assert.deepEqual(read(), { rounds: [{ round_id: round.id, state: 'pending' }], required: 1, ongoing: 0, closed: 0 });
+    must(eqa.reviewEqaReport({ data: draft(eqa.getEqaReport(scope)) }, admin));
+    assert.equal(read().rounds[0].state, 'preliminary');
+    must(eqa.reviewEqaReport({ data: draft(eqa.getEqaReport(scope), 'analysis_review') }, admin));
+    assert.equal(read().rounds[0].state, 'analysis');
+    must(eqa.importEqaRound({ data: { ...input, replaceReason: 'Sửa kết quả theo báo cáo mới',
+      rows: [{ ...input.rows[0], result: 5, zProvider: 0 }] } }, admin));
+    assert.equal(read().rounds[0].state, 'pending');
+    assert.equal(read().required, 0);
+  } finally { db.close(); }
+});
+
 test('S1: bổ sung máy vào đợt đã ký không cần lý do; bản ký riêng máy cũ giữ hiệu lực và mã báo cáo của chính máy đó', () => {
   const { db, c, eqa, input, round, machine, draft } = setup();
   try {
@@ -186,6 +221,80 @@ test('S1: bổ sung máy vào đợt đã ký không cần lý do; bản ký ri�
     assert.equal(eqa.importEqaRound({ data: changedA }, admin).error.code, 'replace-reason');
     must(eqa.importEqaRound({ data: { ...changedA, replaceReason: 'Trung tâm phát hành lại báo cáo máy A.' } }, admin));
     assert.equal(eqa.getEqaReport(scopeA).reviews[0].current, false);
+  } finally { db.close(); }
+});
+
+test('bổ sung máy khác không làm đổi nguồn báo cáo, ngày trên chuỗi và căn cứ của máy đầu', () => {
+  const { db, c, eqa, input, machine, assay, round } = setup(3.5);
+  try {
+    const b = must(c.saveInstrument({ data: { name: 'Máy B' } }, admin));
+    const testB = must(c.saveTest({ data: { name: 'Glucose', instrumentId: b.id } }, admin));
+    const dateB = input.round.reportDate.endsWith('01-01') ? `${round.year}-01-02` : `${round.year}-01-01`;
+    const view = must(eqa.importEqaRound({ data: { ...input, sourceName: 'may-b.pdf',
+      round: { ...input.round, reportDate: dateB, reportCode: 'BC-B' },
+      rows: input.rows.map(r => ({ ...r, instrument: b.name })),
+      mappings: [{ code: 'GLUC', instrument: b.name, testId: testB.id }],
+    } }, admin));
+    const [listed] = eqa.listEqaRounds();
+    const same = must(eqa.previewEqaImport({ data: input }));
+    assert.deepEqual([same.existing.unchanged, same.existing.needs_reason], [true, false], 'nhập lại máy A sau máy B');
+    assert.equal(must(eqa.importEqaRound({ data: input }, admin)).round.version, view.round.version);
+    for (const [instrument, test, date, code, file] of [
+      [machine, assay, input.round.reportDate, '', input.sourceName],
+      [b, testB, dateB, 'BC-B', 'may-b.pdf'],
+    ]) {
+      assert.equal(listed.by_instrument.find(i => i.instrument_id === instrument.id).report_date, date);
+      assert.equal(eqa.getEqaSeries(test.id).points[0].report_date, date);
+      const resultId = view.results.find(r => r.test_id === test.id).id;
+      const evidence = eqa.getEqaCorrectiveEvidence({ resultId });
+      assert.deepEqual([evidence.round.report_date, evidence.round.report_code, evidence.round.source_name], [date, code, file]);
+    }
+  } finally { db.close(); }
+});
+
+test('gộp PDF vẫn truy đúng máy, mẫu và mã băm, không gán tệp theo thứ tự', () => {
+  const { db, c, eqa, input, machine, assay } = setup(3.5);
+  try {
+    const b = must(c.saveInstrument({ data: { name: 'Máy B' } }, admin));
+    const testB = must(c.saveTest({ data: { name: 'Glucose', instrumentId: b.id } }, admin));
+    const files = [machine, b, machine].map((item, i) => ({
+      round: { ...input.round, round: 'ĐỢT 02', reportCode: 'BC-' + i, reportDate: '2026-02-1' + i, assignedLevel: 'Nhóm ' + i },
+      rows: [{ ...input.rows[0], instrumentId: item.id, instrument: item.name, sample: i === 2 ? 'M2' : 'M1' }],
+      errors: [], files: [{ fileName: i + '.pdf', sha256: String(i).repeat(64), creationDate: '' }],
+    }));
+    function batch(items) {
+      const merged = mergeEqaSources(items);
+      return { ...input, round: merged.round, rows: merged.rows, sourceFiles: merged.files,
+        mappings: [...input.mappings, { code: 'GLUC', instrument: b.name, testId: testB.id }] };
+    }
+    const data = batch(files);
+    const saved = must(eqa.importEqaRound({ data }, admin));
+    const trace = JSON.parse(saved.decisions[0].payload_json).sampleSources;
+    for (const [i, f] of files.entries()) {
+      const row = saved.results.find(r => r.instrument_id === f.rows[0].instrumentId && r.sample === f.rows[0].sample);
+      const { round } = eqa.getEqaCorrectiveEvidence({ resultId: row.id });
+      assert.deepEqual([round.report_code, round.report_date, round.source_name, round.assigned_level],
+        [f.round.reportCode, f.round.reportDate, f.files[0].fileName, f.round.assignedLevel]);
+      assert.equal(trace.find(s => s.instrumentId === row.instrument_id && s.sample === row.sample).sha256, f.files[0].sha256);
+      const point = eqa.getEqaSeries(i === 1 ? testB.id : assay.id).points.find(p => p.result_id === row.id);
+      assert.equal(point.report_date, f.round.reportDate);
+    }
+    const reportB = eqa.getEqaReport({ programId: saved.round.program_id, year: saved.round.year, roundId: saved.round.id, instrumentId: b.id });
+    assert.equal(reportB.rounds[0].round.report_code, 'BC-1');
+    const paperA = eqaPaperModel(eqa.getEqaReport({ ...reportB.scope, instrumentId: machine.id }));
+    assert.deepEqual(paperA.reportCode.split(', ').sort(), ['BC-0', 'BC-2']);
+    assert.equal(paperA.reportDate, 'Nhiều ngày báo cáo');
+    const invalid = structuredClone(data);
+    invalid.sourceFiles[1].report.reportDate = '2026-02-31';
+    assert.equal(eqa.importEqaRound({ data: invalid }, admin).error.code, 'source-files');
+    assert.equal(must(eqa.previewEqaImport({ data: batch([...files].reverse()) })).existing.unchanged, true);
+    const extra = { ...files[2], rows: [{ ...files[2].rows[0], sample: 'M3' }] };
+    const appended = must(eqa.importEqaRound({ data: batch([files[1], extra]) }, admin));
+    assert.equal(appended.results.length, 4);
+    assert.equal(eqa.getEqaReport(reportB.scope).fingerprint, reportB.fingerprint);
+    data.sourceFiles[1].report.instrumentId = machine.id;
+    assert.equal(eqa.importEqaRound({ data }, admin).error.code, 'source-files');
+    assert.equal(eqa.getEqaRound(saved.round.id).round.version, appended.round.version);
   } finally { db.close(); }
 });
 

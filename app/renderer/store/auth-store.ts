@@ -11,6 +11,8 @@ export interface AuthFormError { code: string; message: string }
 
 interface AuthState {
   status: Status;
+  /** Chỉ bật khi đăng nhập tại cửa sổ này, không bật khi F5 khôi phục phiên. */
+  signedInHere: boolean;
   user: PublicUser | null;
   error: AuthFormError | null;
   init: () => Promise<void>;
@@ -32,6 +34,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   // App desktop luôn bắt đầu ở form đăng nhập; `init()` sẽ thay trạng thái
   // này bằng khởi tạo admin hoặc phiên đã xác thực ngay khi IPC phản hồi.
   status: 'logged-out',
+  signedInHere: false,
   user: null,
   error: null,
 
@@ -51,7 +54,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   login: async (username, password) => {
     const result = await window.qcApi.login({ data: { username, password } });
     if (!result.ok) { set({ error: result.error }); return; }
-    set({ error: null, status: 'logged-in', user: result.data });
+    set({ error: null, status: 'logged-in', signedInHere: true, user: result.data });
   },
 
   /** Ảnh đại diện LUÔN tự phục vụ (chỉ đổi của chính mình — xem
@@ -69,7 +72,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   logout: async () => {
     await window.qcApi.logout();
-    set({ status: 'logged-out', user: null, error: null });
+    set({ status: 'logged-out', signedInHere: false, user: null, error: null });
   },
 
   clearError: () => set({ error: null }),
@@ -80,7 +83,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   endSession: async (message) => {
-    set({ status: 'logged-out', user: null, error: { code: 'session-ended', message } });
+    set({ status: 'logged-out', signedInHere: false, user: null, error: { code: 'session-ended', message } });
     if (!(await window.qcApi.hasAnyUsers())) set({ status: 'needs-bootstrap' });
   },
 }));

@@ -38,20 +38,49 @@ function writtenValues(node, resolve = () => [DYNAMIC]) {
   return resolve(value, expand);
 }
 
-function inlineProperties(node, check) {
+// Chỉ liên kết các hằng trong cùng tệp, theo phạm vi của TypeScript.
+// Không thực thi biểu thức, không đọc gói phụ thuộc hoặc suy đoán dữ liệu lúc chạy.
+function localConstants(tree) {
+  let checker;
+  const active = new Set();
+  return (node, visit) => {
+    if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
+    if (!checker) {
+      const options = { noLib: true, noResolve: true, allowJs: true, jsx: ts.JsxEmit.Preserve };
+      const host = ts.createCompilerHost(options);
+      host.getSourceFile = file => file === tree.fileName.replaceAll('\\', '/') ? tree : undefined;
+      checker = ts.createProgram([tree.fileName], options, host).getTypeChecker();
+    }
+    const symbol = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(ts.isElementAccessExpression(node) ? node.argumentExpression : node);
+    const decl = symbol?.valueDeclaration;
+    if (!decl || decl.getSourceFile() !== tree || active.has(decl)) return;
+    if (ts.isVariableDeclaration(decl) && (decl.parent.flags & ts.NodeFlags.Const) === 0) return;
+    if ((!ts.isVariableDeclaration(decl) && !ts.isPropertyAssignment(decl)) || !decl.initializer) return;
+    active.add(decl);
+    try { return visit(decl.initializer); }
+    finally { active.delete(decl); }
+  };
+}
+
+function inlineProperties(node, check, resolve) {
+  const expand = expression => inlineProperties(expression, check, resolve);
   const value = ts.skipOuterExpressions(node);
   if (ts.isConditionalExpression(value)) {
-    inlineProperties(value.whenTrue, check);
-    inlineProperties(value.whenFalse, check);
+    expand(value.whenTrue);
+    expand(value.whenFalse);
   } else if (ts.isBinaryExpression(value) && [
     ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken,
   ].includes(value.operatorToken.kind)) {
-    inlineProperties(value.left, check);
-    inlineProperties(value.right, check);
+    expand(value.left);
+    expand(value.right);
   } else if (ts.isObjectLiteralExpression(value)) {
     for (const property of value.properties) {
       if (ts.isSpreadAssignment(property)) {
-        inlineProperties(property.expression, check);
+        expand(property.expression);
+      } else if (ts.isShorthandPropertyAssignment(property)) {
+        check(property.name.text, property.name);
       } else if (ts.isPropertyAssignment(property)) {
         const computed = ts.isComputedPropertyName(property.name);
         const name = computed ? ts.skipOuterExpressions(property.name.expression) : property.name;
@@ -60,20 +89,22 @@ function inlineProperties(node, check) {
         }
       }
     }
+  } else {
+    resolve?.(value, expand);
   }
 }
 
-function visitJsxAttributes(tree, visitAttribute) {
+function visitJsxAttributes(tree, visitAttribute, resolve) {
   function visit(node) {
     if (ts.isJsxAttribute(node) && node.initializer) {
       const value = ts.isJsxExpression(node.initializer) ? node.initializer.expression : node.initializer;
       if (value) visitAttribute(node.name.getText(tree), value);
     } else if (ts.isJsxSpreadAttribute(node)) {
-      inlineProperties(node.expression, visitAttribute);
+      inlineProperties(node.expression, visitAttribute, resolve);
     }
     ts.forEachChild(node, visit);
   }
   visit(tree);
 }
 
-module.exports = { DYNAMIC, parseJsx, joinValues, writtenValues, inlineProperties, visitJsxAttributes };
+module.exports = { DYNAMIC, localConstants, parseJsx, joinValues, writtenValues, inlineProperties, visitJsxAttributes };

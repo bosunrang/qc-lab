@@ -34,6 +34,19 @@ test('E-03: đối chiếu z với z trên báo cáo', () => {
   assert.equal(eqaProviderCheck(0.3, null), 'none');
 });
 
+test('E-03: so hai chữ số thập phân, giữ kiểm tra chiều và ranh giới xếp loại', () => {
+  for (const sign of [-1, 1]) {
+    assert.equal(eqaProviderCheck(sign * 0.42, sign * 0.40), 'match');
+    assert.equal(eqaProviderCheck(sign * 0.4249, sign * 0.40), 'match');
+    assert.equal(eqaProviderCheck(sign * 0.4251, sign * 0.40), 'mismatch');
+    assert.equal(eqaProviderCheck(sign * 2.01, sign * 2), 'mismatch');
+    assert.equal(eqaProviderCheck(sign * 2.99, sign * 3), 'mismatch');
+    assert.equal(eqaProviderCheck(sign * 1.51, sign * 1.5, { zWarn: 1.5, zReject: 2.5 }), 'mismatch');
+    assert.equal(eqaProviderCheck(sign * 2.01, sign * 2, { zWarn: 1.5, zReject: 2.5 }), 'match');
+    assert.equal(eqaProviderCheck(sign * 0.021, -sign * 0.021), 'swapped');
+  }
+});
+
 test('so nhóm đồng đẳng, tỷ lệ chấp nhận, gợi ý xét nghiệm, số đợt', () => {
   const [peer] = eqaPeerComparison(105, { instrument: { mean: 100, sd: 2.5, cv: 2.5, n: 30 } });
   assert.deepEqual([peer.level, peer.sdi, peer.pct], ['instrument', 2, 5]);
@@ -45,6 +58,8 @@ test('so nhóm đồng đẳng, tỷ lệ chấp nhận, gợi ý xét nghiệm,
   ];
   assert.deepEqual(eqaSuggestTests('ALT(GPT)', 'AU5800', catalog), ['alt-au']);
   assert.deepEqual(eqaSuggestTests('ALT(GPT)', 'DxC700', catalog), ['alt-dxc'], 'so tên máy không phân biệt khoảng trắng');
+  assert.deepEqual(eqaSuggestTests('ALT', 'AU580', catalog), [], 'tên máy chỉ khớp một phần không được gợi ý');
+  assert.deepEqual(eqaSuggestTests('ALT', 'AU5800', catalog, 'dxc'), [], 'không gợi ý chéo máy');
   assert.deepEqual(eqaSuggestTests('Calcium', 'AU5800', catalog), []);
   assert.equal(eqaRoundNumber('ĐỢT 09'), 9);
   assert.equal(eqaDate('2026-03-15T08:00:00Z'), '2026-03-15');
@@ -58,6 +73,14 @@ test('gộp báo cáo từng máy của cùng đợt; báo cáo khác đợt b�
   assert.deepEqual(merged.rows.map((r) => r.instrument), ['AU5800', 'DxC700']);
   assert.match(merged.errors[0], /cobas\.pdf: thuộc đợt khác/);
   assert.equal(merged.warnings.length, 3);
+});
+
+test('báo cáo thiếu mã đơn vị không được gộp theo mã chương trình nếu tên hoặc đơn vị tổ chức khác nhau', () => {
+  const report = (over = {}) => ({ round: { program: 'Sinh hóa', provider: 'Trung tâm A', programCode: 'BC', unitCode: '', year: 2026, round: 'ĐỢT 09', ...over }, rows: [{}], errors: [] });
+  const a = report(), b = report({ provider: 'Trung tâm B' }), c = report({ program: 'Sinh hóa khác' });
+  assert.equal(groupEqaSources([a, b, c]).length, 3);
+  assert.equal(mergeEqaSources([a, b, c]).errors.length, 2);
+  assert.equal(groupEqaSources([report({ unitCode: '01' }), report({ unitCode: '01', provider: 'Tên viết tắt' })]).length, 1);
 });
 
 test('nhập nhiều đợt: chia file theo đợt, xếp theo năm rồi số đợt, file lỗi thành nhóm riêng', () => {
@@ -81,6 +104,62 @@ const ROUND = { program: 'SINH HÓA', provider: 'TTKCXN', year: 2026, round: 'Đ
 const row = (over) => ({ ref: 'r', code: 'ALT', instrument: 'AU5800', sample: 'S1', unit: 'U/L', result: 55, assigned: 54.278, sigmaP: 4.917, zProvider: 0.15, peer: {}, ...over });
 const ctx = (over = {}) => ({ tests: TESTS, mapping: new Map([[eqaPairKey('ALT', 'AU5800'), 'alt-au'], [eqaPairKey('AST', 'AU5800'), 'ast-au']]), ...over });
 
+test('Lưu ý nhập PDF dùng đúng z đã làm tròn để xếp loại ở cả hai phía ngưỡng', () => {
+  for (const sign of [1, -1]) {
+    const point = (z, zProvider) => checkEqaImport({ round: ROUND, rows: [
+      row({ result: sign * z, assigned: 0, sigmaP: 1, zProvider: sign * zProvider }),
+    ] }, ctx()).rows[0];
+    const prefix = sign < 0 ? '-' : '';
+    const calculated = point(2.005, 2);
+    assert.equal(calculated.cls, 'ok');
+    assert.ok(calculated.warnings.some(w => w.includes('Cảnh báo (z = ' + prefix + '2.01)')));
+    const official = point(2, 2.005);
+    assert.equal(official.cls, 'warn');
+    assert.ok(official.warnings.some(w => w.includes('PDF ghi Cảnh báo (z = ' + prefix + '2.01)')));
+  }
+});
+
+test('VEQAS đợt 08: chênh lệch nhỏ ở BILI-T và UREA không tạo lưu ý, giữ cả hai điểm z', () => {
+  const rows = [
+    row({ code: 'BILI-T', result: 0.290, assigned: 0.324, sigmaP: 0.096, zProvider: -0.33 }),
+    row({ code: 'UREA', result: 20.400, assigned: 19.078, sigmaP: 3.127, zProvider: 0.40 }),
+  ];
+  const tests = rows.map(({ code }) => ({ ...TESTS[0], id: code, name: code, abbreviation: code }));
+  const mapping = new Map(rows.map((r) => [eqaPairKey(r.code, r.instrument), r.code]));
+  const check = checkEqaImport({ round: ROUND, rows }, { tests, mapping });
+  assert.equal(check.blocking, 0);
+  for (const r of check.rows) {
+    assert.ok(Math.abs(r.z - r.zProvider) > 0.02, 'vẫn lưu giá trị chưa làm tròn');
+    assert.equal(r.providerCheck, 'match');
+    assert.deepEqual(r.warnings, []);
+    assert.equal(r.zOfficial, r.zProvider);
+    assert.equal(r.cls, 'ok');
+  }
+});
+
+test('ánh xạ theo đúng mã máy kể cả khi hai máy cùng tên chuẩn hoá', () => {
+  const other = { ...TESTS[0], id: 'alt-b', instrument_id: 'au2', instrument_name: 'AU 5800' };
+  const catalog = ctx({ tests: [...TESTS, other] });
+  const check = (instrumentId) => checkEqaImport({ round: ROUND, rows: [row({ instrumentId })] }, catalog);
+  assert.equal(check(undefined).blocking, 1, 'không tự suy đoán máy cho bản nháp chỉ có tên');
+  assert.equal(check('au2').blocking, 1, 'không dùng lại ánh xạ thuộc máy cùng tên');
+  assert.equal(check('au').blocking, 0);
+  assert.deepEqual(check('au').pairs[0].suggestions, ['alt-au']);
+  assert.equal(check('khong-ton-tai').blocking, 1);
+});
+
+test('trùng ánh xạ chỉ tính trong cùng máy và mẫu, đánh dấu đủ các mã liên quan', () => {
+  const mapping = new Map(['ALT', 'GPT', 'SGPT'].map(code => [eqaPairKey(code, 'AU5800'), 'alt-au']));
+  const rows = [row(), row({ code: 'GPT', sample: 'S2' }), row({ code: 'SGPT', sample: 'S3' })];
+  assert.equal(checkEqaImport({ round: ROUND, rows }, ctx({ mapping })).blocking, 0);
+  const same = checkEqaImport({ round: ROUND, rows: rows.map(r => ({ ...r, sample: 'S1' })) }, ctx({ mapping }));
+  assert.equal(same.blocking, 3);
+  assert.ok(same.pairs.every(p => p.mappingIssue === 'duplicate'));
+  assert.ok(same.rows.every(r => r.errors.some(error => error.includes('ALT, GPT, SGPT'))));
+  const blank = checkEqaImport({ round: ROUND, rows: rows.map(r => ({ ...r, sample: '' })) }, ctx({ mapping }));
+  assert.equal(blank.blocking, 3, 'mẫu trống của RIQAS vẫn kiểm tra trùng xét nghiệm');
+});
+
 test('kiểm một lần nhập: ánh xạ, trùng mẫu, z và xếp loại theo z nhà cung cấp (E-04)', () => {
   const ok = checkEqaImport({ round: ROUND, rows: [row(), row({ code: 'AST', sample: 'S1', result: 40, assigned: 30, sigmaP: 3, zProvider: 3.33 })] }, ctx());
   assert.equal(ok.blocking, 0, JSON.stringify(ok.rows.map((r) => r.errors)));
@@ -101,6 +180,12 @@ test('kiểm một lần nhập: ánh xạ, trùng mẫu, z và xếp loại the
 
   const badRound = checkEqaImport({ round: { ...ROUND, year: 'x' }, rows: [row()] }, ctx());
   assert.deepEqual(badRound.roundErrors, ['Năm ngoại kiểm không hợp lệ.']);
+});
+
+test('chặn z tràn số dù có điểm nhà cung cấp', () => {
+  const check = checkEqaImport({ round: ROUND, rows: [row({ result: 1e300, sigmaP: 1e-200 })] }, ctx());
+  assert.equal(check.blocking, 1);
+  assert.match(check.rows[0].errors.join(' '), /phạm vi tính toán/);
 });
 
 test('E-03: z tính lại ngược dấu z trên báo cáo là lỗi chặn của dòng đó', () => {

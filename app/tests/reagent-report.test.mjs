@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement } from 'react';
+import { flat } from './helpers/design-tokens.mjs';
 
 const require = createRequire(import.meta.url);
 const { calculateReagentComparison } = require('../../app-dist/main/domain/reagent-stats.js');
@@ -47,6 +48,19 @@ test('PDF chứa đủ dữ liệu của phép so sánh được truyền vào v
   assert.ok(!other.includes('CU-001'));
 });
 
+test('Bland–Altman dùng màu chữ cho nhãn Bias, giữ màu đường vẽ và điểm ở độ đục đầy đủ', () => {
+  const svg = renderToStaticMarkup(createElement(ReagentChart, { mode: 'bland', result: comparison().result }));
+  const label = svg.match(/<text [^>]*fill="([^"]+)"[^>]*>Bias /);
+  assert.equal(label?.[1], flat('--warning-text'));
+  assert.ok(svg.includes('stroke="' + flat('--warning-accent') + '"'));
+  const points = svg.match(/<circle [^>]+>/g);
+  assert.equal(points.length, 20);
+  for (const point of points) {
+    assert.ok(point.includes('fill="' + flat('--warning-accent') + '"'));
+    assert.doesNotMatch(point, /opacity="(?!1")/);
+  }
+});
+
 test('PDF giữ dòng nhập thiếu và không tạo kết quả hay biểu đồ khi chưa đủ cặp', () => {
   const html = buildReagentReport(comparison([['10', '11'], ['12', ''], ['', '13'], ['', '']]), identity);
   assert.ok(html.includes('<td>2</td><td>12</td><td>—</td><td>—</td><td>—</td>'));
@@ -76,4 +90,29 @@ test('PDF giữ kết luận chưa đủ điều kiện và không đạt, kể 
   const html = buildReagentReport(comparison(Array.from({ length: 20 }, (_, i) => [String(i + 10), String(i + 11)])), identity);
   assert.ok(html.includes('−∞'));
   assert.ok(!html.includes('NaN'));
+});
+
+test('Bland–Altman · hiệu số cố định chỉ vẽ một đường và một nhãn trên màn hình và PDF', () => {
+  for (const offset of [0, 1, -1]) {
+    const selected = comparison(Array.from({ length: 20 }, (_, i) => [String(10 + i * 5), String(10 + i * 5 + offset)]));
+    const svg = renderToStaticMarkup(createElement(ReagentChart, { mode: 'bland', result: selected.result }));
+    assert.equal((svg.match(/data-reference=/g) ?? []).length, 1);
+    assert.ok(svg.includes('Bias = hai giới hạn'));
+    assert.ok(svg.includes('>' + String(-offset) + '</tspan>'));
+    assert.ok(buildReagentReport(selected, identity).includes(svg));
+  }
+});
+
+test('Bland–Altman · tách ba nhãn sát nhau, không thay đổi tung độ đường tham chiếu', () => {
+  const selected = comparison();
+  const result = { ...selected.result, md: 0, sdd: .0001, d: [-1, 1, ...Array(18).fill(0)] };
+  const svg = renderToStaticMarkup(createElement(ReagentChart, { mode: 'bland', result }));
+  const groups = [...svg.matchAll(/<g data-reference="[^"]+"><line [^>]*y1="([^"]+)".*?<text [^>]*y="([^"]+)"/g)];
+  assert.equal(groups.length, 3);
+  for (const i of [1, 2]) {
+    const step = Number(groups[i][1]) - Number(groups[i - 1][1]);
+    assert.ok(step > 0 && step < 1);
+    assert.ok(Number(groups[i][2]) - Number(groups[i - 1][2]) >= 18);
+  }
+  assert.ok(buildReagentReport({ ...selected, result }, identity).includes(svg));
 });

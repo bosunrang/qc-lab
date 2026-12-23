@@ -1,42 +1,45 @@
 import { BrowserWindow, dialog } from 'electron';
 import { writeFile } from 'node:fs/promises';
-import ExcelJS from 'exceljs';
 import { type IpcResult } from './shared';
-import { safeSheetName } from '../domain/xlsx-sheet-name';
+import { fillTableWorkbook } from '../domain/table-workbook';
+import { REPORT_MUTED_TEXT } from '../domain/report-palette';
 import { REPORT_FONT_FAMILY, REPORT_FONT_SIZE } from '../domain/report-typography';
 
-export interface ExportTableInput { sheetName: string; headers: string[]; rows: (string | number | null)[][] }
+import type { ExportTableInput } from '../../shared/qc-api';
 
 export async function buildXlsxBase64(input: ExportTableInput): Promise<string> {
+  // Dùng chung mô-đun này cho cả in PDF, chỉ nạp ExcelJS khi cần tạo sổ.
+  const { default: ExcelJS } = await import('exceljs');
   const workbook = new ExcelJS.Workbook();
-  const sheet = workbook.addWorksheet(safeSheetName(input.sheetName));
-  const headerRow = sheet.addRow(input.headers);
-  headerRow.font = { bold: true };
-  headerRow.eachCell((cell) => { cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF2F4' } }; });
-  for (const row of input.rows) sheet.addRow(row);
-  sheet.columns.forEach((col) => { col.width = 18; });
+  fillTableWorkbook(workbook, input);
   const buffer = await workbook.xlsx.writeBuffer();
   return Buffer.from(buffer).toString('base64');
 }
 
-/** Mở 1 cửa sổ Electron ẩn, nạp đúng HTML renderer đã dựng sẵn, in ra PDF
- * thật rồi hỏi nơi lưu qua hộp thoại native — không cần preload/JS chạy
- * trong cửa sổ này (chỉ hiển thị tĩnh để in), nên tắt hẳn cả contextIsolation
- * lẫn mọi quyền Node để giảm bề mặt tấn công tối đa dù nội dung do renderer
- * đưa vào chỉ là HTML tĩnh do chính app dựng (không phải dữ liệu bên ngoài). */
+/** Cửa sổ in ẩn, tách biệt với dữ liệu của ứng dụng và không có quyền Node.
+ * Chỉ cho phép kiểu nội tuyến, phông và ảnh nhúng trong tài liệu. */
 export async function printHtmlToPdf(parentWin: BrowserWindow, html: string, defaultFileName: string, pageNumbers = false): Promise<IpcResult<{ path: string }>> {
   const printWin = new BrowserWindow({
     show: false,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   try {
-    await printWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    // Báo cáo dài có thể vượt giới hạn URL của Chromium. Nạp trang trống,
+    // rồi chuyển HTML dưới dạng chuỗi dữ liệu, không ghi báo cáo ra tệp tạm.
+    const shell = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
+    await printWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(shell));
+    await printWin.webContents.executeJavaScript(`(async () => {
+      const report = new DOMParser().parseFromString(${JSON.stringify(html)}, 'text/html');
+      document.documentElement.replaceWith(report.documentElement);
+      await Promise.all(Array.from(document.images, image => image.decode()));
+      await document.fonts.ready;
+    })()`);
     const pdfBuffer = await printWin.webContents.printToPDF({
       printBackground: true,
       preferCSSPageSize: true,
       displayHeaderFooter: pageNumbers,
       headerTemplate: '<span></span>',
-      footerTemplate: pageNumbers ? `<div style="width:100%;text-align:center;font:${REPORT_FONT_SIZE.fine}pt ${REPORT_FONT_FAMILY};color:#526975">Trang <span class="pageNumber"></span> / <span class="totalPages"></span></div>` : '<span></span>',
+      footerTemplate: pageNumbers ? `<div style="width:100%;text-align:center;font:${REPORT_FONT_SIZE.fine}pt ${REPORT_FONT_FAMILY};color:${REPORT_MUTED_TEXT}">Trang <span class="pageNumber"></span> / <span class="totalPages"></span></div>` : '<span></span>',
     });
     const { canceled, filePath } = await dialog.showSaveDialog(parentWin, {
       defaultPath: defaultFileName,

@@ -20,7 +20,7 @@ const workflow = readFileSync(new URL('../renderer/lib/sigma-workflow.ts', impor
 function evaluate(source, context = {}) { return vm.runInNewContext(stripTypeScriptTypes(source.replace(/^import .*;\r?$/gm, '').replace(/export /g, '')), context); }
 const helpers = evaluate(workflow + '\n({parseEqaDraft, mdcRatios, governingSigmaLevel})');
 // Thang bậc Sigma dùng chung, bơm vào biểu đồ khi dựng SigmaCharts.tsx đã bỏ import.
-const sigmaScale = evaluate(readFileSync(new URL('../renderer/lib/sigma-scale.ts', import.meta.url), 'utf8') + '\n({SIGMA_BOUND_LINES, sigmaLineColor})');
+const sigmaScale = evaluate(readFileSync(new URL('../renderer/lib/sigma-scale.ts', import.meta.url), 'utf8') + '\n({SIGMA_BOUND_LINES, sigmaLineColor, formatSigma})');
 function section(source, start, end) {
   const a = source.indexOf(start), b = source.indexOf(end, a);
   assert.ok(a >= 0 && b > a, start);
@@ -50,7 +50,7 @@ test('SG01: actual Add period sends an enum for each TEa source, with per-level 
   for (const teaSource of ['lab', 'eflm', 'clia', 'ricos']) {
     let payload;
     const fn = evaluate(add + '\naddPeriod', {
-      teaSource, teaResolution: { criterion: 'Descriptive source, not an enum' }, periods: [], testId: 'A', currentTest: { current: 'A' },
+      stale: false, teaSource, teaResolution: { criterion: 'Descriptive source, not an enum' }, periods: [], testId: 'A', currentTest: { current: 'A' },
       configuredTea: 4, operationalLevels: [1, 2], teaForLevel: level => 4 / level, targetMeanForLevel: level => 100 * level,
       savePeriod: async (input) => { payload = input; return { ok: true, data: { id: 'A:2026-08' } }; }, setSelectedPeriodId() {},
     });
@@ -69,7 +69,7 @@ test('SG01b: sửa kỳ dùng nguồn TEa hiện hành nếu mã snapshot không
   const saveOwned = section(page, '  function saveOwnedPeriod(', '  function periodTeaText(');
   let payload;
   const save = evaluate(teaSources + saveOwned + '\nsaveOwnedPeriod', {
-    teaSource: 'eflm',
+    stale: false, teaSource: 'eflm',
     currentTest: { current: 'A' },
     useSigmaStore: { getState: () => ({ loading: false }) },
     savePeriod: async (input) => { payload = input; return { ok: true }; },
@@ -83,6 +83,16 @@ test('SG01b: sửa kỳ dùng nguồn TEa hiện hành nếu mã snapshot không
   assert.equal(payload.tea, 0.73, 'sửa CV/Bias trong màn tính hiện hành giữ TEa gốc');
   assert.equal(payload.teaSource, 'ricos', 'nguồn hiện hành không bị ghi đè vào nguồn lịch sử');
   assert.equal(payload.expectedRevision, selected.revision, 'gửi đúng phiên bản kỳ người dùng đã đọc');
+});
+
+test('SG01d: chưa tải lại được dữ liệu mới thì không lưu kỳ từ TEa hoặc mức QC cũ', async () => {
+  const source = section(page, '  function saveOwnedPeriod(', '  function periodTeaText(') + section(page, '  async function addPeriod(', '  async function commitBias(');
+  let writes = 0;
+  const staleView = { ok: false, error: { code: 'stale-sigma-view', message: 'x' } };
+  const methods = evaluate(source + '\n({saveOwnedPeriod,addPeriod})', { stale: true, staleView, savePeriod: async () => { writes++; } });
+  assert.equal(await methods.saveOwnedPeriod({ testId: 'A' }, []), staleView);
+  assert.equal(await methods.addPeriod('2026-08'), staleView);
+  assert.equal(writes, 0);
 });
 
 test('SG01c: nạp CV theo lô xác nhận rà soát bằng hộp trung tâm và ghi audit', () => {
@@ -99,11 +109,11 @@ test('SG02/11: actual blur handlers preserve unchanged values; switching test re
   period.levels[0].cvSource = 'iqc-cohort';
   const payload = section(page, '  function levelPayload(', '  function periodTeaText(');
   const cv = section(page, '  async function commitCv(', '  /** Kỳ mới');
-  const bias = section(page, '  async function commitBias(', '  if (!tests.length)');
+  const bias = section(page, '  async function commitBias(', '  const header = <>');
   let calls = 0, confirmations = 0, accept = false;
   const currentTest = { current: period.testId };
   const methods = evaluate(payload + cv + bias + '\n({commitCv,commitBias})', {
-    currentTest, useSigmaStore: { getState: () => ({ loading: false }) },
+    stale: false, currentTest, useSigmaStore: { getState: () => ({ loading: false }) },
     editablePercent: value => value == null ? '' : value.toFixed(2),
     savePeriod: async () => { calls++; return { ok: true }; }, infoDialog: async () => {}, errorDialog: async () => {},
     confirmDialog: async () => { confirmations++; return accept; },
@@ -138,7 +148,7 @@ test('SG03c (đổi theo SIGMA-REVIEW-2026-11-17 SB-1): Sigma dùng Bias trung b
   assert.equal(result.data.levels[0].biasEqa, -4);
   assert.equal(result.data.levels[0].biasMean, -4);
   assert.equal(result.data.levels[0].biasRms, Math.sqrt(17), 'RMS vẫn có cho ngân sách MU');
-  assert.match(page, /<span>Bias EQA\/EQC<\/span>/);
+  assert.match(page, /<span role="columnheader">Bias EQA\/EQC<\/span>/);
   const printReport = readFileSync(new URL('../renderer/lib/sigma-print-report.ts', import.meta.url), 'utf8');
   assert.match(printReport, /Bias RMS \(cho MU\)%/);
 });
@@ -240,11 +250,14 @@ test('SG08: common design requires ALL levels; choose worst only after every lev
   // dò lại từng điều kiện (kế hoạch F.4), nên mức mất kiểm soát mang `null`.
   const ready = { cvSource: 'iqc-cohort', cohortStatus: 'eligible', cohortReviewed: true, qualityDesign: {} };
   const levels = [{ ...ready, level: 1, sigma: { sigma: 6 } }, { ...ready, level: 2, sigma: { sigma: 2 }, cohortStatus: 'out-of-control', qualityDesign: null }];
-  assert.equal(helpers.governingSigmaLevel({ levels }), undefined);
+  assert.equal(helpers.governingSigmaLevel({ levels }, [1, 2]), undefined);
   levels[1].cohortStatus = 'eligible'; levels[1].qualityDesign = {};
-  assert.equal(helpers.governingSigmaLevel({ levels }).level, 2);
+  assert.equal(helpers.governingSigmaLevel({ levels }, [1, 2]).level, 2);
+  for (const active of [[], [1], [1, 2, 3], [1, 3]]) {
+    assert.equal(helpers.governingSigmaLevel({ levels }, active), undefined, 'Không gợi ý chung khi kỳ lệch thiết kế đang vận hành');
+  }
   levels[1].cohortReviewed = false; levels[1].qualityDesign = null;
-  assert.equal(helpers.governingSigmaLevel({ levels }), undefined);
+  assert.equal(helpers.governingSigmaLevel({ levels }, [1, 2]), undefined);
 });
 
 // Hàm xuất MU riêng (sigmaMuExport) đã bỏ vì không còn nơi gọi; bản in PDF kiểm
@@ -283,6 +296,7 @@ test('SG11: delayed and failed requests cannot replace newest test, including re
   const pending = {};
   const create = init => state = init(patch => { state = { ...state, ...patch }; }, () => state);
   evaluate(source, { create, window: { qcApi: {
+    listTestLevels: async id => { if (id === 'D') throw Error('offline'); return [{ test_id: id }]; },
     listSigmaPeriods: id => new Promise((resolve, reject) => { pending[id] = { resolve, reject }; }),
     saveSigmaPeriod: () => new Promise(resolve => { finishSave = resolve; }),
   } } });
@@ -290,18 +304,24 @@ test('SG11: delayed and failed requests cannot replace newest test, including re
   pending.B.resolve([{ testId: 'B' }]); await b;
   pending.A.resolve([{ testId: 'A' }]); await a;
   assert.equal(state.periods[0].testId, 'B');
+  assert.equal(state.levels[0].test_id, 'B');
   const write = state.savePeriod({ testId: 'A', period: '2026-08', tea: 1, teaSource: 'clia', levels: [], expectedRevision: 'ky-da-doc' });
   finishSave({ ok: true }); await write;
   assert.equal(state.testId, 'B'); assert.equal(state.periods[0].testId, 'B');
   const failure = state.loadPeriods('C'); pending.C.reject(new Error('offline')); await failure;
   assert.equal(state.periods.length, 0); assert.ok(state.error);
+  const levelsFailure = state.loadPeriods('D'); pending.D.resolve([{ testId: 'D' }]); await levelsFailure;
+  assert.ok(state.error); assert.deepEqual([...state.levels], []); assert.equal(state.periods.length, 0);
+  const retry = state.loadPeriods('B'); pending.B.resolve([{ testId: 'B' }]); await retry;
+  assert.equal(state.error, ''); assert.equal(state.levels[0].test_id, 'B');
   await state.loadPeriods(''); assert.equal(state.testId, ''); assert.equal(state.loading, false);
 });
 
 test('SG12 and supplementary: units, draft preview, no clipped trend, and shared export are wired', () => {
   assert.match(page, /u = U\/k/); assert.match(page, /chỉ chia 2 khi k = 2/);
   assert.match(page, /100 × u \/ \|giá trị tham chiếu\|/);
-  assert.match(page, /const preview = uncertaintyBudget\(\{ cv: level.cv, bias: level.biasRms \?\? level.biasEqa, uCref, uCal, includeBias/);
+  assert.match(muModalSource, /const bias = level.biasRms \?\? level.biasEqa;/);
+  assert.match(muModalSource, /const preview = uncertaintyBudget\(\{ cv: level.cv, bias, uCref, uCal, includeBias/);
   const printReport = readFileSync(new URL('../renderer/lib/sigma-print-report.ts', import.meta.url), 'utf8');
   assert.match(page, /buildSigmaPeriodPrintHtml\(\{/);
   assert.match(printReport, /mu\?\.complete \? number\(mu\.U, 4\) : '—'/);
@@ -309,7 +329,8 @@ test('SG12 and supplementary: units, draft preview, no clipped trend, and shared
   const charts = readFileSync(new URL('../renderer/components/SigmaCharts.tsx', import.meta.url), 'utf8');
   assert.match(charts, /mdcRatios\(levelData\)/);
   assert.doesNotMatch(charts, /Math\.max\(0, Math\.min\(8/);
-  assert.match(charts, /<title>.*point.sigma.toFixed/);
+  assert.match(charts, /formatSigma\(p.sigma\)/);
+  assert.match(charts, /<title>\{label\}/);
 });
 
 test('new writes freeze resolved TEa; uppercase source behaves like lowercase', t => {
@@ -321,16 +342,52 @@ test('new writes freeze resolved TEa; uppercase source behaves like lowercase', 
   assert.equal(sigma.listPeriods(assay.id)[0].levels[0].tea, 4 / 140 * 100);
 });
 
-test('actual React SVG: MDC levels have distinct correct positions; trend retains negative and >8 Sigma', async () => {
+async function loadSigmaCharts() {
   const { transformWithOxc } = await import('vite');
   const chartColors = await import('../renderer/lib/chart-colors.ts');
+  const { levelDash } = await import('../renderer/lib/qc-marker.ts');
   const React = require('react');
   const { renderToStaticMarkup } = require('react-dom/server');
   const source = readFileSync(new URL('../renderer/components/SigmaCharts.tsx', import.meta.url), 'utf8').replace(/^import .*;\r?$/gm, '');
   const transformed = await transformWithOxc(source, 'SigmaCharts.tsx', { jsx: { runtime: 'classic' } });
   const components = vm.runInNewContext(transformed.code.replace(/export /g, '') + '\n({SigmaMdcChart,SigmaTrendChart})', {
-    React, useMemo: React.useMemo, useState: React.useState, mdcRatios: helpers.mdcRatios, ...sigmaScale, ...chartColors,
+    React, useMemo: React.useMemo, useState: React.useState, mdcRatios: helpers.mdcRatios, ...sigmaScale, ...chartColors, ...await import('../renderer/lib/mdc-layout.ts'), levelDash,
   });
+  return { components, React, renderToStaticMarkup, levelDash, ...chartColors };
+}
+
+test('Sigma và MDC giữ màu, kiểu nét và độ đục với 4–6 mức hoặc khi thiếu mức', async () => {
+  const { components, React, renderToStaticMarkup, chartLevelColor, levelDash } = await loadSigmaCharts();
+  for (const ids of [[1, 2, 3, 4], [1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6], [2, 4, 6]]) {
+    const periods = [1, 2].map(month => ({
+      id: String(month), period: '2026-0' + month, tea: 10,
+      levels: ids.map(level => ({ level, tea: 10, cv: level, biasEqa: month, sigma: { tea: 10, sigma: (10 - month) / level } })),
+    }));
+    for (const chart of Object.values(components)) {
+      const svg = renderToStaticMarkup(React.createElement(chart, { periods }));
+      const groups = [...svg.matchAll(/<g data-qc-level="(\d+)">(.+?)<\/g><\/g>/g)];
+      assert.deepEqual(groups.map(m => Number(m[1])), ids);
+      for (const [, id, body] of groups) {
+        const color = chartLevelColor(Number(id));
+        const dash = levelDash(Number(id) - 1).join(' ');
+        const strokes = body.match(/<(?:polyline|line) [^>]*>/g);
+        assert.equal(strokes.length, 2, 'đường dữ liệu và chú giải');
+        for (const stroke of strokes) {
+          assert.ok(stroke.includes('stroke="' + color + '"'));
+          assert.equal(stroke.match(/stroke-dasharray="([^"]+)"/)?.[1] ?? '', dash);
+        }
+        const markers = svg;
+        const circles = [...markers.matchAll(/<circle [^>]+>/g)].map(m => m[0]).filter(tag => tag.includes('fill="' + color + '"'));
+        assert.equal(circles.length, 2);
+        for (const tag of circles) assert.doesNotMatch(tag, /opacity="(?!1")/);
+        assert.doesNotMatch(body, /opacity="(?!1")/, 'các kỳ trước vẫn giữ tương phản trên nền trắng');
+      }
+    }
+  }
+});
+
+test('actual React SVG: MDC levels have distinct correct positions; trend retains negative and >8 Sigma', async () => {
+  const { components, React, renderToStaticMarkup } = await loadSigmaCharts();
   const levels = [2, 8].map((tea, index) => ({ level: index + 1, tea, cv: 1, biasEqa: 0.5, sigma: { tea, sigma: tea - 0.5 } }));
   const mdc = renderToStaticMarkup(React.createElement(components.SigmaMdcChart, { periods: [{ id: 'p', period: '2026-08', tea: 4, levels }] }));
   const x = [...mdc.matchAll(/<circle[^>]*cx="([^"]+)"/g)].map(match => Number(match[1]));
@@ -348,7 +405,8 @@ test('actual MU modal renders the edited draft, not stored MU, and marks incompl
   const transformed = await transformWithOxc(muModalSource.slice(muModalSource.indexOf('function MuModal(')), 'MuModal.tsx', { jsx: { runtime: 'classic' } });
   function render(drafts) {
     const MuModal = vm.runInNewContext(transformed.code + '\nMuModal', {
-      React, uncertaintyBudget, useState: () => [drafts.shift(), () => {}],
+      React, uncertaintyBudget, useRef: React.useRef, useState: () => [drafts.shift(), () => {}],
+      InfoIcon: () => null, ChevronDownIcon: () => null,
       Modal: ({ children }) => React.createElement('section', null, children),
       AsyncButton: ({ children }) => React.createElement('button', null, children),
     });
@@ -360,3 +418,56 @@ test('actual MU modal renders the edited draft, not stored MU, and marks incompl
 });
 
 
+
+test('MDC · sáu mức cùng vị trí có sáu phần màu và một nút mở đủ kết quả', async () => {
+  const { components, React, renderToStaticMarkup, chartLevelColor } = await loadSigmaCharts();
+  const ids = [1, 2, 3, 4, 5, 6];
+  for (const xmax of [100, 200, 300]) {
+    const periods = Array.from({ length: 24 }, (_, i) => ({
+      period: new Date(Date.UTC(2025, i, 1)).toISOString().slice(0, 7),
+      levels: ids.map(level => ({ level, cv: xmax / 100, biasEqa: level % 2 ? .5 : -.5, sigma: { tea: 1, sigma: 50 / xmax } })),
+    }));
+    const svg = renderToStaticMarkup(React.createElement(components.SigmaMdcChart, { periods }));
+    assert.deepEqual([...svg.matchAll(/<path [^>]*fill="([^"]+)"/g)].map(m => m[1]), ids.map(chartLevelColor));
+    assert.equal(svg.match(/class="sg-mdc-point"/g)?.length, 1);
+    assert.match(svg, /Mức 1, 2, 3, 4, 5, 6 · 144 kết quả/);
+    const labels = [...svg.matchAll(/<text x="([^"]+)" y="([^"]+)"[^>]*>([2-6])σ<\/text>/g)];
+    assert.equal(labels.length, 5);
+    for (const [i, a] of labels.entries()) for (const b of labels.slice(i + 1)) {
+      assert.ok(Math.abs(a[1] - b[1]) >= 20 || Math.abs(a[2] - b[2]) >= 18);
+    }
+  }
+});
+
+test('Xu hướng 24 kỳ tách nhãn ngưỡng và giữ mọi mức cùng tọa độ, kể cả Sigma âm và rất cao', async () => {
+  const { components, React, renderToStaticMarkup, chartLevelColor } = await loadSigmaCharts();
+  const periods = Array.from({ length: 24 }, (_, i) => ({
+    id: String(i), period: new Date(Date.UTC(2025, i, 1)).toISOString().slice(0, 7),
+    levels: [6, 6, 3, 3, -3.5, 65].map((sigma, j) => ({ level: j + 1, sigma: { sigma } })),
+  }));
+  const svg = renderToStaticMarkup(React.createElement(components.SigmaTrendChart, { periods }));
+  const titles = [...svg.matchAll(/<title>([^<]+)<\/title>/g)].map(m => m[1]);
+  assert.equal(titles.length, 96);
+  for (let level = 1; level <= 6; level++) {
+    assert.equal(titles.filter(label => label.includes('Mức ' + level + ' · Sigma')).length, 24);
+    if (level <= 4) assert.equal(svg.split('fill="' + chartLevelColor(level) + '"').length - 1 >= 24, true);
+  }
+  const ys = [...svg.matchAll(/<text x="[^"]+" y="([^"]+)"[^>]*>[36]σ<\/text>/g)].map(m => +m[1]);
+  assert.equal(ys.length, 2);
+  assert.ok(Math.abs(ys[1] - ys[0]) >= 20);
+});
+
+test('MDC và xu hướng phân biệt điểm sát ngưỡng cách nhau chưa tới một pixel', async () => {
+  const { components, React, renderToStaticMarkup, chartLevelColor } = await loadSigmaCharts();
+  const levels = [11.01, 11].map((biasEqa, i) => ({ level: i + 1, cv: 3, biasEqa, sigma: { tea: 20, sigma: (20 - biasEqa) / 3 } }));
+  for (const chart of [components.SigmaMdcChart, components.SigmaTrendChart]) {
+    const svg = renderToStaticMarkup(React.createElement(chart, { periods: [{ id: 'p', period: '2026-08', levels }] }));
+    const ys = [...svg.matchAll(/<circle[^>]*cy="([^"]+)"/g)].map(m => +m[1]);
+    assert.equal(ys.length, 2);
+    const gap = Math.abs(ys[1] - ys[0]);
+    assert.ok(gap > 0 && gap < 1);
+    for (const id of [1, 2]) assert.ok(svg.match(/<path [^>]+>/g).some(tag => tag.includes('stroke="' + chartLevelColor(id) + '"')));
+    if (chart === components.SigmaMdcChart) assert.equal(svg.match(/Mức 1, 2 · 2 kết quả/g).length, 2);
+    else assert.equal(svg.match(/<title>[^<]*Sigma 2\.997[^<]*Sigma 3\.00/g).length, 2);
+  }
+});

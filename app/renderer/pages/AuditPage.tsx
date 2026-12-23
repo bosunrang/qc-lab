@@ -1,6 +1,6 @@
 // Nhật ký hoạt động: xuất CSV, lưu trữ bản ghi cũ theo 12/24/36 tháng sau khi
 // xác thực lại và xác minh thủ công chuỗi hash.
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAuditStore, type ChainVerifyView } from '../store/audit-store';
 import { useStoreInvalidation } from '../lib/useStoreInvalidation';
@@ -11,159 +11,182 @@ import { showToast } from '../state/toast-store';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
 import { Pagination } from '../components/Pagination';
+import { MoreActions } from '../components/MoreActions';
+import { SpreadsheetIcon } from '../components/BtnIcons';
+import { TableTitle } from '../components/TableTitle';
+import { useBusinessDay } from '../lib/useBusinessDay';
 import { roleLabel } from '../lib/permissions';
-import { formatAuditDateTimeVN, formatAuditDetailVN } from '../../main/domain/audit-format';
-import { auditSizeWarning } from '../../main/domain/audit-filter';
+import { auditActionLabel, formatAuditDateTimeVN, formatAuditDetailVN } from '../../main/domain/audit-format';
+import { auditSizeWarning, updateAuditDateRange } from '../../main/domain/audit-filter';
 import { downloadCsv } from '../lib/export';
 import { AsyncButton } from '../components/AsyncButton';
 
 const AUTO_VERIFY_MAX = 5000;
 
 export function AuditPage() {
-  const { result, error, query, from, to, pageSize, load, setQuery, setRange, setPage, setPageSize, clearFilters, exportCsv, verifyChainNow } = useAuditStore(useShallow((s) => ({ result: s.result, error: s.error, query: s.query, from: s.from, to: s.to, pageSize: s.pageSize, load: s.load, setQuery: s.setQuery, setRange: s.setRange, setPage: s.setPage, setPageSize: s.setPageSize, clearFilters: s.clearFilters, exportCsv: s.exportCsv, verifyChainNow: s.verifyChainNow })));
+  const { result, revision, error, query, actors, actorKey, period, from, to, load, setQuery, setActor,
+    setRange, setPage, clearFilters, exportCsv, verifyChainNow } = useAuditStore(useShallow(s => ({
+      result: s.result, revision: s.revision, error: s.error, query: s.query, actors: s.actors, actorKey: s.actorKey,
+      period: s.period, from: s.from, to: s.to, load: s.load, setQuery: s.setQuery,
+      setActor: s.setActor, setRange: s.setRange, setPage: s.setPage,
+      clearFilters: s.clearFilters, exportCsv: s.exportCsv, verifyChainNow: s.verifyChainNow,
+    })));
+  const { today, clockError, refreshDay } = useBusinessDay();
   const [archiving, setArchiving] = useState(false);
   const [chain, setChain] = useState<ChainVerifyView | null>(null);
+  const [chainError, setChainError] = useState('');
+  const [checking, setChecking] = useState(false);
   const chainEpoch = useRef(0);
-  /** Ngưỡng tự kiểm chuỗi hash (`AUTO_VERIFY_MAX`) — tự kiểm khi
-   * nhật ký còn nhỏ và chỉ đưa nút bấm khi log lớn, để không băm lại hàng
-   * chục nghìn dòng mỗi lần mở trang. */
+  const tableWrap = useRef<HTMLDivElement>(null);
+  const [initialRevision] = useState(revision);
 
-  useEffect(() => { load(); }, [load]);
-
-  async function refreshChain() {
-    const epoch = chainEpoch.current;
-    const result = await verifyChainNow();
-    // Khi nhật ký đổi giữa lúc băm, kết quả cũ không còn nói về tập dòng hiện
-    // tại. Bỏ nó và để lần nạp tiếp theo tự kiểm lại.
-    if (result.ok && epoch === chainEpoch.current) setChain(result.data);
-    return result;
-  }
-
-  // Tự kiểm chuỗi hash khi nhật ký còn nhỏ.
+  useEffect(() => { void load(true); }, [load]);
   useEffect(() => {
-    if (chain || !result.total || result.total > AUTO_VERIFY_MAX) return;
-    // `r.ok` là cổng quyền, `r.data.ok` mới là kết luận chuỗi hash. Bị chặn
-    // thì im lặng — băng lỗi phía trên đã nói rõ lý do, không cần lặp lại.
-    void refreshChain();
-  }, [result.total, chain]); // eslint-disable-line react-hooks/exhaustive-deps
-  function reloadAfterActivityChange() {
-    // Kết luận hash chỉ đúng với đúng tập dòng vừa kiểm. Main báo thay đổi
-    // trước khi trang nạp lại, nên bỏ kết luận cũ để tự kiểm lại khi phù hợp.
-    chainEpoch.current += 1;
+    if (tableWrap.current) tableWrap.current.scrollTop = 0;
+  }, [result.page, actorKey, period, from, to, query]);
+  useEffect(() => {
+    if (period === 'today' && today && today !== from) setRange('today', today, today);
+  }, [period, today, from, setRange]);
+
+  const verify = useCallback(async () => {
+    const epoch = ++chainEpoch.current;
+    setChecking(true);
+    setChainError('');
+    try {
+      const r = await verifyChainNow();
+      if (epoch !== chainEpoch.current) return;
+      if (r.ok) setChain(r.data);
+      else setChainError(r.error.message);
+    } catch {
+      if (epoch === chainEpoch.current) setChainError('Không kiểm tra được chuỗi hash. Vui lòng thử lại.');
+    } finally {
+      if (epoch === chainEpoch.current) setChecking(false);
+    }
+  }, [verifyChainNow]);
+
+  // Chỉ kiểm lại khi nhật ký thay đổi. Tìm kiếm và phân trang giữ nguyên kết quả.
+  const cancelVerify = useCallback(() => { ++chainEpoch.current; }, []);
+  useStoreInvalidation(['activity'], undefined, () => {
+    cancelVerify();
     setChain(null);
-    void load();
-  }
-  useStoreInvalidation(['activity'], undefined, reloadAfterActivityChange);
+    setChainError('');
+    setChecking(false);
+    void load(true);
+  });
+  useEffect(() => {
+    if (revision !== initialRevision && result.total && result.total <= AUTO_VERIFY_MAX) void verify();
+    return cancelVerify;
+  }, [revision, initialRevision, result.total, verify, cancelVerify]);
 
   async function onExport() {
-    const csv = await exportCsv();
-    if (!csv.ok) { await errorDialog(csv.error.message); return; }
-    downloadCsv(csv.data, `nhat-ky-hoat-dong-${new Date().toISOString().slice(0, 10)}.csv`);
+    const day = await refreshDay();
+    if (!day) return;
+    try {
+      const csv = await exportCsv();
+      if (!csv.ok) { await errorDialog(csv.error.message); return; }
+      downloadCsv(csv.data, `nhat-ky-hoat-dong-${day}.csv`);
+    } catch {
+      await errorDialog('Không xuất được nhật ký. Hãy kiểm tra kết nối và thử lại.');
+    }
   }
 
-  async function onVerify() {
-    const r = await refreshChain();
-    if (!r.ok) { await errorDialog(r.error.message); return; }
+  function changePeriod(mode: string) {
+    const day = today;
+    if (mode === 'all') setRange('all', '', '');
+    if (mode === 'today') setRange('today', day, day);
+    if (mode === 'range') setRange('range', day.slice(0, 7) + '-01', day);
+  }
+  function changeDate(field: 'from' | 'to', value: string) {
+    const range = updateAuditDateRange({ from, to }, field, value);
+    setRange('range', range.from, range.to);
   }
 
-  const hasFilter = !!(query || from || to);
+  const hasFilter = !!(query || actorKey || period !== 'all');
   const sizeWarning = auditSizeWarning(result.total);
-
-  return (
-    <div>
-      <PageHeader title="Nhật ký hoạt động" subtitle="Lưu vết các thao tác quan trọng; chỉ quản trị viên được xem" />
-      {error && <div className="alert rej audit-page-error" role="alert">{error}</div>}
-      <div className="panel audit-tools-panel">
-        <div className="panel-head audit-tools-head"><h2>Công cụ</h2></div>
-        <div className="audit-tools-body">
-          <div className="audit-tools-actions">
-            <button className="btn teal sm" onClick={onExport}>Xuất CSV nhật ký</button>
-            {result.total > 0 && <button className="btn ghost sm" onClick={() => setArchiving(true)}>Lưu trữ nhật ký cũ</button>}
-          </div>
-          <div className="audit-integrity-summary">
-            <div className="audit-integrity-total"><b>{result.total}</b><span>dòng hoạt động đã ghi nhận</span></div>
-            <AuditIntegrityStatus chain={chain} total={result.total} needsManualVerification={result.total > AUTO_VERIFY_MAX} onVerify={onVerify} />
-          </div>
-          {sizeWarning && <div className="alert warn" role="status">{sizeWarning}</div>}
-        </div>
-      </div>
-
-      <div className="panel">
+  const warning = chain && !chain.ok
+    ? `Nhật ký có dấu hiệu bị sửa ở dòng thứ ${chain.brokenIndex + 1}. ${chain.reason}`
+    : chainError;
+  const unchecked = chain?.unhashed ?? 0;
+  return <>
+    <PageHeader title="Nhật ký hoạt động" subtitle="Tra cứu các thao tác quan trọng trong hệ thống" />
+    <div className="config-shell audit-page">
+      {clockError && <div className="alert rej" role="alert">{clockError} <button className="btn ghost sm" onClick={refreshDay}>Thử lại</button></div>}
+      {error && <div className="alert rej" role="alert">{error} <button className="btn ghost sm" onClick={() => void load(true)}>Tải lại nhật ký</button></div>}
+      {!error && warning && <div className="alert rej" role="alert">{warning}</div>}
+      {!error && !warning && unchecked > 0 && <div className="alert warn" role="alert">
+        {unchecked.toLocaleString('vi-VN')} dòng chưa có hash nên chưa thể xác minh tính toàn vẹn.
+      </div>}
+      {sizeWarning && <div className="alert warn" role="status">{sizeWarning}</div>}
+      <section className="config-shell-main" aria-label="Hoạt động gần đây">
         <div className="audit-log-head">
-          <h2 className="panel-title">Hoạt động gần đây</h2>
-          <input type="search" aria-label="Tìm trong nhật ký hoạt động" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Tìm theo nội dung…" />
-        </div>
-        <div className="audit-filterbar">
-          <DateField label="Từ ngày" className="audit-date" value={from} onChange={(v) => setRange(v, to)} />
-          <DateField label="Đến ngày" className="audit-date" value={to} onChange={(v) => setRange(from, v)} />
-          <div className="field"><label htmlFor="audit-page-size">Số dòng mỗi trang</label>
-            <select id="audit-page-size" value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))}>
-              <option value={25}>25 dòng</option><option value={50}>50 dòng</option><option value={100}>100 dòng</option>
+          <TableTitle>Hoạt động gần đây</TableTitle>
+          <div className="audit-filters">
+            <div className="audit-period">
+              <select aria-label="Kỳ xem" value={period} onChange={e => changePeriod(e.target.value)}>
+                <option value="today" disabled={!today || !!clockError}>Hôm nay</option>
+                <option value="range" disabled={!today || !!clockError}>Khoảng ngày</option>
+                <option value="all">Toàn bộ</option>
+              </select>
+              {period === 'range' && <>
+                <DateField ariaLabel="Từ ngày" value={from} onChange={v => changeDate('from', v)} />
+                <DateField ariaLabel="Đến ngày" value={to} onChange={v => changeDate('to', v)} />
+              </>}
+            </div>
+            <select className="audit-actor" aria-label="Lọc theo người dùng" value={actorKey} onChange={e => setActor(e.target.value)}>
+              <option value="">Tất cả người dùng</option>
+              {actorKey && !actors.some(a => a.actor_key === actorKey) && <option value={actorKey}>Người dùng ngoài danh sách</option>}
+              {actors.map(a => <option key={a.actor_key} value={a.actor_key}>
+                {a.user || a.username || 'Hệ thống'}{a.username && a.user ? ' · @' + a.username : ''}
+              </option>)}
             </select>
+            <input className="search-input" type="search" aria-label="Tìm trong nhật ký hoạt động"
+              value={query} onChange={e => setQuery(e.target.value)} placeholder="Tìm theo nội dung…" />
+            {hasFilter && <button type="button" className="btn ghost" onClick={clearFilters}>Xoá bộ lọc</button>}
           </div>
-          {hasFilter && <button className="btn ghost sm audit-clear-filter" onClick={clearFilters}>Xoá bộ lọc</button>}
-          <div className="audit-filter-summary" role="status">{result.filteredCount}/{result.total} dòng</div>
+          <MoreActions label="Công cụ nhật ký" items={[
+            { label: 'Xuất CSV nhật ký', title: 'Xuất toàn bộ nhật ký, gồm cả các dòng ngoài bộ lọc', disabled: !!error, run: onExport,
+              icon: <SpreadsheetIcon /> },
+            { label: 'Lưu trữ nhật ký cũ', disabled: !result.total, run: () => setArchiving(true),
+              icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M3 4h18v5H3zM5 9v11h14V9m-10 4h6" /></svg> },
+          ]} />
         </div>
-
-        {result.rows.length ? (
-          <div className="audit-table-wrap">
-            <table className="audit-table">
-              <thead><tr><th scope="col">Thời gian</th><th scope="col">Người dùng</th><th scope="col">Hành động</th><th scope="col">Đối tượng</th><th scope="col">Chi tiết</th></tr></thead>
-              <tbody>
-                {result.rows.map((a) => (
-                  <tr key={a.id}>
-                    <td><div className="audit-time-cell"><span className="audit-seq">#{a.seq}</span><span className="audit-time">{formatAuditDateTimeVN(a.ts)}</span></div></td>
-                    <td><b>{a.user || ''}</b><div className="hint">{roleLabel(a.role)}{a.username ? ` · @${a.username}` : ''}</div></td>
-                    <td><span className="pill">{a.type}</span></td>
-                    <td>{a.target || <span className="hint">—</span>}</td>
-                    <td className="audit-detail">{a.detail ? formatAuditDetailVN(a.detail) : <span className="hint">—</span>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <EmptyState title="Không có dữ liệu phù hợp">Thử xoá bộ lọc hoặc chọn khoảng ngày khác.</EmptyState>
-        )}
-
-        <Pagination page={result.page} pageCount={result.pageCount} from={result.resultFrom} to={result.resultTo} total={result.filteredCount} unit="dòng" label="Phân trang nhật ký" onPageChange={setPage} />
-      </div>
-
-      {archiving && <ArchiveModal onClose={() => setArchiving(false)} />}
+        <div className="audit-table-wrap" ref={tableWrap}>
+          <table className="audit-table">
+            <thead><tr><th scope="col">Thời gian</th><th scope="col">Người dùng</th><th scope="col">Hành động</th><th scope="col">Đối tượng</th><th scope="col">Chi tiết</th></tr></thead>
+            <tbody>
+              {result.rows.map(a => (
+                <tr key={a.id}>
+                  <td><div className="audit-time-cell"><span className="audit-seq">#{a.seq}</span><span className="audit-time">{formatAuditDateTimeVN(a.ts)}</span></div></td>
+                  <td><b>{a.user || a.username || 'Hệ thống'}</b><div className="hint">{roleLabel(a.role)}{a.username ? ` · @${a.username}` : ''}</div></td>
+                  <td><span className="pill">{auditActionLabel(a.type)}</span></td>
+                  <td title={result.targetLabels?.[a.id] ? a.target : undefined}>{result.targetLabels?.[a.id] || a.target || <span className="hint">—</span>}</td>
+                  <td className="audit-detail">{a.detail ? formatAuditDetailVN(a.detail) : <span className="hint">—</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!error && !result.rows.length && <EmptyState title={hasFilter ? 'Không có dữ liệu phù hợp' : 'Chưa có hoạt động'}>
+            {hasFilter ? 'Thử xoá bộ lọc hoặc chọn khoảng ngày khác.' : 'Các thao tác được ghi nhận sẽ xuất hiện tại đây.'}
+          </EmptyState>}
+        </div>
+        <Pagination footer page={result.page} pageCount={result.pageCount} from={result.resultFrom} to={result.resultTo}
+          total={result.filteredCount} unit="dòng" label="Phân trang nhật ký" onPageChange={setPage}
+          footerContent={!error && (
+            <span className="audit-integrity-status" role="status">
+              {!result.total ? <span className="tag none">Chưa có nhật ký</span>
+                : checking ? <span className="tag none">Đang kiểm tra…</span>
+                : warning ? <span className="tag rej">{chainError ? 'Chưa xác minh' : 'Chuỗi hash không hợp lệ'}</span>
+                : chain ? <span className={unchecked ? 'tag warn' : 'tag ok'} title={`Đã kiểm tra ${chain.checked.toLocaleString('vi-VN')} dòng trong toàn bộ nhật ký`}>
+                  {unchecked ? 'Chưa đủ hash' : 'Chuỗi hash hợp lệ'}
+                </span> : <span className="tag none">Chưa kiểm chuỗi hash</span>}
+              {!!result.total && !checking && (warning || (!chain && result.total > AUTO_VERIFY_MAX)) &&
+                <button type="button" className="btn ghost sm" onClick={verify}>Kiểm tra chuỗi hash</button>}
+            </span>
+          )} />
+      </section>
     </div>
-  );
-}
-
-function AuditIntegrityStatus({
-  chain, total, needsManualVerification, onVerify,
-}: {
-  chain: ChainVerifyView | null;
-  total: number;
-  needsManualVerification: boolean;
-  onVerify: () => void;
-}) {
-  if (!total) return <div className="audit-integrity-status"><span className="tag none">Chưa có nhật ký</span><span>Chưa có dòng nào để kiểm tra chuỗi hash.</span></div>;
-  if (!chain) {
-    return (
-      <div className="audit-integrity-status">
-        {needsManualVerification ? <><span className="tag none">Chưa kiểm chuỗi hash</span><button className="btn ghost sm" onClick={onVerify}>Kiểm tra chuỗi hash</button><span>Nhật ký lớn ({total} dòng) nên không tự kiểm mỗi lần mở trang.</span></> : <><span className="tag none">Đang kiểm chuỗi hash</span><span>Hệ thống đang tự xác minh toàn vẹn nhật ký.</span></>}
-      </div>
-    );
-  }
-  if (chain.ok) {
-    return (
-      <div className="audit-integrity-status">
-        <span className="tag ok">Chuỗi hash hợp lệ</span>
-        <span>{chain.checked} dòng đã khoá hash{chain.unhashed ? ` · ${chain.unhashed} dòng chưa có hash` : ''}</span>
-      </div>
-    );
-  }
-  return (
-    <div className="audit-integrity-status audit-integrity-error">
-      <span className="tag rej">Audit có dấu hiệu bị sửa</span>
-      <span>Lỗi tại dòng #{chain.brokenIndex + 1}: {chain.reason}</span>
-    </div>
-  );
+    {archiving && <ArchiveModal onClose={() => setArchiving(false)} />}
+  </>;
 }
 
 function ArchiveModal({ onClose }: { onClose: () => void }) {

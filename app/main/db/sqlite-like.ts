@@ -43,4 +43,10 @@ export interface SqliteLike {
 /** Kiểu `db` mà mọi handler nhận. */
 export type Db = SqliteLike;
 
+/** Đối chiếu trên cùng kết nối để nhận ra lần ghi từ kết nối SQLite khác,
+ * kể cả khi tiến trình hiện tại không nhận thông báo thay đổi. */
+export function dataVersion(db: Db): number {
+  return Number(db.prepare('PRAGMA data_version').get().data_version);
+}
+
 

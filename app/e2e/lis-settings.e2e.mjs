@@ -14,6 +14,9 @@ test('tick LIS chưa lưu thì chưa hỏi Gateway', { timeout: 120_000 }, async
     const status = page.locator('#lisGatewayStatus');
     await status.waitFor();
     await page.locator('#lisGatewayEnabled').check();
+    await page.getByRole('button', { name: 'Xem hàng chờ QC', exact: true }).click();
+    await page.getByText('Kiểm tra cấu hình LIS', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
     await page.waitForTimeout(600);
     assert.equal((await counter.read())['lis:pullQueue'], 0, 'chưa lưu thì không hỏi hàng chờ');
     assert.doesNotMatch(await status.innerText(), /chưa được bật|Lỗi/i);

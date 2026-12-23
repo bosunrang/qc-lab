@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
 import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest, todayIn } from './helpers.mjs';
+import { assertBackButton } from './back-button.mjs';
 
 test('NCE: lập hồ sơ chặn gửi trùng, giữ nháp và thoát được khi mất phản hồi', { timeout: 90_000 }, async () => {
   const { app, page, errors } = await launchApp();
@@ -30,7 +31,7 @@ test('NCE: lập hồ sơ chặn gửi trùng, giữ nháp và thoát được k
     await modal.getByLabel('Không cần', { exact: true }).check();
     await modal.getByRole('button', { name: 'Lập hồ sơ', exact: true }).evaluate((button) => { button.click(); button.click(); });
     await modal.getByRole('button', { name: 'Đang lưu…', exact: true }).waitFor();
-    assert.equal(await modal.getByRole('button', { name: 'Bỏ qua', exact: true }).isDisabled(), true);
+    assert.equal(await modal.getByRole('button', { name: 'Huỷ', exact: true }).isDisabled(), true);
     await page.keyboard.press('Escape');
     assert.equal(await modal.isVisible(), true, 'không đóng nhầm khi lệnh ghi còn chờ');
     assert.equal(await app.evaluate(() => globalThis.__nceCreateCalls), 1);
@@ -79,7 +80,7 @@ test('NCE: bảng bằng chứng giữ cả điểm đã huỷ và điểm nhậ
     await records.locator('tbody tr', { hasText: created.record.nce_id }).getByRole('button', { name: 'Mở hồ sơ', exact: true }).click();
     await page.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' }).getByRole('button', { name: /Ghi nhận sự cố/ }).click();
     const identity = page.getByRole('region', { name: 'Ghi nhận và xử lý tức thời' });
-    await identity.locator('.nce-timeline-disclosure > summary').click();
+    assert.ok(await identity.locator('.nce-timeline-disclosure').evaluate(el => el.open));
     const run = identity.locator('details.nce-run').first();
     await run.locator('summary').click();
     assert.equal(await run.locator('tbody tr').count(), 3, 'giữ nguyên điểm đã huỷ và hai điểm còn hiệu lực');
@@ -100,7 +101,17 @@ test('NCE: bảng bằng chứng giữ cả điểm đã huỷ và điểm nhậ
     await page.setViewportSize({ width: 1366, height: 900 });
     await identity.screenshot({ path: path.join(userDataDir, 'nce-cleanup-snapshot.png') });
     console.log(`Ảnh rà soát bảng NCE: ${path.join(userDataDir, 'nce-cleanup-snapshot.png')}`);
-    await page.getByRole('button', { name: '← Danh sách', exact: true }).click();
+    const backToList = await assertBackButton(page, 'Về danh sách');
+    await backToList.click();
+    await page.getByRole('button', { name: /Lần chạy QC/ }).click();
+    const status = page.getByLabel('Lọc theo trạng thái hồ sơ');
+    const queue = page.getByRole('region', { name: 'Lần chạy QC cần xử lý' });
+    const pending = await queue.locator('tbody tr').count();
+    assert.ok(pending > 0);
+    await status.selectOption('all');
+    assert.ok(await queue.locator('tbody tr').count() > pending);
+    await queue.getByText(created.record.nce_id, { exact: true }).waitFor();
+    await status.selectOption('untracked');
     const attach = page.getByRole('button', { name: `Gắn vào ${created.record.nce_id}`, exact: true });
     await attach.waitFor();
     await app.evaluate(({ ipcMain }) => {
@@ -161,7 +172,8 @@ test('NCE: mất phản hồi hoàn thành hành động không nhốt người 
     assert.equal(await modal.locator('#actEvidence').inputValue(), evidence);
     assert.equal(await modal.getByRole('button', { name: 'Xác nhận hoàn thành', exact: true }).isDisabled(), true);
     assert.equal(await app.evaluate(() => globalThis.__nceCompleteCalls), 1);
-    await modal.getByRole('button', { name: 'Bỏ qua', exact: true }).click();
+    await modal.getByRole('button', { name: 'Huỷ', exact: true }).click();
+    await page.locator('.confirm-modal').getByRole('button', { name: 'Bỏ thay đổi', exact: true }).click();
     assert.equal(await modal.count(), 0);
     await page.locator('.nce-dossier-error').getByRole('button', { name: 'Tải dữ liệu mới', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Tải dữ liệu mới', exact: true }).click();

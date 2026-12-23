@@ -10,14 +10,17 @@ import type { TestSummary, LevelAnalysis, RuleSetting } from '../../shared/qc-ap
 interface WestgardState {
   summaries: TestSummary[];
   analysisTestId: string;
+  analysisKey: string;
   analysisLoading: boolean;
   analysisError: string;
   analysisByLevel: Record<number, LevelAnalysis>;
   ruleSettings: RuleSetting[];
+  rulesError: string;
+  rulesLoading: boolean;
   /** Số mức QC của xét nghiệm đang xem: luật chưa đặt riêng theo mặc định của nhóm số mức này (WG-26). */
   ruleLevelCount: number;
   loadSummaries: () => Promise<void>;
-  loadAnalysis: (testId: string, levels: number[]) => Promise<void>;
+  loadAnalysis: (testId: string, levels: number[], key?: string) => Promise<void>;
   loadRuleSettings: (levelCount?: number) => Promise<void>;
   saveRuleSetting: (ruleId: string, on: boolean) => Promise<void>;
   resetRuleSettings: () => Promise<void>;
@@ -25,28 +28,31 @@ interface WestgardState {
 
 let analysisRevision = 0;
 let summaryRevision = 0;
+let rulesRevision = 0;
 
 export const useWestgardStore = create<WestgardState>((set, get) => ({
   summaries: [],
-  analysisTestId: '',
+  analysisTestId: '', analysisKey: '',
   analysisLoading: false,
   analysisError: '',
   analysisByLevel: {},
-  ruleSettings: [], ruleLevelCount: 2,
+  ruleSettings: [], ruleLevelCount: 2, rulesError: '', rulesLoading: false,
 
   loadSummaries: async () => {
     const revision = ++summaryRevision;
     const summaries = await window.qcApi.listTestSummaries();
     if (revision === summaryRevision) set({ summaries });
   },
-  loadAnalysis: async (testId: string, levels: number[]) => {
+  loadAnalysis: async (testId, levels, key = levels.join(',')) => {
     const revision = ++analysisRevision;
     // Nạp lại CÙNG xét nghiệm (vừa có điểm mới, đổi luật…) thì giữ phân tích
     // đang hiện cho tới khi bản mới về: xoá trắng làm cả trang đổi sang
     // "Đang tải phân tích…" và mất vị trí cuộn. Chỉ xoá khi đổi xét nghiệm.
-    if (get().analysisTestId === testId && !get().analysisError) set({ analysisLoading: false });
-    else set({ analysisTestId: testId, analysisLoading: !!testId && !!levels.length, analysisError: '', analysisByLevel: {} });
-    if (!testId || !levels.length) { set({ analysisByLevel: {}, analysisLoading: false }); return; }
+    const keep = get().analysisTestId === testId && get().analysisKey === key && !get().analysisError;
+    const loading = !!testId && levels.length > 0;
+    set({ analysisTestId: testId, analysisKey: key, analysisLoading: loading, analysisError: '',
+      analysisByLevel: loading && keep ? get().analysisByLevel : {} });
+    if (!loading) return;
     try {
       const results = await Promise.all(levels.map((level) => window.qcApi.analyzeLevel(testId, level)));
       if (revision !== analysisRevision) return;
@@ -54,30 +60,29 @@ export const useWestgardStore = create<WestgardState>((set, get) => ({
       levels.forEach((level, i) => { analysisByLevel[level] = results[i]; });
       set({ analysisByLevel, analysisLoading: false });
     } catch {
-      if (revision === analysisRevision) set({ analysisLoading: false, analysisError: 'Không tải được phân tích. Vui lòng thử lại.' });
+      if (revision === analysisRevision) set({ analysisByLevel: {}, analysisLoading: false, analysisError: 'Không tải được phân tích. Vui lòng thử lại.' });
     }
   },
   loadRuleSettings: async (levelCount) => {
     const count = levelCount ?? get().ruleLevelCount;
-    const ruleSettings = await window.qcApi.listRuleSettings(count);
-    // Bỏ phản hồi cũ khi người dùng đã chuyển sang xét nghiệm khác số mức.
-    if (levelCount === undefined || count === get().ruleLevelCount) set({ ruleSettings });
+    const revision = ++rulesRevision;
+    set({ ruleLevelCount: count, rulesLoading: true, rulesError: '', ruleSettings: [] });
+    try {
+      const ruleSettings = await window.qcApi.listRuleSettings(count);
+      if (revision === rulesRevision) set({ ruleSettings, rulesLoading: false });
+    } catch {
+      if (revision === rulesRevision) set({ rulesLoading: false, rulesError: 'Không tải được cấu hình luật Westgard.' });
+    }
   },
-  // Bật/tắt 1 luật ở tầng CHUNG đổi verdict của MỌI xét nghiệm trong hệ
-  // thống. Store nạp lại
-  // danh sách tổng quan; WestgardPage nạp lại phân tích các mức đang xem vì
-  // chỉ trang đó biết test/mức hiện hành.
+  // Sau khi ghi, thông báo app_meta làm mới cấu hình, phân tích và danh mục
+  // theo lựa chọn hiện tại. Không ghi đè bằng phản hồi của xét nghiệm trước.
   saveRuleSetting: async (ruleId: string, on: boolean) => {
     const result = await window.qcApi.saveRuleSetting(ruleId, on);
     if (!result.ok) throw new Error(result.error.message);
-    await get().loadRuleSettings();
-    await get().loadSummaries();
   },
   resetRuleSettings: async () => {
     const result = await window.qcApi.resetRuleSettings(get().ruleLevelCount);
     if (!result.ok) throw new Error(result.error.message);
-    set({ ruleSettings: result.data });
-    await get().loadSummaries();
   },
 }));
 

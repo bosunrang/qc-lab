@@ -35,6 +35,11 @@ test('bản in tháng: không gộp trùng tên khác định danh, khác máy h
   assert.match(html, /<td rowspan="2">Máy A<\/td>/);
 });
 
+test('bản in tháng chỉ nhấn màu ô bị loại và huỷ có số lượng dương', () => {
+  const html = table([row({ rejected: 1, voided: 2, voided_rejected: 0 }), row({ rejected: 0, voided: 0 })]);
+  assert.deepEqual([...html.matchAll(/<td class="attention">(.*?)<\/td>/g)].map(match => match[1]), ['1', '2']);
+});
+
 test('bản in tháng: giữ số liệu khác lô, escape ô gộp và xử lý tháng rỗng', () => {
   const html = table([row({ test_name: 'Cl <1>', instrument_name: 'Máy & A', lot: 'A' }), row({ test_name: 'Cl <1>', instrument_name: 'Máy & A', lot: 'B', level: 2 })]);
   assert.match(html, /<td rowspan="2">Cl &lt;1&gt;<\/td>/);

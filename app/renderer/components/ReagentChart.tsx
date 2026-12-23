@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { ReagentComparisonResult } from '../../shared/qc-api';
-import { CHART_DANGER, CHART_GRID_SOFT, CHART_INK, CHART_LINE, CHART_MUTED_TEXT, CHART_SURFACE, CHART_TEAL, CHART_WARNING } from '../lib/chart-colors';
+import { CHART_BIAS_TEXT, CHART_DANGER, CHART_GRID_SOFT, CHART_INK, CHART_LINE, CHART_MUTED_TEXT, CHART_SURFACE, CHART_TEAL, CHART_WARNING } from '../lib/chart-colors';
 
 // Footprint gọn nhưng vẫn giữ đầy đủ trục/lưới.
 // Ở desktop, mỗi biểu đồ rộng gần bằng một cột và cao xấp xỉ 280px.
@@ -58,10 +58,10 @@ function chartRange(minimum: number, maximum: number): Range {
   return [minimum - padding, maximum + padding];
 }
 
-function makeScale(xRange: Range, yRange: Range): Scale {
+function makeScale(xRange: Range, yRange: Range, labelWidth = 0): Scale {
   const [xMin, xMax] = xRange;
   const [yMin, yMax] = yRange;
-  const innerWidth = SIZE.width - PAD.left - PAD.right;
+  const innerWidth = SIZE.width - PAD.left - PAD.right - labelWidth;
   const innerHeight = SIZE.height - PAD.top - PAD.bottom;
   return {
     px: (value) => PAD.left + ((value - xMin) / (xMax - xMin)) * innerWidth,
@@ -101,7 +101,7 @@ function Axis({ xRange, yRange, xLabel, yLabel, scale }: {
     grid.push(
       <g key={index}>
         <line x1={scale.px(xValue)} y1={PAD.top} x2={scale.px(xValue)} y2={SIZE.height - PAD.bottom} stroke={COLOR.grid} />
-        <line x1={PAD.left} y1={scale.py(yValue)} x2={SIZE.width - PAD.right} y2={scale.py(yValue)} stroke={COLOR.grid} />
+        <line x1={PAD.left} y1={scale.py(yValue)} x2={scale.px(xMax)} y2={scale.py(yValue)} stroke={COLOR.grid} />
         <text x={scale.px(xValue)} y={SIZE.height - PAD.bottom + 15} className="rc-chart-tick" fill={COLOR.muted} textAnchor="middle">{tick(xValue)}</text>
         <text x={PAD.left - 7} y={scale.py(yValue) + 3} className="rc-chart-tick" fill={COLOR.muted} textAnchor="end">{tick(yValue)}</text>
       </g>,
@@ -111,9 +111,9 @@ function Axis({ xRange, yRange, xLabel, yLabel, scale }: {
   return (
     <>
       {grid}
-      <line x1={PAD.left} y1={SIZE.height - PAD.bottom} x2={SIZE.width - PAD.right} y2={SIZE.height - PAD.bottom} stroke={COLOR.ink} strokeWidth="1.3" />
+      <line x1={PAD.left} y1={SIZE.height - PAD.bottom} x2={scale.px(xMax)} y2={SIZE.height - PAD.bottom} stroke={COLOR.ink} strokeWidth="1.3" />
       <line x1={PAD.left} y1={PAD.top} x2={PAD.left} y2={SIZE.height - PAD.bottom} stroke={COLOR.ink} strokeWidth="1.3" />
-      <text x={(PAD.left + SIZE.width - PAD.right) / 2} y={SIZE.height - 7} className="rc-chart-axis-label" fill={COLOR.ink} textAnchor="middle">{xLabel}</text>
+      <text x={(PAD.left + scale.px(xMax)) / 2} y={SIZE.height - 7} className="rc-chart-axis-label" fill={COLOR.ink} textAnchor="middle">{xLabel}</text>
       <text transform={`translate(13, ${(PAD.top + SIZE.height - PAD.bottom) / 2}) rotate(-90)`} className="rc-chart-axis-label" fill={COLOR.ink} textAnchor="middle">{yLabel}</text>
     </>
   );
@@ -149,28 +149,40 @@ function blandContent(result: ReagentComparisonResult) {
   const lower = result.md - 1.96 * result.sdd;
   const xRange = chartRange(minOf(averages), maxOf(averages));
   const yRange = chartRange(minOf(result.d.concat(lower)), maxOf(result.d.concat(upper)));
-  const scale = makeScale(xRange, yRange);
+  // Dành cột riêng cho nhãn để chữ không che điểm đo. Khi các đường
+  // sát nhau chỉ điều chỉnh nhãn và đoạn nối, giữ nguyên tung độ thật.
+  const scale = makeScale(xRange, yRange, 165);
   const [xLow, xHigh] = xRange;
-
-  const referenceLine = (value: number, color: string, dashed: boolean, label: string) => (
-    <g key={label}>
-      <line x1={scale.px(xLow)} y1={scale.py(value)} x2={scale.px(xHigh)} y2={scale.py(value)} stroke={color} strokeWidth="1.6" strokeDasharray={dashed ? '5 4' : undefined} />
-      <text x={scale.px(xHigh)} y={scale.py(value) - 4} className="rc-chart-tick" fill={color} textAnchor="end">{label} {statistic(value)}</text>
-    </g>
-  );
+  const right = scale.px(xHigh);
+  const equal = upper === lower;
+  const bias = { value: result.md, color: COLOR.amber, ink: CHART_BIAS_TEXT, label: equal ? 'Bias = hai giới hạn' : 'Bias' };
+  const refs = equal ? [bias] : [
+    { value: upper, color: COLOR.red, ink: COLOR.red, label: '+1.96SD' },
+    bias,
+    { value: lower, color: COLOR.red, ink: COLOR.red, label: '−1.96SD' },
+  ];
+  const gap = 19;
+  const middle = Math.max(PAD.top + gap, Math.min(SIZE.height - PAD.bottom - gap, scale.py(result.md)));
 
   return (
     <>
       <Axis xRange={xRange} yRange={yRange} scale={scale} xLabel="Trung bình (cũ + mới)/2" yLabel="Hiệu số (cũ − mới)" />
-      <line x1={scale.px(xLow)} y1={scale.py(0)} x2={scale.px(xHigh)} y2={scale.py(0)} stroke={COLOR.line} />
-      {referenceLine(result.md, COLOR.amber, false, 'Bias')}
-      {referenceLine(upper, COLOR.red, true, '+1.96SD')}
-      {referenceLine(lower, COLOR.red, true, '−1.96SD')}
+      {yRange[0] <= 0 && yRange[1] >= 0 && !equal &&
+        <line x1={scale.px(xLow)} y1={scale.py(0)} x2={right} y2={scale.py(0)} stroke={COLOR.line} />}
+      {refs.map(({ value, label, color, ink }, i) => {
+        const y = scale.py(value);
+        const labelY = equal || i === 1 ? middle : i === 0 ? Math.min(y, middle - gap) : Math.max(y, middle + gap);
+        return <g key={label} data-reference={label}>
+          <line x1={scale.px(xLow)} y1={y} x2={right} y2={y} stroke={color} strokeWidth="1.6" strokeDasharray={value === result.md ? undefined : '5 4'} />
+          <line x1={right} y1={y} x2={right + 12} y2={labelY} stroke={color} />
+          <text x={right + 16} y={labelY + 4} className="rc-chart-tick" fill={ink}>
+            {equal ? <>{label}<tspan x={right + 16} dy="16">{statistic(value)}</tspan></> : `${label} ${statistic(value)}`}
+          </text>
+        </g>;
+      })}
       {averages.map((value, index) => (
-        <circle key={index} cx={scale.px(value)} cy={scale.py(result.d[index])} r="4.5" fill={COLOR.amber} fillOpacity="0.8" stroke={CHART_SURFACE} strokeWidth="1.2" />
+        <circle key={index} cx={scale.px(value)} cy={scale.py(result.d[index])} r="4.5" fill={COLOR.amber} stroke={CHART_SURFACE} strokeWidth="1.2" />
       ))}
     </>
   );
 }
-
-

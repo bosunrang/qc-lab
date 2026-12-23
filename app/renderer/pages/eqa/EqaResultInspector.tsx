@@ -1,24 +1,22 @@
 // Chi tiết đọc từ đúng kỳ báo cáo; không suy diễn giá trị cho ô còn thiếu.
-import { useCallback } from 'react';
-import { useEqaStore } from '../../store/eqa-store';
+import { teaDisplay } from './tea-display';
 import { EmptyState } from '../../components/EmptyState';
 import { vnDate } from '../../lib/format';
 import { EQA_PROVIDER_CHECK_LABEL } from '../../../main/domain/eqa/evaluation';
-import { ClassTag, Facts, numText, pctText, rawNum, TrendTags } from './shared';
-import { useEqaRead, useEqaRevision } from './useEqaRead';
+import { eqaReportSource } from '../../../main/domain/eqa/report-source';
+import { ClassTag, Facts, numText, rawNum, TrendTags } from './shared';
+import { useEqaRound } from './useEqaRead';
 import type { EqaSelection } from './useEqaScope';
 
 export function EqaResultInspector({ selection, onOpenRound, onOpenTest, onClose }: {
   selection: EqaSelection; onOpenRound: (id: string, resultId?: string) => void; onOpenTest?: () => void; onClose?: () => void;
 }) {
-  const get = useEqaStore((s) => s.get);
-  const revision = useEqaRevision();
-  const read = useCallback(() => get(selection.roundId), [get, selection.roundId]);
-  const { data: view, error, retry } = useEqaRead(`${selection.roundId}:${revision}`, read);
+  const { data: view, error, retry } = useEqaRound(selection.roundId);
   const result = view?.results.find((r) => r.test_id === selection.testId && (selection.resultId ? r.id === selection.resultId : r.sample === (selection.sample ?? '')));
+  const source = view && result ? eqaReportSource(view, result.instrument_id, result.sample) : null;
   const unit = (value: string) => (result?.unit && value !== '—' ? `${value} ${result.unit}` : value);
   const teaText = !result || result.tea_pct === null ? 'Chưa khai TEa'
-    : `${pctText(result.tea_pct)} · ${result.within_tea === null ? 'chưa đủ dữ liệu đối chiếu' : result.within_tea ? 'trong TEa' : 'vượt TEa'}`;
+    : `${teaDisplay(result, 1).limit} · ${result.within_tea === null ? 'chưa đủ dữ liệu đối chiếu' : result.within_tea ? 'trong TEa' : 'vượt TEa'}`;
   const zDiscrepancy = result?.provider_check === 'mismatch' || result?.provider_check === 'swapped';
   const hasSignals = !!(result?.trend?.signals.length || result?.trend?.unsuccessful);
   return <section className="panel eqa-inspector" aria-label="Kết quả đang chọn">
@@ -38,7 +36,7 @@ export function EqaResultInspector({ selection, onOpenRound, onOpenTest, onClose
                 ['σp', unit(rawNum(result.sigma_p))],
               ]} /></div>
             <div className="eqa-facts-group"><h4 className="eqa-facts-title">So với TEa của PXN</h4>
-              <Facts items={[['% lệch', pctText(result.pct)], ['TEa', teaText]]} /></div>
+              <Facts items={[['% lệch', teaDisplay(result, 1).deviation], ['TEa', teaText]]} /></div>
             {hasSignals && <TrendTags signals={result.trend?.signals ?? []} unsuccessful={result.trend?.unsuccessful ?? false} />}
             {!result.trend ? <span className="hint-inline">Chưa có dữ liệu đánh giá chuỗi</span>
               : !result.trend.enough ? <span className="hint-inline">Chưa đủ số đợt để kết luận về xu hướng</span>
@@ -54,9 +52,12 @@ export function EqaResultInspector({ selection, onOpenRound, onOpenTest, onClose
               {result.warnings.length > 0 && <ul className="eqa-list">{result.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>}
             </details>
           </> : <EmptyState size="compact" title="Chưa ghi nhận kết quả ở ô này">Kiểm tra báo cáo của đợt trước khi kết luận thiếu mẫu hoặc chưa tham gia.</EmptyState>}
-          <div className="eqa-source"><span className="eqa-sub">Thông tin nguồn của đợt · lần nhập gần nhất</span><b>{view.round.report_code || view.round.program_name}</b>
-            <span>Ngày báo cáo: {vnDate(view.round.report_date, 'Chưa ghi ngày')}</span>
-            <details key={view.round.id} className="eqa-details"><summary>Tệp báo cáo</summary><span>{view.round.source_name || 'Chưa ghi tên tệp'}</span></details>
+          <div className="eqa-source">
+            {source && <>
+              <span className="eqa-sub">Nguồn kết quả</span><b>{source.report_code || view.round.program_name}</b>
+              <span>Ngày báo cáo: {vnDate(source.report_date, 'Chưa ghi ngày')}</span>
+              <details key={view.round.id} className="eqa-details"><summary>Tệp báo cáo</summary><span>{source.source_name || 'Chưa ghi tên tệp'}</span></details>
+            </>}
             <button type="button" className="btn ghost sm" onClick={() => onOpenRound(view.round.id, result?.id)}>Mở đợt báo cáo</button>
           </div>
           {onOpenTest && result && <button type="button" className="btn sm" onClick={onOpenTest}>Phân tích xét nghiệm →</button>}

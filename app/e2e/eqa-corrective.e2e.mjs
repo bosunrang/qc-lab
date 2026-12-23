@@ -2,6 +2,28 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
 import { bootstrapAndLogin, launchApp, openPage, todayIn } from './helpers.mjs';
+import { checkColors } from './ui-roles.mjs';
+
+async function assertFixedWorkspace(page) {
+  const layout = await page.locator('.eqa-corrective-workspace').evaluate(workspace => {
+    const main = workspace.closest('main');
+    const table = workspace.querySelector('.eqa-results-scroll');
+    const body = workspace.querySelector('.eqa-corrective-inspector > .eqa-section-body');
+    const list = workspace.querySelector('.eqa-corrective-list');
+    const last = workspace.querySelector('.eqa-corrective-inspector') ?? list;
+    return {
+      outer: main.scrollHeight - main.clientHeight,
+      gutter: parseFloat(getComputedStyle(main).paddingBottom),
+      bottom: main.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom,
+      rowSpace: table && table.clientHeight - table.querySelector('thead').offsetHeight,
+      evidence: body && body.clientHeight,
+    };
+  });
+  assert.ok(layout.outer <= 1, 'không tạo thanh cuộn dọc ngoài bảng và căn cứ');
+  assert.ok(Math.abs(layout.bottom - layout.gutter) <= 1, 'khung hồ sơ và căn cứ tận dụng hết chiều cao còn lại');
+  if (layout.rowSpace !== null) assert.ok(layout.rowSpace >= 58, 'có chỗ đọc dữ liệu dưới hàng tiêu đề');
+  if (layout.evidence !== null) assert.ok(layout.evidence > 0, 'phần thân căn cứ còn hiển thị');
+}
 
 async function assertAlignedPanels(page) {
   await page.waitForFunction(() => {
@@ -19,6 +41,17 @@ test('khắc phục ngoại kiểm: hàng chờ, phạm vi máy, lập NCE và q
     await openPage(page, 'Phân tích ngoại kiểm');
     await page.getByRole('button', { name: 'Khắc phục', exact: true }).click();
     await page.getByText('Chưa có kết quả cần khắc phục', { exact: true }).waitFor();
+    const card = '.eqa-corrective-summary button';
+    const first = page.locator(card).first();
+    await first.click();
+    await first.hover();
+    await checkColors(page, card + '[aria-pressed=true]:hover', { 'background-color': '--filter-selected-bg' });
+    await page.locator(card).nth(1).hover();
+    await checkColors(page, card + '[aria-pressed=false]:hover', { 'background-color': '--filter-hover-bg' });
+    await checkColors(page, card + '[aria-pressed=true]', { 'background-color': '--filter-selected-bg' });
+    assert.match(await first.evaluate(el => getComputedStyle(el).boxShadow), /inset/);
+    await first.click();
+    await assertFixedWorkspace(page);
     const today = await todayIn(page);
     const seed = await page.evaluate(async (date) => {
       const api = window.qcApi;
@@ -47,6 +80,7 @@ test('khắc phục ngoại kiểm: hàng chờ, phạm vi máy, lập NCE và q
     await page.selectOption('#eqa-fix-machine', seed.b.id);
     await list.getByRole('button', { name: 'Calcium', exact: true }).waitFor();
     assert.equal(await list.locator('tbody tr').count(), 1);
+    await assertFixedWorkspace(page);
     await page.selectOption('#eqa-fix-machine', '');
     const showEvidence = list.locator('tbody tr', { hasText: 'Glucose' }).getByRole('button', { name: 'Xem căn cứ', exact: true });
     await showEvidence.click();
@@ -98,8 +132,9 @@ test('khắc phục ngoại kiểm: hàng chờ, phạm vi máy, lập NCE và q
     await iqcDetails.locator(':scope > summary').click();
     assert.match(await evidence.innerText(), /Chưa có dữ liệu nội kiểm/);
     await iqcDetails.locator(':scope > summary').click();
-    for (const width of [1680, 1280, 1024]) {
-      await page.setViewportSize({ width, height: 1000 }); await page.waitForTimeout(250);
+    for (const [width, height] of [[1680, 1000], [1280, 720], [1024, 660], [820, 800]]) {
+      await page.setViewportSize({ width, height }); await page.waitForTimeout(250);
+      await assertFixedWorkspace(page);
       assert.equal(await root.evaluate(el => el.scrollWidth > el.clientWidth + 1), false, `không tràn ở ${width}px`);
       assert.equal(await divider.isVisible(), width > 1100, 'cửa sổ hẹp ẩn thanh kéo');
       if (width > 1100) await assertAlignedPanels(page);
@@ -126,7 +161,11 @@ test('khắc phục ngoại kiểm: hàng chờ, phạm vi máy, lập NCE và q
     await page.setViewportSize({ width: 1680, height: 1000 });
     await page.screenshot({ path: path.join(userDataDir, 'eqa-corrective-queue.png'), fullPage: true });
     await evidence.getByRole('button', { name: 'Lập hồ sơ', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Lập hồ sơ ngoại kiểm — Glucose', exact: true });
+    const dialog = page.getByRole('dialog', { name: 'Lập hồ sơ ngoại kiểm', exact: true });
+    await dialog.locator('.nce-create-summary', { hasText: 'Glucose' }).waitFor();
+    assert.equal(await dialog.locator('#nceEqaRunDate').getAttribute('aria-required'), 'true');
+    await page.waitForFunction(() => document.querySelector('#nceDue')?.value);
+    const expectedDue = await dialog.locator('#nceDue').inputValue();
     await dialog.locator('#nceEqaRunDate').fill(today); await dialog.locator('#nceEqaRunDate').press('Tab');
     const expectedEvidence = await page.evaluate(({ id, date }) => window.qcApi.getEqaCorrectiveEvidence({ resultId: id, runDate: date }), { id: seed.imported.results.find(r => r.test_name === 'Glucose').id, date: today });
     await dialog.locator('#nceCorrection').fill('Đã đối chiếu báo cáo gốc và giữ các kết quả liên quan để rà soát.');
@@ -137,6 +176,7 @@ test('khắc phục ngoại kiểm: hàng chờ, phạm vi máy, lập NCE và q
     await page.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' }).waitFor();
     const created = await page.evaluate(async () => (await window.qcApi.listNce()).find(r => r.source === 'eqa'));
     assert(created.eqa_result_id); assert.equal(created.tier, 'capa');
+    assert.equal(expectedDue, created.due_date.split('-').reverse().join('/'), 'hạn dự kiến trùng hạn CAPA thực lưu');
     const savedDossier = await page.evaluate(id => window.qcApi.getNce(id), created.id);
     const withoutCaptureTime = ({ captured_at, ...rest }) => rest;
     assert.deepEqual(withoutCaptureTime(JSON.parse(savedDossier.record.eqa_snapshot_json)), withoutCaptureTime(expectedEvidence));
@@ -151,16 +191,27 @@ test('khắc phục ngoại kiểm: hàng chờ, phạm vi máy, lập NCE và q
     assert.equal(await context.getByRole('table', { name: 'Kết quả ngoại kiểm liên quan', exact: true }).locator('tbody tr').count(), 2);
     assert.match(await context.innerText(), /Chưa có dữ liệu nội kiểm/);
     const nav = page.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' });
-    await nav.getByRole('button', { name: /Rà soát & phân loại nguyên nhân/ }).click();
+    await page.setViewportSize({ width: 1050, height: 768 });
+    const stepPicker = nav.getByRole('combobox', { name: 'Chọn bước xử lý hồ sơ' });
+    assert.equal(await stepPicker.locator('option').count(), 6);
+    assert.equal(await stepPicker.locator('option[value="technical"]').count(), 0);
+    await stepPicker.selectOption('release');
+    assert.match(await page.locator('.nce-release-intro:visible').innerText(), /Ngoại kiểm phản ánh lần chạy mẫu đã qua/);
+    assert.equal(await page.locator('.nce-incident-context').innerText(), expectedEvidence.result.instrument_name);
+    await stepPicker.selectOption('check');
+    assert.match(await stepPicker.locator('option:checked').innerText(), /Bước 2\/6 · Rà soát & phân loại nguyên nhân/);
+    await page.setViewportSize({ width: 1680, height: 1000 });
+    await nav.getByRole('button', { name: /Rà soát & phân loại nguyên nhân/, pressed: true }).waitFor();
     const checks = page.getByRole('region', { name: 'Rà soát nguyên nhân ngoại kiểm', exact: true });
     await checks.getByRole('button', { name: 'Sửa', exact: true }).click();
     assert.equal(await checks.getByRole('button', { name: 'Nguyên nhân gốc', exact: true }).count(), 11);
     assert.equal(await checks.getByRole('button', { name: /Đánh dấu.*Đạt/ }).count(), 0);
     await checks.getByRole('button', { name: 'Nghi ngờ', exact: true }).first().click();
+    assert.match(await checks.locator('.nce-checklist-summary').innerText(), /Thiếu bằng chứng 1/);
     await checks.locator('textarea').first().fill('Đã gửi yêu cầu đối chiếu đánh giá cho nhà cung cấp.');
     await checks.getByRole('button', { name: 'Lưu', exact: true }).click();
     await page.screenshot({ path: path.join(userDataDir, 'eqa-corrective-dossier.png'), fullPage: true });
-    await page.getByRole('button', { name: '← Danh sách', exact: true }).click();
+    await page.getByRole('button', { name: 'Về danh sách', exact: true }).click();
     await list.getByText(created.nce_id, { exact: true }).waitFor();
     assert.equal(await list.locator('tbody tr').count(), 2);
     await page.evaluate(async ({ input }) => {
@@ -198,7 +249,14 @@ test('khắc phục ngoại kiểm: bảng hồ sơ cuộn riêng, giữ header 
     const list = page.getByRole('region', { name: 'Danh sách khắc phục ngoại kiểm', exact: true });
     await list.getByRole('button', { name: 'Xét nghiệm 01', exact: true }).waitFor();
     const scroll = list.getByRole('region', { name: 'Vùng cuộn hồ sơ khắc phục', exact: true });
-    await page.waitForFunction(() => document.querySelector('.eqa-corrective-list').getBoundingClientRect().bottom <= innerHeight - 15);
+    await assertFixedWorkspace(page);
+    const cards = await page.locator('.eqa-corrective-summary button').evaluateAll(nodes => nodes.map(node => ({
+      height: node.clientHeight,
+      numberLeft: node.querySelector('b').getBoundingClientRect().left,
+      labelRight: node.querySelector('span').getBoundingClientRect().right,
+    })));
+    assert.equal(cards.length, 4);
+    assert.ok(cards.every(card => card.height <= 80 && card.numberLeft > card.labelRight), 'thống kê gọn, số nằm bên phải nhãn');
     assert.equal(await scroll.locator('tbody tr').count(), 24);
     assert.ok(await scroll.evaluate(el => el.scrollHeight > el.clientHeight));
     const headerY = (await list.locator('.panel-head').boundingBox()).y;
@@ -235,6 +293,10 @@ test('khắc phục ngoại kiểm: bảng hồ sơ cuộn riêng, giữ header 
     assert.equal(await scroll.locator('tbody tr').count(), 1);
     assert.equal(await scroll.evaluate(el => el.scrollTop), 0, 'tìm kiếm đưa bảng về đầu');
     assert.equal(await evidence.count(), 0);
+    await assertFixedWorkspace(page);
+    await list.getByRole('searchbox', { name: 'Tìm kết quả hoặc hồ sơ' }).fill('Không có hồ sơ phù hợp');
+    await list.getByText('Không có kết quả khớp bộ lọc', { exact: true }).waitFor();
+    await assertFixedWorkspace(page);
     assert.deepEqual(errors, []);
     console.log(`Ảnh kiểm tra cuộn bảng hồ sơ: ${userDataDir}`);
   } finally { await app.close(); }

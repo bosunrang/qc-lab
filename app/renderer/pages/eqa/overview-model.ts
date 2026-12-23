@@ -1,8 +1,7 @@
 // Mô hình trình bày chỉ tổng hợp xếp loại main đã trả về, không đánh giá lại z.
 import type { EqaInstrumentGridRow, EqaRoundRow } from '../../../shared/qc-api';
 import type { EqaSelection } from './useEqaScope';
-
-export type EqaOverviewFilter = 'all' | 'ok' | 'warn' | 'rej' | 'attention';
+import type { EqaResultFilterValue } from './EqaResultFilter';
 
 /** Mỗi dòng là một máy trong đợt; bộ lọc trống giữ tất cả máy riêng biệt. */
 export function overviewRoundRows(rounds: readonly EqaRoundRow[], year: number, programId: string, instrumentId: string) {
@@ -11,14 +10,15 @@ export function overviewRoundRows(rounds: readonly EqaRoundRow[], year: number, 
 }
 
 export function overviewTotals(rows: readonly EqaInstrumentGridRow[]) {
-  const cells = rows.flatMap((row) => row.cells);
-  const ok = cells.filter((cell) => cell.class === 'ok').length;
-  const warn = cells.filter((cell) => cell.class === 'warn').length;
-  const rej = cells.filter((cell) => cell.class === 'rej').length;
-  return { total: cells.length, ok, warn, rej, acceptPct: cells.length ? 100 * ok / cells.length : null };
+  const counts = { ok: 0, warn: 0, rej: 0 };
+  for (const row of rows) {
+    for (const cell of row.cells) counts[cell.class]++;
+  }
+  const total = counts.ok + counts.warn + counts.rej;
+  return { ...counts, total, acceptPct: total ? 100 * counts.ok / total : null };
 }
 
-export function filterOverviewRows(rows: readonly EqaInstrumentGridRow[], filter: EqaOverviewFilter) {
+export function filterOverviewRows(rows: readonly EqaInstrumentGridRow[], filter: EqaResultFilterValue) {
   return filter === 'all' ? rows : rows.filter((row) => row.cells.some((cell) => filter === 'attention'
     ? cell.class === 'warn' || cell.class === 'rej' : cell.class === filter));
 }
@@ -34,14 +34,44 @@ export function overviewSelection(rows: readonly EqaInstrumentGridRow[], rounds:
   return { testId: row.test_id, roundId: roundId!, resultId: cell?.result_id, sample: cell?.sample ?? params.get('sample') ?? '' };
 }
 
+type Cell = EqaInstrumentGridRow['cells'][number];
+export type EqaGridSamples = Map<string, Map<string, Cell>>;
+
+/** Bảng và đường z tra cùng một ô theo xét nghiệm, mẫu và đợt.
+ * Dựng cột và thang đo từ toàn bộ dữ liệu để giữ nguyên khi lọc. */
+export function overviewGrid(rows: readonly EqaInstrumentGridRow[], rounds: readonly EqaRoundRow[], instrumentId: string) {
+  const byTest = new Map<string, EqaGridSamples>();
+  const samplesByRound = new Map<string, Set<string>>();
+  let extent = 3.5;
+  for (const row of rows) {
+    const samples: EqaGridSamples = new Map();
+    byTest.set(row.test_id, samples);
+    for (const cell of row.cells) {
+      const cells = samples.get(cell.sample) ?? new Map<string, Cell>();
+      if (!cells.has(cell.round_id)) cells.set(cell.round_id, cell);
+      samples.set(cell.sample, cells);
+      const names = samplesByRound.get(cell.round_id) ?? new Set<string>();
+      names.add(cell.sample);
+      samplesByRound.set(cell.round_id, names);
+      if (Number.isFinite(cell.z)) extent = Math.max(extent, Math.abs(cell.z));
+    }
+  }
+  const collator = new Intl.Collator('vi', { numeric: true });
+  const columns = rounds.flatMap(round => {
+    const samples = Array.from(samplesByRound.get(round.id) ?? ['']).sort(collator.compare);
+    const date = round.by_instrument.find(i => i.instrument_id === instrumentId)?.report_date;
+    return samples.map(sample => ({ round, sample, date, multi: samples.length > 1 }));
+  });
+  return { byTest, columns, extent };
+}
+
 /** Mỗi mẫu một đường riêng; thiếu một đợt thì ngắt đường, không lấp dữ liệu. */
-export function overviewSparkline(row: EqaInstrumentGridRow, rounds: readonly EqaRoundRow[], extent = Math.max(3.5, ...row.cells.map((cell) => Math.abs(cell.z)))) {
-  const samples = [...new Set(row.cells.map((cell) => cell.sample))];
-  const series = samples.map((sample) => {
+export function overviewSparkline(samples: EqaGridSamples, rounds: readonly EqaRoundRow[], extent: number) {
+  return Array.from(samples, ([sample, cells]) => {
     let connected = false;
     let path = '';
     const points = rounds.flatMap((round, index) => {
-      const cell = row.cells.find((item) => item.round_id === round.id && item.sample === sample);
+      const cell = cells.get(round.id);
       if (!cell || !Number.isFinite(cell.z)) { connected = false; return []; }
       const x = rounds.length > 1 ? 6 + 100 * index / (rounds.length - 1) : 56;
       const y = 20 - 16 * cell.z / extent;
@@ -51,5 +81,16 @@ export function overviewSparkline(row: EqaInstrumentGridRow, rounds: readonly Eq
     });
     return { sample, path, points };
   });
-  return series;
+}
+
+// Vẽ đường trước, rồi vẽ các điểm theo mức độ để mẫu sau không che điểm loại.
+// Điểm phía dưới được mở rộng thành vành màu, vẫn giữ nguyên tâm của mẫu.
+export function overviewSparkMarkers(lines: ReturnType<typeof overviewSparkline>) {
+  const rank = { ok: 0, warn: 1, rej: 2 };
+  const points = lines.flatMap(line => line.points).sort((a, b) =>
+    rank[a.class] - rank[b.class] || a.result_id.localeCompare(b.result_id));
+  return points.map((point, i) => {
+    const covered = points.some((other, j) => j > i && other.round_id === point.round_id && Math.abs(other.y - point.y) < 3);
+    return { ...point, covered, radius: covered ? 4.4 : point.class === 'ok' ? 1.8 : 2.7 };
+  });
 }

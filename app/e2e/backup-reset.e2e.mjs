@@ -28,6 +28,7 @@ async function reauth(page) {
 async function closeInfo(page, text) {
   const dialog = page.locator('.info-modal[role=dialog]', { hasText: text });
   const message = await dialog.innerText();
+  assert.equal(await dialog.getAttribute('data-icon'), 'success');
   await dialog.getByRole('button', { name: 'Đã hiểu' }).click();
   await dialog.waitFor({ state: 'detached' });
   return message;

@@ -1,6 +1,8 @@
 // Điều hướng giao diện theo bước do main trả về; không tự tính điều kiện
 // cho chạy lại, nộp duyệt hay đóng hồ sơ.
-import type { NceMissingItem, NceRecordRow } from '../../../shared/qc-api';
+import type { NceDossierView, NceMissingItem, NceRecordRow } from '../../../shared/qc-api';
+import { iqcContainmentMissing } from '../../../main/domain/nce/gates';
+import { checklistKeys, checklistMissing, prepareChecklist } from '../../../main/domain/nce/checklist';
 
 export type NceStage = 'identity' | 'check' | 'technical' | 'impact' | 'release' | 'capa' | 'review';
 
@@ -47,6 +49,47 @@ export function stageForMissing(item: NceMissingItem, eqaLinked = false): NceSta
   return 'capa';
 }
 
+export type CapaPart = 'tier' | 'cause' | 'actions' | 'effectiveness';
+export interface MissingTarget {
+  stage: NceStage;
+  part?: CapaPart;
+  editor?: 'identity' | 'check' | 'technical' | 'impact' | 'tier' | 'cause' | 'criteria' | 'effectiveness';
+  field?: string;
+  checkKey?: string;
+  action?: 'complete' | 'add';
+}
+
+/** Dùng mã điều kiện của main để mở đúng biểu mẫu, kể cả khi cùng bước có nhiều nhóm. */
+export function missingTarget(item: NceMissingItem, record: NceRecordRow): MissingTarget {
+  const { code } = item;
+  const stage = stageForMissing(item, !!record.eqa_result_id);
+  if (stage === 'identity') {
+    const field = code.startsWith('hold') ? 'idHold' : code === 'owner' ? 'idOwner' : code === 'due-date' ? 'idDue' : 'idContainment';
+    return { stage, editor: 'identity', field };
+  }
+  if (code.startsWith('check-')) {
+    const note = code.startsWith('check-note-');
+    const checkKey = code.slice(note ? 'check-note-'.length : 'check-'.length);
+    return { stage, editor: 'check', checkKey, field: (note ? 'nce-note-' : 'nce-choice-') + checkKey };
+  }
+  if (code.startsWith('cause')) {
+    const field = code === 'cause-plan' ? 'causePlan' : code === 'cause-eqa-category' || (code === 'cause-text' && !record.cause_category)
+      ? 'causeCat' : code === 'cause-text' ? 'causeText' : 'causeStatus';
+    return { stage, part: 'cause', editor: 'cause', field };
+  }
+  if (stage === 'technical') return { stage, editor: 'technical', field: 'techNature' };
+  if (stage === 'impact') return { stage, editor: 'impact', field: 'impOutcome' };
+  if (stage === 'release') return { stage, field: 'relRun' };
+  if (code.startsWith('risk') || code.startsWith('tier')) {
+    const field = code === 'risk-basis' ? 'riskB' : code === 'tier-reason' ? 'tierReason'
+      : code === 'risk' ? (!record.risk_severity ? 'riskS' : !record.risk_probability ? 'riskP' : 'riskL') : 'tierSel';
+    return { stage, part: 'tier', editor: 'tier', field };
+  }
+  if (code === 'actions-open' || code === 'corrective') return { stage, part: 'actions', action: code === 'actions-open' ? 'complete' : 'add' };
+  if (code === 'criteria') return { stage, part: 'effectiveness', editor: 'criteria', field: 'effCrit' };
+  return { stage, part: 'effectiveness', editor: 'effectiveness', field: 'revResult' };
+}
+
 export function nextStage(record: NceRecordRow, missing: readonly NceMissingItem[]): NceStage {
   const eqaLinked = !!record.eqa_result_id;
   if (record.next_step === 'approve' || !record.next_step) return 'review';
@@ -59,7 +102,93 @@ export function nextStage(record: NceRecordRow, missing: readonly NceMissingItem
   return record.next_step === 'release' ? 'release' : 'review';
 }
 
+export function gateAction(record: NceRecordRow) {
+  return record.next_step === 'release' ? 'cho hoạt động trở lại'
+    : record.next_step === 'submit' ? 'nộp duyệt' : 'duyệt đóng hồ sơ';
+}
+
+export function gateLabel(record: NceRecordRow, count: number) {
+  return `Còn ${count} điều kiện trước khi ${gateAction(record)}`;
+}
+
+// Các điều kiện của main chỉ xét quyết định kế tiếp. Những bước còn lại
+// mô tả bằng chứng đã lưu, không suy ra hoàn tất từ việc không có lỗi.
+export function checkCounts(record: NceRecordRow, raw: unknown) {
+  const eqa = Boolean(record.eqa_result_id);
+  const checks = prepareChecklist(record.source, raw, eqa);
+  const items = Object.values(checks);
+  const notes = checklistMissing(record.source, checks, eqa).filter(item => item.code.startsWith('check-note-')).length;
+  return { assessed: items.filter(item => item.status).length, notes, abnormal: items.filter(item => item.status === 'abnormal').length };
+}
+
+export function stageProgress({ record, missing, decisions }: NceDossierView, ready = false, draftChecks?: ReturnType<typeof checkCounts> | null) {
+  const eqa = Boolean(record.eqa_result_id);
+  const has = (type: string) => decisions.some(d => d.type === type);
+  const keys = checklistKeys(record.source, eqa);
+  let raw: unknown;
+  try { raw = JSON.parse(record.checklist_json); } catch { raw = {}; }
+  const { assessed, notes } = draftChecks ?? checkCounts(record, raw);
+  const neutral = (hint: string) => ({ hint, tone: 'neutral' });
+  const warning = (hint: string) => ({ hint, tone: 'warning' });
+  const confirmed = (hint: string) => ({ hint, tone: 'confirmed' });
+  function status(id: NceStage, blocked: boolean) {
+    switch (id) {
+      case 'identity': return blocked ? warning('Cần bổ sung') : neutral('Đã ghi nhận');
+      case 'check': {
+        if (!keys.length) return blocked ? warning('Cần bổ sung') : neutral('Không áp dụng');
+        const label = assessed + '/' + keys.length + ' mục đã đánh giá';
+        if (notes) return warning(label + ' · Thiếu bằng chứng ' + notes);
+        if (assessed < keys.length) return warning(label);
+        if (draftChecks) return neutral(label);
+        return blocked ? warning(label + ' · Cần bổ sung nguyên nhân') : confirmed(label);
+      }
+      case 'technical':
+        if (record.source !== 'iqc') return neutral('Không áp dụng');
+        if (!has('technical_assessment')) return neutral('Chưa xác minh');
+        return blocked ? warning('Cần rà soát') : neutral('Đã ghi đánh giá');
+      case 'impact':
+        if (!has('patient_impact')) return neutral('Chưa đánh giá');
+        return blocked ? warning('Cần rà soát lại') : neutral('Đã ghi quyết định');
+      case 'release':
+        if (record.status === 'cancelled') return neutral('Không áp dụng');
+        if (ready && record.status === 'open') return { hint: 'Đủ điều kiện, chờ xác nhận', tone: 'info' };
+        if (blocked) return warning(has('release') ? 'Cần kiểm tra lại' : 'Chưa đủ điều kiện');
+        if (has('release')) return confirmed('Đã có quyết định');
+        if (record.next_step !== 'release') return neutral('Chưa có quyết định');
+        return missing.length ? warning('Chưa đủ điều kiện') : neutral('Chờ quyết định');
+      case 'capa':
+        if (!record.tier) return neutral('Chưa phân tầng');
+        if (record.open_actions) return warning(`${record.open_actions} hành động đang mở`);
+        return blocked ? warning('Cần bổ sung') : neutral(record.tier === 'capa' ? 'Theo dõi CAPA' : 'Xử lý nhanh');
+      case 'review':
+        if (record.status === 'cancelled') return neutral('Đã huỷ');
+        if (record.status === 'closed') return confirmed('Đã duyệt đóng');
+        if (record.status === 'pending_approval') return neutral('Chờ duyệt');
+        return record.next_step === 'submit' && !missing.length ? neutral('Sẵn sàng nộp duyệt') : neutral('Chưa nộp duyệt');
+    }
+  }
+  const identitySaved = !!record.description && !!record.correction && record.hold_results != null
+    && !!record.owner_user_id && !!record.due_date && (record.source !== 'iqc' || !iqcContainmentMissing({
+      holdResults: record.hold_results === 1, containmentNote: record.containment_note || '',
+    }).length);
+  return nceStages(eqa).map(stage => {
+    const blocked = missing.some(item => stageForMissing(item, eqa) === stage.id);
+    const progress = status(stage.id, blocked);
+    // Chỉ đánh dấu từ dữ liệu đã ghi. Không suy ra hoàn thành khi cổng
+    // hiện tại chưa kiểm tra bước đó, hoặc khi QC chỉ mới được xem trước.
+    const evidence = progress.tone === 'confirmed'
+      || (stage.id === 'identity' && identitySaved)
+      || (stage.id === 'technical' && record.source === 'iqc' && has('technical_assessment'))
+      || (stage.id === 'impact' && has('patient_impact'))
+      || (stage.id === 'capa' && !!record.tier && !record.open_actions
+          && (record.status === 'pending_approval' || record.status === 'closed' || (record.next_step === 'submit' && !missing.length)));
+    const done = !blocked && record.status !== 'cancelled' && evidence && !(stage.id === 'check' && draftChecks);
+    return { ...stage, ...progress, done };
+  });
+}
+
 /** Tìm theo tiếng Việt không dấu, mã hồ sơ và người phụ trách. */
 export function nceSearchText(value: string): string {
-  return value.normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[đĐ]/g, 'd').toLocaleLowerCase('vi').trim();
+  return value.normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[đĐ]/g, 'd').toLocaleLowerCase('vi')
+    .replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ').trim();
 }

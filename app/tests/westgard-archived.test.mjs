@@ -50,6 +50,20 @@ makeOperationalQc(db, {
 
 const archivedTests = westgard.listArchivedGroupTests(oldOperational.groupId);
 assert.deepEqual(archivedTests.map((item) => item.id), [test.id]);
+assert.deepEqual(westgard.listArchivedGroupTests(), [
+  { group_id: oldOperational.groupId, id: test.id, label: test.name },
+], 'lọc máy lấy đúng nhóm đã dừng, không trùng xét nghiệm có hai mức và không lấy nhóm mới');
+// Một lô từng nằm trong nhiều nhóm. Ảnh chụp lỗi không được làm mất
+// nhóm hợp lệ hoặc gán nhầm xét nghiệm cho nhóm khác.
+const snapshot = db.prepare('INSERT INTO lot_groups(id, name, active, archived_lot_ids_json) VALUES (?, ?, 0, ?)');
+snapshot.run('archive', 'Nhóm đã lưu trữ', JSON.stringify([oldM1.id, oldM2.id]));
+snapshot.run('broken', 'Nhóm lỗi', '{');
+assert.deepEqual(westgard.listArchivedGroupTests().map(item => item.group_id).sort(),
+  [oldOperational.groupId, 'archive'].sort());
+assert.deepEqual(westgard.listArchivedGroupTests('archive'), [
+  { group_id: 'archive', id: test.id, label: test.name },
+]);
+assert.deepEqual(westgard.listArchivedGroupTests('broken'), []);
 const blocks = westgard.listArchivedBlocks(test.id, oldOperational.groupId);
 assert.equal(blocks.length, 2, 'nhóm lô cũ phải trả đủ hai mức đã dùng');
 assert.deepEqual(blocks.map((block) => [block.level, block.lotNo, block.mean, block.sd]), [

@@ -1,137 +1,120 @@
-// Mount 1 lần, cố định (portal vào #dialogRoot) — render confirm/info/
-// reauth theo dialog-store.ts. Đặt ở `main.tsx`, bên ngoài lớp giấy phép và
-// router, nên dùng được trên toàn app kể cả trước đăng nhập/kích hoạt.
-//
-// **2026-09-03**: viết lại theo cấu trúc `.confirm-modal` — bản trước chỉ
-// dùng khung modal trơn (`.modal-h`/`.modal-b`), thiếu kicker đỏ "Thao tác
-// được kiểm soát", icon tròn theo mức độ (nguy hiểm/thông tin/cảnh báo/thành
-// công), và dòng "Tài khoản: ..." của hộp xác thực lại mật khẩu.
-import { useRef, useState } from 'react';
+// Hộp thoại dùng chung cho cả màn hình đăng nhập, kích hoạt và các trang nghiệp vụ.
+import { useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { useDialogState, closeDialog, type ReasonOptions } from '../state/dialog-store';
+import { useDialogState, closeDialog, type OpenDialog, type ReasonOptions } from '../state/dialog-store';
 import { useFocusTrap } from './useFocusTrap';
 import { useAuthStore } from '../store/auth-store';
+import { BackButton } from './BackButton';
+
+const icons = {
+  delete: <path d="M3.5 6h17M9 6V4.2A1.2 1.2 0 0 1 10.2 3h3.6A1.2 1.2 0 0 1 15 4.2V6M5.5 6l1 13a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7" />,
+  discard: <path d="M12 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8l5 5v3M13 3v6h6M8 12h4m-4 4h2M14 20l.6-2.7 5.6-5.5a1 1 0 0 1 1.4 0l.6.6a1 1 0 0 1 0 1.4l-5.5 5.6z" />,
+  error: <><circle cx="12" cy="12" r="9.25" /><path d="m9 9 6 6m0-6-6 6" /></>,
+  warn: <path d="M10.3 4.6a2 2 0 0 1 3.4 0l8 13.7a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v5m0 3.5h.01" />,
+  info: <><circle cx="12" cy="12" r="9.25" /><path d="M10.5 11h1.6v5.5m-1.8 0H14M12 7.4h.01" /></>,
+  success: <><circle cx="12" cy="12" r="9.25" /><path d="m7.8 12.2 2.8 2.8 5.9-6" /></>,
+  reauth: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" /></>,
+};
+const defaultTitles = {
+  delete: 'Xác nhận xoá', discard: 'Bỏ thay đổi chưa lưu?', error: 'Thao tác không hoàn tất',
+  warn: 'Lưu ý', info: 'Thông tin', success: 'Thành công', reauth: 'Xác thực lại',
+};
+
+function dialogIcon(dialog: OpenDialog): keyof typeof icons {
+  switch (dialog.kind) {
+    case 'confirm': return dialog.opts.intent ?? (dialog.opts.qcWarning || dialog.opts.danger !== false ? 'warn' : 'info');
+    case 'info': return dialog.opts.type ?? 'info';
+    case 'reauth': return 'reauth';
+    case 'choice': return dialog.opts.options.some(option => option.variant === 'danger') ? 'warn' : 'info';
+    case 'reason': return 'warn';
+  }
+}
 
 export function DialogHost() {
   const dialog = useDialogState();
   const boxRef = useRef<HTMLDivElement>(null);
-  const active = dialog.kind !== 'none';
-  useFocusTrap(active, () => {
-    if (dialog.kind === 'confirm') dialog.resolve(false);
-    else if (dialog.kind === 'info') dialog.resolve();
-    else if (dialog.kind === 'reauth') dialog.resolve(false);
-    else if (dialog.kind === 'choice' || dialog.kind === 'reason') dialog.resolve(null);
-    closeDialog();
-  }, boxRef);
-
+  useFocusTrap(dialog.kind !== 'none', closeDialog, boxRef);
   const root = document.getElementById('dialogRoot');
   if (!root || dialog.kind === 'none') return null;
 
-  function close() { closeDialog(); }
-
-  if (dialog.kind === 'confirm') {
-    const { title = '', message, confirmLabel = 'Đồng ý', cancelLabel = 'Huỷ', danger = true } = dialog.opts;
-    return createPortal(
-      <div className="modal-bg dialog-layer" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) { dialog.resolve(false); close(); } }}>
-        <div className="modal confirm-modal" ref={boxRef} role="dialog" aria-modal="true" aria-labelledby="dialog-title" tabIndex={-1}>
-          <div className="confirm-modal-h">
-            <div />
-            <button type="button" className="modal-close" aria-label="Đóng hộp thoại" onClick={() => { dialog.resolve(false); close(); }}>✕</button>
-          </div>
-          {title && <h3 className="confirm-modal-title" id="dialog-title">{title}</h3>}
-          <div className="confirm-modal-body">
-            <div className={`confirm-modal-icon${danger ? '' : ' info'}`} aria-hidden="true">!</div>
-            <div className="confirm-modal-text"><b id={title ? undefined : 'dialog-title'}>{message}</b></div>
-          </div>
-          <div className="confirm-modal-actions">
-            <button type="button" className="btn ghost" onClick={() => { dialog.resolve(false); close(); }}>{cancelLabel}</button>
-            <button type="button" className={`btn ${danger ? 'danger' : 'teal'}`} onClick={() => { dialog.resolve(true); close(); }}>{confirmLabel}</button>
-          </div>
-        </div>
-      </div>,
-      root,
-    );
-  }
-
-  if (dialog.kind === 'choice') {
-    const { title = '', message, options, cancelLabel = 'Huỷ' } = dialog.opts;
-    return createPortal(
-      <div className="modal-bg dialog-layer" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) { dialog.resolve(null); close(); } }}>
-        <div className="modal confirm-modal" ref={boxRef} role="dialog" aria-modal="true" aria-labelledby="dialog-title" tabIndex={-1}>
-          <div className="confirm-modal-h">
-            <div />
-            <button type="button" className="modal-close" aria-label="Đóng hộp thoại" onClick={() => { dialog.resolve(null); close(); }}>✕</button>
-          </div>
-          {title && <h3 className="confirm-modal-title" id="dialog-title">{title}</h3>}
-          <div className="confirm-modal-body">
-            <div className="confirm-modal-icon info" aria-hidden="true">!</div>
-            <div className="confirm-modal-text">
-              <b id={title ? undefined : 'dialog-title'}>{message}</b>
-              {options.filter((option) => option.hint).map((option) => (
-                <p key={option.key}><b>{option.label}</b> — {option.hint}</p>
-              ))}
-            </div>
-          </div>
-          <div className="confirm-modal-actions">
-            <button type="button" className="btn ghost" onClick={() => { dialog.resolve(null); close(); }}>{cancelLabel}</button>
-            {options.map((option) => (
-              <button key={option.key} type="button" className={`btn ${option.variant || 'teal'}`}
-                onClick={() => { dialog.resolve(option.key); close(); }}>{option.label}</button>
-            ))}
-          </div>
-        </div>
-      </div>,
-      root,
-    );
-  }
-
-  if (dialog.kind === 'reason') {
-    return createPortal(
-      <div className="modal-bg dialog-layer" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) { dialog.resolve(null); close(); } }}>
-        <div className="modal confirm-modal" ref={boxRef} role="dialog" aria-modal="true" aria-labelledby="dialog-title" tabIndex={-1}>
-          <ReasonForm opts={dialog.opts} onResolve={(value) => { dialog.resolve(value); close(); }} />
-        </div>
-      </div>,
-      root,
-    );
-  }
-
-  if (dialog.kind === 'info') {
-    const { title = '', type = 'warn' } = dialog.opts;
-    const glyph = type === 'success' ? '✓' : '!';
-    return createPortal(
-      <div className="modal-bg dialog-layer" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) { dialog.resolve(); close(); } }}>
-        <div className="modal confirm-modal info-modal" ref={boxRef} role={type === 'error' ? 'alertdialog' : 'dialog'} aria-modal="true" aria-labelledby="dialog-title" tabIndex={-1}>
-          <div className="confirm-modal-h">
-            <div />
-            <button type="button" className="modal-close" aria-label="Đóng hộp thoại" onClick={() => { dialog.resolve(); close(); }}>✕</button>
-          </div>
-          {title && <h3 className="confirm-modal-title" id="dialog-title">{title}</h3>}
-          <div className="confirm-modal-body">
-            <div className={`confirm-modal-icon info-modal-icon${type === 'error' ? '' : ` ${type}`}`} aria-hidden="true">{glyph}</div>
-            <div className="confirm-modal-text"><b id={title ? undefined : 'dialog-title'}>{dialog.message}</b></div>
-          </div>
-          <div className="confirm-modal-actions">
-            <button type="button" className="btn teal" onClick={() => { dialog.resolve(); close(); }}>Đã hiểu</button>
-          </div>
-        </div>
-      </div>,
-      root,
-    );
-  }
-
+  const icon = dialogIcon(dialog);
+  const title = dialog.opts.title || defaultTitles[icon];
+  const message = dialog.kind === 'info' ? dialog.message : dialog.opts.message ?? 'Thao tác này cần xác thực lại mật khẩu.';
+  const qc = dialog.kind === 'confirm' ? dialog.opts.qcWarning : undefined;
   return createPortal(
-    <div className="modal-bg dialog-layer" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) { dialog.resolve(false); close(); } }}>
-      <div className="modal confirm-modal" ref={boxRef} role="dialog" aria-modal="true" aria-labelledby="dialog-title" tabIndex={-1}>
-        <ReauthForm title={dialog.opts.title || 'Xác thực lại'} message={dialog.opts.message} onResolve={(ok) => { dialog.resolve(ok); close(); }} />
+    <div className="modal-bg" role="presentation" onMouseDown={e => {
+      if (e.target !== e.currentTarget) return;
+      e.preventDefault();
+      closeDialog();
+    }}>
+      <div className={`modal confirm-modal${dialog.kind === 'info' ? ' info-modal' : ''}`} data-icon={icon}
+        ref={boxRef} role={icon === 'error' || qc ? 'alertdialog' : 'dialog'} aria-modal="true"
+        aria-labelledby="dialog-title" aria-describedby={qc ? 'dialog-message dialog-qc' : 'dialog-message'} tabIndex={-1}>
+        <div className="confirm-modal-h">
+          <button type="button" className="modal-close" aria-label="Đóng hộp thoại" onClick={closeDialog}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19" /></svg>
+          </button>
+        </div>
+        <div className="confirm-modal-body">
+          <div className="confirm-modal-icon" aria-hidden="true"><svg viewBox="0 0 24 24">{icons[icon]}</svg></div>
+          <h3 className="confirm-modal-title" id="dialog-title">{title}</h3>
+          <p className="confirm-modal-text" id="dialog-message">{message}</p>
+        </div>
+        {qc && <dl className="dialog-qc" id="dialog-qc">
+          <div><dt>Mức QC</dt><dd>Mức {qc.level}</dd></div>
+          <div><dt>Giá trị nhập</dt><dd>{qc.value}</dd></div>
+          <div><dt>Độ lệch</dt><dd>{qc.deviation}</dd></div>
+        </dl>}
+        <DialogControls dialog={dialog} />
       </div>
-    </div>,
-    root,
+    </div>, root,
   );
 }
 
+function Actions({ children }: { children: ReactNode }) {
+  return <div className="confirm-modal-actions">{children}</div>;
+}
+
+function DialogControls({ dialog }: { dialog: OpenDialog }) {
+  switch (dialog.kind) {
+    case 'info':
+      return <Actions><button type="button" className="btn teal" onClick={closeDialog}>Đã hiểu</button></Actions>;
+    case 'confirm': {
+      const { confirmLabel = 'Xác nhận', cancelLabel, cancelAsBack, danger = true, qcWarning } = dialog.opts;
+      const accept = () => dialog.resolve(true);
+      // Khi giá trị vượt ngưỡng, Enter phải đưa về kiểm tra, không tự lưu điểm.
+      if (qcWarning) return <Actions>
+        <button type="button" className="btn ghost" onClick={accept}>{confirmLabel}</button>
+        <button type="button" className="btn teal" autoFocus onClick={closeDialog}>{cancelLabel ?? 'Kiểm tra lại'}</button>
+      </Actions>;
+      return <Actions>
+        {cancelAsBack ? <BackButton label={cancelLabel} onBack={closeDialog} />
+          : <button type="button" className="btn ghost" onClick={closeDialog}>{cancelLabel ?? 'Huỷ'}</button>}
+        <button type="button" className={`btn ${danger ? 'danger' : 'teal'}`} onClick={accept}>{confirmLabel}</button>
+      </Actions>;
+    }
+    case 'choice':
+      return <>
+        {dialog.opts.options.map(option => option.hint && (
+          <p key={option.key} className="dialog-hint"><strong>{option.label}</strong> — {option.hint}</p>
+        ))}
+        <Actions>
+          <button type="button" className="btn ghost" onClick={closeDialog}>{dialog.opts.cancelLabel ?? 'Huỷ'}</button>
+          {dialog.opts.options.map(option => (
+            <button key={option.key} type="button" className={`btn ${option.variant || 'teal'}`}
+              onClick={() => dialog.resolve(option.key)}>{option.label}</button>
+          ))}
+        </Actions>
+      </>;
+    case 'reason':
+      return <ReasonForm opts={dialog.opts} onResolve={dialog.resolve} />;
+    case 'reauth':
+      return <ReauthForm onResolve={dialog.resolve} />;
+  }
+}
+
 function ReasonForm({ opts, onResolve }: { opts: ReasonOptions; onResolve: (value: string | null) => void }) {
-  const { title = '', message, label = 'Lý do', minLength, confirmLabel = 'Lưu', placeholder } = opts;
+  const { label = 'Lý do', minLength, confirmLabel = 'Lưu', placeholder } = opts;
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -143,35 +126,24 @@ function ReasonForm({ opts, onResolve }: { opts: ReasonOptions; onResolve: (valu
 
   return (
     <>
-      <div className="confirm-modal-h">
-        <div />
-        <button type="button" className="modal-close" aria-label="Đóng hộp thoại" onClick={() => onResolve(null)}>✕</button>
+      <div className="field dialog-field">
+        <label htmlFor="dialog-reason">{label} (bắt buộc, tối thiểu {minLength} ký tự)</label>
+        <textarea id="dialog-reason" autoFocus rows={3} value={reason} placeholder={placeholder}
+          aria-invalid={error ? true : undefined} aria-describedby={error ? 'dialog-reason-error' : undefined}
+          onChange={(e) => { setReason(e.target.value); if (error) setError(null); }} />
+        {error && <p className="field-error" id="dialog-reason-error" role="alert">{error}</p>}
       </div>
-      {title && <h3 className="confirm-modal-title" id="dialog-title">{title}</h3>}
-      <div className="confirm-modal-body">
-        <div className="confirm-modal-icon info" aria-hidden="true">!</div>
-        <div className="confirm-modal-text"><b id={title ? undefined : 'dialog-title'}>{message}</b></div>
-      </div>
-      <div className="reauth-modal-field">
-        <div className="field">
-          <label htmlFor="dialog-reason">{label} (bắt buộc, tối thiểu {minLength} ký tự)</label>
-          <textarea id="dialog-reason" autoFocus rows={3} value={reason} placeholder={placeholder}
-            aria-invalid={error ? true : undefined} aria-describedby={error ? 'dialog-reason-error' : undefined}
-            onChange={(e) => { setReason(e.target.value); if (error) setError(null); }} />
-          {error && <p className="field-error" id="dialog-reason-error" role="alert">{error}</p>}
-        </div>
-      </div>
-      <div className="confirm-modal-actions">
-        <button type="button" className="btn ghost" onClick={() => onResolve(null)}>Huỷ</button>
+      <Actions>
+        <button type="button" className="btn ghost" onClick={closeDialog}>Huỷ</button>
         <button type="button" className="btn teal" onClick={submit}>{confirmLabel}</button>
-      </div>
+      </Actions>
     </>
   );
 }
 
-function ReauthForm({ title, message, onResolve }: { title: string; message?: string; onResolve: (ok: boolean) => void }) {
+function ReauthForm({ onResolve }: { onResolve: (ok: boolean) => void }) {
   const currentUser = useAuthStore((s) => s.user);
-  const accountLabel = currentUser ? (currentUser.name || currentUser.username || '') : '';
+  const accountLabel = currentUser?.name || currentUser?.username || '';
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -191,27 +163,13 @@ function ReauthForm({ title, message, onResolve }: { title: string; message?: st
 
   return (
     <>
-      <div className="confirm-modal-h">
-        <div className="confirm-modal-kicker">Thao tác được kiểm soát</div>
-        <button type="button" className="modal-close" aria-label="Đóng hộp thoại" onClick={() => onResolve(false)}>✕</button>
-      </div>
-      <h3 className="confirm-modal-title" id="dialog-title">{title}</h3>
-      <div className="confirm-modal-body">
-        <div className="confirm-modal-icon info" aria-hidden="true">✓</div>
-        <div className="confirm-modal-text"><b>{message || 'Thao tác này cần xác thực lại mật khẩu.'}</b><p>Tài khoản: {accountLabel}</p></div>
-      </div>
-      <form className="reauth-modal-field" onSubmit={(e) => { e.preventDefault(); if (!busy) submit(); }}>
-        {/* Ô "username" ẩn (không dùng type="hidden" — trình duyệt bỏ qua
-         * field đó khi tự động điền mật khẩu đã lưu) ghép cặp với ô mật khẩu
-         * ngay dưới, chỉ để Chrome tự điền ĐÚNG VÀO ĐÂY khi phát hiện có mật
-         * khẩu đã lưu cho tài khoản đang đăng nhập — không có ô này, modal
-         * chỉ có 1 ô mật khẩu trơ, Chrome tự chọn Ô VĂN BẢN GẦN NHẤT khác
-         * trên trang (vd ô tìm kiếm của bảng phía sau modal) làm "username"
-         * để điền — người dùng phát hiện đúng lỗi này: ô tìm kiếm tự có chữ
-         * "admin" ngay khi modal vừa mở, lọc mất toàn bộ danh sách phía sau,
-         * tạo cảm giác sai là dữ liệu đã bị xoá trước khi xác nhận. */}
-        <input type="text" name="username" autoComplete="username" defaultValue={currentUser?.username || ''}
-          tabIndex={-1} aria-hidden="true" className="sr-only" />
+      <p className="dialog-hint">Tài khoản: <strong>{accountLabel}</strong></p>
+      <form className="dialog-field" onSubmit={(e) => { e.preventDefault(); if (!busy) submit(); }}>
+        {/* Giữ ô tên đăng nhập để trình duyệt không tự điền vào ô tìm kiếm phía sau.
+         * Ẩn phần bao để chiều rộng mặc định của input không làm tràn hộp thoại. */}
+        <span className="sr-only" aria-hidden="true">
+          <input type="text" name="username" autoComplete="username" defaultValue={currentUser?.username || ''} tabIndex={-1} />
+        </span>
         <div className="field">
           <label htmlFor="reauth-password">Mật khẩu hiện tại</label>
           <input
@@ -222,12 +180,10 @@ function ReauthForm({ title, message, onResolve }: { title: string; message?: st
           {error && <p className="field-error" id="reauth-password-error" role="alert">{error}</p>}
         </div>
       </form>
-      <div className="confirm-modal-actions">
-        <button type="button" className="btn ghost" onClick={() => onResolve(false)}>Huỷ</button>
+      <Actions>
+        <button type="button" className="btn ghost" onClick={closeDialog}>Huỷ</button>
         <button type="button" className="btn teal" disabled={busy} onClick={submit}>Xác thực</button>
-      </div>
+      </Actions>
     </>
   );
 }
-
-

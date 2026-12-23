@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest, todayIn } from './helpers.mjs';
+import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest } from './helpers.mjs';
 
 test('đổi xét nghiệm giữ khung đang xem và chỉ cuộn tới hôm nay trong bảng nhập', { timeout: 90_000 }, async () => {
   const { app, page, errors } = await launchApp();
@@ -9,8 +9,12 @@ test('đổi xét nghiệm giữ khung đang xem và chỉ cuộn tới hôm nay
     await bootstrapAndLogin(page);
     // Dùng ngày 20 của tháng trước để hàng hôm nay luôn nằm ngoài vùng xem ban đầu.
     const now = new Date();
-    await page.clock.setFixedTime(new Date(now.getFullYear(), now.getMonth() - 1, 20, 12));
-    const today = await todayIn(page);
+    const date = new Date(Date.UTC(now.getFullYear(), now.getMonth() - 1, 20));
+    const today = date.toISOString().slice(0, 10);
+    // Máy trạm lệch tháng so với máy chủ. Bảng nhập và biểu đồ phải theo máy chủ.
+    await app.evaluate(({ ipcMain }, today) => {
+      ipcMain._invokeHandlers.set('clock:businessDay', () => ({ today, untilMidnight: 60000 }));
+    }, today);
     const yesterday = `${today.slice(0, 7)}-19`;
     const partial = await seedOperationalTest(page);
     const emptyName = 'Ure E2E';
@@ -106,6 +110,95 @@ test('đổi xét nghiệm giữ khung đang xem và chỉ cuộn tới hôm nay
     await filledToday.nth(1).waitFor();
     assert.equal(await sheet.evaluate((el) => el.scrollTop), 0);
     assert.deepEqual(await jumpLog(), Array(4).fill('today'));
+    const from = charts.getByRole('textbox', { name: 'Từ ngày', exact: true });
+    const to = charts.getByRole('textbox', { name: 'Đến ngày', exact: true });
+    assert.equal(await to.inputValue(), today.split('-').reverse().join('/'));
+    const thirty = charts.getByRole('button', { name: '30 ngày', exact: true });
+    assert.equal(await thirty.getAttribute('aria-pressed'), 'true');
+    await from.fill(today.split('-').reverse().join('/'));
+    await from.press('Enter');
+    assert.equal(await thirty.getAttribute('aria-pressed'), 'false');
+    await to.fill(yesterday.split('-').reverse().join('/'));
+    await to.press('Enter');
+    await charts.getByText('Đến ngày phải bằng hoặc sau Từ ngày.').first().waitFor();
+    assert.equal(await charts.locator('.lj-mini').count(), 0);
+    assert.equal(await page.locator('.qc-cumulative').count(), 0);
+    assert.equal(await filledToday.count(), 2);
+    await preset.click();
+    await charts.locator('.lj-mini').first().waitFor();
+    assert.equal(await preset.getAttribute('aria-pressed'), 'true');
+    assert.equal(await to.inputValue(), today.split('-').reverse().join('/'));
+    assert.deepEqual(errors, []);
+  } finally {
+    await app.close();
+  }
+});
+
+test('danh sách máy và công việc trong ca cuộn tới đúng lần chạy của từng mức QC', { timeout: 90_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await bootstrapAndLogin(page);
+    const { testId } = await seedOperationalTest(page);
+    await openPage(page, 'Cấu hình chung');
+    const date = await page.evaluate(async testId => {
+      const api = window.qcApi;
+      const { today } = await api.getBusinessClock();
+      const [year, month] = today.split('-').map(Number);
+      const date = new Date(Date.UTC(year, month - 2, 21)).toISOString().slice(0, 10);
+      for (const [day, level, runId, val] of [[date, 2, '1', 15], [date, 2, '2', 17], [today, 1, '1', 5.45]]) {
+        const result = await api.addPoint({ data: { testId, level, date: day, runId, val } });
+        if (!result.ok) throw new Error(result.error.message);
+      }
+      return date;
+    }, testId);
+
+    await openPage(page, 'Tổng quan');
+    await page.getByRole('button', { name: 'Xem xét nghiệm trên Máy E2E' }).click();
+    const link = page.getByRole('dialog').getByRole('link', { name: /Glucose E2E.*M2 · Bị loại/ });
+    assert.equal(await link.locator('time').getAttribute('datetime'), date);
+    await link.click();
+
+    const checkRejectedRun = async () => {
+      const point = page.locator('.qc-sheet .qc-value-cell.rej:focus');
+      await point.waitFor();
+      assert.equal(await page.getByLabel('Tháng của bảng nhập').inputValue(), String(Number(date.slice(5, 7))));
+      assert.equal(await page.getByLabel('Năm của bảng nhập').inputValue(), date.slice(0, 4));
+      assert.ok(await point.evaluate(el => {
+        const sheet = el.closest('.qc-sheet-wrap');
+        const row = el.closest('tr');
+        const cell = el.closest('td');
+        const box = el.getBoundingClientRect();
+        const frame = sheet.getBoundingClientRect();
+        return row.cells[0].innerText.trim() === '21' && cell.cellIndex === 2
+          && cell.querySelectorAll('.qc-value-cell')[1] === el
+          && sheet.scrollTop > 0 && box.top >= sheet.querySelector('thead th').getBoundingClientRect().bottom
+          && box.bottom <= frame.bottom && box.left >= frame.left && box.right <= frame.right;
+      }), 'Phải thấy đúng lần chạy thứ hai, không trỏ vào ô chạy lại');
+    };
+    await checkRejectedRun();
+    const firstRun = page.locator('.qc-sheet .qc-run-cell:has(.qc-value-cell.rej) .qc-value-cell').first();
+    await firstRun.click();
+    assert.ok(await firstRun.evaluate(el => {
+      const grid = el.closest('.qc-run-grid').getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      const ring = parseFloat(getComputedStyle(el).outlineWidth);
+      return ring > 0 && box.left - grid.left >= ring && grid.right - box.right >= ring;
+    }), 'Khung cuộn phải hiện đủ viền chọn của ô đầu tiên');
+    await page.getByRole('button', { name: 'Tới hôm nay' }).click();
+    await page.locator('.qc-sheet tr.today .qc-value-cell').waitFor();
+
+    await openPage(page, 'Tổng quan');
+    const work = page.locator('.dash-work');
+    await work.locator('.shift-item').filter({ hasText: 'Glucose E2E · Mức 2' })
+      .getByRole('link', { name: 'Xem QC' }).click();
+    await checkRejectedRun();
+
+    await openPage(page, 'Tổng quan');
+    await work.getByRole('button', { name: 'Xem tất cả' }).click();
+    await page.getByRole('dialog', { name: 'Công việc trong ca' }).locator('.shift-item')
+      .filter({ hasText: 'Glucose E2E · Mức 1' }).getByRole('link', { name: 'Xem QC' }).click();
+    await page.locator('.qc-sheet tr.today td:nth-child(2) .qc-value-cell.warn:focus').waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await app.close();

@@ -1,5 +1,6 @@
 // Cùng chương trình/đợt nhưng khác máy: nhập lịch có loại mẫu và hạn riêng.
 import assert from 'node:assert/strict';
+import { checkColors } from './ui-roles.mjs';
 import test from 'node:test';
 import path from 'node:path';
 import {mkdirSync} from 'node:fs';
@@ -16,8 +17,8 @@ test('lịch ngoại kiểm: cùng đợt thêm điện giải, hạn theo máy,
       const must=r=>{if(!r.ok)throw new Error(JSON.stringify(r.error));return r.data;};
       const now=new Date();
       const at=n=>{const d=new Date(now.getFullYear(),now.getMonth(),now.getDate()+n);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
-      const au=must(await api.saveInstrument({data:{name:'DxC 700 AU'}}));
-      const easy=must(await api.saveInstrument({data:{name:'EasyLyte Plus'}}));
+      const au=must(await api.saveInstrument({data:{name:'DxC 700 AU',section:'Sinh hóa'}}));
+      const easy=must(await api.saveInstrument({data:{name:'EasyLyte Plus',section:'Điện giải'}}));
       const chemistry=must(await api.saveEqaSchedule({data:{programName:'CHƯƠNG TRÌNH NGOẠI KIỂM TRA SINH HÓA',provider:'Trung tâm',sampleType:'Sinh hóa',instrumentIds:[au.id],year:now.getFullYear(),round:'ĐỢT 11',runDate:at(0),dueDate:at(3)}}));
       return {chemistry,au,easy,run:at(1),due:at(5),otherDue:at(7)};
     });
@@ -28,8 +29,11 @@ test('lịch ngoại kiểm: cùng đợt thêm điện giải, hạn theo máy,
     const modal=page.getByRole('dialog',{name:'Thêm đợt ngoại kiểm',exact:true});
     await main.getByRole('button',{name:'Thêm đợt',exact:true}).click();
     assert.equal(await modal.getByLabel('DxC 700 AU',{exact:false}).isChecked(),true);
+    await modal.getByText('Đã chọn 1/2',{exact:true}).waitFor();
+    await modal.screenshot({path:path.join(shots,'add.png')});
     await modal.locator('#eqa-s-sample').selectOption('Điện giải');
     assert.equal(await modal.getByLabel('DxC 700 AU',{exact:false}).isChecked(),false,'đổi loại mẫu không giữ nhầm máy gợi sẵn');
+    await modal.getByText('Đã chọn 0/2',{exact:true}).waitFor();
     await modal.getByLabel('EasyLyte Plus',{exact:false}).check();
     await modal.locator('#eqa-s-round').fill('11');
     await modal.locator('#eqa-s-run').fill(seed.run);
@@ -50,6 +54,13 @@ test('lịch ngoại kiểm: cùng đợt thêm điện giải, hạn theo máy,
     assert.equal(await main.locator('.eqa-schedule-round').getAttribute('rowspan'),'2');
     assert.equal(await main.locator('.eqa-schedule-round').innerText(),'ĐỢT 11','gộp theo số đợt dù nhãn là ĐỢT 11 hay 11');
     assert.deepEqual(await main.locator('td[rowspan]').evaluateAll(cells=>cells.map(cell=>getComputedStyle(cell).borderBottomWidth)),['0px','0px'],'hai ô gộp chạm đáy có cùng viền với hàng cuối');
+    await main.locator('.eqa-schedule-program').hover();
+    await checkColors(page, '.eqa-schedule-list tbody tr', { 'background-color': '--table-row-bg' });
+    await main.locator('tbody tr:first-child td:not([rowspan])').first().hover();
+    await checkColors(page, '.eqa-schedule-list tbody tr:hover>td:not([rowspan])', { 'background-color': '--table-row-hover-bg' });
+    assert.ok(await main.locator('td[rowspan]').evaluateAll(cells =>
+      cells.every(cell => getComputedStyle(cell).backgroundColor === 'rgba(0, 0, 0, 0)')), 'Ô gộp vẫn theo nền hàng thường');
+    await page.mouse.move(0, 0);
     const records=await page.evaluate(()=>window.qcApi.listEqaSchedule());
     assert.equal(records.find(r=>r.id===seed.chemistry.id).due_date,seed.chemistry.due_date);
     assert.equal(records.find(r=>r.id===seed.chemistry.id).sample_type,'Sinh hóa');
@@ -70,7 +81,10 @@ test('lịch ngoại kiểm: cùng đợt thêm điện giải, hạn theo máy,
     await modal.locator('#eqa-s-due').fill(seed.otherDue);
     await modal.locator('#eqa-s-due').press('Tab');
     await modal.getByRole('button',{name:'Thêm vào lịch',exact:true}).click();
-    await modal.locator('.field:has(.eqa-machine-picker) .field-error').waitFor();
+    const picker=modal.getByRole('group',{name:'Máy chạy mẫu'});
+    await picker.getByRole('alert').waitFor();
+    assert.equal(await picker.getAttribute('aria-invalid'),'true');
+    assert.ok(await picker.getByLabel('DxC 700 AU',{exact:false}).isVisible());
     assert.equal(await modal.locator('#eqa-s-round').getAttribute('aria-invalid'),null);
     await modal.getByRole('button',{name:'Huỷ',exact:true}).click();
     await modal.waitFor({state:'hidden'});
@@ -78,6 +92,7 @@ test('lịch ngoại kiểm: cùng đợt thêm điện giải, hạn theo máy,
     await main.getByRole('button',{name:'Danh sách',exact:true}).click();
     await electrolyteRow.getByRole('button',{name:'Sửa CHƯƠNG TRÌNH NGOẠI KIỂM TRA SINH HÓA 11',exact:true}).click();
     const edit=page.getByRole('dialog',{name:'Sửa đợt ngoại kiểm',exact:true});
+    await edit.screenshot({path:path.join(shots,'edit.png')});
     await edit.locator('#eqa-s-due').fill(seed.otherDue);
     await edit.locator('#eqa-s-due').press('Tab');
     await edit.getByRole('button',{name:'Lưu thay đổi',exact:true}).click();
@@ -123,6 +138,29 @@ test('lịch ngoại kiểm: cùng đợt thêm điện giải, hạn theo máy,
     assert.equal(await main.locator('.eqa-schedule-program').getAttribute('rowspan'),'1');
     assert.equal(await main.locator('.eqa-schedule-round').getAttribute('rowspan'),'1');
     assert.match(await main.locator('.eqa-schedule-program').innerText(),/CHƯƠNG TRÌNH NGOẠI KIỂM TRA SINH HÓA/);
+    // Danh sách dài phải cuộn riêng và giữ đủ chiều cao cho cả hai dòng của mỗi máy.
+    await page.evaluate(async () => {
+      for (let n = 1; n <= 8; n++) {
+        const result = await window.qcApi.saveInstrument({ data: { name: 'Máy ' + n, section: 'Sinh hóa' } });
+        if (!result.ok) throw new Error(result.error.message);
+      }
+    });
+    await main.getByRole('button', { name: 'Thêm đợt', exact: true }).click();
+    await picker.getByRole('checkbox').nth(9).waitFor();
+    for (const width of [1366, 780]) {
+      await page.setViewportSize({ width, height: 768 });
+      const layout = await modal.evaluate(node => {
+        const [info, machines] = [...node.querySelectorAll('section')].map(el => el.getBoundingClientRect());
+        const list = node.querySelector('.assay-machine-picker');
+        return {
+          stacked: machines.top >= info.bottom,
+          scrollable: list.scrollHeight > list.clientHeight && list.clientHeight > 0,
+          contained: [...list.querySelectorAll('label')].every(label =>
+            label.querySelector('small').getBoundingClientRect().bottom <= label.getBoundingClientRect().bottom),
+        };
+      });
+      assert.deepEqual(layout, { stacked: width === 780, scrollable: true, contained: true });
+    }
     assert.deepEqual(errors,[]);
   }catch(error){
     await page.screenshot({path:path.join(shots,'failure.png'),fullPage:true});

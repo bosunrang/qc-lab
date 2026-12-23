@@ -1,9 +1,10 @@
+import { checkColors, checkPanelSpacing, checkRoles } from './ui-roles.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile, mkdir, copyFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { bootstrapAndLogin, launchApp, openPage } from './helpers.mjs';
+import { bootstrapAndLogin, launchApp, openPage, resizeAndWaitForLayout } from './helpers.mjs';
 
 test('In PDF hoá chất đang chọn: đủ nội dung, hai biểu đồ và dữ liệu vừa nhập', { timeout: 120_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
@@ -27,10 +28,68 @@ test('In PDF hoá chất đang chọn: đủ nội dung, hai biểu đồ và d�
     await openPage(page, 'So sánh hoá chất');
     await page.locator('#rcSel').selectOption(selectedId);
     await page.locator('#rc-reagent').waitFor();
+    await checkRoles(page, 'reagent');
+    await checkPanelSpacing(page, ['.rc-toolbar', '.rc-info-grid', '.rc-pair-panel>.rc-pair-wrap',
+      '.rc-stats-panel>.rc-stats-content', '.rc-crit-panel>.rc-criteria-content', '.rc-charts']);
+    for (const [kind, token] of [['ideal', '--text-tertiary'], ['limit', '--chart-point-reject']]) {
+      const selector = '.rc-chart-legend .' + kind;
+      await page.locator(selector).first().waitFor();
+      await checkColors(page, selector, { color: token });
+      assert.match(await page.locator(selector).first().evaluate(el => getComputedStyle(el).backgroundImage), /repeating-linear-gradient/);
+    }
+    await checkColors(page, '.rc-stat-kpis .stat-card:nth-child(2) .stat-value', { color: '--accent-text' });
+    await checkColors(page, '.rc-stat-kpis .stat-card:first-child .stat-value', { color: '--accent' });
+    const pair = page.locator('.rc-pair-row').first(), old = pair.locator('input').first();
+    const originalSize = await page.evaluate(() => [innerWidth, innerHeight]);
+    for (const width of [1024, 1366]) {
+      await resizeAndWaitForLayout(page, width, 768);
+      assert.ok(await page.locator('.rc-pair-wrap').evaluate(wrap => {
+        const right = wrap.getBoundingClientRect().right;
+        const buttons = [...wrap.querySelectorAll('.rc-pair-row .row-action')];
+        return buttons.length > 0 && wrap.scrollWidth === wrap.clientWidth
+          && buttons.every(button => button.getBoundingClientRect().right < right);
+      }), `nút xoá phải hiện trọn ở ${width}px`);
+    }
+    await resizeAndWaitForLayout(page, ...originalSize);
+    const initial = await old.inputValue();
+    for (const value of [initial, '11', '', initial]) {
+      await old.fill(value);
+      await pair.hover();
+      await checkColors(page, '[data-rc-row="0"] .rc-calc + .rc-calc',
+        { color: value ? '--accent-text' : '--text-tertiary' });
+    }
+    const bland = page.locator('.rc-chart-svg').last();
+    const bias = bland.locator('text').filter({ hasText: /^Bias / });
+    assert.equal(await bias.getAttribute('fill'), await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--warning-text').trim()));
+    const points = await bland.locator('circle').evaluateAll(nodes => nodes.map(el => {
+      const style = getComputedStyle(el);
+      return Number(style.fillOpacity) * Number(style.opacity);
+    }));
+    assert.equal(points.length, 20);
+    assert.ok(points.every(opacity => opacity === 1), 'điểm trên biểu đồ Bland–Altman giữ đủ độ đục');
     await app.evaluate(({ dialog }, outputPath) => {
       // Chỉ phiên kiểm thử dùng đường dẫn tạm, không mở hộp thoại lưu của người dùng.
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: outputPath });
     }, output);
+    await app.evaluate(({ ipcMain }) => {
+      const handlers = ipcMain._invokeHandlers;
+      const save = handlers.get('reagent:saveRows');
+      handlers.set('reagent:saveRows', () => {
+        handlers.set('reagent:saveRows', save);
+        return { ok: false, error: { code: 'offline', message: 'Mất kết nối thử nghiệm' } };
+      });
+    });
+    const first = page.getByLabel('Mẫu 1 – lô cũ', { exact: true });
+    await first.fill('10.0');
+    await first.blur();
+    const retry = page.getByRole('button', { name: 'Thử lưu lại' });
+    await retry.waitFor();
+    assert.ok(await page.getByRole('button', { name: 'In PDF', exact: true }).isDisabled());
+    assert.equal(await first.inputValue(), '10.0');
+    await retry.click();
+    await retry.waitFor({ state: 'detached' });
+    assert.equal(await first.inputValue(), '10.0');
     // Bấm in trực tiếp từ ô đang sửa để kiểm tra lần lưu do blur trước click.
     await page.locator('#rc-operator').fill('Nguyễn Văn Vừa Nhập');
     await page.getByRole('button', { name: 'In PDF', exact: true }).click();
@@ -62,6 +121,56 @@ test('In PDF hoá chất đang chọn: đủ nội dung, hai biểu đồ và d�
       await mkdir(process.env.QCLAB_REAGENT_PDF_QA_DIR, { recursive: true });
       await copyFile(output, path.join(process.env.QCLAB_REAGENT_PDF_QA_DIR, 'reagent-complete.pdf'));
     }
+  } finally {
+    await app.close();
+  }
+});
+
+test('Bland–Altman · hiệu số cố định chỉ còn một nhãn trên biểu đồ và PDF thật', { timeout: 60_000 }, async () => {
+  const { app, page, errors, userDataDir } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const id = await page.evaluate(async () => {
+      const api = window.qcApi;
+      const created = await api.createReagentComparison({ data: { name: 'Glucose hiệu số cố định', unit: 'mmol/L' } });
+      if (!created.ok) throw new Error(created.error.message);
+      const id = created.data.id;
+      const meta = await api.saveReagentMetadata({ id, data: { lotOld: 'CU', lotNew: 'MOI', date: '2026-11-11',
+        operator: 'Kỹ thuật viên', sampleType: 'Huyết thanh', biasTarget: 6, alpha: 0.05, coverageConfirmed: true } });
+      if (!meta.ok) throw new Error(meta.error.message);
+      const rows = Array.from({ length: 20 }, (_, i) => [String(10 + i * 5), String(11 + i * 5)]);
+      const saved = await api.saveReagentRows({ id, rows });
+      if (!saved.ok) throw new Error(saved.error.message);
+      return id;
+    });
+    await openPage(page, 'So sánh hoá chất');
+    await page.locator('#rcSel').selectOption(id);
+    const label = page.locator('.rc-chart-svg [data-reference] text');
+    await label.waitFor();
+    assert.equal(await label.count(), 1);
+    assert.ok(await label.evaluate(el => {
+      const b = el.getBBox(), box = el.ownerSVGElement.viewBox.baseVal;
+      return b.x + b.width <= box.width && b.y + b.height <= box.height;
+    }));
+    const output = path.join(userDataDir, 'bland-constant.pdf');
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    }, output);
+    const printed = app.waitForEvent('window').then(win => win.waitForEvent('close'));
+    await page.getByRole('button', { name: 'In PDF', exact: true }).click();
+    await printed;
+    const task = getDocument({ data: new Uint8Array(await readFile(output)), useSystemFonts: true });
+    try {
+      const pdf = await task.promise;
+      const chartPage = await pdf.getPage(3);
+      const text = (await chartPage.getTextContent()).items.map(i => i.str).join(' ');
+      assert.equal(text.match(/Bias = hai giới hạn/g)?.length, 1);
+      assert.match(text, /Bias = hai giới hạn\s+-1/);
+      assert.match(text, /1\.96SD/);
+    } finally {
+      await task.destroy();
+    }
+    assert.deepEqual(errors, []);
   } finally {
     await app.close();
   }

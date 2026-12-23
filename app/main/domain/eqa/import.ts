@@ -5,10 +5,11 @@
 // Main KHÔNG tin dữ liệu renderer đã đọc: `checkEqaImport` ép kiểu, kiểm và
 // tính lại toàn bộ trước khi xem trước lẫn khi ghi.
 import {
-  EQA_DEFAULT_CONFIG, EQA_PEER_LEVELS, eqaClass, eqaNormalize, eqaPct, eqaProviderCheck, eqaRoundNumber, eqaSuggestTests, eqaZ,
+  EQA_CLASS_LABEL, EQA_DEFAULT_CONFIG, EQA_PEER_LEVELS, eqaClass, eqaNormalize, eqaPct, eqaProviderCheck, eqaRoundZ, eqaRoundNumber, eqaSuggestTests, eqaZ,
   type EqaCatalogTest, type EqaClass, type EqaConfig, type EqaPeer, type EqaProviderCheck,
 } from './evaluation';
-import type { EqaSourceFileDraft } from '../../../shared/qc-api';
+import type { EqaImportPreview, EqaSourceFileDraft } from '../../../shared/qc-api';
+import { validLocalDate } from '../local-date';
 
 export interface EqaRoundInput {
   program: string; provider: string; programCode: string; unitCode: string;
@@ -16,6 +17,7 @@ export interface EqaRoundInput {
 }
 
 export interface EqaRowInput {
+  instrumentId?: string;
   /** Vị trí trong nguồn ("tệp · trang 5"), để báo lỗi đúng chỗ. */
   ref: string;
   code: string; instrument: string; sample: string; unit: string;
@@ -51,11 +53,12 @@ function year(value: unknown): number | null {
   return n !== null && Number.isInteger(n) && n >= 2000 && n <= 2100 ? n : null;
 }
 
-/** Gộp các báo cáo của CÙNG một đợt (mỗi máy một file). File khác đợt bị từ chối. */
 /** Khoá nhận diện một đợt: chương trình, đơn vị, tên đợt, năm. Cùng khoá thì
  * là các máy của cùng một đợt (mỗi máy một PDF). */
 function eqaRoundSignature(r: EqaRoundInput): string {
-  return [eqaNormalize(r.programCode || r.program), eqaNormalize(r.unitCode), eqaNormalize(r.round), r.year ?? ''].join('|');
+  const code = eqaNormalize(r.programCode), unit = eqaNormalize(r.unitCode);
+  const program = code && unit ? [code, unit] : [code, unit, eqaNormalize(r.program), eqaNormalize(r.provider)];
+  return [...program, eqaNormalize(r.round), r.year ?? ''].join('|');
 }
 
 /** Chia các file đã đọc thành từng đợt để nhập nhiều đợt một lần (ví dụ 12
@@ -87,7 +90,12 @@ export function mergeEqaSources(sources: readonly EqaParsedSource[], names: read
     }
     rows.push(...source.rows);
   });
-  const files = sources.flatMap((s) => s.files || []);
+  const files = sources.flatMap(s => {
+    const instrumentId = s.rows[0]?.instrumentId;
+    if (!instrumentId || s.files?.length !== 1 || !s.rows.every(r => r.instrumentId === instrumentId)) return s.files || [];
+    const { reportCode, reportDate, assignedLevel } = s.round;
+    return [{ ...s.files[0], report: { instrumentId, samples: [...new Set(s.rows.map(r => r.sample))], reportCode, reportDate, assignedLevel } }];
+  });
   return { round: base.round, rows, errors, warnings, ...(files.length ? { files } : {}) };
 }
 
@@ -100,7 +108,10 @@ export interface EqaCheckedRow extends EqaRowInput {
   errors: string[]; warnings: string[];
 }
 
-export interface EqaPairCheck { code: string; instrument: string; testId: string | null; suggestions: string[]; rows: number }
+export interface EqaPairCheck {
+  code: string; instrument: string; instrumentId: string | null; testId: string | null;
+  mappingIssue?: EqaImportPreview['pairs'][number]['mappingIssue']; suggestions: string[]; rows: number;
+}
 
 export interface EqaImportCheck {
   round: EqaRoundInput; roundErrors: string[]; rows: EqaCheckedRow[];
@@ -140,12 +151,98 @@ function cleanRow(raw: unknown, index: number): EqaRowInput {
   const r = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   return {
     ref: text(r.ref, 120) || `dòng ${index + 1}`, code: text(r.code, 80), instrument: text(r.instrument, 120),
+    instrumentId: text(r.instrumentId, 120) || undefined,
     sample: text(r.sample, 40), unit: text(r.unit, 40), result: num(r.result), assigned: num(r.assigned), sigmaP: num(r.sigmaP),
     zProvider: num(r.zProvider), method: text(r.method, 120), peerGroup: text(r.peerGroup, 120), peer: cleanPeer(r.peer),
   };
 }
 
 const MAX_ROWS = 2000;
+export const EQA_UNMAPPED_ERROR = 'chưa ánh xạ sang xét nghiệm trong danh mục';
+
+/** Kiểm mỗi cặp mã và máy một lần cho tất cả các mẫu trong đợt.
+ * Chỉ gắn testId vào dòng khi máy và xét nghiệm còn hợp lệ trong danh mục. */
+function checkMappings(rows: EqaCheckedRow[], ctx: EqaCheckContext): EqaPairCheck[] {
+  const testsById = new Map(ctx.tests.map((test) => [test.id, test]));
+  const devices = new Map<string, Set<string>>();
+  for (const test of ctx.tests) {
+    const name = eqaNormalize(test.instrument_name);
+    const ids = devices.get(name) ?? new Set<string>();
+    ids.add(test.instrument_id);
+    devices.set(name, ids);
+  }
+
+  const groups = new Map<string, EqaCheckedRow[]>();
+  for (const row of rows) {
+    if (!row.code || !row.instrument) continue;
+    const key = eqaPairKey(row.code, row.instrument);
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+
+  const pairs: EqaPairCheck[] = [];
+  const slots = new Map<string, { row: EqaCheckedRow; pair: EqaPairCheck }[]>();
+  for (const [key, group] of groups) {
+    const { code, instrument } = group[0];
+    const ids = devices.get(eqaNormalize(instrument));
+    // Bản nháp cũ chỉ có tên máy. Chỉ suy ra mã máy nếu tên khớp duy nhất.
+    const inferred = ids?.size === 1 ? [...ids][0] : null;
+    const selected = new Set(group.map((row) => row.instrumentId ?? inferred));
+    const instrumentId = selected.size === 1 ? [...selected][0] : null;
+    const mapped = ctx.mapping.get(key);
+    const test = mapped && testsById.get(mapped);
+    const pair: EqaPairCheck = {
+      code, instrument, instrumentId, testId: null, rows: group.length,
+      suggestions: instrumentId ? eqaSuggestTests(code, instrument, ctx.tests, instrumentId) : [],
+    };
+    pairs.push(pair);
+    let reason = '';
+    if (!ids) {
+      reason = `Không tìm thấy xét nghiệm của máy ${instrument}. Kiểm tra lại máy và danh mục xét nghiệm.`;
+    } else if (!instrumentId || !ids.has(instrumentId)) {
+      reason = 'Không xác định được đúng máy trong danh mục xét nghiệm. Kiểm tra lại máy đã chọn.';
+    } else if (mapped === undefined) {
+      reason = EQA_UNMAPPED_ERROR;
+    } else if (!test) {
+      reason = 'Xét nghiệm đã chọn không còn trong danh mục. Vui lòng chọn lại.';
+    } else if (test.instrument_id !== instrumentId) {
+      reason = `Xét nghiệm ${test.name} thuộc máy ${test.instrument_name}. Chọn lại xét nghiệm của máy ${instrument}.`;
+    } else if (!test.active) {
+      reason = `Xét nghiệm ${test.name} hoặc máy ${instrument} đã ngừng sử dụng. Vui lòng chọn lại.`;
+    } else {
+      pair.testId = test.id;
+    }
+    if (reason && reason !== EQA_UNMAPPED_ERROR) pair.mappingIssue = 'invalid';
+
+    const seen = new Map<string, string>();
+    for (const row of group) {
+      if (reason) row.errors.push(reason);
+      row.testId = pair.testId;
+      const sample = eqaNormalize(row.sample);
+      if (seen.has(sample)) row.errors.push(`trùng mẫu ${row.sample || '(trống)'} với ${seen.get(sample)}`);
+      else seen.set(sample, row.ref);
+      if (!row.testId) continue;
+      // Mỗi test_id đã thuộc đúng một máy. Những mẫu khác nhau có thể dùng chung xét nghiệm.
+      const slot = `${row.testId}|${sample}`;
+      const uses = slots.get(slot) ?? [];
+      uses.push({ row, pair });
+      slots.set(slot, uses);
+    }
+  }
+
+  for (const uses of slots.values()) {
+    if (uses.length < 2) continue;
+    const codes = [...new Set(uses.map(({ pair }) => pair.code))];
+    if (codes.length < 2) continue;
+    const names = codes.length > 4 ? `${codes.slice(0, 3).join(', ')} và ${codes.length - 3} mã khác` : codes.join(', ');
+    for (const { row, pair } of uses) {
+      pair.mappingIssue = 'duplicate';
+      row.errors.push(`Các mã ${names} cùng ánh xạ vào một xét nghiệm trên máy ${row.instrument}${row.sample ? `, mẫu ${row.sample}` : ''}. Chọn lại xét nghiệm cho mã bị gán nhầm.`);
+    }
+  }
+  return pairs;
+}
 
 /** Kiểm toàn bộ một lần nhập: thông tin đợt, từng dòng, ánh xạ, đối chiếu z
  * với báo cáo (E-03) và tính z, xếp loại (E-01, E-04). `blocking` > 0 thì
@@ -157,10 +254,10 @@ export function checkEqaImport(input: { round?: unknown; rows?: unknown }, ctx: 
   if (round.program.length < 3) roundErrors.push('Thiếu tên chương trình ngoại kiểm.');
   if (!round.round) roundErrors.push('Thiếu đợt ngoại kiểm.');
   if (round.year === null) roundErrors.push('Năm ngoại kiểm không hợp lệ.');
+  if (round.reportDate && !validLocalDate(round.reportDate)) roundErrors.push('Ngày báo cáo ngoại kiểm không hợp lệ.');
   const rawRows = Array.isArray(input.rows) ? input.rows : [];
   if (!rawRows.length) roundErrors.push('Không có dòng kết quả nào.');
   if (rawRows.length > MAX_ROWS) roundErrors.push(`Một đợt nhận tối đa ${MAX_ROWS} dòng kết quả.`);
-  const testIds = new Set(ctx.tests.map((t) => t.id));
 
   const rows: EqaCheckedRow[] = rawRows.slice(0, MAX_ROWS).map((raw, i) => {
     const row = cleanRow(raw, i);
@@ -169,34 +266,28 @@ export function checkEqaImport(input: { round?: unknown; rows?: unknown }, ctx: 
     if (!row.instrument) errors.push('thiếu máy');
     if (row.result === null || row.assigned === null) errors.push('kết quả hoặc giá trị ấn định không phải số');
     if (row.sigmaP === null || !(row.sigmaP > 0)) errors.push('σp phải là số lớn hơn 0');
-    const mapped = ctx.mapping.get(eqaPairKey(row.code, row.instrument)) ?? null;
-    const testId = mapped && testIds.has(mapped) ? mapped : null;
     const z = eqaZ(row.result, row.assigned, row.sigmaP);
-    const providerCheck = eqaProviderCheck(z, row.zProvider);
+    if (!errors.length && (z === null || !Number.isFinite(z * 100) || (row.zProvider !== null && !Number.isFinite(row.zProvider * 100)))) {
+      errors.push('z vượt phạm vi tính toán, kiểm tra lại số liệu gốc');
+    }
+    const providerCheck = eqaProviderCheck(z, row.zProvider, config);
     const zOfficial = row.zProvider ?? z;
+    const cls = zOfficial === null ? null : eqaClass(zOfficial, config);
     const pct = eqaPct(row.result, row.assigned);
     if (providerCheck === 'swapped') errors.push('z tính lại ngược dấu z trên báo cáo: đối chiếu kết quả và giá trị ấn định với báo cáo gốc');
-    if (providerCheck === 'mismatch') warnings.push(`z (${z?.toFixed(2)}) lệch z trên báo cáo (${row.zProvider?.toFixed(2)}): đối chiếu giá trị ấn định, σp và kết quả với báo cáo gốc`);
-    if (row.code && row.instrument && !testId) errors.push('chưa ánh xạ sang xét nghiệm trong danh mục');
-    return { ...row, testId, z, pct, zOfficial, cls: zOfficial === null ? null : eqaClass(zOfficial, config), providerCheck, errors, warnings };
+    if (providerCheck === 'mismatch' && z !== null && row.zProvider !== null && cls) {
+      const calculated = eqaClass(z, config);
+      const calculatedText = eqaRoundZ(z).toFixed(2);
+      const providerText = eqaRoundZ(row.zProvider).toFixed(2);
+      const reason = calculated === cls
+        ? `z tính lại (${calculatedText}) lệch z trên báo cáo (${providerText})`
+        : `Khác xếp loại. PDF ghi ${EQA_CLASS_LABEL[cls]} (z = ${providerText}), tính lại là ${EQA_CLASS_LABEL[calculated]} (z = ${calculatedText})`;
+      warnings.push(`${reason}. Kiểm tra giá trị ấn định, σp và kết quả trên báo cáo gốc.`);
+    }
+    return { ...row, testId: null, z, pct, zOfficial, cls, providerCheck, errors, warnings };
   });
 
-  // Trùng mẫu của cùng thông số × máy trong một đợt.
-  const seen = new Map<string, string>();
-  for (const row of rows) {
-    const key = `${eqaPairKey(row.code, row.instrument)}|${eqaNormalize(row.sample)}`;
-    if (seen.has(key)) row.errors.push(`trùng mẫu ${row.sample || '(trống)'} với ${seen.get(key)}`);
-    else seen.set(key, row.ref);
-  }
-
-  const pairMap = new Map<string, EqaPairCheck>();
-  for (const row of rows) {
-    if (!row.code || !row.instrument) continue;
-    const key = eqaPairKey(row.code, row.instrument);
-    const pair = pairMap.get(key) ?? { code: row.code, instrument: row.instrument, testId: row.testId, suggestions: eqaSuggestTests(row.code, row.instrument, ctx.tests), rows: 0 };
-    pair.rows++;
-    pairMap.set(key, pair);
-  }
+  const pairs = checkMappings(rows, ctx);
   const blocking = roundErrors.length + rows.filter((row) => row.errors.length).length;
-  return { round, roundErrors, rows, pairs: [...pairMap.values()], blocking };
+  return { round, roundErrors, rows, pairs, blocking };
 }

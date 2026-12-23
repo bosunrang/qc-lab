@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 // trang tự dựng một kiểu khác lề, khác cỡ chữ. Thẻ Sigma tô nền theo vùng
 // Sigma nên vẫn là kiểu riêng.
 
-export type StatTone = 'accent' | 'danger';
+export type StatTone = 'accent' | 'emphasis' | 'danger' | 'warning';
 
 export function StatCard({ label, value, sub, tone }: { label: ReactNode; value: ReactNode; sub?: ReactNode; tone?: StatTone }) {
   return <div className="stat-card">

@@ -1,3 +1,4 @@
+import { qcZText } from '../../lib/westgard-view';
 // Phần dùng chung giữa các khối của trang Nhập QC: hằng hiển thị, hàm thuần
 // định dạng và kiểu cột nhập. Tách khỏi `EntryPage.tsx` (2026-09-26, kế hoạch
 // kiến trúc D.6) cùng lúc với các khối con.
@@ -29,7 +30,8 @@ export function parseQcValueText(raw: string): number | null {
   const text = raw.trim();
   if (!text) return null;
   if (!/^[+-]?(\d+([.,]\d*)?|[.,]\d+)$/.test(text)) return Number.NaN;
-  return Number(text.replace(',', '.'));
+  const value = Number(text.replace(',', '.'));
+  return Number.isFinite(value) ? value : Number.NaN;
 }
 
 export type EntryColumn = {
@@ -39,7 +41,7 @@ export type EntryColumn = {
 };
 export type DisplayColumn = EntryColumn & { previous: boolean };
 
-/** Giá trị QC in theo số thập phân của xét nghiệm, không dùng định dạng mặc định của JS. */
+/** Định dạng Mean và dải tham chiếu theo số thập phân của xét nghiệm. */
 export function formatQcValue(val: number, decimals: number): string {
   return val.toFixed(decimals);
 }
@@ -52,9 +54,9 @@ export function formatQcValue(val: number, decimals: number): string {
  * cùng một điểm hiện "Z = +3,80s · Đạt" — Z nói theo dải mới còn kết luận
  * vẫn theo dải cũ. */
 export function zText(point: QcPointView, level: { mean: number | null; sd: number | null }): string {
+  if ('chartZ' in point && point.chartZ === null) return '—';
   const z = pointZ({ val: point.val, qcMean: point.qc_mean, qcSd: point.qc_sd }, level.mean, level.sd);
-  if (!Number.isFinite(z)) return '—';
-  return `${z >= 0 ? '+' : ''}${z.toFixed(2)}s`;
+  return qcZText(z, 's');
 }
 
 /** Lọc điểm theo cửa sổ Từ/Đến của biểu đồ. Ô trống = không giới hạn đầu tương ứng. */

@@ -3,25 +3,19 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import colorNames from 'color-name';
+import { invalidRole, spacingProperty } from './helpers/css-roles.mjs';
 import jsxSource from '../scripts/jsx-source.cjs';
+import { FONT_SIZE_TOKENS, TOKEN, validTracking, validWeight } from './helpers/design-tokens.mjs';
 
-const { parseJsx, writtenValues, inlineProperties, visitJsxAttributes } = jsxSource;
+const { DYNAMIC, localConstants, parseJsx, writtenValues, inlineProperties, visitJsxAttributes } = jsxSource;
 const RENDERER = fileURLToPath(new URL('../renderer/', import.meta.url));
 const SVG_PAINT = new Set(['fill', 'stroke', 'color', 'stop-color', 'flood-color', 'lighting-color']);
-const COLOR_PROPERTY = /(?:color$|^(?:--|background|border|outline|fill$|stroke$|box-shadow$|text-shadow$|text-decoration$|filter$))/;
-const SPACE_PROPERTY = /^(?:(?:scroll-)?(?:margin|padding)(?:-|$)|(?:row-|column-)?gap$)/;
-const RAW_COLOR = /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|device-cmyk)\s*\(/i;
+const FONT_PROPERTY = /^font(?:-size|-weight)?$/;
 const NUMBER = /(?<![\w.-])[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?/gi;
 
 // Giữ fallback để bắt cả giá trị thô ẩn trong var(--token, ...).
 function withoutTokenNames(value) {
   return value.replace(/\bvar\(\s*--[\w-]+/gi, 'var(');
-}
-
-function hasRawColor(value) {
-  const paint = withoutTokenNames(value).replace(/\burl\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)/gi, '');
-  return RAW_COLOR.test(paint) || (paint.toLowerCase().match(/[-\w]+/g) ?? []).some(word => Object.hasOwn(colorNames, word));
 }
 
 function cssName(property) {
@@ -30,23 +24,24 @@ function cssName(property) {
 
 function jsxDesignViolations(file, source) {
   const tree = parseJsx(file, source);
+  const resolve = localConstants(tree);
   const violations = [];
   const check = (property, expression) => {
-    const checksColor = SVG_PAINT.has(property) || COLOR_PROPERTY.test(property);
-    const checksSpacing = SPACE_PROPERTY.test(property);
-    if (!checksColor && !checksSpacing) return;
+    const checksSpacing = spacingProperty.test(property);
     const line = tree.getLineAndCharacterOfPosition(expression.getStart(tree)).line + 1;
-    for (const text of writtenValues(expression)) {
-      const color = checksColor && hasRawColor(text);
+    for (const text of writtenValues(expression, (node, visit) => resolve(node, visit) ?? [DYNAMIC])) {
       const spacing = checksSpacing && Array.from(withoutTokenNames(text).matchAll(NUMBER)).some(match => Number(match[0]) !== 0);
-      if (color || spacing) violations.push({ property, value: text, line });
+      const font = FONT_PROPERTY.test(property) && (property === 'font-size'
+        ? !FONT_SIZE_TOKENS.has(/^var\(\s*(--[\w-]+)\s*\)$/.exec(text)?.[1])
+        : !validWeight(property, text));
+      if (invalidRole(property, text) || spacing || font || (property === 'letter-spacing' && !validTracking(text)) || Object.hasOwn(TOKEN, property)) violations.push({ property, value: text, line });
     }
   };
   visitJsxAttributes(tree, (name, value) => {
     const property = cssName(name);
-    if (name === 'style') inlineProperties(value, (key, expression) => check(cssName(key), expression));
-    else if (SVG_PAINT.has(property)) check(property, value);
-  });
+    if (name === 'style') inlineProperties(value, (key, expression) => check(cssName(key), expression), resolve);
+    else if (SVG_PAINT.has(property) || property === 'letter-spacing' || FONT_PROPERTY.test(property)) check(property, value);
+  }, resolve);
   return violations;
 }
 
@@ -93,12 +88,50 @@ test('JSX cho phép token, kích thước theo dữ liệu và thuộc tính hì
   assert.deepEqual(jsxDesignViolations('kiem-tra.tsx', source), []);
 });
 
-test('JSX của renderer dùng chung nguồn màu và khoảng cách', () => {
+test('JSX và SVG chỉ dùng token chữ, không ghi đè token hệ thống tại chỗ', () => {
+  const source = `<svg style={{ fontSize: 'var(--text-sm)', '--table-head-bg': 'var(--surface)' }}>
+    <text letterSpacing=".1em" style={{ letterSpacing: 'var(--tracking-label)' }} />
+    <text fontWeight={ok ? 'var(--weight-bold)' : 500} fontSize="14" />
+    <text style={{ fontWeight: 'bold', font: '600 14px sans-serif' }} />
+    <text font-weight="var(--weight-semibold, 600)" />
+  </svg>`;
+  assert.deepEqual(jsxDesignViolations('kiem-tra.tsx', source).map(v => v.value),
+    ['var(--surface)', '.1em', '500', '14', 'bold', '600 14px sans-serif', 'var(--weight-semibold, 600)']);
+});
+
+test('JSX lần theo hằng, bí danh, thuộc tính rút gọn và đối tượng trải theo đúng phạm vi', () => {
+  const source = `
+    const color = 'red', padding = 13;
+    const base = { color, padding } as const;
+    const alias = base;
+    const palette = { warning: 'oklch(70% .1 60)' };
+    const props = { style: { ...alias, backgroundColor: palette.warning, lineHeight: 1.3 } };
+    const A = <div {...props} />;
+    const bad = { borderRadius: '1rem', gap: 'var(--text-sm)' };
+    const B = <div style={bad} />;
+    function Safe() {
+      const color = 'var(--text-primary)';
+      const alias = { color, gap: 'var(--toolbar-gap)' };
+      return <div style={alias} />;
+    }
+  `;
+  for (const file of ['kiem-tra.tsx', path.join(RENDERER, 'KiemTra.tsx')]) {
+    assert.deepEqual(jsxDesignViolations(file, source).map(v => v.property),
+      ['color', 'padding', 'background-color', 'line-height', 'border-radius', 'gap']);
+  }
+});
+
+test('JSX không đệ quy vô hạn khi biến tham chiếu nhau', () => {
+  const source = 'const a = b, b = a; const C = <div style={{ ...a, color: a, margin: 8 }} />;';
+  assert.deepEqual(jsxDesignViolations('vong.tsx', source).map(v => v.property), ['margin']);
+});
+
+test('JSX của renderer dùng chung nguồn chữ, màu và khoảng cách', () => {
   const errors = readdirSync(RENDERER, { recursive: true, withFileTypes: true }).flatMap(entry => {
     if (!entry.isFile() || !/\.[jt]sx$/.test(entry.name)) return [];
     const file = path.join(entry.parentPath, entry.name);
     return jsxDesignViolations(file, readFileSync(file, 'utf8')).map(({ property, value, line }) =>
       path.relative(RENDERER, file) + ':' + line + ': ' + property + ' = ' + value);
   });
-  assert.deepEqual(errors, [], 'dùng token khoảng cách hoặc màu dùng chung cho khai báo viết trực tiếp trong JSX');
+  assert.deepEqual(errors, [], 'dùng token chữ, khoảng cách và màu dùng chung trong JSX');
 });

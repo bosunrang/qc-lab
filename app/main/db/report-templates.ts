@@ -4,7 +4,7 @@ import type { ReportTemplateSettings } from '../../shared/qc-api';
 
 export const REPORT_TEMPLATE_META_KEY = 'reportTemplateSettings';
 
-/** Đọc cùng cấu hình cho trang biểu mẫu, bản xem trước và thời điểm ký EP15. */
+/** Đọc cấu hình dùng chung cho trang biểu mẫu và các báo cáo. */
 export function readReportTemplateSettings(db: Db): ReportTemplateSettings {
   const row = db.prepare('SELECT value FROM app_meta WHERE key=?').get(REPORT_TEMPLATE_META_KEY) as { value?: unknown } | undefined;
   try {

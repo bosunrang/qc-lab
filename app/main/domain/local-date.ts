@@ -13,6 +13,12 @@ export function isoLocalDate(at: Date = new Date()): string {
   return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
 }
 
+/** Máy trạm dùng cùng ngày với máy đang ghi dữ liệu, kể cả khi lệch múi giờ. */
+export function businessClock(now = new Date()) {
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return { today: isoLocalDate(now), untilMidnight: midnight.getTime() - now.getTime() };
+}
+
 /** `YYYY-MM-DD` → `dd/mm/yyyy` cho thông báo và nhật ký; chuỗi khác giữ nguyên. */
 export function viDate(value: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);

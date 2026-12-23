@@ -1,11 +1,19 @@
-// Nhóm, lọc và chia trang hàng chờ "Lần chạy QC cần xử lý" (đánh giá giao
-// diện 09/11/2026). Trước đây mỗi lần chạy là một thẻ lớn, vài chục lần chạy
-// thành một danh sách rất dài và các lần của cùng xét nghiệm nằm rải rác. Nay
-// là bảng gọn: nhóm theo xét nghiệm, nhóm có lần chạy gần nhất lên đầu, trong
-// nhóm mới nhất trước; lọc được theo một xét nghiệm; chia trang theo số dòng.
+// Nhóm theo xét nghiệm, ưu tiên lần chạy mới nhất và chia trang theo số dòng.
 import type { NceQueueRowView } from '../../../shared/qc-api';
 
-export const QUEUE_PAGE_SIZE = 20;
+export const QUEUE_PAGE_SIZE = 6;
+export type QueueStatus = 'untracked' | 'tracked' | 'all';
+
+/** Số đếm trạng thái tính theo xét nghiệm, trước khi lọc trạng thái và chia trang. */
+export function selectQueue(rows: readonly NceQueueRowView[], requestedTest: string, status: QueueStatus) {
+  const options = queueTestOptions(rows);
+  const test = options.some(option => option.testId === requestedTest) ? requestedTest : '';
+  const selected = test ? rows.filter(row => row.test_id === test) : rows;
+  const tracked = selected.filter(row => row.record).length;
+  const counts = { all: selected.length, tracked, untracked: selected.length - tracked };
+  const visible = status === 'all' ? selected : selected.filter(row => Boolean(row.record) === (status === 'tracked'));
+  return { options, test, counts, visible };
+}
 
 export interface QueueTestOption { testId: string; testName: string; count: number }
 export interface QueueGroup { testId: string; testName: string; total: number; rows: NceQueueRowView[] }
@@ -25,18 +33,18 @@ export function queueTestOptions(rows: readonly NceQueueRowView[]): QueueTestOpt
 
 /** Một trang của hàng chờ đã nhóm. `total` của nhóm là số lần chạy của xét
  * nghiệm đó trong cả hàng chờ (không chỉ trên trang đang xem). */
-export function queuePage(rows: readonly NceQueueRowView[], testId: string, page: number, pageSize = QUEUE_PAGE_SIZE) {
-  const matched = testId ? rows.filter((row) => row.test_id === testId) : rows.slice();
+export function queuePage(rows: readonly NceQueueRowView[], page: number, pageSize = QUEUE_PAGE_SIZE) {
   const latest = new Map<string, string>();
   const totals = new Map<string, number>();
-  for (const row of matched) {
+  for (const row of rows) {
     const key = runKey(row);
     if ((latest.get(row.test_id) ?? '') < key) latest.set(row.test_id, key);
     totals.set(row.test_id, (totals.get(row.test_id) ?? 0) + 1);
   }
-  const ordered = matched.sort((a, b) =>
+  const ordered = rows.slice().sort((a, b) =>
     (latest.get(b.test_id) ?? '').localeCompare(latest.get(a.test_id) ?? '')
     || a.test_name.localeCompare(b.test_name, 'vi')
+    || a.test_id.localeCompare(b.test_id)
     || runKey(b).localeCompare(runKey(a)));
   const pageCount = Math.max(1, Math.ceil(ordered.length / pageSize));
   const current = Math.min(Math.max(1, page), pageCount);

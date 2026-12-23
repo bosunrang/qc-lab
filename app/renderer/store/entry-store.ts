@@ -1,7 +1,7 @@
 // Nạp điểm và kết luận của mọi mức trong một lượt, theo tháng nhập và
 // khoảng biểu đồ. Main giữ toàn bộ ngữ cảnh đánh giá Westgard.
 import { create } from 'zustand';
-import type { EntryWindow, EntryWindowRequest, QcPointView, IpcResult, RangeCandidateView, QcRunConclusionChange } from '../../shared/qc-api';
+import type { TestLevel, EntryWindow, EntryWindowRequest, QcPointView, IpcResult, RangeCandidateView, QcRunConclusionChange, ApplyRangeChange, RangeChange } from '../../shared/qc-api';
 import { useAuthStore } from './auth-store';
 
 let rangeRequestSerial = 0;
@@ -29,6 +29,7 @@ interface EntryState {
   toggleTreeGroup: (key: string) => void;
   activeTestId: string | null;
   entryWindow: EntryWindow | null;
+  levels: TestLevel[] | null;
   loadedRequest: EntryWindowRequest | null;
   windowError: string | null;
   rangeCandidate: RangeCandidateView | null;
@@ -41,8 +42,8 @@ interface EntryState {
     pointId: string, reason: string, kind: 'analytical' | 'data-entry' | 'other', openNce: boolean,
   ) => Promise<IpcResult<{ id: string; nceId: string | null; reusedAction: boolean; retroChanges: QcRunConclusionChange[] }>>;
   loadRangeCandidate: (testId: string, level: number) => Promise<void>;
-  applyLabRange: (testId: string, level: number, reason: string, causeConfirmed?: boolean, bias?: number, mean?: number, sd?: number) => Promise<IpcResult<RangeCandidateView>>;
-  revertManufacturerRange: (testId: string, level: number, reason: string) => Promise<IpcResult<RangeCandidateView>>;
+  applyLabRange: (data: ApplyRangeChange) => Promise<IpcResult<RangeCandidateView>>;
+  revertManufacturerRange: (data: RangeChange) => Promise<IpcResult<RangeCandidateView>>;
 }
 
 export const useEntryStore = create<EntryState>((set, get) => ({
@@ -57,6 +58,7 @@ export const useEntryStore = create<EntryState>((set, get) => ({
 
   activeTestId: null,
   entryWindow: null,
+  levels: null,
   loadedRequest: null,
   windowError: null,
   rangeCandidate: null,
@@ -64,11 +66,18 @@ export const useEntryStore = create<EntryState>((set, get) => ({
 
   loadTestData: async (testId, request) => {
     const serial = ++dataRequestSerial;
-    if (get().activeTestId !== testId) set({ activeTestId: testId, entryWindow: null, loadedRequest: null });
-    set({ windowError: null });
+    if (get().activeTestId !== testId) {
+      ++rangeRequestSerial;
+      set({ activeTestId: testId, entryWindow: null, loadedRequest: null, levels: null,
+        rangeCandidate: null, rangeError: null, windowError: null });
+    }
     try {
-      const entryWindow = await window.qcApi.getEntryWindow(testId, request);
-      if (serial === dataRequestSerial) set({ entryWindow, loadedRequest: request });
+      // Chỉ công bố nhãn mức, lô và điểm của cùng lượt tải. Lượt cũ về chậm
+      // không được ghép nhãn mức cũ với dữ liệu mới trên bảng nhập.
+      const [entryWindow, levels] = await Promise.all([
+        window.qcApi.getEntryWindow(testId, request), window.qcApi.listTestLevels(testId),
+      ]);
+      if (serial === dataRequestSerial) set({ entryWindow, levels, loadedRequest: request, windowError: null });
     } catch {
       if (serial === dataRequestSerial) set({ windowError: 'Không tải được dữ liệu QC trong khoảng xem.' });
     }
@@ -78,7 +87,7 @@ export const useEntryStore = create<EntryState>((set, get) => ({
     dataRequestSerial += 1;
     rangeRequestSerial += 1;
     set({
-      activeTestId: null, entryWindow: null, loadedRequest: null, windowError: null,
+      activeTestId: null, entryWindow: null, levels: null, loadedRequest: null, windowError: null,
       rangeCandidate: null, rangeError: null,
     });
   },
@@ -98,22 +107,18 @@ export const useEntryStore = create<EntryState>((set, get) => ({
     // quả mới, để khung dải QC không chớp trống. Đổi mức thì mới xoá.
     const current = get().rangeCandidate;
     if (!current || current.testId !== testId || current.level !== level) set({ rangeCandidate: null, rangeError: null });
-    const result = await window.qcApi.getRangeCandidate(testId, level);
-    if (request !== rangeRequestSerial) return;
-    set(result.ok ? { rangeCandidate: result.data, rangeError: null } : { rangeCandidate: null, rangeError: result.error.message });
+    try {
+      const result = await window.qcApi.getRangeCandidate(testId, level);
+      if (request !== rangeRequestSerial) return;
+      set(result.ok ? { rangeCandidate: result.data, rangeError: null } : { rangeCandidate: null, rangeError: result.error.message });
+    } catch {
+      if (request === rangeRequestSerial) set({ rangeCandidate: null, rangeError: 'Không tải được dải kiểm soát.' });
+    }
   },
-  applyLabRange: async (testId, level, reason, causeConfirmed, bias, mean, sd) => {
-    const result = await window.qcApi.applyLabRange({ data: { testId, level, reason, causeConfirmed, bias, mean, sd } });
-    if (result.ok) set({ rangeCandidate: result.data, rangeError: null });
-    else set({ rangeError: result.error.message });
-    return result;
-  },
-  revertManufacturerRange: async (testId, level, reason) => {
-    const result = await window.qcApi.revertManufacturerRange({ data: { testId, level, reason } });
-    if (result.ok) set({ rangeCandidate: result.data, rangeError: null });
-    else set({ rangeError: result.error.message });
-    return result;
-  },
+  // Main phát thay đổi test_levels sau khi ghi. Dùng chung luồng tải với
+  // các máy khác để kết quả ghi về muộn không thay dải của mức đang xem.
+  applyLabRange: (data) => window.qcApi.applyLabRange({ data }),
+  revertManufacturerRange: (data) => window.qcApi.revertManufacturerRange({ data }),
 }));
 
 useAuthStore.subscribe((state, previous) => {

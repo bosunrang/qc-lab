@@ -6,7 +6,8 @@ import type { Db } from '../db/sqlite-like';
 // Kiểu dữ liệu trả về lấy từ HỢP ĐỒNG dùng chung, không khai lại: trước
 // 2026-09-10 các hàm này khai `IpcResult<unknown>` nên renderer tin vào
 // một hình dạng mà không gì bảo đảm.
-import type { Instrument, QcPanel, Test, TestLevel } from '../../shared/qc-api';
+import type { Instrument, QcPanel, TargetMatrixDraft, Test, TestLevel } from '../../shared/qc-api';
+import { preparePlannedChanges } from './config-lot-handlers';
 import { cleanId, cleanText, uid, sameText } from '../domain/text-utils';
 import { validateInstrument, validateTest, validateTestLevel, appendMeanSdHistory, validatePanel, type InstrumentInput, type TestInput, type PreparedTest, type TestLevelInput, type PanelInput } from '../domain/manage-validation';
 import { parseRuleScopes, serializeRuleScopes, parseRuleActions, effectiveRuleConfigList, NOT_RETROACTIVE_NOTE, type RuleScopesMap } from '../domain/rule-config';
@@ -63,9 +64,9 @@ export function createCatalogConfigHandlers(db: Db) {
     const existing = db.prepare('SELECT id, name FROM instruments WHERE id=?').get(id) as { id: string; name: string } | undefined;
     if (!existing) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy máy xét nghiệm.' } };
     const testCount = (db.prepare('SELECT COUNT(*) AS n FROM tests WHERE instrument_id=?').get(id) as { n: number }).n;
-    if (testCount > 0) return { ok: false, error: { code: 'in-use', message: `Không thể xoá — máy này đang gắn với ${testCount} xét nghiệm. Xoá/chuyển các xét nghiệm đó trước.` } };
+    if (testCount > 0) return { ok: false, error: { code: 'in-use', message: `Máy đang gắn với ${testCount} xét nghiệm. Hãy chuyển các xét nghiệm này sang máy khác trước khi xoá.` } };
     const panelCount = (db.prepare('SELECT COUNT(*) AS n FROM qc_panels WHERE instrument_id=?').get(id) as { n: number }).n;
-    if (panelCount > 0) return { ok: false, error: { code: 'in-use', message: `Không thể xoá — máy này đang gắn với ${panelCount} Panel QC. Xoá/chuyển các Panel QC đó trước.` } };
+    if (panelCount > 0) return { ok: false, error: { code: 'in-use', message: `Máy đang gắn với ${panelCount} Panel QC. Hãy gỡ liên kết với các Panel QC này trước khi xoá.` } };
     w.commit((tx) => {
       db.prepare('DELETE FROM instruments WHERE id=?').run(id);
       tx.audit('Xoá máy xét nghiệm', `Xoá "${existing.name}"`, existing.name);
@@ -288,7 +289,9 @@ export function createCatalogConfigHandlers(db: Db) {
     if (toGroup) db.prepare("UPDATE lot_groups SET status='', stopped_at='' WHERE id=? AND status<>''").run(toGroup);
   }
 
-  const saveTestLevel = writeCommand(db, 'saveTestLevel', 'admin', (w, input: { testId: string; data: TestLevelInput }): IpcResult<TestLevel> => {
+  type LevelChange = { lotWillChange: boolean; apply: (tx: WriteTx) => TestLevel };
+
+  function prepareLevelChange(input: { testId: string; data: TestLevelInput }): IpcResult<LevelChange> {
     const testId = cleanId(input.testId);
     const test = db.prepare('SELECT id,name FROM tests WHERE id=?').get(testId) as { id: string; name: string } | undefined;
     if (!test) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy xét nghiệm.' } };
@@ -317,10 +320,7 @@ export function createCatalogConfigHandlers(db: Db) {
     // Đổi lô của một mức đưa lô cũ ra khỏi vận hành: giữ lần chạy bị loại chưa
     // lập hồ sơ NCE trong hàng chờ (R03). Chỉ sửa Mean/SD thì không phải đọc hàng chờ.
     const lotWillChange = !!existing && existing.qc_lot_id !== (qcLotId || null);
-    const commitLevel = <R>(work: (tx: WriteTx) => R): IpcResult<R> => (lotWillChange
-      ? commitKeepingRejectedRuns(db, w, 'Đổi lô QC của mức này', work)
-      : { ok: true, data: w.commit(work) });
-    const saved = commitLevel((tx) => {
+    const apply = (tx: WriteTx) => {
       if (existing) {
         const lotChanged = existing.qc_lot_id !== (qcLotId || null);
         const changed = lotChanged || existing.mean !== mean || existing.sd !== sd || existing.low !== low || existing.high !== high;
@@ -356,11 +356,71 @@ export function createCatalogConfigHandlers(db: Db) {
         syncLotGroupStatusAfterMove(existing.qc_lot_id, qcLotId, today);
       }
       tx.audit(existing ? 'Sửa mức QC' : 'Thêm mức QC', `Mức ${level} của xét nghiệm "${test.name}": Mean=${mean ?? '—'} SD=${sd ?? '—'}`, test.name);
-      tx.changed(['test_levels', 'lot_groups', 'planned_targets'], [testId]);
-      return db.prepare('SELECT * FROM test_levels WHERE id=?').get(levelId);
-    });
-    if (!saved.ok) return saved;
-    return { ok: true, data: saved.data };
+      return db.prepare('SELECT * FROM test_levels WHERE id=?').get(levelId) as TestLevel;
+    };
+    return { ok: true, data: { lotWillChange, apply } };
+  }
+
+  const saveTestLevel = writeCommand(db, 'saveTestLevel', 'admin', (w, input: { testId: string; data: TestLevelInput }): IpcResult<TestLevel> => {
+    const change = prepareLevelChange(input);
+    if (!change.ok) return change;
+    const apply = (tx: WriteTx) => {
+      const row = change.data.apply(tx);
+      tx.changed(['test_levels', 'lot_groups', 'planned_targets'], [row.test_id]);
+      return row;
+    };
+    return change.data.lotWillChange
+      ? commitKeepingRejectedRuns(db, w, 'Đổi lô QC của mức này', apply)
+      : { ok: true, data: w.commit(apply) };
+  });
+
+  // Một lần xác nhận trên bảng tương ứng với một giao dịch, kể cả khi vừa
+  // đặt dự kiến cho lô mới vừa gán hoặc gỡ các xét nghiệm khác.
+  const saveTargetMatrix = writeCommand(db, 'saveTargetMatrix', 'admin', (w, input: TargetMatrixDraft): IpcResult<{ saved: number }> => {
+    if (!Number.isInteger(input?.level) || input.level < 1 || input.level > 6 || !Array.isArray(input.items) || !input.items.length) {
+      return { ok: false, error: { code: 'invalid-matrix', message: 'Chọn mức QC và các xét nghiệm cần lưu.' } };
+    }
+    const seen = new Set<string>();
+    const changes: LevelChange[] = [];
+    const liveIds: string[] = [];
+    const planned = [];
+    const currentLot = db.prepare('SELECT qc_lot_id FROM test_levels WHERE test_id=? AND level=?');
+    for (const item of input.items) {
+      const testId = cleanId(item?.testId);
+      if (!testId || seen.has(testId) || typeof item.planned !== 'boolean' || typeof item.qcLotId !== 'string'
+        || ![item.mean, item.sd, item.low, item.high].every(value => value === null || Number.isFinite(value))) {
+        return { ok: false, error: { code: 'invalid-row', message: 'Dòng Mean/SD thiếu dữ liệu, sai định dạng hoặc trùng xét nghiệm.' } };
+      }
+      seen.add(testId);
+      const current = currentLot.get(testId, input.level) as { qc_lot_id: string | null } | undefined;
+      if ((current?.qc_lot_id ?? null) !== item.expectedLotId) {
+        return { ok: false, error: { code: 'stale-lot', message: 'Lô đang dùng đã thay đổi. Mở lại thẻ Mean/SD để kiểm tra trước khi lưu.' } };
+      }
+      const data = { ...item, testId, level: input.level };
+      if (item.planned) {
+        planned.push(data);
+      } else {
+        const change = prepareLevelChange({ testId, data });
+        if (!change.ok) return change;
+        changes.push(change.data);
+        liveIds.push(testId);
+      }
+    }
+    const future = planned.length ? preparePlannedChanges(db, { items: planned }, w.actor.username || w.actor.name || '') : null;
+    if (future && !future.ok) return future;
+    const apply = (tx: WriteTx) => {
+      // Ghi nhật ký có phát tín hiệu sao lưu, nên chờ đủ các dòng kể cả khi chỉ sửa số.
+      const audits: Parameters<WriteTx['audit']>[] = [];
+      const batch: WriteTx = { ...tx, audit: (...args) => { audits.push(args); } };
+      future?.data?.apply(batch);
+      for (const change of changes) change.apply(batch);
+      for (const args of audits) tx.audit(...args);
+      if (liveIds.length) tx.changed(['test_levels', 'lot_groups', 'planned_targets'], liveIds);
+      return { saved: seen.size };
+    };
+    return changes.some(change => change.lotWillChange)
+      ? commitKeepingRejectedRuns(db, w, 'Đổi lô QC của mức này', apply)
+      : { ok: true, data: w.commit(apply) };
   });
 
   /** Phạm vi áp dụng (within/across) từng luật, theo xét nghiệm — lưu ở
@@ -549,5 +609,5 @@ export function createCatalogConfigHandlers(db: Db) {
     return { ok: true, data: { id } };
   });
 
-  return { listInstruments, saveInstrument, removeInstrument, listTests, saveTest, listTestLevels, saveTestLevel, listRuleScopes, saveRuleScope, listPanels, savePanel, removeTest, removePanel };
+  return { listInstruments, saveInstrument, removeInstrument, listTests, saveTest, listTestLevels, saveTestLevel, saveTargetMatrix, listRuleScopes, saveRuleScope, listPanels, savePanel, removeTest, removePanel };
 }

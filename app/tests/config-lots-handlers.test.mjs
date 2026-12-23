@@ -176,6 +176,19 @@ const afterDecided = h.createLotTransition({ id: transition.data.id, data: { pan
 assert.equal(afterDecided.ok, false);
 assert.equal(afterDecided.error.code, 'accepted-immutable');
 
+const approvedData = { panelId: panel.data.id, fromLotId: lot1.data.id, toLotId: lot3.id, status: 'accepted' };
+const reversed = h.createLotTransition({ id: transition.data.id, data: {
+  ...approvedData, fromLotId: lot3.id, toLotId: lot1.data.id,
+} }, actor);
+assert.equal(reversed.error?.code, 'accepted-immutable');
+const updatedNote = h.createLotTransition({ id: transition.data.id, data: {
+  ...approvedData, note: 'Bổ sung ghi chú', startDate: '2026-06-01',
+} }, actor);
+assert.equal(updatedNote.ok, true);
+assert.equal(updatedNote.data.note, 'Bổ sung ghi chú');
+assert.equal(updatedNote.data.criteria_json, accept.data.criteria_json);
+assert.equal(updatedNote.data.approved_at, accept.data.approved_at);
+
 // ---- TEa tham chiếu ----
 const teaMissing = h.saveTeaRef({ data: { name: 'Glucose' } }, actor);
 assert.equal(teaMissing.ok, false);

@@ -17,6 +17,43 @@ async function failNextSchedule(app) {
   });
 }
 
+test('ngoại kiểm theo ngày máy chủ qua giao thừa và giữ ngày người dùng đã chọn', { timeout: 60_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    await app.evaluate(({ ipcMain }) => {
+      const handlers = ipcMain._invokeHandlers;
+      const original = handlers.get('eqa:listSchedule');
+      globalThis.eqaDay = '2030-12-31';
+      globalThis.eqaLoads = 0;
+      handlers.set('clock:businessDay', () => ({ today: globalThis.eqaDay, untilMidnight: 60_000 }));
+      handlers.set('eqa:listSchedule', (...args) => {
+        globalThis.eqaLoads++;
+        return original(...args);
+      });
+    });
+    await openPage(page, 'Phân tích ngoại kiểm');
+    await page.getByRole('button', { name: 'Lịch', exact: true }).click();
+    const selected = day => page.locator('.eqa-cal-day[aria-pressed="true"][data-date="' + day + '"]');
+    await selected('2030-12-31').waitFor();
+    const before = await app.evaluate(() => globalThis.eqaLoads);
+    const nextDay = async day => {
+      await app.evaluate((_, date) => { globalThis.eqaDay = date; }, day);
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    };
+    await nextDay('2031-01-01');
+    await selected('2031-01-01').waitFor();
+    await page.locator('.eqa-cal-day[data-date="2031-01-08"]').click();
+    await nextDay('2031-01-02');
+    await page.locator('.eqa-cal-day[aria-current="date"][data-date="2031-01-02"]').waitFor();
+    await selected('2031-01-08').waitFor();
+    await page.getByRole('button', { name: 'Thêm đợt', exact: true }).click();
+    assert.equal(await page.locator('#eqa-s-year').inputValue(), '2031');
+    assert.ok(await app.evaluate(() => globalThis.eqaLoads) >= before + 2);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
+});
+
 test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, nộp từng máy và quyền chỉ xem', { timeout: 150_000 }, async () => {
   const { app, page, errors } = await launchApp();
   const shots = path.resolve('.cache/eqa-schedule-review');
@@ -37,24 +74,31 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
     await openPage(page, 'Phân tích ngoại kiểm');
     await page.getByRole('button', { name: 'Lịch', exact: true }).click();
     await page.getByText('Không tải được lịch ngoại kiểm', { exact: true }).waitFor();
-    assert.equal(await page.getByText('Chưa khai lịch ngoại kiểm', { exact: true }).count(), 0);
+    const emptyDay = page.getByText('Không có công việc trong ngày này', { exact: true });
+    assert.equal(await emptyDay.count(), 0);
     await page.getByRole('button', { name: 'Thử lại', exact: true }).click();
-    await page.getByText('Chưa khai lịch ngoại kiểm', { exact: true }).waitFor();
+    await emptyDay.waitFor();
     await page.setViewportSize({ width: 1630, height: 1000 });
     const emptyMain = page.getByRole('region', { name: 'Lịch và danh sách đợt', exact: true });
     await emptyMain.getByRole('grid').waitFor();
     assert.equal(await page.getByRole('group', { name: 'Nhắc việc hiện tại, mọi năm' }).count(), 0, 'chưa khai lịch thì không bày các số 0');
     assert.equal(await emptyMain.getByRole('combobox', { name: 'Loại mẫu trong lịch' }).count(), 0, 'chưa có đợt thì chưa cần lọc mẫu');
+    const selected = page.getByRole('region', { name: 'Công việc ngày được chọn', exact: true });
+    const checkPanels = async () => {
+      const calendar = await emptyMain.boundingBox();
+      const tasks = await selected.boundingBox();
+      assert.ok(Math.abs(calendar.y + calendar.height - tasks.y - tasks.height) <= 1, 'hai khung thẳng đáy');
+      assert.ok(Math.abs(page.viewportSize().height - calendar.y - calendar.height) <= 32, 'lịch tận dụng chiều cao màn hình');
+    };
+    await checkPanels();
     await page.screenshot({ path: path.join(shots, 'empty.png'), fullPage: true });
-    await page.getByRole('button', { name: 'Thêm đợt đầu tiên' }).click();
-    await page.getByRole('dialog', { name: 'Thêm đợt ngoại kiểm' }).waitFor();
-    await page.getByRole('button', { name: 'Huỷ', exact: true }).click();
     const otherMonth = String(Number(currentDate.slice(5,7)) % 12 + 1).padStart(2,'0');
     await showEqaCalendarMonth(page, `${currentDate.slice(0,4)}-${otherMonth}-01`);
     const pickedDay = emptyMain.locator('.eqa-cal-day').nth(10);
     const pickedDate = await pickedDay.getAttribute('data-date');
     await pickedDay.click();
-    await page.getByRole('button', { name: 'Dùng làm hạn nộp', exact: true }).click();
+    await selected.getByRole('heading', { name: `Công việc ngày ${pickedDate.split('-').reverse().join('/')}` }).waitFor();
+    await selected.getByRole('button', { name: 'Thêm đợt ngày này', exact: true }).click();
     const creation = page.getByRole('dialog', { name: 'Thêm đợt ngoại kiểm' });
     assert.equal(await creation.getByLabel('Ngày nhận mẫu', { exact: true }).count(), 0, 'biểu mẫu chỉ còn ngày chạy và hạn nộp');
     const dateFields = await creation.evaluate(node => {
@@ -74,10 +118,10 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
     await page.setViewportSize({ width: 1050, height: 1000 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     const emptyWidths = await page.evaluate(() => ({
-      guide: document.querySelector('.eqa-schedule-rail > .panel').getBoundingClientRect().width,
+      tasks: document.querySelector('.eqa-schedule-rail').getBoundingClientRect().width,
       calendar: document.querySelector('.eqa-schedule-main').getBoundingClientRect().width,
     }));
-    assert.ok(Math.abs(emptyWidths.guide - emptyWidths.calendar) <= 1, 'khung hướng dẫn dùng đủ chiều ngang khi xuống dưới lịch');
+    assert.ok(Math.abs(emptyWidths.tasks - emptyWidths.calendar) <= 1, 'khung công việc dùng đủ chiều ngang khi xuống dưới lịch');
     await page.screenshot({ path: path.join(shots, 'empty-narrow.png'), fullPage: true });
 
     const seed = await page.evaluate(async () => {
@@ -98,7 +142,6 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
       return { year, today: at(0), due: at(3), soonId: soon.id, received: at(-1), beforeReceived: at(-2), assigneeId: assignee.id };
     });
     const main = page.getByRole('region', { name: 'Lịch và danh sách đợt', exact: true });
-    const selected = page.getByRole('region', { name: 'Công việc ngày được chọn', exact: true });
     const overdueAlert = page.locator('.eqa-schedule').getByRole('status').filter({ hasText: 'lịch quá hạn' });
     await main.getByRole('button', { name: 'Danh sách', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('.eqa-schedule-main tbody tr').length === 3);
@@ -119,7 +162,9 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
     assert.equal(await todayCell.getByText('+2', { exact: true }).count(), 1, 'hiện số mốc bị thu gọn');
     assert.equal(await selected.locator('.eqa-schedule-task').count(), 2, 'gộp ba mốc cùng đợt thành một mục chi tiết');
     await selected.getByText('Hạn nộp · Chạy mẫu · Nhận mẫu', { exact: true }).waitFor();
+    await checkPanels();
     await page.screenshot({ path: path.join(shots, 'month-wide.png'), fullPage: true });
+    await page.locator('.eqa-schedule-workspace').screenshot({ path: path.join(shots, 'calendar.png') });
     const dayButtons = main.locator('.eqa-cal-day');
     await dayButtons.nth(7).focus();
     await page.keyboard.press('ArrowRight');
@@ -138,6 +183,7 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
     assert.equal(await main.getByRole('combobox', { name: 'Năm trong lịch' }).inputValue(), String(seed.year-1));
     assert.equal(await main.getByRole('combobox', { name: 'Loại mẫu trong lịch' }).inputValue(), '', 'định vị gỡ bộ lọc đang che đợt');
     await selected.getByText('EQA Năm trước', { exact: false }).waitFor();
+    await selected.locator('.eqa-schedule-task:focus', { hasText: 'EQA Năm trước' }).waitFor();
     assert.equal(await overdueAlert.locator('details').evaluate(node => node.open), false, 'định vị xong thì thu gọn cảnh báo');
     await selectToday();
     assert.deepEqual(await main.getByRole('group', { name: 'Cách xem lịch', exact: true }).getByRole('button').allTextContents(), ['Lịch tháng', 'Danh sách']);
@@ -209,16 +255,29 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
     });
     assert.deepEqual(dropdownStyles.assignee, dropdownStyles.program, 'người phụ trách dùng cùng kiểu dropdown và mũi tên với chương trình');
     assert.deepEqual(dropdownStyles.assignee, dropdownStyles.sample, 'người phụ trách dùng cùng kiểu dropdown và mũi tên với loại mẫu');
-    const assignmentLayout = await page.locator('.eqa-form-assignment').evaluate(node => {
-      const person = node.querySelector('#eqa-s-assignee').getBoundingClientRect(), note = node.querySelector('#eqa-s-note').getBoundingClientRect();
-      return { aligned: Math.abs(person.y - note.y) <= 1, smaller: person.width < note.width, contained: person.right <= note.left };
+    const assignmentLayout = await page.locator('#eqa-schedule-form').evaluate(node => {
+      const rect = selector => node.querySelector(selector).getBoundingClientRect();
+      const [person, note, sample, round, year] = ['assignee', 'note', 'sample', 'round', 'year'].map(id => rect('#eqa-s-' + id));
+      const [run, due] = ['run', 'due'].map(id => node.querySelector('#eqa-s-' + id).closest('.field').getBoundingClientRect());
+      const sameColumn = (a, b) => Math.abs(a.left - b.left) < 1 && Math.abs(a.right - b.right) < 1;
+      const [info, machines] = [...node.querySelectorAll('section')].map(section => section.getBoundingClientRect());
+      return {
+        aligned: info.right < machines.left && info.top === machines.top && info.bottom === machines.bottom,
+        left: sameColumn(sample, run) && sameColumn(run, person),
+        right: sameColumn({ left: round.left, right: year.right }, due) && sameColumn(due, note),
+        sameRow: sample.top === round.top && round.top === year.top && person.top === note.top,
+      };
     });
-    assert.deepEqual(assignmentLayout, { aligned: true, smaller: true, contained: true });
+    assert.deepEqual(assignmentLayout, { aligned: true, left: true, right: true, sameRow: true });
+    const machineGroup = page.getByRole('group', { name: 'Máy chạy mẫu' });
+    assert.ok(await machineGroup.getByLabel('AU5800', { exact: false }).isDisabled(), 'máy đã nộp được khoá');
+    assert.ok(await machineGroup.getByLabel('DxC700', { exact: false }).isEnabled());
     await page.getByRole('dialog', { name: 'Sửa đợt ngoại kiểm' }).screenshot({ path: path.join(shots, 'assignee-note.png') });
     await page.getByRole('button', { name: 'Lưu thay đổi' }).click();
     await soonRow.getByText('KTV B', { exact: true }).waitFor();
-    const retainedReceiveDate = await page.evaluate(async id => (await window.qcApi.listEqaSchedule()).find(row => row.id===id).receive_date, seed.soonId);
-    assert.equal(retainedReceiveDate, seed.received, 'sửa biểu mẫu không làm mất ngày nhận mẫu đã lưu');
+    const saved = await page.evaluate(async id => (await window.qcApi.listEqaSchedule()).find(row => row.id===id), seed.soonId);
+    assert.equal(saved.receive_date, seed.received, 'sửa biểu mẫu không làm mất ngày nhận mẫu đã lưu');
+    assert.equal(saved.assignee_id, seed.assigneeId, 'lưu đúng mã tài khoản nhận nhắc hạn');
     for (const width of [1630, 1050]) {
       await page.setViewportSize({ width, height: 1000 });
       assert.equal(await selected.count(), 0, 'danh sách không dựng khung chi tiết ngày');
@@ -261,7 +320,10 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
     await main.getByRole('grid').waitFor();
     await main.locator(`button[data-date="${seed.today}"]`).click();
     await selected.locator('.eqa-schedule-task').first().waitFor();
-    assert.equal(await page.locator('.eqa-schedule').getByRole('button', { name: /Thêm đợt|Dùng làm hạn nộp|Ghi nhận nộp|Sửa đã nộp|Bỏ đã nộp|^Sửa |^Xoá / }).count(), 0, 'vai trò chỉ xem không có thao tác ghi');
+    assert.equal(await page.locator('.eqa-schedule').getByRole('button', { name: /Thêm đợt|Ghi nhận nộp|Sửa đã nộp|Bỏ đã nộp|^Sửa |^Xoá / }).count(), 0, 'vai trò chỉ xem không có thao tác ghi');
+    await main.locator('.eqa-cal-day').filter({ hasNot: page.locator('.eqa-cal-event') }).nth(10).click();
+    await emptyDay.waitFor();
+    assert.equal(await selected.getByRole('button').count(), 0, 'người chỉ xem không thêm được đợt từ ngày trống');
     assert.deepEqual(errors, []);
   } catch (error) {
     await page.screenshot({ path: path.join(shots, 'failure.png'), fullPage: true });

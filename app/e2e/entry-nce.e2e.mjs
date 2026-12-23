@@ -5,12 +5,44 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
+import { checkEntrySpacing, checkTableHeadingGap } from './ui-roles.mjs';
 import { ADMIN, bootstrapAndLogin, enterValue, launchApp, openPage, seedOperationalTest, todayIn } from './helpers.mjs';
 
 function ddmmyyyy(iso) {
   const [y, m, d] = iso.split('-');
   return `${d}/${m}/${y}`;
 }
+
+test('bảng nhập không dùng lần đạt trước che lần bị loại sau trong cùng ngày', { timeout: 60_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const { testId } = await seedOperationalTest(page);
+    const { today } = await page.evaluate(() => window.qcApi.getBusinessClock());
+    await openPage(page, 'Nhập QC & Biểu đồ');
+    const row = page.locator('.qc-sheet tr.today');
+    const record = async (run, level, val) => {
+      const result = await page.evaluate(data => window.qcApi.addPoint({ data }),
+        { testId, date: today, runId: today + '-' + run, level, val });
+      assert.ok(result.ok, JSON.stringify(result.error));
+      await row.locator('.qc-run-cell').nth(level - 1).locator('.qc-value-cell').nth(run - 1).waitFor();
+    };
+    await record(1, 1, 5);
+    await record(1, 2, 15);
+    await row.getByText('A', { exact: true }).waitFor();
+    await record(2, 1, 5.8);
+    await record(2, 2, 15);
+    await row.getByText('R', { exact: true }).waitFor();
+    await row.locator('.qc-value-cell.run-excluded').waitFor();
+    await record(3, 1, 5);
+    assert.equal(await row.locator('.tag').innerText(), 'R');
+    await record(3, 2, 15);
+    await row.getByText('A', { exact: true }).waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    await app.close();
+  }
+});
 
 test('nhập điểm, điểm vi phạm, lập NCE, huỷ điểm', { timeout: 180_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
@@ -40,13 +72,14 @@ test('nhập điểm, điểm vi phạm, lập NCE, huỷ điểm', { timeout: 1
 
     // Lần chạy bị loại vào hàng chờ, một dòng cho một lần chạy; lập hồ sơ ngay trên dòng đó.
     await openPage(page, 'Khắc phục sự cố');
+    await page.getByRole('button', { name: /Lần chạy QC/ }).click();
     const queueRow = page.locator(`tr.nce-queue-item[aria-label^="Sự cố ${seeded.testName} "]`).first();
     await queueRow.waitFor();
     assert.match(await queueRow.innerText(), /M2 \(1-3s\)/);
     await queueRow.getByRole('button', { name: 'Lập hồ sơ' }).click();
     const modal = page.locator('.modal[role=dialog]', { hasText: 'Lập hồ sơ NCE' });
     await modal.locator('#nceCorrection').fill('Dừng trả kết quả mức 2, chạy lại QC với lọ mới.');
-    await modal.getByLabel('Có, đã dừng/giữ').check();
+    await modal.getByLabel('Đã dừng/giữ kết quả').check();
     await modal.getByRole('button', { name: 'Lập hồ sơ' }).click();
     const heading = page.locator('.panel-head h2', { hasText: /Hồ sơ NCE-/ });
     await heading.waitFor();
@@ -54,6 +87,9 @@ test('nhập điểm, điểm vi phạm, lập NCE, huỷ điểm', { timeout: 1
 
     // Huỷ điểm mức 1 do nhập sai: điểm được giữ lại với dấu huỷ, không mở NCE.
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await page.locator('.qc-table-grid').waitFor();
+    assert.equal(await page.locator('.qc-voided-box').count(), 0);
+    await checkEntrySpacing(page);
     await page.getByRole('button', { name: `Huỷ điểm QC ngày ${ddmmyyyy(today)}` }).first().click();
     const dialog = page.locator('.modal[role=dialog]', { hasText: 'Huỷ điểm QC' });
     const assessment = dialog.getByRole('status');
@@ -66,6 +102,24 @@ test('nhập điểm, điểm vi phạm, lập NCE, huỷ điểm', { timeout: 1
     await dialog.getByRole('button', { name: 'Huỷ điểm này' }).click();
     await page.locator('.toast-warn', { hasText: 'Đã huỷ điểm QC' }).waitFor();
     await page.locator('.qc-voided-table').getByRole('cell', { name: ADMIN.name, exact: true }).waitFor();
+    await checkTableHeadingGap(page.locator('.qc-voided-box h4'));
+    await page.setViewportSize({ width: 1680, height: 960 });
+    await checkTableHeadingGap(page.locator('.qc-voided-box h4'));
+    await checkEntrySpacing(page);
+    await page.locator('.toast-stack .toast').first().waitFor({ state: 'hidden' });
+    await page.locator('.qc-voided-box').screenshot({ path: path.join(userDataDir, 'qc-voided-table.png') });
+    const backgrounds = await page.locator('.qc-voided-box').evaluate(box => {
+      const color = el => getComputedStyle(el).backgroundColor;
+      const panel = box.closest('.entry-secondary-panel');
+      return {
+        content: color(panel), subtitle: color(box.querySelector('h4')),
+        heading: color(panel.querySelector('.entry-secondary-summary')),
+        columns: color(box.querySelector('thead th')),
+      };
+    });
+    assert.equal(backgrounds.subtitle, backgrounds.content, 'Tiêu đề điểm đã huỷ liền nền với nội dung');
+    assert.notEqual(backgrounds.subtitle, backgrounds.heading, 'Giữ nền riêng của tiêu đề khung');
+    assert.notEqual(backgrounds.subtitle, backgrounds.columns, 'Giữ nền riêng của hàng tên cột');
 
     const voided = await page.evaluate(async (testId) => {
       const active = await window.qcApi.queryPoints(testId, 1);

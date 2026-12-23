@@ -12,24 +12,37 @@ import { useManageStore } from '../../store/manage-store';
 import { Modal } from '../../components/Modal';
 import { DateField } from '../../components/DateField';
 import { RowActionButton } from '../../components/RowActionButton';
+import { SearchSelect } from '../../components/SearchSelect';
+import { filterLotOptions } from '../../lib/search-options';
 import { reportFormError, confirmDialog, infoDialog, errorDialog, reauthDialog } from '../../state/dialog-store';
-import { normalizeTargetPick, syncTargetRange, targetFieldSelector, type TargetNumberField } from '../../lib/target-range';
+import { readTarget, syncTargetRange, targetInputText } from '../../lib/target-range';
 import { vnDate } from '../../lib/format';
-import { todayIso } from '../../state/date-picker-store';
-import { EmptyState } from './shared';
+import { usePageDay } from '../../lib/useBusinessDay';
+import { TableTitle } from '../../components/TableTitle';
+import { EmptyState, panelLabels, useConfigList, RequiredMark } from './shared';
 import { normalizeSearch } from '../../lib/useTestSelection';
 import type { LotTransition } from '../../../shared/qc-api';
 import { useAsyncAction } from '../../components/AsyncButton';
-import { formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
+import { formError, formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
 
 /** Mã lỗi `createLotTransition` (`validateLotTransition` + handler) → ô cần
  * sửa. Thiếu lô thì chỉ vào ô lô còn trống. `duplicate-transition` và
  * `missing-target` không gắn ô: lỗi thuộc cả bộ Panel/lô hoặc bảng Mean/SD. */
 const TRANSITION_FIELD_ERRORS: FieldErrorMap = {
-  'missing-panel': 'panelId', 'missing-lots': ['fromLotId', 'toLotId'], 'same-lot': 'toLotId',
-  'different-levels': 'toLotId', 'no-target-tests': 'fromLotId', 'accepted-immutable': 'status',
+  'missing-panel': 'panelId', 'missing-lots': ['transition-from-lot', 'transition-to-lot'], 'same-lot': 'transition-to-lot',
+  'different-levels': 'transition-to-lot', 'no-target-tests': 'transition-from-lot', 'accepted-immutable': 'status',
 };
+
+type Criterion = { testId: string; level: number; mean: number; sd: number; low?: number | null; high?: number | null };
+
+const TARGET_FIELDS = [
+  { field: 'mean', label: 'Mean mới', placeholder: 'Nhập Mean' },
+  { field: 'sd', label: 'SD mới', placeholder: 'Nhập SD' },
+  { field: 'low', label: 'Giới hạn dưới', placeholder: 'Dưới' },
+  { field: 'high', label: 'Giới hạn trên', placeholder: 'Trên' },
+] as const;
+
 
 /** Giờ:phút + ngày dạng Việt Nam; giá trị không hợp lệ thì trả rỗng. */
 function formatDateTimeVN(value: string): string {
@@ -46,10 +59,15 @@ const STATUS_TEXT: Record<string, { text: string; cls: string }> = {
 function statusOf(status: string) { return STATUS_TEXT[status] || { text: 'Dự kiến', cls: 'none' }; }
 
 export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => void; onGoLots?: () => void } = {}) {
+  const today = usePageDay();
   const { lotTransitions, panels, lots, tests, instruments, levelsByTestId, loadLevels, createLotTransition, removeLotTransition } = useManageStore(useShallow((s) => ({ lotTransitions: s.lotTransitions, panels: s.panels, lots: s.lots, tests: s.tests, instruments: s.instruments, levelsByTestId: s.levelsByTestId, loadLevels: s.loadLevels, createLotTransition: s.createLotTransition, removeLotTransition: s.removeLotTransition })));
-  const instrumentName = (id: string) => instruments.find((i) => i.id === id)?.name || '';
+  const [draftStatus, setDraftStatus] = useState<LotTransition['status']>('planned');
   const [targetQuery, setTargetQuery] = useState('');
   const targetNeedle = normalizeSearch(targetQuery);
+  const panelNames = panelLabels(panels, instruments);
+  const lotsById = new Map(lots.map(lot => [lot.id, lot]));
+  const list = useConfigList(lotTransitions, 'hồ sơ', 'Phân trang chuyển tiếp lô', tr =>
+    [panelNames.get(tr.panel_id), lotsById.get(tr.from_lot_id)?.lot_no, lotsById.get(tr.to_lot_id)?.lot_no, statusOf(tr.status).text].join(' '));
 
 
   function transitionToNo(lotId: string): string {
@@ -57,21 +75,17 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
     return accepted ? lots.find((lot) => lot.id === accepted.to_lot_id)?.lot_no || '' : '';
   }
 
-  function availableLots(selectedId: string) { return lots.filter((lot) => !lot.depleted || lot.id === selectedId); }
-  function lotOptionLabel(lot: (typeof lots)[number]): string {
-    const suffix = lot.depleted ? ` · ${transitionToNo(lot.id) ? `đã chuyển tiếp qua lô ${transitionToNo(lot.id)}` : 'đã hết QC'}` : '';
-    return `${lot.lot_no} · M${lot.level}${suffix}`;
+  function lotOption(lot: (typeof lots)[number]) {
+    const next = lot.depleted && transitionToNo(lot.id);
+    const suffix = lot.depleted ? ` · ${next ? `đã chuyển tiếp qua lô ${next}` : 'đã hết QC'}` : '';
+    return { value: lot.id, label: `${lot.lot_no} · Mức ${lot.level}${suffix}`, keywords: lot.lot_no };
   }
 
   async function removeTransition(tr: LotTransition) {
-    if (!(await confirmDialog('Xoá dòng chuyển tiếp lô này?', { title: 'Xoá dòng chuyển tiếp lô', danger: true, confirmLabel: 'Xoá' }))) return;
+    if (!(await confirmDialog('Xoá dòng chuyển tiếp lô này?', { title: 'Xoá dòng chuyển tiếp lô', intent: 'delete', danger: true, confirmLabel: 'Xoá' }))) return;
     const result = await removeLotTransition(tr.id);
     if (!result.ok) await errorDialog(result.error.message);
   }
-  // `'new'` = thêm mới, một hồ sơ = đang SỬA hồ sơ đó (cả 2 chiều trên cùng
-  // modal). Hồ sơ đã 'accepted' vẫn mở "Sửa" được (mọi dòng luôn hiện nút
-  // Sửa) nhưng đổi status khác 'accepted' sẽ bị main chặn
-  // (`accepted-immutable` — không đổi được kết luận đã chấp nhận).
   const [creating, setCreating] = useState<'new' | LotTransition | null>(null);
   const [err, setErr] = useState<FormError | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -79,26 +93,46 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
   const [draftPanelId, setDraftPanelId] = useState('');
   const [draftFromLotId, setDraftFromLotId] = useState('');
   const [draftToLotId, setDraftToLotId] = useState('');
+  const [showLimits, setShowLimits] = useState(false);
+  const [edited, setEdited] = useState<Record<string, boolean>>({});
+  const editing = creating && creating !== 'new' ? creating : null;
+  const approved = editing?.status === 'accepted';
+  const needsTargets = draftStatus === 'accepted' && !approved;
   const draftPanel = panels.find((panel) => panel.id === draftPanelId);
   // Chỉ xét nghiệm thuộc Panel và ĐANG dùng lô cũ mới là đối tượng của một
   // hồ sơ chuyển lô. Khi không có dòng nào thì
   // không thể chuyển tiếp (hay thay lô) cho Panel đó.
-  const draftTests = tests
-    .filter((test) => draftPanel?.testIds.includes(test.id))
-    .filter((test) => (levelsByTestId[test.id] || []).some((level) => level.qc_lot_id === draftFromLotId)) || [];
+  const panelTests = tests.filter(test => draftPanel?.testIds.includes(test.id));
+  const panelLotIds = new Set(panelTests.flatMap(test => (levelsByTestId[test.id] || []).map(level => level.qc_lot_id)));
+  const draftTests = panelTests.filter(test => levelsByTestId[test.id]?.some(level => level.qc_lot_id === draftFromLotId));
   const draftFromLot = lots.find((lot) => lot.id === draftFromLotId);
   const draftToLot = lots.find((lot) => lot.id === draftToLotId);
-  const targetTableReady = Boolean(draftPanel && draftFromLot && draftToLot
+  const oldOptions = lots.filter(lot => !lot.depleted || lot.id === draftFromLotId)
+    .sort((a, b) => Number(panelLotIds.has(b.id)) - Number(panelLotIds.has(a.id))).map(lotOption);
+  const newOptions = lots.filter(lot => (!lot.depleted || lot.id === draftToLotId)
+    && lot.id !== draftFromLotId && lot.level === draftFromLot?.level).map(lotOption);
+  const targetTableReady = Boolean(!approved && draftPanel && draftFromLot && draftToLot
     && draftFromLotId !== draftToLotId && draftFromLot.level === draftToLot.level && draftTests.length);
   // Mean/SD ỨNG VIÊN đã lưu trong hồ sơ (criteria_json) — dùng để nạp lại
   // đúng giá trị khi mở "Sửa", vì lúc này test_levels VẪN LÀ số của lô CŨ
   // (chưa "Chấp nhận" thì chưa áp gì cả — xem config-handlers.ts).
-  const draftCriteria = new Map<string, { mean: number; sd: number; low: number | null; high: number | null }>();
-  if (creating && creating !== 'new') {
+  const draftCriteria = new Map<string, Criterion>();
+  if (editing && editing.panel_id === draftPanelId && editing.from_lot_id === draftFromLotId && editing.to_lot_id === draftToLotId) {
     try {
-      const parsed = JSON.parse(creating.criteria_json || '[]') as { testId: string; level: number; mean: number; sd: number; low?: number | null; high?: number | null }[];
-      if (Array.isArray(parsed)) for (const item of parsed) draftCriteria.set(`${item.testId}:${item.level}`, { mean: item.mean, sd: item.sd, low: item.low ?? null, high: item.high ?? null });
+      const parsed = JSON.parse(editing.criteria_json || '[]') as Criterion[];
+      if (Array.isArray(parsed)) for (const item of parsed) draftCriteria.set(`${item.testId}:${item.level}`, item);
     } catch { /* criteria_json hỏng thì coi như chưa nhập gì */ }
+  }
+  const completed = draftTests.filter(test => edited[test.id] ?? draftCriteria.has(`${test.id}:${draftToLot?.level}`)).length;
+  const matchesTest = (test: (typeof tests)[number]) => !targetNeedle || normalizeSearch(`${test.name} ${test.unit}`).includes(targetNeedle);
+
+  function resetTargets() {
+    setTargetQuery(''); setErr(null); setEdited({}); setShowLimits(false);
+  }
+
+  function changeTarget(input: HTMLInputElement, testId: string, source: 'limits' | 'target') {
+    const valid = syncTargetRange(input, source);
+    setEdited(previous => ({ ...previous, [testId]: valid }));
   }
 
   useEffect(() => { draftPanel?.testIds.forEach((id) => loadLevels(id)); }, [draftPanel, loadLevels]);
@@ -106,7 +140,7 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
   async function openNew() {
     if (!panels.length) { await infoDialog('Hãy tạo Panel QC trước khi tạo chuyển tiếp lô.'); onGoPanels?.(); return; }
     if (lots.length < 2) { await infoDialog('Cần ít nhất 2 lô QC để tạo chuyển tiếp.'); onGoLots?.(); return; }
-    setErr(null); setDraftPanelId(panels[0]?.id || ''); setDraftFromLotId(''); setDraftToLotId(''); setTargetQuery(''); setCreating('new');
+    resetTargets(); setDraftPanelId(panels[0]?.id || ''); setDraftFromLotId(''); setDraftToLotId(''); setDraftStatus('planned'); setCreating('new');
   }
 
   /** Lưu hồ sơ — MỘT hành động duy nhất: gửi kèm status + Mean/SD ứng viên
@@ -118,34 +152,48 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
   const saving = useAsyncAction(submit);
   async function submit(form: HTMLFormElement) {
     const fd = new FormData(form);
-    const status = String(fd.get('status') || 'planned') as LotTransition['status'];
+    const status = draftStatus;
+    if (!draftPanel) { setErr(formError('Chọn Panel QC.', 'panelId')); return; }
+    if (!draftFromLot) { setErr(formError('Chọn lô cũ.', 'transition-from-lot')); return; }
+    if (!draftToLot || draftToLot.level !== draftFromLot.level || draftToLot.id === draftFromLot.id) {
+      setErr(formError('Chọn lô mới khác lô cũ và cùng mức QC.', 'transition-to-lot')); return;
+    }
+    if (needsTargets && !draftTests.length) {
+      setErr(formError('Panel QC chưa có xét nghiệm đang dùng lô cũ này.', 'transition-from-lot')); return;
+    }
     // Đọc bảng Mean/SD TRƯỚC khi lưu: sai định dạng thì dừng lại, không để
     // lưu xong mới báo lỗi (hồ sơ đã ghi thì không tự rút lại được).
-    const criteria: { testId: string; level: number; mean: number; sd: number; low: number | null; high: number | null }[] = [];
-    for (const row of document.querySelectorAll<HTMLElement>('.lot-trans-target-table .target-row')) {
-      const read = (field: TargetNumberField) => row.querySelector<HTMLInputElement>(targetFieldSelector(field))?.value.trim() || '';
-      if (!read('mean') && !read('low') && !read('high') && !read('sd')) continue;
-      const parsed = normalizeTargetPick({
-        meanRaw: read('mean'), lowRaw: read('low'), highRaw: read('high'), sdRaw: read('sd'),
-        k: Number(row.getAttribute('data-k') || 2) || 2,
-      });
+    // Sau khi chuyển lô, có thể không còn xét nghiệm nào gắn với lô cũ.
+    // Giữ số đã lưu của các dòng không còn trong bảng khi sửa cùng hồ sơ.
+    const criteria = new Map(draftCriteria);
+    for (const row of form.querySelectorAll<HTMLElement>('.lot-trans-target-table .target-row')) {
+      const key = `${row.dataset.test}:${row.dataset.level}`;
+      if (!row.dataset.source && criteria.has(key)) continue;
+      const parsed = readTarget(row);
+      if (!parsed) {
+        if (needsTargets) {
+          setTargetQuery(''); setErr(formError('Nhập Mean và SD cho lô mới trước khi chấp nhận.', `mean:${key}`)); return;
+        }
+        criteria.delete(key);
+        continue;
+      }
       if ('error' in parsed) {
-        const key = `${row.getAttribute('data-test')}:${row.getAttribute('data-level')}`;
+        setTargetQuery('');
+        if (parsed.error === 'invalid-limits' || parsed.error === 'invalid-range') setShowLimits(true);
         setErr(formErrorFrom({ code: parsed.error, message: parsed.message }, {
           'invalid-mean': `mean:${key}`, 'invalid-sd': `sd:${key}`, 'missing-sd': `sd:${key}`,
           'invalid-limits': [`low:${key}`, `high:${key}`], 'invalid-range': [`low:${key}`, `high:${key}`],
         }));
         return;
       }
-      criteria.push({ testId: row.getAttribute('data-test') || '', level: Number(row.getAttribute('data-level') || 1), mean: parsed.mean, sd: parsed.sd, low: parsed.low, high: parsed.high });
+      criteria.set(key, { testId: row.dataset.test!, level: Number(row.dataset.level), mean: parsed.mean, sd: parsed.sd, low: parsed.low, high: parsed.high });
     }
-    const editing = creating !== 'new' ? creating : null;
     const finalChanged = (status === 'accepted' || status === 'rejected') && (!editing || editing.status !== status);
     if (finalChanged && !(await reauthDialog({ title: 'Xác thực kết luận chuyển lô', message: 'Nhập lại mật khẩu trước khi chấp nhận hoặc từ chối lô QC mới.' }))) return;
     const result = await createLotTransition({
-      panelId: String(fd.get('panelId') || ''), fromLotId: String(fd.get('fromLotId') || ''),
-      toLotId: String(fd.get('toLotId') || ''), startDate: String(fd.get('startDate') || ''), note: editing?.note || '',
-      status, criteria,
+      panelId: draftPanelId, fromLotId: draftFromLotId, toLotId: draftToLotId,
+      startDate: String(fd.get('startDate') || ''), note: editing?.note || '',
+      status, criteria: [...criteria.values()],
     }, editing?.id);
     if (!result.ok) { await reportFormError(formErrorFrom(result.error, TRANSITION_FIELD_ERRORS), setErr); return; }
     setCreating(null);
@@ -153,23 +201,25 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
 
   return (
     <>
-        <div className="rcfg-toolbar">
-          <div><h2>Chuyển tiếp lô QC</h2><p>Theo dõi lô cũ, lô mới và trạng thái khi thay lô.</p></div>
-          <div className="rcfg-tools"><button className="btn teal" onClick={openNew}>＋ Thêm hồ sơ chuyển lô</button></div>
-        </div>
-      <div className="panel rcfg-list transition-list">
-        {lotTransitions.length ? <table className="transition-table">
-          <thead><tr><th>Panel QC</th><th>Chuyển lô</th><th>Bắt đầu</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+      <div className="rcfg-toolbar">
+        <TableTitle>Chuyển tiếp lô QC</TableTitle>
+        <input className="search-input" {...list.search} placeholder="Tìm panel, số lô hoặc trạng thái…" aria-label="Tìm hồ sơ chuyển lô" />
+        <button className="btn teal" onClick={openNew}>＋ Thêm hồ sơ chuyển lô</button>
+      </div>
+      <div ref={list.scrollRef} className="panel rcfg-list transition-list">
+        {list.rows.length ? <table className="transition-table">
+          <thead><tr><th scope="col" className="num">STT</th><th>Panel QC</th><th>Chuyển lô</th><th>Bắt đầu</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
           <tbody>
-            {lotTransitions.map((tr) => {
+            {list.rows.map((tr, index) => {
               const status = statusOf(tr.status);
-              const fromLot = lots.find((l) => l.id === tr.from_lot_id);
-              const toLot = lots.find((l) => l.id === tr.to_lot_id);
+              const fromLot = lotsById.get(tr.from_lot_id);
+              const toLot = lotsById.get(tr.to_lot_id);
               const fromLotLabel = fromLot ? `${fromLot.lot_no} · Mức ${fromLot.level}` : '—';
               const toLotLabel = toLot ? `${toLot.lot_no} · Mức ${toLot.level}` : '—';
               const toLotNo = toLot?.lot_no || '';
               return <tr key={tr.id}>
-                <td>{panels.find((p) => p.id === tr.panel_id)?.name || '—'}</td>
+                <td className="num">{index + list.from}</td>
+                <td className="table-emphasis">{panelNames.get(tr.panel_id) || '—'}</td>
                 <td><div><b>{fromLotLabel}</b></div><div className="hint">→ {toLotLabel}</div></td>
                 <td>{tr.start_date ? vnDate(tr.start_date) : '—'}</td>
                 <td>
@@ -179,33 +229,40 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
                 </td>
                 <td><div className="manage-actions">
                   <RowActionButton kind="edit" label={`Sửa hồ sơ chuyển lô ${fromLotLabel} sang ${toLotLabel}`} onClick={() => {
-                    setErr(null); setDraftPanelId(tr.panel_id); setDraftFromLotId(tr.from_lot_id);
-                    setDraftToLotId(tr.to_lot_id); setTargetQuery(''); setCreating(tr);
+                    resetTargets(); setDraftPanelId(tr.panel_id); setDraftFromLotId(tr.from_lot_id);
+                    setDraftToLotId(tr.to_lot_id); setDraftStatus(tr.status); setCreating(tr);
                   }} />
                   <RowActionButton kind="delete" label={`Xoá hồ sơ chuyển lô ${fromLotLabel} sang ${toLotLabel}`} onClick={() => removeTransition(tr)} />
                 </div></td>
               </tr>;
             })}
           </tbody>
-        </table> : <EmptyState title="Chưa có hồ sơ chuyển lô">Tạo hồ sơ để theo dõi chuyển từ lô cũ sang lô mới.</EmptyState>}
+        </table> : lotTransitions.length
+          ? <EmptyState title="Không tìm thấy hồ sơ chuyển lô">Thử đổi từ khoá tìm kiếm hoặc xoá bộ lọc hiện tại.</EmptyState>
+          : <EmptyState title="Chưa có hồ sơ chuyển lô">Tạo hồ sơ để theo dõi chuyển từ lô cũ sang lô mới.</EmptyState>}
         {creating && (
-          <Modal busy={saving.busy} title={creating === 'new' ? 'Thêm hồ sơ chuyển lô' : 'Sửa hồ sơ chuyển lô'} onClose={() => setCreating(null)} size="xl" className="rcfg-modal lot-trans-modal"
-            footer={<><button className="btn ghost" onClick={() => setCreating(null)}>Huỷ</button><button className="btn teal" type="submit" form="transition-form" disabled={saving.busy}>{saving.busy ? 'Đang lưu…' : creating === 'new' ? 'Thêm hồ sơ chuyển lô' : 'Lưu thay đổi'}</button></>}>
+          <Modal busy={saving.busy} title={editing ? 'Sửa hồ sơ chuyển lô' : 'Thêm hồ sơ chuyển lô'} onClose={() => setCreating(null)} size="lg" className="rcfg-modal lot-trans-modal"
+            footer={requestClose => <>
+              <button className="btn ghost" onClick={requestClose}>Huỷ</button>
+              <button className="btn teal" type="submit" form="transition-form" disabled={saving.busy || !draftPanel || !draftFromLot || !draftToLot}>
+                {saving.busy ? 'Đang lưu…' : editing ? 'Lưu thay đổi' : 'Thêm hồ sơ chuyển lô'}
+              </button>
+            </>}>
             <form id="transition-form" ref={formRef} onSubmit={(e) => { e.preventDefault(); void saving.run(e.currentTarget); }}>
               <FormErrorMessage rootRef={formRef} error={err} id={errorId} />
               <div className="lot-trans-row3">
                 <div className="field">
-                  <label htmlFor="transition-panel">Panel QC áp dụng</label>
-                  <select id="transition-panel" name="panelId" value={draftPanelId} onChange={(e) => setDraftPanelId(e.target.value)}><option value="">— Chọn Panel QC —</option>{panels.map((p) => <option key={p.id} value={p.id}>{p.name} · {instrumentName(p.instrument_id)}</option>)}</select>
+                  <label htmlFor="transition-panel">Panel QC áp dụng<RequiredMark /></label>
+                  <select id="transition-panel" aria-required="true" name="panelId" disabled={approved} value={draftPanelId} onChange={e => {
+                    setDraftPanelId(e.target.value); setDraftFromLotId(''); setDraftToLotId(''); resetTargets();
+                  }}>
+                    {panels.map(panel => <option key={panel.id} value={panel.id}>{panelNames.get(panel.id)}</option>)}
+                  </select>
                 </div>
-                <div className="field"><label htmlFor="transition-from-lot">Lô cũ</label><select id="transition-from-lot" name="fromLotId" value={draftFromLotId} onChange={(e) => setDraftFromLotId(e.target.value)}><option value="">Chọn số lô</option>{availableLots(draftFromLotId).filter((lot) => lot.id !== draftToLotId).map((lot) => <option key={lot.id} value={lot.id}>{lotOptionLabel(lot)}</option>)}</select></div>
-                <div className="field"><label htmlFor="transition-to-lot">Lô mới</label><select id="transition-to-lot" name="toLotId" value={draftToLotId} onChange={(e) => setDraftToLotId(e.target.value)}><option value="">Chọn số lô</option>{availableLots(draftToLotId).filter((lot) => lot.id !== draftFromLotId).map((lot) => <option key={lot.id} value={lot.id}>{lotOptionLabel(lot)}</option>)}</select></div>
-              </div>
-              <div className="lot-trans-row2">
-                <DateField id="transition-start-date" name="startDate" label="Ngày bắt đầu" defaultValue={creating && creating !== 'new' ? creating.start_date : todayIso()} />
+                <DateField id="transition-start-date" name="startDate" label="Ngày bắt đầu" defaultValue={editing ? editing.start_date : today} />
                 <div className="field">
                   <label htmlFor="transition-status">Trạng thái</label>
-                  <select id="transition-status" name="status" defaultValue={creating !== 'new' ? creating.status : 'planned'}>
+                  <select id="transition-status" name="status" disabled={approved} value={draftStatus} onChange={e => { setDraftStatus(e.target.value as LotTransition['status']); setErr(null); }}>
                     <option value="planned">Dự kiến</option>
                     <option value="active">Đang chạy song song</option>
                     <option value="accepted">Chấp nhận lô mới</option>
@@ -213,63 +270,82 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
                   </select>
                 </div>
               </div>
-              <section className="lot-transition-targets" aria-label="Mean SD cho lô mới">
-                {/* Cấu trúc: `.lot-trans-target-head-row` +
-                    `.target-table.lot-trans-target-table` dùng lại `.target-head`/
-                    `.target-row` của bảng Mean/SD (cùng CSS, cùng `syncTargetRange`). */}
-                <div className="lot-trans-target-head-row">
-                  <label>Mean/SD cho lô mới {draftToLot?.lot_no || ''}</label>
-                  {targetTableReady ? <input type="search" className="lot-trans-target-search" placeholder="Tìm xét nghiệm..." aria-label="Tìm xét nghiệm trong bảng Mean/SD lô mới"
-                    value={targetQuery} onChange={(event) => setTargetQuery(event.target.value)} /> : null}
+              <div className="lot-trans-row2">
+                <div className="field">
+                  <label htmlFor="transition-from-lot">Lô cũ<RequiredMark /></label>
+                  <SearchSelect id="transition-from-lot" disabled={approved} required ariaLabel="Lô cũ" subject="lô cũ" placeholder="Tìm số lô cũ…"
+                    value={draftFromLotId} options={oldOptions} filterOptions={filterLotOptions} onChange={id => {
+                      if (id === draftFromLotId) return;
+                      setDraftFromLotId(id); setDraftToLotId(''); resetTargets();
+                    }} />
                 </div>
-                {targetTableReady ? <div className="target-table lot-trans-target-table">
-                  <div className="target-head"><span></span><span>Xét nghiệm</span><span>Trung bình mục tiêu</span><span>Giới hạn dưới</span><span>Giới hạn trên</span><span>Độ lệch chuẩn</span><span>Trạng thái</span></div>
-                  {draftTests
-                    .map((test) => {
-                      // Dòng không khớp ô tìm chỉ bị ẩn (CSS), không bị bỏ khỏi DOM: lúc
-                      // lưu, `submit()` đọc Mean/SD từ mọi dòng. Bỏ khỏi DOM thì hồ sơ
-                      // được ghi lại chỉ còn các dòng đang hiện và giá trị đã gõ bị mất.
-                      const matches = !targetNeedle || normalizeSearch(`${test.name} ${test.unit}`).includes(targetNeedle);
-                      const levelNo = draftToLot?.level ?? 1;
-                      // Ưu tiên Mean/SD ỨNG VIÊN đã lưu trong hồ sơ (khi sửa)
-                      // — test_levels vẫn là số của lô CŨ cho tới khi "Chấp
-                      // nhận", nên không dùng nó làm giá trị hiện tại ở đây.
-                      // Chỉ dùng test_levels của LÔ CŨ làm GỢI Ý khi tạo mới
-                      // (điểm bắt đầu hợp lý: số đang chạy trên lô cũ).
-                      const saved = draftCriteria.get(`${test.id}:${levelNo}`);
-                      const live = (levelsByTestId[test.id] || []).find((item) => item.level === levelNo && item.qc_lot_id === draftFromLotId);
-                      const decimals = test.decimal_places;
-                      const k = live?.range_k || 2;
-                      const mean = saved ? saved.mean : live?.mean ?? null;
-                      const sd = saved ? saved.sd : live?.sd ?? null;
-                      const ready = mean != null && sd != null && sd > 0;
-                      const status = saved ? 'Đã nhập' : 'Chưa nhập';
-                      // Giá trị các ô là `defaultValue`, nên phải dựng lại khi đổi BẤT
-                      // KỲ lô nào. Chỉ dùng mức QC trong key sẽ giữ số của lô cũ khi
-                      // người dùng đổi sang một lô khác cùng mức, rồi có thể lưu nhầm.
-                      return <div className={`target-row${matches ? '' : ' is-filtered-out'}`} key={`${test.id}:${draftFromLotId}:${draftToLotId}:${levelNo}:${saved ? '1' : '0'}`} data-test={test.id} data-level={levelNo} data-decimals={decimals} data-k={k}>
-                        {/* checkbox chỉ trang trí, luôn đã chọn — mọi xét nghiệm
-                            đang dùng lô cũ đều là ứng viên, không có nút bỏ
-                            chọn từng dòng (`checked disabled readOnly`). */}
-                        <label className="lot-assay-check"><input type="checkbox" checked disabled readOnly aria-label={`Đưa ${test.name} vào chuyển lô`} /><span></span></label>
-                        <div className="lot-assay-name"><b>{test.name}</b><small>{test.unit || 'Chưa có đơn vị'}</small></div>
-                        <input data-field={`mean:${test.id}:${levelNo}`} data-target-field="mean" type="number" step="any" defaultValue={mean ?? ''} placeholder="Trung bình" aria-label={`Trung bình mục tiêu mức ${levelNo} – ${test.name}`} onChange={(event) => syncTargetRange(event.currentTarget, 'target')} />
-                        <input data-field={`low:${test.id}:${levelNo}`} data-target-field="low" type="number" step="any" defaultValue={ready ? (mean! - k * sd!).toFixed(decimals) : ''} placeholder="Giới hạn dưới" aria-label={`Giới hạn dưới mức ${levelNo} – ${test.name}`} onChange={(event) => syncTargetRange(event.currentTarget, 'limits')} />
-                        <input data-field={`high:${test.id}:${levelNo}`} data-target-field="high" type="number" step="any" defaultValue={ready ? (mean! + k * sd!).toFixed(decimals) : ''} placeholder="Giới hạn trên" aria-label={`Giới hạn trên mức ${levelNo} – ${test.name}`} onChange={(event) => syncTargetRange(event.currentTarget, 'limits')} />
-                        <input data-field={`sd:${test.id}:${levelNo}`} data-target-field="sd" type="number" step="any" defaultValue={sd ?? ''} placeholder="Độ lệch chuẩn" aria-label={`Độ lệch chuẩn mức ${levelNo} – ${test.name}`} onChange={(event) => syncTargetRange(event.currentTarget, 'target')} />
-                        <span><b className={`tag ${saved ? 'ok' : 'none'}`}>{status}</b></span>
-                      </div>;
-                    })}
-                </div> : <div className="hint flow-section">{draftPanel && draftFromLot && draftToLot && draftFromLot.level !== draftToLot.level
-                  ? 'Lô cũ và lô mới phải cùng mức QC để nhập Mean/SD chuyển tiếp.'
-                  : draftPanel && draftFromLot && draftToLot && !draftTests.length
-                    ? `Panel QC đã chọn không có xét nghiệm nào đang dùng lô cũ ${draftFromLot.lot_no}.`
-                    : 'Chọn Panel QC, Lô cũ và Lô mới (khác nhau, cùng mức) để nhập Mean/SD cho lô mới.'}</div>}
+                <span className="lot-trans-arrow" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 12h18m-7-7 7 7-7 7" />
+                  </svg>
+                </span>
+                <div className="field">
+                  <label htmlFor="transition-to-lot">Lô mới<RequiredMark /></label>
+                  <SearchSelect id="transition-to-lot" required ariaLabel="Lô mới" subject="lô mới" disabled={approved || !draftFromLot}
+                    placeholder={draftFromLot ? `Tìm số lô mức ${draftFromLot.level}…` : 'Chọn lô cũ trước'}
+                    value={draftToLotId} options={newOptions} filterOptions={filterLotOptions} onChange={id => {
+                      if (id === draftToLotId) return;
+                      setDraftToLotId(id); resetTargets();
+                    }} />
+                </div>
+              </div>
+              <section className="lot-transition-targets" aria-label="Mean/SD cho lô mới">
+                <div className="lot-trans-target-head-row">
+                  <strong>Mean/SD cho lô mới{needsTargets && <RequiredMark />}</strong>
+                  {targetTableReady && <>
+                    <span className="hint" role="status">Đã nhập {completed}/{draftTests.length} xét nghiệm</span>
+                    <label><input type="checkbox" checked={showLimits} onChange={e => setShowLimits(e.target.checked)} />Giới hạn</label>
+                    {draftTests.length > 3 && <input type="search" className="lot-trans-target-search" placeholder="Tìm xét nghiệm…" aria-label="Tìm xét nghiệm trong bảng Mean/SD lô mới"
+                      value={targetQuery} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }} onChange={e => setTargetQuery(e.target.value)} />}
+                  </>}
+                </div>
+                {targetTableReady ? <div className={`target-table lot-trans-target-table${showLimits ? ' with-limits' : ''}`}>
+                  <div className="target-head">
+                    <span>Xét nghiệm</span><span>Mean ± SD lô cũ</span>
+                    <span>Mean mới{needsTargets && <RequiredMark />}</span><span>SD mới{needsTargets && <RequiredMark />}</span>
+                    {showLimits && <><span>Giới hạn dưới</span><span>Giới hạn trên</span></>}
+                  </div>
+                  {draftTests.map(test => {
+                    // Chỉ ẩn dòng khi tìm kiếm để lúc lưu vẫn lấy đủ dữ liệu đã nhập.
+                    const matches = matchesTest(test);
+                    const levelNo = draftToLot?.level ?? 1;
+                    const saved = draftCriteria.get(`${test.id}:${levelNo}`);
+                    const live = levelsByTestId[test.id]?.find(item => item.level === levelNo && item.qc_lot_id === draftFromLotId);
+                    const decimals = test.decimal_places;
+                    const k = live?.range_k || 2;
+                    // Dựng lại ô mặc định khi đổi cặp lô, kể cả khi cùng mức QC.
+                    return <div className={`target-row${matches ? '' : ' is-filtered-out'}`} key={`${test.id}:${draftFromLotId}:${draftToLotId}:${levelNo}:${saved ? '1' : '0'}`} data-test={test.id} data-level={levelNo} data-decimals={decimals} data-k={k}>
+                      <div className="lot-assay-name"><b>{test.name}</b><small>{test.unit || 'Chưa có đơn vị'}</small></div>
+                      <span className="lot-trans-reference">{live?.mean != null && live.sd != null
+                        ? `${targetInputText(live.mean, decimals)} ± ${targetInputText(live.sd, decimals)}` : '—'}</span>
+                      {TARGET_FIELDS.map(({ field, label, placeholder }) => {
+                        const limit = field === 'low' || field === 'high';
+                        const value = saved?.[field] ?? (saved && limit ? saved.mean + (field === 'low' ? -k : k) * saved.sd : null);
+                        return <input key={field} data-field={`${field}:${test.id}:${levelNo}`} data-target-field={field}
+                          type="number" step="any" hidden={limit && !showLimits} defaultValue={targetInputText(value, decimals)}
+                          aria-label={`${label} – ${test.name}`} aria-required={!limit && needsTargets} placeholder={placeholder}
+                          onChange={e => changeTarget(e.currentTarget, test.id, limit ? 'limits' : 'target')} />;
+                      })}
+                    </div>;
+                  })}
+                  {!draftTests.some(matchesTest) && <div className="lot-trans-empty hint">Không tìm thấy xét nghiệm phù hợp.</div>}
+                </div> : <div className="lot-trans-empty hint">
+                  {approved ? 'Đã áp dụng Mean/SD cho lô mới. Bạn chỉ có thể sửa ngày bắt đầu.'
+                    : draftFromLot && !newOptions.length ? `Chưa có lô mới cùng mức ${draftFromLot.level} để chuyển tiếp.`
+                    : draftFromLot && draftToLot && !draftTests.length ? `Panel QC đã chọn không có xét nghiệm nào đang dùng lô cũ ${draftFromLot.lot_no}.`
+                    : 'Chọn lô cũ và lô mới cùng mức QC để nhập Mean/SD.'}
+                </div>}
               </section>
             </form>
           </Modal>
         )}
       </div>
+      {list.footer}
     </>
   );
 }

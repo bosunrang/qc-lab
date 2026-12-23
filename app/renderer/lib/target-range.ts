@@ -66,11 +66,6 @@ export function normalizeTargetPick(input: {
   return { use: true, mean, sd, low, high };
 }
 
-/** In số theo số thập phân của xét nghiệm. */
-export function targetNumberText(value: number | null | undefined, decimals: number): string {
-  if (value == null || !Number.isFinite(value)) return '';
-  return Number(value).toFixed(decimals);
-}
 
 /** Giá trị Mean/SD ĐÃ LƯU hiện trong ô nhập: thêm số 0 cho đủ `decimals` chữ số
  * thập phân như giới hạn dưới/trên (1.2 → "1.20" cạnh "1.10"), nhưng KHÔNG
@@ -90,26 +85,35 @@ export function targetFieldSelector(field: TargetNumberField | 'use'): string {
   return `[data-target-field="${field}"]`;
 }
 
-export function syncTargetRange(el: HTMLInputElement, source: 'limits' | 'target'): void {
-  const row = el.closest('.target-row');
-  if (!row) return;
-  const decimals = Number(row.getAttribute('data-decimals') || 2);
-  const k = Number(row.getAttribute('data-k') || 2) || 2;
-  const pick = (field: TargetNumberField) => row.querySelector<HTMLInputElement>(targetFieldSelector(field));
-  const read = (field: TargetNumberField) => pick(field)?.value.trim() ?? '';
-  if (source === 'limits') {
-    const result = targetFromLimits(read('low'), read('high'), k);
-    if (!result) return;
-    const mean = pick('mean'), sd = pick('sd');
-    if (mean) mean.value = targetNumberText(result.mean, decimals);
-    if (sd) sd.value = targetNumberText(result.sd, decimals);
-  } else {
-    const result = limitsFromTarget(read('mean'), read('sd'), k);
-    if (!result) return;
-    const low = pick('low'), high = pick('high');
-    if (low) low.value = targetNumberText(result.low, decimals);
-    if (high) high.value = targetNumberText(result.high, decimals);
+/** Chỉ lấy dữ liệu từ cặp ô vừa chỉnh. Các ô tính tự động có thể đã làm tròn. */
+export function readTarget(row: HTMLElement): NormalizedTargetPick | TargetPickError | null {
+  const read = (field: TargetNumberField) => row.querySelector<HTMLInputElement>(targetFieldSelector(field))?.value.trim() || '';
+  const source = row.dataset.source;
+  const meanRaw = source === 'limits' ? '' : read('mean');
+  const sdRaw = source === 'limits' ? '' : read('sd');
+  const lowRaw = source === 'target' ? '' : read('low');
+  const highRaw = source === 'target' ? '' : read('high');
+  if (!meanRaw && !sdRaw && !lowRaw && !highRaw) return null;
+  if (source === 'limits' && (!lowRaw || !highRaw || Number(highRaw) <= Number(lowRaw))) {
+    return { error: 'invalid-range', message: 'Nhập đủ hai giới hạn, giới hạn trên phải lớn hơn giới hạn dưới.' };
   }
+  return normalizeTargetPick({ meanRaw, sdRaw, lowRaw, highRaw, k: Number(row.dataset.k) || 2 });
+}
+
+export function syncTargetRange(input: HTMLInputElement, source: 'limits' | 'target'): boolean {
+  const row = input.closest<HTMLElement>('.target-row');
+  if (!row) return false;
+  row.dataset.source = source;
+  const result = readTarget(row);
+  const valid = result && !('error' in result) ? result : null;
+  // Xoá số tự tính khi thiếu dữ liệu. Giữ đủ chữ số để SD nhỏ không hiện thành 0.
+  const fields: TargetNumberField[] = source === 'target' ? ['low', 'high'] : ['mean', 'sd'];
+  for (const field of fields) {
+    const derived = row.querySelector<HTMLInputElement>(targetFieldSelector(field));
+    const value = valid?.[field];
+    if (derived) derived.value = value == null ? '' : targetInputText(Number(value.toPrecision(15)), Number(row.dataset.decimals ?? 2));
+  }
+  return !!valid;
 }
 
 

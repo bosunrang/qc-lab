@@ -165,6 +165,7 @@ test('SG17: TEa giải từ bậc dự phòng không bị đóng băng thành sn
 test('SG18: MDC vẽ đúng vị trí thật của điểm ngoài thang mặc định', async () => {
   const { transformWithOxc } = await import('vite');
   const chartColors = await import('../renderer/lib/chart-colors.ts');
+  const { levelDash } = await import('../renderer/lib/qc-marker.ts');
   const vm = await import('node:vm');
   const React = require('react');
   const { renderToStaticMarkup } = require('react-dom/server');
@@ -176,7 +177,7 @@ test('SG18: MDC vẽ đúng vị trí thật của điểm ngoài thang mặc đ
   const source = readFileSync(new URL('../renderer/components/SigmaCharts.tsx', import.meta.url), 'utf8').replace(/^import .*;\r?$/gm, '');
   const transformed = await transformWithOxc(source, 'SigmaCharts.tsx', { jsx: { runtime: 'classic' } });
   const components = vm.runInNewContext(transformed.code.replace(/export /g, '') + '\n({SigmaMdcChart})', {
-    React, useMemo: React.useMemo, useState: React.useState, mdcRatios, ...sigmaScale, ...chartColors,
+    React, useMemo: React.useMemo, useState: React.useState, mdcRatios, ...sigmaScale, ...chartColors, ...await import('../renderer/lib/mdc-layout.ts'), levelDash,
   });
 
   // CV/TEa = 95%, |Bias|/TEa = 130% → Sigma −0,32. Thang cũ kẹp về (60; 100),

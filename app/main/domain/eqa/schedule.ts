@@ -4,7 +4,7 @@
 // Nộp trễ hạn thì trung tâm tính đợt đó là không đạt dù máy chạy đúng, nên mỗi
 // đợt cần được nhìn thấy trước hạn. Trạng thái suy ra từ dữ liệu, không lưu:
 // đã có báo cáo của trung tâm > đã nộp > quá hạn > chưa nộp.
-import { cleanText } from '../text-utils';
+import { cleanId, cleanText } from '../text-utils';
 import { eqaRoundNumber } from './evaluation';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -17,12 +17,13 @@ export const EQA_SAMPLE_TYPES = ['Sinh hóa', 'Khí máu', 'Điện giải', 'Mi
 
 /** Đợt sắp đến hạn được nhắc trong khoảng này (ngày). */
 export const EQA_DUE_SOON_DAYS = 7;
+export const EQA_LOGIN_REMINDER_DAYS = 3;
 
 export interface EqaScheduleInput {
   programId?: unknown; programName?: unknown; provider?: unknown;
   year?: unknown; round?: unknown;
   receiveDate?: unknown; runDate?: unknown; dueDate?: unknown;
-  assignee?: unknown; note?: unknown;
+  assignee?: unknown; assigneeId?: unknown; note?: unknown;
   /** Loại mẫu của riêng lịch này, không sửa loại mẫu của các lịch khác. */
   sampleType?: unknown;
   /** Máy chạy mẫu của đợt; mỗi máy nộp kết quả riêng. */
@@ -33,7 +34,7 @@ export interface PreparedEqaSchedule {
   programId: string; programName: string; provider: string;
   year: number; round: string; roundNo: number;
   receiveDate: string; runDate: string; dueDate: string;
-  assignee: string; note: string;
+  assignee: string; assigneeId: string; note: string;
   sampleType: string; instrumentIds: string[];
 }
 
@@ -69,11 +70,15 @@ export function validateEqaSchedule(input: EqaScheduleInput): ValidationResult<P
   const instrumentIds = Array.isArray(input.instrumentIds)
     ? [...new Set(input.instrumentIds.map((id) => cleanText(id, 80).trim()).filter(Boolean))]
     : [];
+  const assigneeId = cleanId(input.assigneeId);
+  if (input.assigneeId != null && input.assigneeId !== assigneeId) {
+    return { ok: false, code: 'invalid-assignee', message: 'Chọn lại tài khoản phụ trách.' };
+  }
   return {
     ok: true,
     data: {
       programId, programName, provider, year, round, roundNo, ...dates,
-      assignee: cleanText(input.assignee, 120).trim(), note: cleanText(input.note, 500).trim(),
+      assignee: cleanText(input.assignee, 120).trim(), assigneeId, note: cleanText(input.note, 500).trim(),
       sampleType, instrumentIds,
     },
   };
@@ -94,4 +99,9 @@ export function eqaScheduleStatus(row: { due_date: string; submitted_at: string;
 /** Đợt cần làm: chưa nộp và đã quá hạn hoặc đến hạn trong `EQA_DUE_SOON_DAYS` ngày. */
 export function needsAction(row: { status: EqaScheduleStatus; days_left: number }): boolean {
   return row.status === 'overdue' || (row.status === 'planned' && row.days_left <= EQA_DUE_SOON_DAYS);
+}
+
+/** Hộp đăng nhập chỉ nhắc ba ngày cuối và các lịch đã quá hạn. */
+export function needsLoginReminder(row: { status: EqaScheduleStatus; days_left: number; assignee_id: string }, userId: string, admin: boolean): boolean {
+  return (admin || (!!userId && row.assignee_id === userId)) && needsAction(row) && row.days_left <= EQA_LOGIN_REMINDER_DAYS;
 }

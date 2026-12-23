@@ -3,6 +3,7 @@
 // dùng nhóm đó và bảng Westgard lịch sử có điểm đã nhập.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { checkPanelSpacing } from './ui-roles.mjs';
 import { bootstrapAndLogin, countIpcCalls, launchApp, openPage, seedOperationalTest, todayIn } from './helpers.mjs';
 
 test('tab nhóm lô đã dừng hiện dữ liệu Westgard lịch sử', { timeout: 180_000 }, async () => {
@@ -14,25 +15,78 @@ test('tab nhóm lô đã dừng hiện dữ liệu Westgard lịch sử', { time
     const stopped = await page.evaluate(async ({ instrumentId, date }) => {
       const api = window.qcApi;
       const must = (result, step) => { if (!result?.ok) throw new Error(`${step}: ${JSON.stringify(result?.error)}`); return result.data; };
-      const test = must(await api.saveTest({ data: { name: 'Ure E2E', instrumentId, unit: 'mmol/L' } }), 'saveTest');
-      const lotA = must(await api.saveLot({ data: { lotNo: 'URE-1A', level: 1 } }), 'saveLot A');
-      const lotB = must(await api.saveLot({ data: { lotNo: 'URE-1B', level: 1 } }), 'saveLot B');
-      const group = must(await api.saveLotGroup({ data: { name: 'Nhóm Ure E2E', lotIds: [lotA.id, lotB.id] } }), 'saveLotGroup');
-      must(await api.saveTestLevel({ testId: test.id, data: { level: 1, mean: 6, sd: 0.3, qcLotId: lotA.id } }), 'saveTestLevel');
-      must(await api.savePanel({ data: { name: 'Panel Ure E2E', instrumentId, testIds: [test.id] } }), 'savePanel');
-      must(await api.addPoint({ data: { testId: test.id, level: 1, date, val: 6.12 } }), 'addPoint');
-      must(await api.stopLotGroup({ id: group.id }), 'stopLotGroup');
-      return { testName: test.name, groupName: group.name };
+      const other = must(await api.saveInstrument({ data: { name: 'AU480' } }), 'saveInstrument');
+      const groups = [];
+      for (const [machine, number, val] of [[instrumentId, 1, 6.12], [other.id, 2, 6.24]]) {
+        const test = must(await api.saveTest({ data: { name: 'Ure E2E', instrumentId: machine, unit: 'mmol/L' } }), 'saveTest');
+        const lotA = must(await api.saveLot({ data: { lotNo: `URE-${number}A`, level: 1 } }), 'saveLot A');
+        const lotB = must(await api.saveLot({ data: { lotNo: `URE-${number}B`, level: 1 } }), 'saveLot B');
+        const group = must(await api.saveLotGroup({ data: { name: `Nhóm Ure ${number}`, lotIds: [lotA.id, lotB.id] } }), 'saveLotGroup');
+        must(await api.saveTestLevel({ testId: test.id, data: { level: 1, mean: 6, sd: 0.3, qcLotId: lotA.id } }), 'saveTestLevel');
+        must(await api.savePanel({ data: { name: `Panel Ure ${number}`, instrumentId: machine, testIds: [test.id] } }), 'savePanel');
+        must(await api.addPoint({ data: { testId: test.id, level: 1, date, val } }), 'addPoint');
+        must(await api.stopLotGroup({ id: group.id }), 'stopLotGroup');
+        groups.push(group.id);
+      }
+      return groups;
     }, { instrumentId: seeded.instrumentId, date: today });
 
     await openPage(page, 'Phân tích Westgard');
-    await page.getByRole('button', { name: /Nhóm lô đã dừng\/lưu trữ \(1\)/ }).click();
-    await page.locator('select option', { hasText: stopped.groupName }).first().waitFor({ state: 'attached' });
-    await page.locator('select option', { hasText: stopped.testName }).first().waitFor({ state: 'attached' });
+    // Lỗi đọc lịch sử phải có đường thử lại, không hiện như nhóm lô trống.
+    await app.evaluate(({ ipcMain }) => {
+      for (const name of ['westgard:listArchivedGroupTests', 'westgard:listArchivedBlocks']) {
+        const read = ipcMain._invokeHandlers.get(name);
+        ipcMain._invokeHandlers.set(name, () => {
+          ipcMain._invokeHandlers.set(name, read);
+          throw new Error('Mất kết nối tạm thời');
+        });
+      }
+    });
+    await page.getByRole('button', { name: /Nhóm lô đã dừng\/lưu trữ \(2\)/ }).click();
+    for (const message of ['Không tải được xét nghiệm của nhóm lô.', 'Không tải được phân tích của nhóm lô.']) {
+      const alert = page.getByRole('alert').filter({ hasText: message });
+      await alert.waitFor();
+      assert.equal(await page.locator('.wg-table').count(), 0);
+      await alert.getByRole('button', { name: 'Thử lại' }).click();
+    }
+    const machine = page.getByLabel('Máy xét nghiệm', { exact: true });
+    const group = page.locator('#wg-archived-group');
+    const selected = page.locator('#wg-archived-test option:checked');
+    const search = page.locator('#wg-archived-search');
+    assert.equal(await machine.inputValue(), '');
+    assert.equal(await group.inputValue(), stopped[0]);
+    assert.match(await selected.innerText(), /Ure E2E.*Máy E2E/);
     const row = page.locator('.wg-table tbody tr', { hasText: '6.12' }).first();
     await row.waitFor();
+    await checkPanelSpacing(page, ['.wg-archive-view-mode']);
     assert.match(await row.innerText(), /Đạt/);
-    assert.match(await page.locator('.wg-level-meta .tag.rej').first().innerText(), /Đã dừng/);
+    assert.match(await page.locator('.wg-level-meta .tag.none').first().innerText(), /Đã dừng/);
+    const catalog = await countIpcCalls(app, ['westgard:listArchivedGroupTests']);
+    await machine.selectOption({ label: 'AU480' });
+    assert.equal(await group.locator('option').count(), 1);
+    assert.equal(await group.inputValue(), stopped[1]);
+    assert.match(await selected.innerText(), /Ure E2E.*AU480/);
+    await page.locator('.wg-table tbody tr', { hasText: '6.24' }).waitFor();
+    assert.equal(await row.count(), 0);
+    await search.fill('URE-1A');
+    await page.getByText('Không tìm thấy kết quả', { exact: true }).waitFor();
+    assert.equal(await page.locator('.wg-table').count(), 0);
+    await search.fill('ure e2e');
+    assert.equal(await group.inputValue(), stopped[1]);
+    await machine.selectOption({ label: 'Tất cả máy' });
+    assert.equal(await group.locator('option').count(), 2);
+    assert.equal(await group.inputValue(), stopped[1]);
+    await search.fill('URE-1A');
+    await row.waitFor();
+    assert.equal(await group.inputValue(), stopped[0]);
+    assert.equal((await catalog.read())['westgard:listArchivedGroupTests'], 0, 'lọc tại chỗ không đọc lại danh sách nhóm lô');
+    await machine.selectOption({ label: 'Máy E2E' });
+    await page.getByRole('button', { name: 'Xét nghiệm đang vận hành' }).click();
+    assert.equal(await machine.inputValue(), '', 'bộ lọc lịch sử không đổi máy ở thẻ đang vận hành');
+    await page.getByRole('button', { name: /Nhóm lô đã dừng\/lưu trữ/ }).click();
+    await row.waitFor();
+    assert.equal(await machine.inputValue(), seeded.instrumentId, 'giữ máy đã chọn khi quay lại lịch sử');
+    assert.equal(await search.inputValue(), 'URE-1A');
     assert.deepEqual(errors, []);
   } finally {
     await app.close();
@@ -99,9 +153,13 @@ test('Westgard hiện lô hiện hành trước và bảng Nhập QC mở đúng
     await showOld.click();
     await page.getByRole('status').filter({ hasText: 'Đang tải lô cũ…' }).waitFor();
     assert.equal(await page.locator('.wg-table tr', { hasText: '5.10' }).count(), 1, 'bảng hiện hành vẫn đọc được trong lúc chờ');
+    for (const name of ['Xuất Excel', 'In PDF']) {
+      assert.equal(await page.getByRole('button', { name, exact: true }).isDisabled(), true);
+    }
     await app.evaluate(() => globalThis.releaseOldLots());
     await page.locator('.wg-prev-lot .wg-table tr', { hasText: '7.25' }).waitFor();
     assert.equal((await calls.read())[historyChannel], 1);
+    await page.locator('.wg-prev-lot .tag.none').filter({ hasText: 'Đã chuyển tiếp' }).waitFor();
     for (const name of ['Ure đổi xét nghiệm', 'Glucose E2E']) {
       await page.locator('#wgTestSelect').fill(name);
       await page.getByRole('option', { name: new RegExp(name) }).click();

@@ -1,48 +1,23 @@
-// Chi tiết một máy trong đợt ngoại kiểm: thông tin, bảng kết quả (z, z nhà
-// cung cấp, % lệch, xu hướng), nhóm đồng đẳng và lịch sử nhập/bổ sung/huỷ.
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// Chi tiết một máy trong đợt ngoại kiểm. Bảng giữ nguyên vị trí khi mở khung đối chiếu.
+import { teaDisplay } from './tea-display';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useEqaStore } from '../../store/eqa-store';
 import { useAuthStore } from '../../store/auth-store';
-import { useStoreInvalidation } from '../../lib/useStoreInvalidation';
 import { canWrite } from '../../lib/permissions';
-import { vnDate } from '../../lib/format';
+import { BackButton } from '../../components/BackButton';
 import { EmptyState } from '../../components/EmptyState';
 import { Modal } from '../../components/Modal';
 import { errorDialog } from '../../state/dialog-store';
 import type { EqaResultRow, EqaRoundView } from '../../../shared/qc-api';
-import { eqaCounts, EQA_PEER_LABEL } from '../../../main/domain/eqa/evaluation';
+import { EQA_PEER_LABEL } from '../../../main/domain/eqa/evaluation';
+import { EqaRoundInfo } from './EqaRoundInfo';
 import { EqaImportModal } from './EqaImportModal';
-import { EqaAssessmentTags, Facts, numText, pctText, rawNum, roundLabel, RoundStatusTag, TrendTags, eqaResultNotes } from './shared';
+import { TeaTag, EqaAssessmentTags, Facts, numText, pctText, rawNum, roundLabel, RoundStatusTag, TrendTags } from './shared';
 import { EqaResultsSummary } from './EqaResultsSummary';
-import { EqaResultFilter, useEqaResultFilter } from './EqaResultFilter';
+import { EqaResultFilter, filterEqaResults, useEqaResultFilter } from './EqaResultFilter';
 import type { EqaNavigationContext } from './useEqaScope';
-
-const DECISION_LABEL: Readonly<Record<string, string>> = {
-  import: 'Nhập đợt', append: 'Bổ sung máy vào đợt', reimport: 'Nhập lại (phiên bản mới)', cancel: 'Huỷ đợt',
-  preliminary_review: 'Xem xét sơ khởi', analysis_review: 'Xem xét phân tích', system_review: 'Xem xét hệ thống',
-};
-const SOURCE_LABEL: Readonly<Record<string, string>> = { pdf: 'Báo cáo PDF của trung tâm ngoại kiểm' };
-
-/** Phạm vi của một lần ký xem xét: xem xét hệ thống và bản ký riêng một máy
- * cũng lưu dưới đợt đầu của phạm vi, nên lịch sử phải ghi rõ phạm vi đã ký. */
-function reviewScope(type: string, payloadJson: string, view: EqaRoundView): string {
-  if (!type.endsWith('_review')) return '';
-  let scope: { roundId?: string; instrumentId?: string; year?: number } = {};
-  try { scope = (JSON.parse(payloadJson || '{}') as { scope?: typeof scope }).scope ?? {}; } catch { /* hồ sơ cũ không có phạm vi */ }
-  const machine = scope.instrumentId ? view.instruments.find((i) => i.instrument_id === scope.instrumentId)?.instrument_name ?? 'một máy' : 'tất cả máy';
-  return scope.roundId ? machine : `cả năm ${scope.year ?? view.round.year} · ${machine}`;
-}
-
-function decisionDetail(type: string, payloadJson: string): string {
-  let p: Record<string, unknown> = {};
-  try { p = JSON.parse(payloadJson || '{}') as Record<string, unknown>; } catch { /* hiển thị trống */ }
-  if (type === 'cancel') return String(p.reason ?? '');
-  if (type.endsWith('_review')) return String((p.draft as Record<string, unknown> | undefined)?.conclusion ?? '');
-  const replaced = Array.isArray(p.replaces) && p.replaces.length ? ` · thay kết quả ${p.replaces.join(', ')}` : '';
-  const head = `${String(p.rows ?? 0)} kết quả nhập, phiên bản ${String(p.version ?? 1)}${replaced}`;
-  return p.reason ? `${head} · ${String(p.reason)}` : head;
-}
+import { useEqaRound } from './useEqaRead';
 
 /** Tên nhóm trên báo cáo: nhóm phương pháp và nhóm thiết bị. */
 function peerGroupName(row: EqaResultRow, level: EqaResultRow['peer'][number]['level']): string {
@@ -51,16 +26,13 @@ function peerGroupName(row: EqaResultRow, level: EqaResultRow['peer'][number]['l
   return '';
 }
 
-/** Dòng cần xem: chưa chấp nhận, vượt TEa nội bộ, có tín hiệu hoặc có lưu ý. */
-function needsReview(row: EqaResultRow): boolean {
-  return row.class !== 'ok' || row.within_tea === false || !!row.trend?.signals.length || !!row.trend?.unsuccessful || eqaResultNotes(row).length > 0;
+function hasTrend({ trend }: EqaResultRow) {
+  return !!trend && (trend.signals.length > 0 || trend.unsuccessful);
 }
 
 export function EqaRoundDetail({ id, focusedResultId, onBack, onOpenTest }: { id: string; focusedResultId?: string; onBack: () => void; onOpenTest: (testId: string, context?: EqaNavigationContext) => void }) {
-  const get = useEqaStore((s) => s.get);
+  const { data: view, error, retry: reload } = useEqaRound(id);
   const writable = canWrite(useAuthStore((s) => s.user?.role));
-  const [view, setView] = useState<EqaRoundView | null | undefined>(undefined);
-  const [error, setError] = useState('');
   const [params, setParams] = useSearchParams();
   // Chi tiết luôn thuộc một máy. Liên kết cũ chỉ suy ra máy khi có kết quả
   // được chỉ rõ hoặc cả đợt thực sự chỉ có một máy.
@@ -69,62 +41,45 @@ export function EqaRoundDetail({ id, focusedResultId, onBack, onOpenTest }: { id
   const [filter, setFilter] = useEqaResultFilter(`${id}:${instrument}`);
   const [reimport, setReimport] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
-  // Nhóm đồng đẳng và lưu ý ít khi cần đọc nên mở theo từng dòng, giữ bảng gọn.
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(focusedResultId ? [focusedResultId] : []));
-  const request = useRef({ sequence: 0 });
-
-  const reload = useCallback(() => {
-    const current = ++request.current.sequence;
-    get(id).then((data) => { if (current === request.current.sequence) { setView(data); setError(''); } })
-      .catch((e) => { if (current === request.current.sequence) setError(e instanceof Error && e.message ? e.message : 'Không tải được đợt ngoại kiểm.'); });
-  }, [get, id]);
-  useEffect(() => {
-    const pending = request.current;
-    reload();
-    // Phản hồi cũ không được ghi đè lượt tải mới hoặc màn đã đóng.
-    return () => { pending.sequence++; };
-  }, [reload]);
-  useStoreInvalidation(['eqa_rounds', 'tests', 'instruments', 'tea_refs'], undefined, reload);
+  const [detailId, setDetailId] = useState(focusedResultId);
 
   const scopedResults = useMemo(() => (view?.results ?? []).filter((r) => r.instrument_id === instrument), [view, instrument]);
-  const results = useMemo(() => scopedResults.filter((r) => filter === 'all' || (filter === 'attention' ? needsReview(r) : r.class === filter)), [scopedResults, filter]);
+  const { results, attentionCount, totals } = useMemo(() => filterEqaResults(scopedResults, filter), [scopedResults, filter]);
   // Mở từ tổng quan hoặc chuỗi xét nghiệm: cuộn dòng được chọn vào khung một
   // lần sau khi tải, không giật lại khi dữ liệu tự làm mới.
   const scrolled = useRef('');
-  const focusVisible = !!focusedResultId && results.some((r) => r.id === focusedResultId);
+  const focusVisible = !!focusedResultId && results.some(({ row }) => row.id === focusedResultId);
   useEffect(() => {
     if (!focusVisible || scrolled.current === focusedResultId) return;
     scrolled.current = focusedResultId!;
     document.querySelector(`[data-eqa-result="${CSS.escape(focusedResultId!)}"]`)?.scrollIntoView({ block: 'center' });
   }, [focusVisible, focusedResultId]);
 
-  const toggle = useCallback((rowId: string) => setExpanded((prev) => {
-    const next = new Set(prev);
-    if (!next.delete(rowId)) next.add(rowId);
-    return next;
-  }), []);
+  // Giữ mã kết quả để lần tải lại không gắn chi tiết với dòng khác cùng vị trí.
+  const detail = detailId ? results.find(({ row }) => row.id === detailId) : undefined;
 
   if (error) return <section className="panel"><EmptyState title="Không tải được đợt ngoại kiểm" action={<button type="button" className="btn ghost sm" onClick={reload}>Thử lại</button>}>{error}</EmptyState></section>;
   if (view === undefined) return <section className="panel"><EmptyState title="Đang tải đợt ngoại kiểm…" /></section>;
-  if (view === null) return <section className="panel"><EmptyState title="Không tìm thấy đợt ngoại kiểm" action={<button type="button" className="btn ghost sm" onClick={onBack}>Về danh sách</button>}>Đợt có thể đã bị xoá khi phục hồi dữ liệu.</EmptyState></section>;
+  if (view === null) return <section className="panel"><EmptyState title="Không tìm thấy đợt ngoại kiểm" action={<BackButton label="Về danh sách" onBack={onBack} />}>Đợt có thể đã bị xoá khi phục hồi dữ liệu.</EmptyState></section>;
   if (!instrument) return <section className="panel"><EmptyState title="Chọn máy từ danh sách đợt báo cáo"
-    action={<button type="button" className="btn ghost sm" onClick={() => setParams({ year: String(view.round.year), program: view.round.program_id })}>Về danh sách</button>}>
+    action={<BackButton label="Về danh sách" onBack={() => setParams({ year: String(view.round.year), program: view.round.program_id })} />}>
     Đợt có nhiều máy. Bấm Xem tại dòng của máy cần đọc.
   </EmptyState></section>;
 
   const { round } = view;
-  const totals = eqaCounts(scopedResults.map((r) => r.class));
-  const summaryScope = view.instruments.find((item) => item.instrument_id === instrument)?.instrument_name ?? 'Máy đã chọn chưa có kết quả';
+  const machine = view.instruments.find((item) => item.instrument_id === instrument);
+  const summaryScope = machine?.instrument_name ?? 'Máy đã chọn chưa có kết quả';
   const open = round.status === 'open';
-  // Máy đã hiện ở Thông tin đợt; cột Mẫu chỉ cần khi máy có nhiều mẫu.
+  // Chọn cột theo toàn bộ kết quả của máy để bảng không đổi khi lọc.
   const samples = [...new Set(scopedResults.map((r) => r.sample).filter(Boolean))];
   const showSample = samples.length > 1;
-  const columns = 11 + Number(showSample);
+  const showTrend = scopedResults.some(hasTrend);
+  const showTea = scopedResults.some((r) => r.within_tea !== null);
 
   return (
     <div className="eqa-round">
       <div className="eqa-round-bar">
-        <button type="button" className="btn ghost sm" onClick={onBack}>← Quay lại</button>
+        <BackButton onBack={onBack} />
         <div className="eqa-round-title">
           <h2>{round.program_name} · {roundLabel(round)}</h2>
           <RoundStatusTag status={round.status} />
@@ -141,24 +96,12 @@ export function EqaRoundDetail({ id, focusedResultId, onBack, onOpenTest }: { id
       <EqaResultsSummary totals={totals} filter={filter} onFilter={setFilter}
         description={`${summaryScope} · Chỉ số tổng hợp theo từng mẫu`} />
 
-      <section className="panel" aria-label="Thông tin đợt">
-        <div className="panel-head"><h2>Thông tin đợt</h2></div>
-        <div className="eqa-section-body">
-          <Facts items={[
-            ['Đơn vị tổ chức', round.provider], ['Mã chương trình', round.program_code], ['Mã đơn vị', round.unit_code],
-            ['Máy', summaryScope], ['Mẫu', samples.join(', ')], ['Mã báo cáo', round.report_code],
-            ['Cấp nhóm làm giá trị ấn định', round.assigned_level], ['Ngày báo cáo', vnDate(round.report_date, '')],
-            ['Nguồn', `${SOURCE_LABEL[round.source] ?? round.source}${round.source_name ? ` · ${round.source_name}` : ''}`],
-          ]} />
-        </div>
-      </section>
+      {machine && <EqaRoundInfo key={`${id}:${instrument}`} view={view} machine={machine} samples={samples} />}
 
-      <section className="panel" aria-label="Kết quả ngoại kiểm">
-        <div className="panel-head">
-          <h2>Kết quả</h2>
-          <div className="eqa-filters">
-            <EqaResultFilter value={filter} onChange={setFilter} label="Lọc xét nghiệm theo đánh giá" allLabel="Tất cả xét nghiệm" />
-          </div>
+      <section className="panel eqa-results-panel" aria-label="Kết quả ngoại kiểm">
+        <div className="panel-head table-title">
+          <h2>Kết quả <span className="count" aria-live="polite">{filter === 'all' ? totals.total : `${results.length}/${totals.total}`}</span></h2>
+          <EqaResultFilter value={filter} onChange={setFilter} attentionCount={attentionCount} totals={totals} label="Lọc xét nghiệm theo đánh giá" />
         </div>
         <div className="eqa-section-body">
           {!results.length ? <EmptyState size="compact" title="Không có kết quả phù hợp bộ lọc" /> : (
@@ -166,114 +109,116 @@ export function EqaRoundDetail({ id, focusedResultId, onBack, onOpenTest }: { id
               <table className="eqa-table eqa-results-table">
                 <thead>
                   <tr>
-                    <th className="eqa-test-cell">Xét nghiệm</th>{showSample && <th>Mẫu</th>}<th className="num">KQ PXN</th><th className="num">Giá trị ấn định</th>
-                    <th className="num">σp</th><th className="num">z</th><th className="num">z NCC</th><th className="num">% lệch</th>
-                    <th>Đánh giá</th><th className="eqa-trend-cell">Xu hướng</th><th>So TEa PXN</th><th aria-label="Thao tác" />
+                    <th className="eqa-test-cell">Xét nghiệm</th>{showSample && <th>Mẫu</th>}<th>KQ PXN</th><th className="eqa-wrap-heading">Giá trị ấn định</th>
+                    <th className="eqa-wrap-heading">z chính thức</th><th>% lệch</th>
+                    <th>Đánh giá</th>{showTrend && <th className="eqa-trend-cell">Xu hướng</th>}{showTea && <th>So TEa PXN</th>}<th aria-label="Thao tác" />
                   </tr>
                 </thead>
                 <tbody>
-                  {results.map((r) => {
-                    const flags = eqaResultNotes(r);
-                    const isOpen = expanded.has(r.id);
-                    return (
-                      <Fragment key={r.id}>
-                        <tr className={r.id === focusedResultId ? 'is-selected' : undefined} data-eqa-result={r.id}>
-                          <td className="eqa-test-cell"><b className="eqa-strong">{r.test_name}</b><span className="eqa-sub">{[r.code, r.unit].filter(Boolean).join(' · ')}</span></td>
-                          {showSample && <td>{r.sample || '—'}</td>}
-                          <td className="num">{rawNum(r.result)}</td>
-                          <td className="num">{rawNum(r.assigned)}</td>
-                          <td className="num">{rawNum(r.sigma_p)}</td>
-                          <td className="num">{numText(r.z)}</td>
-                          <td className="num">{numText(r.z_provider)}</td>
-                          <td className="num">{pctText(r.pct)}</td>
-                          <td><EqaAssessmentTags cls={r.class} notes={flags} /></td>
-                          <td className="eqa-trend-cell">{r.trend && (r.trend.signals.length || r.trend.unsuccessful) ? <TrendTags signals={r.trend.signals} unsuccessful={r.trend.unsuccessful} /> : '—'}</td>
-                          <td>{r.within_tea === null ? '—' : <span className={`tag ${r.within_tea ? 'ok' : 'warn'}`}>{r.within_tea ? 'Trong' : 'Vượt'} TEa {numText(r.tea_pct, 1)}%</span>}</td>
-                          <td>
-                            <div className="eqa-row-actions">
-                              <button type="button" className="btn ghost sm" onClick={() => onOpenTest(r.test_id, { year: round.year, programId: round.program_id, instrumentId: r.instrument_id, resultId: r.id, roundId: round.id })}>Xem chuỗi</button>
-                              <button type="button" className="btn ghost sm" aria-expanded={isOpen} onClick={() => toggle(r.id)}>{isOpen ? 'Thu gọn' : 'Chi tiết'}</button>
-                            </div>
-                          </td>
-                        </tr>
-                        {isOpen && (
-                          <tr className="eqa-detail-row">
-                            <td colSpan={columns}>
-                              <ResultDetail row={r} flags={flags} />
-                            </td>
-                          </tr>
-                        )}
-                      </Fragment>
-                    );
-                  })}
+                  {results.map(({ row: r, notes: flags, attention }) => (
+                    <tr key={r.id} className={r.id === (detailId ?? focusedResultId) ? 'is-selected' : undefined} data-eqa-result={r.id} data-eqa-attention={attention}>
+                      <td className="eqa-test-cell"><b className="eqa-strong">{r.test_name}</b><span className="eqa-sub">{[r.code, r.unit].filter(Boolean).join(' · ')}</span></td>
+                      {showSample && <td>{r.sample || '—'}</td>}
+                      <td className="num">{rawNum(r.result)}</td>
+                      <td className="num">{rawNum(r.assigned)}</td>
+                      <td className="num table-emphasis">{numText(r.z_official)}{r.z_provider === null && <span className="eqa-sub">QC Lab tính</span>}</td>
+                      <td className="num">{teaDisplay(r, 1).deviation}</td>
+                      <td><EqaAssessmentTags cls={r.class} notes={flags} /></td>
+                      {showTrend && <td className="eqa-trend-cell">{r.trend && hasTrend(r) ? <TrendTags signals={r.trend.signals} unsuccessful={r.trend.unsuccessful} /> : '—'}</td>}
+                      {showTea && <td><TeaTag row={r} /></td>}
+                      <td>
+                        <div className="eqa-row-actions">
+                          <button type="button" className="btn ghost sm" onClick={() => onOpenTest(r.test_id, { year: round.year, programId: round.program_id, instrumentId: r.instrument_id, resultId: r.id, roundId: round.id })}>Xem chuỗi</button>
+                          <button type="button" className="btn ghost sm" aria-haspopup="dialog" onClick={() => setDetailId(r.id)}>Chi tiết</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
           )}
-          <p className="eqa-note">Đánh giá chính thức theo z của nhà cung cấp (cột z NCC); z do app tính để kiểm tra chéo. Xu hướng tính trên chuỗi các đợt của xét nghiệm tới đợt này. So TEa PXN là thông tin nội bộ theo TEa trong Cấu hình chung, không thay tiêu chí của nhà cung cấp.</p>
+          <p className="eqa-note">Xếp loại theo z của nhà cung cấp. Nếu báo cáo thiếu z, QC Lab dùng z tính lại.{showTea && ' TEa là tiêu chí nội bộ của phòng xét nghiệm.'}</p>
         </div>
       </section>
 
-      <section className="panel" aria-label="Lịch sử đợt">
-        <div className="panel-head"><h2>Lịch sử</h2></div>
-        <div className="eqa-section-body">
-          <ol className="eqa-history">
-            {view.decisions.map((d) => {
-              const scope = reviewScope(d.type, d.payload_json, view);
-              return <li key={d.id}>
-                <div><b>{DECISION_LABEL[d.type] ?? d.type}{scope && ` · ${scope}`}</b><span className="eqa-sub">{d.actor_name} · {new Date(d.decided_at).toLocaleString('vi-VN')}</span></div>
-                <p>{decisionDetail(d.type, d.payload_json)}</p>
-              </li>;
-            })}
-          </ol>
-        </div>
-      </section>
-
+      {detail && <ResultDetail row={detail.row} flags={detail.notes} period={roundLabel(round)} onClose={() => setDetailId(undefined)} />}
       {reimport && <EqaImportModal onClose={() => setReimport(false)} onImported={() => setReimport(false)} />}
       {cancelOpen && <CancelRoundModal view={view} onClose={() => setCancelOpen(false)} />}
     </div>
   );
 }
 
-/** Dòng mở rộng của một kết quả: so với các nhóm đồng đẳng và lưu ý. */
-function ResultDetail({ row, flags }: { row: EqaResultRow; flags: readonly string[] }) {
+function ResultDetail({ row, flags, period, onClose }: {
+  row: EqaResultRow; flags: readonly string[]; period: string; onClose: () => void;
+}) {
   return (
-    <div className="eqa-detail">
-      <div>
-        <h3>So với nhóm đồng đẳng</h3>
-        {row.peer.length ? (
-          <table className="eqa-peer">
-            <thead>
-              <tr><th>Nhóm</th><th className="num">Số PXN</th><th className="num">Trung bình</th><th className="num">SD</th><th className="num">CV</th><th className="num">SDI</th><th className="num">% lệch</th></tr>
-            </thead>
-            <tbody>
-              {row.peer.map((p) => {
-                const groupName = peerGroupName(row, p.level);
-                return (
-                  <tr key={p.level}>
-                    <td>
-                      <span className="eqa-peer-name">{EQA_PEER_LABEL[p.level]}{row.assigned_check?.level === p.level && <span className="pill">Giá trị ấn định</span>}</span>
-                      {groupName && <span className="eqa-sub">{groupName}</span>}
-                    </td>
-                    <td className="num">{p.n ?? '—'}</td>
-                    <td className="num">{rawNum(p.mean)}</td>
-                    <td className="num">{rawNum(p.sd)}</td>
-                    <td className="num">{pctText(p.cv)}</td>
-                    <td className="num">{numText(p.sdi)}</td>
-                    <td className="num">{pctText(p.pct)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        ) : <span className="hint-inline">Báo cáo không có số liệu nhóm.</span>}
-        <p className="eqa-note">SDI = (KQ PXN − trung bình nhóm) / SD nhóm; % lệch so với trung bình nhóm.</p>
+    <Modal title="Chi tiết kết quả ngoại kiểm" placement="right" size="lg" className="rcfg-history-detail-modal eqa-result-drawer"
+      guardUnsaved={false} onClose={onClose}
+      footer={<button type="button" className="btn ghost" onClick={onClose}>Đóng</button>}>
+      <div className="eqa-detail">
+        <section className="panel">
+          <div className="panel-head table-title">
+            <h2>{row.test_name}</h2>
+            <EqaAssessmentTags cls={row.class} notes={flags} />
+          </div>
+          <div className="eqa-section-body">
+            <p className="eqa-result-context">{[row.code, row.unit, row.instrument_name, period, row.sample && `Mẫu ${row.sample}`].filter(Boolean).join(' · ')}</p>
+            <div className="eqa-result-values">
+              <Facts items={[
+                ['KQ PXN', rawNum(row.result)], ['Giá trị ấn định', rawNum(row.assigned)],
+                [row.z_provider === null ? 'z chính thức (QC Lab)' : 'z chính thức', numText(row.z_official)], ['% lệch', teaDisplay(row, 1).deviation],
+              ]} />
+            </div>
+            <Facts items={[
+              ['z nhà cung cấp', numText(row.z_provider)], ['z QC Lab tính', numText(row.z)], ['σp', rawNum(row.sigma_p)],
+            ]} />
+            {row.trend && hasTrend(row) && <div className="eqa-intro-actions">
+              <span>Xu hướng</span><TrendTags signals={row.trend.signals} unsuccessful={row.trend.unsuccessful} />
+            </div>}
+            {row.within_tea !== null && <div className="eqa-intro-actions">
+              <span>So TEa PXN</span><TeaTag row={row} />
+            </div>}
+            {flags.length > 0 && <div className="eqa-detail-notes alert warn">
+              <h3>Lưu ý</h3>
+              <ul className="eqa-list">{flags.map(f => <li key={f}>{f}</li>)}</ul>
+            </div>}
+          </div>
+        </section>
+        <section className="panel">
+          <div className="panel-head table-title"><h2>So với nhóm đồng đẳng</h2></div>
+          {row.peer.length ? <>
+            <div className="eqa-table-wrap" tabIndex={0} role="region" aria-label="Số liệu nhóm đồng đẳng">
+              <table className="eqa-table eqa-center-rest eqa-peer" aria-label="So với nhóm đồng đẳng">
+                <thead>
+                  <tr><th>Nhóm</th><th className="num">Số PXN</th><th className="num">Trung bình</th><th className="num">SD</th><th className="num">CV</th><th className="num">SDI</th><th className="num">% lệch</th></tr>
+                </thead>
+                <tbody>
+                  {row.peer.map((p) => {
+                    const groupName = peerGroupName(row, p.level);
+                    return (
+                      <tr key={p.level}>
+                        <td>
+                          <span className="eqa-peer-name">{EQA_PEER_LABEL[p.level]}{row.assigned_check?.level === p.level && <span className="pill">Giá trị ấn định</span>}</span>
+                          {groupName && <span className="eqa-sub">{groupName}</span>}
+                        </td>
+                        <td className="num">{p.n ?? '—'}</td>
+                        <td className="num">{rawNum(p.mean)}</td>
+                        <td className="num">{rawNum(p.sd)}</td>
+                        <td className="num">{pctText(p.cv)}</td>
+                        <td className="num">{numText(p.sdi)}</td>
+                        <td className="num">{pctText(p.pct)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <p className="eqa-note">SDI = (KQ PXN − trung bình nhóm) / SD nhóm. % lệch được tính so với trung bình nhóm.</p>
+          </> : <p className="eqa-note">Báo cáo không có số liệu nhóm.</p>}
+        </section>
       </div>
-      <div className={`eqa-detail-notes${flags.length ? ' alert warn' : ''}`}>
-        <h3>Lưu ý</h3>
-        {flags.length ? <ul className="eqa-list">{flags.map((f) => <li key={f}>{f}</li>)}</ul> : <span className="hint-inline">Không có.</span>}
-      </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -295,7 +240,10 @@ function CancelRoundModal({ view, onClose }: { view: EqaRoundView; onClose: () =
   }
   return (
     <Modal title="Huỷ đợt ngoại kiểm" size="sm" busy={busy} onClose={onClose}
-      footer={<><button type="button" className="btn ghost" disabled={busy} onClick={onClose}>Quay lại</button><button type="button" className="btn danger" disabled={busy || reason.trim().length < 10} onClick={() => void submit()}>Huỷ đợt</button></>}>
+      footer={<>
+        <BackButton disabled={busy} onBack={onClose} />
+        <button type="button" className="btn danger" disabled={busy || reason.trim().length < 10} onClick={() => void submit()}>Huỷ đợt</button>
+      </>}>
       <p className="eqa-note">Đợt đã huỷ vẫn được lưu để truy xuất nhưng không tính vào thống kê. Dùng khi nhập nhầm đợt hoặc trùng dữ liệu.</p>
       {view.instruments.length > 1 && <p className="eqa-note">Thao tác này huỷ toàn bộ đợt của các máy: {view.instruments.map((i) => i.instrument_name).join(', ')}.</p>}
       <div className="field">

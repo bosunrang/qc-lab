@@ -1,7 +1,8 @@
+import { discardDossierForm, useDossierForm, useDossierDraft } from '../../lib/dossier-drafts';
 // Các phần QUYẾT ĐỊNH của hồ sơ (append-only, có người chịu trách nhiệm):
 // ảnh hưởng kết quả bệnh nhân, cho phép hoạt động trở lại, đánh giá hiệu lực,
 // nộp duyệt/duyệt/trả lại/huỷ. Điều kiện của từng bước do main kiểm.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { DateField } from '../../components/DateField';
 import { EmptyState } from '../../components/EmptyState';
@@ -11,15 +12,15 @@ import { useInvalidField } from '../../lib/useInvalidField';
 import { useFormError } from '../../lib/useFormError';
 import { useNceStore } from '../../store/nce-store';
 import { confirmDialog } from '../../state/dialog-store';
-import { todayIso } from '../../lib/format';
+import { usePageDay } from '../../lib/useBusinessDay';
 import type { NceDecisionRow, NceReleasePreview, NceTechnicalAssessmentInput } from '../../../shared/qc-api';
 import {
   NCE_EFFECTIVENESS_RESULT_LABEL, NCE_MEAN_RESET_LABEL, NCE_PATIENT_OUTCOME_LABEL, NCE_RISK_LEVEL_LABEL,
   NCE_TECHNICAL_ERROR_LABEL, NCE_TECHNICAL_SIGNAL_LABEL,
 } from '../../../main/domain/nce/labels';
-import { nceRerunChoices, nceRiskText, nceRunLabel, type NceRunChoice } from '../../../main/domain/nce/presentation';
+import { nceRerunChoices, nceRiskText, nceRunLabel, nceRunText, type NceRunChoice } from '../../../main/domain/nce/presentation';
 import { useStoreInvalidation } from '../../lib/useStoreInvalidation';
-import { useEditor, type SectionProps } from './DossierContent';
+import { useEditor, useMissingEditor, type SectionProps } from './DossierContent';
 import { dateText, Facts, Field, InlineFieldErrorContext, OptionSelect, runPoints, ScaleSelect, Section, SnapshotTable, timeText } from './shared';
 import { decisionPayload as payload } from './decision-data';
 
@@ -60,7 +61,9 @@ export function TechnicalAssessmentSection(props: SectionProps) {
   const { record, decisions, runs, can } = props.dossier;
   const saveAssessment = useNceStore((s) => s.recordTechnicalAssessment);
   const assessments = decisions.filter((decision) => decision.type === 'technical_assessment');
-  const [form, setForm] = useState<NceTechnicalAssessmentInput | null>(null);
+  const [draftForm, setForm] = useState<NceTechnicalAssessmentInput | null>(null);
+  const form = can.edit ? draftForm : null;
+  const changed = useDossierForm(draftForm, 'technical');
   const [draftVersion, setDraftVersion] = useState(0);
   const formRoot = useRef<HTMLDivElement>(null);
   const [fieldError, setFieldError] = useState<FormError | null>(null);
@@ -100,10 +103,10 @@ export function TechnicalAssessmentSection(props: SectionProps) {
     });
   }
 
-  async function save() {
+  async function save(advance = false) {
     if (!form) return;
     setFieldError(null);
-    if (await props.run((base) => saveAssessment({ ...base, expectedVersion: draftVersion, assessment: form }), {
+    if (await props.run((base) => saveAssessment({ ...base, expectedVersion: props.versionFor(draftVersion), assessment: form }), {
       handleValidationError: (error) => {
         const root = formRoot.current;
         if (!root || root.closest('.nce-stage[hidden]')) return false;
@@ -116,9 +119,10 @@ export function TechnicalAssessmentSection(props: SectionProps) {
         setFieldError({ message: mapped.message, fields: [field] });
         return true;
       },
-    })) { setFieldError(null); setForm(null); }
+    })) { setFieldError(null); setForm(null); if (advance) props.onContinue?.(); }
   }
 
+  useMissingEditor(props, 'technical', can.edit && !form ? startForm : null);
   if (record.source !== 'iqc') {
     return <Section title="Xác minh kỹ thuật"><div className="nce-technical-na"><span className="tag none">Không áp dụng</span><p>Hồ sơ này không phát sinh từ nội kiểm. Bằng chứng kỹ thuật được ghi ở phần điều tra và hành động phù hợp với nguồn sự cố.</p></div></Section>;
   }
@@ -159,55 +163,57 @@ export function TechnicalAssessmentSection(props: SectionProps) {
       })() : !form && <EmptyState size="compact" title="Chưa có đánh giá kỹ thuật" action={can.edit && <button type="button" className="btn ghost" onClick={startForm}>Ghi đánh giá</button>}>Ghi bản chất sai số, bằng chứng xử lý và kết luận xác minh.</EmptyState>}
 
       {form && <InlineFieldErrorContext.Provider value={fieldError ? { field: fieldError.fields[0], id: errorId, message: fieldError.message } : null}><div className="nce-technical-form" ref={formRoot}>
-        {draftVersion !== record.row_version && <p className="nce-editor-warning">Hồ sơ đã được cập nhật ở nơi khác</p>}
+        {props.versionFor(draftVersion) !== record.row_version && <p className="nce-editor-warning">Hồ sơ đã được cập nhật ở nơi khác</p>}
         <section className="nce-technical-form-section" aria-label="Bản chất sai số và bằng chứng">
         <h3>Bản chất sai số và bằng chứng</h3>
-        <div className="nce-technical-mode"><Field label="Bản chất sai số" htmlFor="techNature"><OptionSelect id="techNature" value={form.errorNature} options={NCE_TECHNICAL_ERROR_LABEL} onChange={(value) => set('errorNature', value as NceTechnicalAssessmentInput['errorNature'])} /></Field></div>
+        <div className="nce-technical-mode"><Field label="Bản chất sai số" htmlFor="techNature" required><OptionSelect id="techNature" required value={form.errorNature} options={NCE_TECHNICAL_ERROR_LABEL} onChange={(value) => set('errorNature', value as NceTechnicalAssessmentInput['errorNature'])} /></Field></div>
         <div className="nce-form-grid">
-          <Field label="Phương pháp xác minh" htmlFor="techMethod" wide><textarea id="techMethod" rows={2} value={form.verificationMethod} onChange={(event) => set('verificationMethod', event.target.value)} placeholder="Đối chiếu nhật ký máy, hiệu chuẩn, lô vật liệu, thao tác…" /></Field>
-          <Field label="Xử lý kỹ thuật và bằng chứng sau khắc phục" htmlFor="techEvidence" wide><textarea id="techEvidence" rows={2} value={form.correctiveEvidence} onChange={(event) => set('correctiveEvidence', event.target.value)} /></Field>
+          <Field label="Phương pháp xác minh" htmlFor="techMethod" required><textarea id="techMethod" aria-required="true" rows={2} value={form.verificationMethod} onChange={(event) => set('verificationMethod', event.target.value)} placeholder="Đối chiếu nhật ký máy, hiệu chuẩn, lô vật liệu, thao tác…" /></Field>
+          <Field label="Xử lý kỹ thuật và bằng chứng sau khắc phục" htmlFor="techEvidence" required><textarea id="techEvidence" aria-required="true" rows={2} value={form.correctiveEvidence} onChange={(event) => set('correctiveEvidence', event.target.value)} /></Field>
         </div>
         </section>
 
         <section className="nce-technical-form-section" aria-label="Đánh giá định lượng">
         <h3>Đánh giá định lượng</h3>
-        <div className="nce-technical-mode"><Field label="Cách đánh giá" htmlFor="techMode"><OptionSelect id="techMode" value={form.metricMode} options={METRIC_MODE_LABEL} onChange={(value) => set('metricMode', value as NceTechnicalAssessmentInput['metricMode'])} /></Field></div>
+        <div className="nce-technical-mode"><Field label="Cách đánh giá" htmlFor="techMode" required><OptionSelect id="techMode" required value={form.metricMode} options={METRIC_MODE_LABEL} onChange={(value) => set('metricMode', value as NceTechnicalAssessmentInput['metricMode'])} /></Field></div>
         {form.metricMode === 'calculated' ? <div className="nce-technical-inputs">
           <p className="nce-note">Dùng cùng đơn vị và ghi rõ nguồn. Không dùng một điểm rerun đơn lẻ làm Bias.</p>
-          {prefilled && prefill && <details className="nce-technical-prefill" open>
-            <summary>Số liệu điền sẵn · M{prefill.level} · Lô {prefill.lot}</summary>
+          {prefilled && prefill && <details className="nce-technical-prefill">
+            <summary>Số liệu điền sẵn · M{prefill.level} · Lô {prefill.lot}{prefill.notes.length > 0 && <span className="nce-checklist-hint"> · {prefill.notes.length} lưu ý</span>}</summary>
             <div><p>Đơn vị % so với Mean đích. Bias ổn định và SD tính từ {prefill.sampleCount ?? 0} điểm được chấp nhận trước sự cố; Bias lúc sự cố từ {prefill.incidentCount} điểm của chuỗi vi phạm. Kiểm tra lại và sửa nếu cần trước khi ghi.</p>
             {prefill.notes.map((note) => <p key={note}>{note}</p>)}</div>
           </details>}
           <div className="nce-form-grid nce-technical-input-grid">
-            <Field label="Đơn vị chung" htmlFor="techUnit"><input id="techUnit" value={form.unit} onChange={(event) => set('unit', event.target.value)} /></Field>
-            <Field label="TEa / APS" htmlFor="techTea"><input id="techTea" type="number" step="any" value={form.tea ?? ''} onChange={(event) => set('tea', metricNumber(event.target.value))} /></Field>
-            <Field label="Nguồn TEa / APS và phiên bản" htmlFor="techTeaSource"><input id="techTeaSource" value={form.teaSource} onChange={(event) => set('teaSource', event.target.value)} /></Field>
-            <Field label="Bias ổn định trước sự cố" htmlFor="techStableBias"><input id="techStableBias" type="number" step="any" value={form.stableBias ?? ''} onChange={(event) => set('stableBias', metricNumber(event.target.value))} /></Field>
-            <Field label="Bias lúc sự cố" htmlFor="techIncidentBias"><input id="techIncidentBias" type="number" step="any" value={form.incidentBias ?? ''} onChange={(event) => set('incidentBias', metricNumber(event.target.value))} /></Field>
-            <Field label="Bias sau khắc phục (khi xét Mean/SD)" htmlFor="techPostBias"><input id="techPostBias" type="number" step="any" value={form.postCorrectionBias ?? ''} onChange={(event) => set('postCorrectionBias', metricNumber(event.target.value))} /></Field>
-            <Field label="SD nội bộ" htmlFor="techSd"><input id="techSd" type="number" min="0" step="any" value={form.sd ?? ''} onChange={(event) => set('sd', metricNumber(event.target.value))} /></Field>
-            <Field label="Nguồn / khoảng dữ liệu SD" htmlFor="techSdSource"><input id="techSdSource" value={form.sdSource} onChange={(event) => set('sdSource', event.target.value)} /></Field>
-            <Field label="Độ phân tán quan sát" htmlFor="techDispersion"><input id="techDispersion" type="number" min="0" step="any" value={form.observedDispersion ?? ''} onChange={(event) => set('observedDispersion', metricNumber(event.target.value))} /></Field>
-            <Field label="Cỡ dữ liệu xác minh" htmlFor="techN"><input id="techN" type="number" min="2" step="1" value={form.sampleCount ?? ''} onChange={(event) => set('sampleCount', metricNumber(event.target.value))} /></Field>
+            <Field label="Đơn vị chung" htmlFor="techUnit" required><input id="techUnit" aria-required="true" value={form.unit} onChange={(event) => set('unit', event.target.value)} /></Field>
+            <Field label="TEa / APS" htmlFor="techTea" required><input id="techTea" aria-required="true" type="number" step="any" value={form.tea ?? ''} onChange={(event) => set('tea', metricNumber(event.target.value))} /></Field>
+            <Field label="Nguồn TEa / APS và phiên bản" htmlFor="techTeaSource" required><input id="techTeaSource" aria-required="true" value={form.teaSource} onChange={(event) => set('teaSource', event.target.value)} /></Field>
+            <Field label="Bias ổn định trước sự cố" htmlFor="techStableBias" required><input id="techStableBias" aria-required="true" type="number" step="any" value={form.stableBias ?? ''} onChange={(event) => set('stableBias', metricNumber(event.target.value))} /></Field>
+            <Field label="Bias lúc sự cố" htmlFor="techIncidentBias" required><input id="techIncidentBias" aria-required="true" type="number" step="any" value={form.incidentBias ?? ''} onChange={(event) => set('incidentBias', metricNumber(event.target.value))} /></Field>
+            <Field label="Bias sau khắc phục (khi xét Mean/SD)" htmlFor="techPostBias" required={requiresMeanReview && form.meanResetDecision === 'eligible'}><input id="techPostBias" aria-required={requiresMeanReview && form.meanResetDecision === 'eligible'} type="number" step="any" value={form.postCorrectionBias ?? ''} onChange={(event) => set('postCorrectionBias', metricNumber(event.target.value))} /></Field>
+            <Field label="SD nội bộ" htmlFor="techSd" required><input id="techSd" aria-required="true" type="number" min="0" step="any" value={form.sd ?? ''} onChange={(event) => set('sd', metricNumber(event.target.value))} /></Field>
+            <Field label="Nguồn / khoảng dữ liệu SD" htmlFor="techSdSource" required><input id="techSdSource" aria-required="true" value={form.sdSource} onChange={(event) => set('sdSource', event.target.value)} /></Field>
+            <Field label="Độ phân tán quan sát" htmlFor="techDispersion" required><input id="techDispersion" aria-required="true" type="number" min="0" step="any" value={form.observedDispersion ?? ''} onChange={(event) => set('observedDispersion', metricNumber(event.target.value))} /></Field>
+            <Field label="Cỡ dữ liệu xác minh" htmlFor="techN" required><input id="techN" aria-required="true" type="number" min="2" step="1" value={form.sampleCount ?? ''} onChange={(event) => set('sampleCount', metricNumber(event.target.value))} /></Field>
           </div>
-        </div> : <Field label="Lý do không áp dụng TEa / Bias / SD" htmlFor="techMetricReason" wide><textarea id="techMetricReason" rows={2} value={form.metricReason} onChange={(event) => set('metricReason', event.target.value)} /></Field>}
+        </div> : <Field label="Lý do không áp dụng TEa / Bias / SD" htmlFor="techMetricReason" required wide><textarea id="techMetricReason" aria-required="true" rows={2} value={form.metricReason} onChange={(event) => set('metricReason', event.target.value)} /></Field>}
         </section>
 
         {requiresMeanReview && <div className="nce-technical-mean-form">
           <div><p className="nce-eyebrow">Luật dịch chuyển dài</p><h3>Quyết định riêng về Mean/SD</h3><p>Chỉ xem xét Mean/SD mới khi có thay đổi hợp lệ, đủ số liệu và Bias sau khắc phục không vượt 1/4 TEa.</p></div>
           <div className="nce-form-grid">
-            <Field label="Kết luận" htmlFor="techMean"><OptionSelect id="techMean" value={form.meanResetDecision} options={NCE_MEAN_RESET_LABEL} onChange={(value) => set('meanResetDecision', value as NceTechnicalAssessmentInput['meanResetDecision'])} /></Field>
-            <Field label="Căn cứ" htmlFor="techMeanReason"><input id="techMeanReason" value={form.meanResetReason} onChange={(event) => set('meanResetReason', event.target.value)} /></Field>
-            {form.meanResetDecision === 'eligible' && <Field label="Bằng chứng thay đổi hợp lệ và tập dữ liệu" htmlFor="techMeanEvidence" wide><textarea id="techMeanEvidence" rows={2} value={form.meanResetEvidence} onChange={(event) => set('meanResetEvidence', event.target.value)} /></Field>}
+            <Field label="Kết luận" htmlFor="techMean" required><OptionSelect id="techMean" required value={form.meanResetDecision} options={NCE_MEAN_RESET_LABEL} onChange={(value) => set('meanResetDecision', value as NceTechnicalAssessmentInput['meanResetDecision'])} /></Field>
+            <Field label="Căn cứ" htmlFor="techMeanReason" required><input id="techMeanReason" aria-required="true" value={form.meanResetReason} onChange={(event) => set('meanResetReason', event.target.value)} /></Field>
+            {form.meanResetDecision === 'eligible' && <Field label="Bằng chứng thay đổi hợp lệ và tập dữ liệu" htmlFor="techMeanEvidence" required wide><textarea id="techMeanEvidence" aria-required="true" rows={2} value={form.meanResetEvidence} onChange={(event) => set('meanResetEvidence', event.target.value)} /></Field>}
           </div>
         </div>}
 
         <section className="nce-technical-form-section" aria-label="Kết luận kỹ thuật">
         <h3>Kết luận kỹ thuật</h3>
-        <Field label="Nội dung kết luận" htmlFor="techConclusion" wide><textarea id="techConclusion" rows={3} value={form.technicalConclusion} onChange={(event) => set('technicalConclusion', event.target.value)} placeholder="Nêu sai số đã được kiểm soát hay chưa và căn cứ chuyển sang rà soát bệnh nhân." /></Field>
+        <Field label="Nội dung kết luận" htmlFor="techConclusion" required wide><textarea id="techConclusion" aria-required="true" rows={3} value={form.technicalConclusion} onChange={(event) => set('technicalConclusion', event.target.value)} placeholder="Nêu sai số đã được kiểm soát hay chưa và căn cứ chuyển sang rà soát bệnh nhân." /></Field>
         </section>
-        <div className="nce-form-actions"><button type="button" className="btn ghost sm" disabled={props.pending} onClick={() => { setFieldError(null); setForm(null); }}>Bỏ qua</button><button type="button" className="btn sm" disabled={props.busy} onClick={() => void save()}>Ghi đánh giá kỹ thuật</button></div>
+        <div className="nce-form-actions nce-sticky-actions"><button type="button" className="btn ghost sm" disabled={props.pending} onClick={() => void discardDossierForm(changed, () => { setFieldError(null); setForm(null); })}>Huỷ</button><button type="button" className={props.onContinue ? 'btn ghost sm' : 'btn sm'} disabled={props.busy} onClick={() => void save()}>Ghi đánh giá kỹ thuật</button>
+          {props.onContinue && <button type="button" className="btn" disabled={props.busy} onClick={() => void save(true)}>Lưu và tiếp tục →</button>}
+        </div>
       </div></InlineFieldErrorContext.Provider>}
     </Section>
   );
@@ -258,7 +264,9 @@ export function PatientImpactSection(props: SectionProps) {
   const { record, decisions, suspect_window: window_, can } = props.dossier;
   const recordImpact = useNceStore((s) => s.recordPatientImpact);
   const impacts = decisions.filter((d) => d.type === 'patient_impact');
-  const [form, setForm] = useState<ImpactPayload | null>(null);
+  const [draftForm, setForm] = useState<ImpactPayload | null>(null);
+  const form = can.patient_impact ? draftForm : null;
+  const changed = useDossierForm(draftForm, 'impact');
   const [draftVersion, setDraftVersion] = useState(0);
   const formRoot = useRef<HTMLDivElement>(null);
   const [fieldError, setFieldError] = useState<FormError | null>(null);
@@ -279,10 +287,10 @@ export function PatientImpactSection(props: SectionProps) {
     setFieldError(null);
     setForm((current) => current ? { ...current, [key]: value } : current);
   }
-  async function save() {
+  async function save(advance = false) {
     if (!form) return;
     setFieldError(null);
-    const ok = await props.run((base) => recordImpact({ ...base, expectedVersion: draftVersion, impact: { ...form, resultCount: form.resultCount } }), {
+    const ok = await props.run((base) => recordImpact({ ...base, expectedVersion: props.versionFor(draftVersion), impact: { ...form, resultCount: form.resultCount } }), {
       handleValidationError: (error) => {
         const root = formRoot.current;
         if (!root || root.closest('.nce-stage[hidden]')) return false;
@@ -296,8 +304,9 @@ export function PatientImpactSection(props: SectionProps) {
         return true;
       },
     });
-    if (ok) { setFieldError(null); setForm(null); }
+    if (ok) { setFieldError(null); setForm(null); if (advance) props.onContinue?.(); }
   }
+  useMissingEditor(props, 'impact', can.patient_impact && !form ? startForm : null);
   return (
     <Section title="Ảnh hưởng kết quả bệnh nhân"
       actions={can.patient_impact && impacts.length > 0 && !form ? <button type="button" className="btn ghost sm" onClick={startForm}>Ghi quyết định mới</button> : null}>
@@ -306,8 +315,8 @@ export function PatientImpactSection(props: SectionProps) {
           <h3>Phạm vi cần rà soát</h3>
           {window_ ? (
             <dl className="nce-impact-window">
-              <div><dt>Bắt đầu</dt><dd>{window_.last_accepted ? <><span>Sau lần QC đạt cuối</span><strong>{dateText(window_.last_accepted.date)}</strong>{window_.last_accepted.runId && <small>Lần {window_.last_accepted.runId}</small>}</> : 'Từ lần chạy đầu tiên đang có'}</dd></div>
-              <div><dt>Kết thúc</dt><dd>{window_.rerun ? <><span>Trước lần QC chạy lại</span><strong>{dateText(window_.rerun.date)}</strong>{window_.rerun.runId && <small>Lần {window_.rerun.runId}</small>}</> : 'Đến khi cho phép hoạt động trở lại'}</dd></div>
+              <div><dt>Bắt đầu</dt><dd>{window_.last_accepted ? <><span>Sau lần QC đạt cuối</span><strong>{dateText(window_.last_accepted.date)}</strong>{window_.last_accepted.runId && <small title={window_.last_accepted.runId}>Lần {nceRunText(window_.last_accepted)}</small>}</> : 'Từ lần chạy đầu tiên đang có'}</dd></div>
+              <div><dt>Kết thúc</dt><dd>{window_.rerun ? <><span>Trước lần QC chạy lại</span><strong>{dateText(window_.rerun.date)}</strong>{window_.rerun.runId && <small title={window_.rerun.runId}>Lần {nceRunText(window_.rerun)}</small>}</> : 'Đến khi cho phép hoạt động trở lại'}</dd></div>
               <div><dt>Lần chạy QC</dt><dd><strong>{window_.runs.length} lần</strong><small>Trong khoảng cần rà soát</small></dd></div>
             </dl>
           ) : <p className="nce-note">Chưa xác định được khoảng nghi ngờ từ dữ liệu QC của hồ sơ.</p>}
@@ -331,20 +340,21 @@ export function PatientImpactSection(props: SectionProps) {
           {can.edit && !can.patient_impact && <p className="hint-inline">Bạn cần được cấp quyền đánh giá ảnh hưởng bệnh nhân để ghi quyết định. Liên hệ quản trị viên để cấp quyền.</p>}
           {form && <InlineFieldErrorContext.Provider value={fieldError ? { field: fieldError.fields[0], id: errorId, message: fieldError.message } : null}><div className="nce-impact-form" ref={formRoot}>
             <h3>Ghi quyết định</h3>
-            {draftVersion !== record.row_version && <p className="nce-editor-warning">Hồ sơ đã được cập nhật ở nơi khác</p>}
+            {props.versionFor(draftVersion) !== record.row_version && <p className="nce-editor-warning">Hồ sơ đã được cập nhật ở nơi khác</p>}
             <div className="nce-form-grid nce-impact-form-grid">
-              <Field label="Kết luận" htmlFor="impOutcome"><OptionSelect id="impOutcome" value={form.outcome} options={outcomes} placeholder="— Chọn kết luận —" onChange={(v) => set('outcome', v)} /></Field>
-              <Field label={form.outcome === 'reported_corrected' ? 'Số kết quả bị ảnh hưởng' : 'Số kết quả đã rà soát'} htmlFor="impCount"><input id="impCount" type="number" min={0} value={form.resultCount ?? ''} onChange={(e) => set('resultCount', e.target.value === '' ? null : Number(e.target.value))} /></Field>
-              <Field label="Căn cứ / cách rà soát" htmlFor="impDesc" wide><textarea id="impDesc" rows={3} value={form.description} onChange={(e) => set('description', e.target.value)} /></Field>
+              <Field label="Kết luận" htmlFor="impOutcome" required><OptionSelect id="impOutcome" required value={form.outcome} options={outcomes} placeholder="— Chọn kết luận —" onChange={(v) => set('outcome', v)} /></Field>
+              <Field label={form.outcome === 'reported_corrected' ? 'Số kết quả bị ảnh hưởng' : 'Số kết quả đã rà soát'} htmlFor="impCount" required={record.source === 'iqc' || form.outcome === 'reported_corrected' || (!!record.eqa_result_id && form.outcome !== 'not_applicable')}><input id="impCount" aria-required={record.source === 'iqc' || form.outcome === 'reported_corrected' || (!!record.eqa_result_id && form.outcome !== 'not_applicable')} type="number" min={0} value={form.resultCount ?? ''} onChange={(e) => set('resultCount', e.target.value === '' ? null : Number(e.target.value))} /></Field>
+              <Field label="Căn cứ / cách rà soát" htmlFor="impDesc" required wide><textarea id="impDesc" aria-required="true" rows={3} value={form.description} onChange={(e) => set('description', e.target.value)} /></Field>
               {form.outcome === 'reported_corrected' && <>
-                <Field label="Mã phiếu sửa báo cáo / tham chiếu" htmlFor="impRef" wide><input id="impRef" value={form.reference} onChange={(e) => set('reference', e.target.value)} /></Field>
-                <Field label="Đã thông báo cho ai, khi nào, qua kênh nào" htmlFor="impNotified" wide><input id="impNotified" value={form.notified} onChange={(e) => set('notified', e.target.value)} /></Field>
+                <Field label="Mã phiếu sửa báo cáo / tham chiếu" htmlFor="impRef" required wide><input id="impRef" aria-required="true" value={form.reference} onChange={(e) => set('reference', e.target.value)} /></Field>
+                <Field label="Đã thông báo cho ai, khi nào, qua kênh nào" htmlFor="impNotified" required wide><input id="impNotified" aria-required="true" value={form.notified} onChange={(e) => set('notified', e.target.value)} /></Field>
               </>}
             </div>
             <p className="nce-impact-privacy">Chỉ ghi mã tham chiếu cần thiết; không nhập thông tin định danh người bệnh.</p>
-            <div className="nce-form-actions">
-              <button type="button" className="btn ghost sm" disabled={props.pending} onClick={() => { setFieldError(null); setForm(null); }}>Bỏ qua</button>
-              <button type="button" className="btn sm" disabled={props.busy} onClick={() => void save()}>Ghi quyết định</button>
+            <div className="nce-form-actions nce-sticky-actions">
+              <button type="button" className="btn ghost sm" disabled={props.pending} onClick={() => void discardDossierForm(changed, () => { setFieldError(null); setForm(null); })}>Huỷ</button>
+              <button type="button" className={props.onContinue ? 'btn ghost sm' : 'btn sm'} disabled={props.busy} onClick={() => void save()}>Ghi quyết định</button>
+              {props.onContinue && <button type="button" className="btn" disabled={props.busy} onClick={() => void save(true)}>Lưu và tiếp tục →</button>}
             </div>
           </div></InlineFieldErrorContext.Provider>}
         </div>
@@ -391,7 +401,7 @@ function useRerunOptions(testId: string | null, failures: { date: string; runId:
   return { choices, loading, error, refresh, revision };
 }
 
-export function ReleaseSection(props: SectionProps) {
+export function ReleaseSection(props: SectionProps & { onReady: (ready: boolean) => void }) {
   const { record, runs, decisions, can } = props.dossier;
   const { release, previewRelease } = useNceStore(useShallow((s) => ({ release: s.release, previewRelease: s.previewRelease })));
   const decision = decisions.find((d) => d.type === 'release');
@@ -409,10 +419,13 @@ export function ReleaseSection(props: SectionProps) {
   const [previewError, setPreviewError] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
   const [draftVersion, setDraftVersion] = useState<number | null>(null);
+  const modified = !!(runKey || reason || lotChangeNote || notApplicable);
+  useEffect(() => { if (!modified) setDraftVersion(null); }, [modified]);
+  useDossierDraft(open && modified, 'release');
   const releaseError = useFormError({ 'missing-rerun': 'relRun', 'invalid-rerun': 'relRun', 'missing-reason': 'relReason', 'rerun-lot-change': 'relLot' });
   const chosen = options.find((o) => o.key === runKey) ?? null;
   const iqc = record.source === 'iqc';
-  const prerequisites = props.dossier.missing.filter((item) => !item.code.includes('rerun'));
+  const prerequisites = props.dossier.missing.filter((item) => item.code !== 'missing-rerun');
   const chosenDate = chosen?.date, chosenRunId = chosen?.runId;
 
   // Tính lại preview khi QC đổi hoặc giải thích đổi lô đổi; bỏ phản hồi cũ
@@ -430,10 +443,21 @@ export function ReleaseSection(props: SectionProps) {
     return () => { alive = false; };
   }, [record.id, open, can.release, chosenDate, chosenRunId, lotChangeNote, candidates.loading, candidates.revision, previewRelease]);
 
+  const otherDrafts = props.dirtySteps.some(step => step !== 'release');
+  const stale = modified && draftVersion !== null && props.versionFor(draftVersion) !== record.row_version;
+  const ready = open && can.release && !otherDrafts && !stale && !candidates.loading && !previewLoading && !prerequisites.length
+    && reason.trim().length >= (iqc ? 5 : 10) && (!iqc || !!chosen) && (!runKey || !!chosen)
+    && (!chosen || (preview?.ok === true && !preview.impact_problems.length));
+  const { onReady } = props;
+  useLayoutEffect(() => { onReady(ready); }, [ready, onReady]);
+  function discard() {
+    setRunKey(''); setLotChangeNote(''); setReason(''); setNotApplicable(false);
+    setDraftVersion(null); setPreview(null); releaseError.clear();
+  }
   async function submit() {
     const target = chosen ? `Từ lần chạy ${chosen.label}, luật Westgard nhiều lần chạy và CUSUM bắt đầu chuỗi mới; ` : '';
-    if (!(await confirmDialog(`${target}hồ sơ sẽ không huỷ được nữa. Cho phép hoạt động trở lại?`, { title: 'Cho phép hoạt động trở lại', confirmLabel: 'Cho phép', cancelLabel: 'Quay lại' }))) return;
-    await props.run((base) => release({ ...base, expectedVersion: draftVersion ?? record.row_version, release: { reason, rerun: chosen ? { date: chosen.date, runId: chosen.runId } : null, lotChangeNote, notApplicable: !chosen && notApplicable } }), { handleValidationError: releaseError.handle });
+    if (!(await confirmDialog(`${target}hồ sơ sẽ không huỷ được nữa. Cho phép hoạt động trở lại?`, { title: 'Cho phép hoạt động trở lại', confirmLabel: 'Cho phép', cancelAsBack: true }))) return;
+    await props.run((base) => release({ ...base, expectedVersion: props.versionFor(draftVersion ?? record.row_version), release: { reason, rerun: chosen ? { date: chosen.date, runId: chosen.runId } : null, lotChangeNote, notApplicable: !chosen && notApplicable } }), { handleValidationError: releaseError.handle });
   }
 
   if (decision) {
@@ -454,9 +478,10 @@ export function ReleaseSection(props: SectionProps) {
             </div>
             {p.lotChangeNote && <div className="nce-release-record-field nce-release-lot-note"><p className="nce-eyebrow">Giải thích đổi lô</p><p>{p.lotChangeNote}</p></div>}
           </div>
+          {props.dossier.missing.some(item => item.code.startsWith('recheck-')) && <div className="alert warn" role="alert">Bằng chứng đã lưu tại thời điểm quyết định. Dữ liệu QC hiện tại cần kiểm tra lại.<ul className="nce-list">{props.dossier.missing.filter(item => item.code.startsWith('recheck-')).map(item => <li key={item.message}>{item.message}</li>)}</ul></div>}
           {rerunRun && (
             <div className="nce-release-evidence">
-              <div><p className="nce-eyebrow">Bằng chứng QC xác minh</p><h3>{nceRunLabel({ date: rerunRun.date, runId: rerunRun.run_id })}</h3></div>
+              <div><p className="nce-eyebrow">Bằng chứng QC xác minh</p><h3 title={rerunRun.run_id}>{nceRunLabel({ date: rerunRun.date, runId: rerunRun.run_id })}</h3></div>
               <div className="nce-release-evidence-table"><SnapshotTable points={runPoints(rerunRun)} /></div>
             </div>
           )}
@@ -465,26 +490,34 @@ export function ReleaseSection(props: SectionProps) {
       </Section>
     );
   }
-  if (!open) return null;
+  if (!open) {
+    const cancelled = decisions.find(d => d.type === 'cancel');
+    return <Section title="Cho phép hoạt động trở lại">
+      <p className="nce-note">{record.status === 'cancelled' ? 'Hồ sơ đã huỷ trước khi có quyết định cho hoạt động trở lại.' : 'Hồ sơ chưa lưu quyết định cho hoạt động trở lại.'}</p>
+      {cancelled && <Facts items={[[ 'Người huỷ', cancelled.actor_name ], ['Thời gian huỷ', timeText(cancelled.decided_at)], ['Lý do huỷ', payload<{ reason: string }>(cancelled).reason]]} />}
+    </Section>;
+  }
   return (
     <Section title="Cho phép hoạt động trở lại">
       <div className="nce-release-intro">
+        <strong className="nce-release-permission">{can.release ? 'Bạn có quyền quyết định cho hoạt động trở lại' : 'Bạn chưa được cấp quyền cho hoạt động trở lại'}</strong>
         {/* Ngoại kiểm phát hiện muộn so với ngày chạy mẫu: căn cứ là hiệu năng hiện tại. */}
-        <p>{record.eqa_result_id
+        <p>{record.source === 'eqa'
           ? 'Ngoại kiểm phản ánh lần chạy mẫu đã qua: chỉ cho tiếp tục khi nội kiểm hiện tại đạt đủ các mức theo SOP; ghi kết quả chạy lại mẫu lưu nếu còn.'
-          : 'Chỉ cho phép hoạt động trở lại khi QC xác minh sau xử lý đạt yêu cầu và đủ các mức theo SOP.'}</p>
+          : iqc ? 'Chỉ cho phép hoạt động trở lại khi QC xác minh sau xử lý đạt yêu cầu và đủ các mức theo SOP.'
+          : 'Xem xét phạm vi sự cố và ghi căn cứ cho hoạt động trở lại. Nếu không phải dừng dịch vụ, chọn xác nhận bên dưới và ghi rõ lý do.'}</p>
         <p>Quyết định này không đồng nghĩa cho trả các kết quả cũ đang giữ hoặc đóng hồ sơ CAPA.</p>
       </div>
-      {!can.release ? <p className="hint-inline">Bạn cần được cấp quyền cho phép hoạt động trở lại. Liên hệ quản trị viên để cấp quyền.</p> : (
+      {!can.release ? <p className="hint-inline">Chuyển hồ sơ cho người có thẩm quyền để xem xét.</p> : (
         <div className="nce-release-flow" ref={releaseError.rootRef}>
           <FormErrorMessage rootRef={releaseError.rootRef} error={releaseError.error} id={releaseError.errorId} />
           {record.test_id && (
             <div className="nce-release-choice">
               <div className="nce-release-selector">
-                <Field label={iqc ? 'Lần chạy QC xác minh (rerun)' : 'Lần chạy QC xác minh (nếu có)'} htmlFor="relRun">
-                  <select id="relRun" disabled={candidates.loading} value={chosen ? runKey : ''} onChange={(e) => { releaseError.clear(); setDraftVersion((v) => v ?? record.row_version); setPreview(null); setRunKey(e.target.value); }}>
+                <Field label={iqc ? 'Lần chạy QC xác minh (rerun)' : 'Lần chạy QC xác minh (nếu có)'} htmlFor="relRun" required={iqc}>
+                  <select id="relRun" title={chosen?.runId} aria-required={iqc} disabled={candidates.loading} value={chosen ? runKey : ''} onChange={(e) => { releaseError.clear(); setDraftVersion((v) => v ?? record.row_version); setPreview(null); setRunKey(e.target.value); }}>
                     <option value="">{candidates.loading ? '— Đang tải các lần QC —' : options.length ? '— Chọn lần QC để đánh giá —' : '— Chưa có lần QC phù hợp để chọn —'}</option>
-                    {options.map((o) => <option key={o.key} value={o.key}>{o.label} · {o.levels.map((l) => `M${l}`).join(', ')}</option>)}
+                    {options.map((o) => <option key={o.key} value={o.key} title={o.runId}>{o.label} · {o.levels.map((l) => `M${l}`).join(', ')}</option>)}
                   </select>
                 </Field>
                 <button type="button" className="btn ghost sm" disabled={candidates.loading} onClick={candidates.refresh}>Cập nhật lần chạy QC</button>
@@ -522,17 +555,21 @@ export function ReleaseSection(props: SectionProps) {
             </div>
           )}
           {preview && preview.lot_changed_levels.length > 0 && (
-            <Field label="Giải thích dùng lô QC khác lần chạy khởi đầu" htmlFor="relLot" wide><input id="relLot" value={lotChangeNote} onChange={(e) => { releaseError.clear(); setDraftVersion((v) => v ?? record.row_version); setLotChangeNote(e.target.value); }} /></Field>
+            <Field label="Giải thích dùng lô QC khác lần chạy khởi đầu" htmlFor="relLot" required wide><input id="relLot" aria-required="true" value={lotChangeNote} onChange={(e) => { releaseError.clear(); setDraftVersion((v) => v ?? record.row_version); setLotChangeNote(e.target.value); }} /></Field>
           )}
           {!iqc && !chosen && (
-            <label className="nce-check nce-field-wide"><input type="checkbox" checked={notApplicable} onChange={(e) => setNotApplicable(e.target.checked)} /> Không phải dừng dịch vụ (ghi lý do ở dưới)</label>
+            <label className="nce-check nce-field-wide"><input type="checkbox" checked={notApplicable} onChange={(e) => { setDraftVersion(v => v ?? record.row_version); setNotApplicable(e.target.checked); }} /> Không phải dừng dịch vụ (ghi lý do ở dưới)</label>
           )}
           <div className="nce-release-decision">
             <h3>Xác nhận cho phép hoạt động trở lại</h3>
-            <Field label="Căn cứ cho phép hoạt động trở lại" htmlFor="relReason"><textarea id="relReason" rows={2} value={reason} onChange={(e) => { releaseError.clear(); setDraftVersion((v) => v ?? record.row_version); setReason(e.target.value); }} /></Field>
+            <Field label="Căn cứ cho phép hoạt động trở lại" htmlFor="relReason" required><textarea id="relReason" aria-required="true" rows={2} value={reason} onChange={(e) => { releaseError.clear(); setDraftVersion((v) => v ?? record.row_version); setReason(e.target.value); }} /></Field>
             {!!prerequisites.length && <div className="alert warn nce-release-prerequisites"><p>Trước khi cho hoạt động trở lại, cần hoàn tất:</p><ul className="nce-list">{prerequisites.map((item) => <li key={item.code}>{item.message}</li>)}</ul></div>}
-            <div className="nce-form-actions">
-              <button type="button" className="btn" disabled={props.busy || candidates.loading || previewLoading || !!prerequisites.length || reason.trim().length < (iqc ? 5 : 10) || (iqc && !chosen) || (!!chosen && (preview?.ok !== true || preview.impact_problems.length > 0))} onClick={() => void submit()}>Cho phép hoạt động trở lại</button>
+            {stale && <p className="nce-draft-note">Hồ sơ đã thay đổi ở nơi khác. Đối chiếu nội dung rồi bỏ thay đổi và chọn lại căn cứ.</p>}
+            {otherDrafts && <p className="nce-draft-note">Lưu hoặc bỏ thay đổi ở các bước có bản nháp trước khi quyết định.</p>}
+            {runKey && !chosen && !candidates.loading && <p className="nce-draft-note">Lần QC đã chọn không còn khả dụng. Chọn lại hoặc bỏ thay đổi.</p>}
+            <div className="nce-form-actions nce-sticky-actions">
+              {modified && <button type="button" className="btn ghost" disabled={props.pending} onClick={() => void discardDossierForm(modified, discard)}>Huỷ</button>}
+              <button type="button" className="btn" disabled={props.busy || !ready} onClick={() => void submit()}>Cho phép hoạt động trở lại</button>
             </div>
           </div>
         </div>
@@ -562,32 +599,38 @@ function EffectivenessRecord({ row }: { row: NceDecisionRow }) {
 }
 
 export function EffectivenessSection(props: SectionProps) {
+  const today = usePageDay();
   const { record, decisions, can } = props.dossier;
   const reviewStore = useNceStore((s) => s.reviewEffectiveness);
   const reviews = decisions.filter((d) => d.type === 'effectiveness');
-  const editor = useEditor(props, () => ({ effectivenessCriteria: record.effectiveness_criteria, effectivenessReviewDue: record.effectiveness_review_due }), { 'invalid-review-due': 'effDue' });
-  const [form, setForm] = useState<ReviewPayload | null>(null);
+  const editor = useEditor(props, 'capa', () => ({ effectivenessCriteria: record.effectiveness_criteria, effectivenessReviewDue: record.effectiveness_review_due }), { 'invalid-review-due': 'effDue' });
+  const [draftForm, setForm] = useState<ReviewPayload | null>(null);
+  const form = can.review_effectiveness ? draftForm : null;
+  const changed = useDossierForm(draftForm, 'capa');
   const [draftVersion, setDraftVersion] = useState(0);
   const reviewError = useFormError({
     'invalid-result': 'revResult', 'invalid-review-date': 'revDate', 'review-before-action': 'revDate',
     'missing-evidence': 'revEvidence', 'missing-residual': ['revS', 'revP', 'revL', 'revB'],
     'residual-above-initial': ['revS', 'revP'],
   });
-  const d = editor.draft;
+  const d = can.edit ? editor.draft : null;
   async function save() {
     if (!form) return;
-    if (await props.run((base) => reviewStore({ ...base, expectedVersion: draftVersion, review: form }), { handleValidationError: reviewError.handle })) { setForm(null); props.onSaved?.(); }
+    if (await props.run((base) => reviewStore({ ...base, expectedVersion: props.versionFor(draftVersion), review: form }), { handleValidationError: reviewError.handle })) { setForm(null); props.onSaved?.(); }
   }
+  const startReview = () => { reviewError.clear(); setDraftVersion(record.row_version); setForm({ result: '', reviewedAt: today, evidence: '', residualSeverity: 0, residualProbability: 0, residualLevel: '', residualBasis: '' }); };
+  useMissingEditor(props, 'criteria', can.edit && !d ? editor.begin : null);
+  useMissingEditor(props, 'effectiveness', can.review_effectiveness && !form ? startReview : null);
   const reviewAction = can.review_effectiveness && !form
-    ? <button type="button" className="btn ghost sm" onClick={() => { reviewError.clear(); setDraftVersion(record.row_version); setForm({ result: '', reviewedAt: todayIso(), evidence: '', residualSeverity: 0, residualProbability: 0, residualLevel: '', residualBasis: '' }); }}>Ghi đánh giá hiệu lực</button>
+    ? <button type="button" className="btn ghost sm" onClick={startReview}>Ghi đánh giá hiệu lực</button>
     : null;
   return (
-    <Section title="Đánh giá hiệu lực và nguy cơ còn lại" actions={<>{editor.actions(can.edit)}{reviews.length > 0 && reviewAction}</>} disclosure={props.disclosure} headingLevel={props.headingLevel}>
+    <Section group="effectiveness" title="Đánh giá hiệu lực và nguy cơ còn lại" actions={<>{editor.actions(can.edit)}{reviews.length > 0 && reviewAction}</>} disclosure={props.disclosure} headingLevel={props.headingLevel}>
       {props.dossier.missing.some((item) => item.code === 'effectiveness-basis-changed') && <div className="alert warn">Đánh giá cũ vẫn lưu trong lịch sử nhưng không còn khớp nội dung hiện tại. Rà soát tiêu chí, nguy cơ, hành động rồi ghi đánh giá mới.</div>}
       {d ? (
         <div className="nce-capa-form" ref={editor.formRoot}>
           <FormErrorMessage rootRef={editor.formRoot} error={editor.fieldError} id={editor.errorId} />
-          <Field label="Tiêu chí đánh giá hiệu lực (đặt trước khi đánh giá)" htmlFor="effCrit" wide><textarea id="effCrit" rows={2} value={d.effectivenessCriteria} onChange={(e) => editor.set('effectivenessCriteria', e.target.value)} /></Field>
+          <Field label="Tiêu chí đánh giá hiệu lực (đặt trước khi đánh giá)" htmlFor="effCrit" required={record.tier === 'capa'} wide><textarea id="effCrit" aria-required={record.tier === 'capa'} rows={2} value={d.effectivenessCriteria} onChange={(e) => editor.set('effectivenessCriteria', e.target.value)} /></Field>
           <DateField label="Ngày dự kiến đánh giá" id="effDue" value={d.effectivenessReviewDue} onChange={(v) => editor.set('effectivenessReviewDue', v)} />
         </div>
       ) : (
@@ -607,22 +650,22 @@ export function EffectivenessSection(props: SectionProps) {
         <div className="nce-capa-form nce-subform" ref={reviewError.rootRef}>
           <FormErrorMessage rootRef={reviewError.rootRef} error={reviewError.error} id={reviewError.errorId} />
           <h4>Ghi đánh giá hiệu lực</h4>
-          {draftVersion !== record.row_version && <p className="nce-editor-warning">Hồ sơ đã được cập nhật ở nơi khác</p>}
+          {props.versionFor(draftVersion) !== record.row_version && <p className="nce-editor-warning">Hồ sơ đã được cập nhật ở nơi khác</p>}
           <div className="nce-form-grid">
-          <Field label="Kết luận" htmlFor="revResult"><OptionSelect id="revResult" value={form.result} options={NCE_EFFECTIVENESS_RESULT_LABEL} placeholder="— Chọn —" onChange={(v) => setForm({ ...form, result: v })} /></Field>
-          <DateField label="Ngày đánh giá" id="revDate" value={form.reviewedAt} onChange={(v) => setForm({ ...form, reviewedAt: v })} />
+          <Field label="Kết luận" htmlFor="revResult" required><OptionSelect id="revResult" required value={form.result} options={NCE_EFFECTIVENESS_RESULT_LABEL} placeholder="— Chọn —" onChange={(v) => setForm({ ...form, result: v })} /></Field>
+          <DateField required label="Ngày đánh giá" id="revDate" value={form.reviewedAt} onChange={(v) => setForm({ ...form, reviewedAt: v })} />
           </div>
-          <Field label="Bằng chứng theo tiêu chí đã đặt" htmlFor="revEvidence" wide><textarea id="revEvidence" rows={2} value={form.evidence} onChange={(e) => setForm({ ...form, evidence: e.target.value })} /></Field>
+          <Field label="Bằng chứng theo tiêu chí đã đặt" htmlFor="revEvidence" required wide><textarea id="revEvidence" aria-required="true" rows={2} value={form.evidence} onChange={(e) => setForm({ ...form, evidence: e.target.value })} /></Field>
           {form.result === 'effective' && <>
             <div className="nce-form-grid nce-capa-risk-grid">
-            <Field label="Mức độ còn lại (1–5)" htmlFor="revS"><ScaleSelect id="revS" value={form.residualSeverity} onChange={(v) => setForm({ ...form, residualSeverity: v })} /></Field>
-            <Field label="Khả năng xảy ra còn lại (1–5)" htmlFor="revP"><ScaleSelect id="revP" value={form.residualProbability} onChange={(v) => setForm({ ...form, residualProbability: v })} /></Field>
-            <Field label="Phân loại nguy cơ còn lại" htmlFor="revL"><OptionSelect id="revL" value={form.residualLevel} options={NCE_RISK_LEVEL_LABEL} placeholder="— Chọn —" onChange={(v) => setForm({ ...form, residualLevel: v })} /></Field>
+            <Field label="Mức độ còn lại (1–5)" htmlFor="revS" required><ScaleSelect id="revS" required value={form.residualSeverity} onChange={(v) => setForm({ ...form, residualSeverity: v })} /></Field>
+            <Field label="Khả năng xảy ra còn lại (1–5)" htmlFor="revP" required><ScaleSelect id="revP" required value={form.residualProbability} onChange={(v) => setForm({ ...form, residualProbability: v })} /></Field>
+            <Field label="Phân loại nguy cơ còn lại" htmlFor="revL" required><OptionSelect id="revL" required value={form.residualLevel} options={NCE_RISK_LEVEL_LABEL} placeholder="— Chọn —" onChange={(v) => setForm({ ...form, residualLevel: v })} /></Field>
             </div>
-            <Field label="Căn cứ đánh giá lại" htmlFor="revB"><input id="revB" value={form.residualBasis} onChange={(e) => setForm({ ...form, residualBasis: e.target.value })} /></Field>
+            <Field label="Căn cứ đánh giá lại" htmlFor="revB" required><input id="revB" aria-required="true" value={form.residualBasis} onChange={(e) => setForm({ ...form, residualBasis: e.target.value })} /></Field>
           </>}
-          <div className="nce-form-actions nce-field-wide">
-            <button type="button" className="btn ghost sm" disabled={props.pending} onClick={() => setForm(null)}>Bỏ qua</button>
+          <div className="nce-form-actions nce-sticky-actions nce-field-wide">
+            <button type="button" className="btn ghost sm" disabled={props.pending} onClick={() => void discardDossierForm(changed, () => setForm(null))}>Huỷ</button>
             <button type="button" className="btn sm" disabled={props.busy} onClick={() => void save()}>Ghi đánh giá</button>
           </div>
         </div>

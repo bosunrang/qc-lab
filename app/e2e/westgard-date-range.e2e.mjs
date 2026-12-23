@@ -1,8 +1,130 @@
+import { checkRoles } from './ui-roles.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
+import ExcelJS from 'exceljs';
 import { writeFileSync } from 'node:fs';
 import { bootstrapAndLogin, countIpcCalls, launchApp, openPage, seedOperationalTest } from './helpers.mjs';
+
+test('Westgard phân trang theo từng mức và giữ đầu bảng trong tầm nhìn khi đổi trang', { timeout: 90_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const { testId } = await seedOperationalTest(page);
+    await page.evaluate(async id => {
+      const api = window.qcApi;
+      const { today } = await api.getBusinessClock();
+      for (let run = 1; run <= 29; run++) {
+        const result = await api.addPoint({ data: { testId: id, level: 1, date: today, runId: String(run), val: 5 } });
+        if (!result.ok) throw Error(result.error.message);
+      }
+    }, testId);
+    await openPage(page, 'Phân tích Westgard');
+    const filter = page.getByRole('group', { name: 'Lọc điểm QC mức 1', exact: true });
+    await filter.getByRole('button', { name: /Tất cả/ }).click();
+    const footer = page.getByRole('navigation', { name: 'Phân trang điểm QC mức 1', exact: true });
+    const before = footer.getByRole('button', { name: 'Trang trước' });
+    const after = footer.getByRole('button', { name: 'Trang sau' });
+    const range = footer.getByRole('status');
+    assert.equal(await range.innerText(), '1–25 / 29 điểm');
+    assert.equal(await before.isDisabled(), true);
+    assert.equal(await footer.locator('button svg').count(), 2);
+    const [left, right] = await Promise.all([range.boundingBox(), after.boundingBox()]);
+    assert.ok(Math.abs(left.y + left.height / 2 - right.y - right.height / 2) < 1, 'số điểm và nút phân trang cùng hàng');
+    await after.click();
+    assert.equal(await range.innerText(), '26–29 / 29 điểm');
+    assert.equal(await footer.locator('[aria-current="page"]').innerText(), '2 / 2');
+    assert.equal(await after.isDisabled(), true);
+    assert.equal(await page.locator('.wg-table tbody tr').count(), 4);
+    const header = await page.locator('main .head').boundingBox();
+    assert.ok((await filter.boundingBox()).y >= header.y + header.height, 'tiêu đề trang không che bộ lọc');
+    await before.click();
+    assert.equal(await range.innerText(), '1–25 / 29 điểm');
+    await filter.getByRole('button', { name: /Cảnh báo/ }).click();
+    assert.equal(await range.innerText(), '0–0 / 0 điểm');
+    assert.ok(await before.isDisabled() && await after.isDisabled());
+    assert.deepEqual(errors, []);
+  } finally {
+    await app.close();
+  }
+});
+
+test('Westgard sáu mức dùng đúng mặc định và chỉ nạp một lượt sau khi đổi luật', { timeout: 90_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    await openPage(page, 'Cấu hình chung');
+    await page.evaluate(async () => {
+      const api = window.qcApi;
+      const must = result => {
+        if (!result.ok) throw Error(result.error.message);
+        return result.data;
+      };
+      const { today } = await api.getBusinessClock();
+      const instrument = must(await api.saveInstrument({ data: { name: 'Máy sáu mức' } }));
+      const assay = must(await api.saveTest({ data: { name: 'QC sáu mức', instrumentId: instrument.id, cusumOn: true } }));
+      const lots = [];
+      for (let level = 1; level <= 6; level++) {
+        lots.push(must(await api.saveLot({ data: { lotNo: 'QC-WG-' + level, level } })));
+      }
+      must(await api.saveLotGroup({ data: { name: 'Nhóm sáu mức', lotIds: lots.map(lot => lot.id) } }));
+      must(await api.savePanel({ data: { name: 'Panel sáu mức', instrumentId: instrument.id, testIds: [assay.id] } }));
+      for (const lot of lots) {
+        const level = lot.level;
+        must(await api.saveTestLevel({ testId: assay.id, data: { level, mean: 10 * level, sd: 1, qcLotId: lot.id } }));
+        must(await api.addPoint({ data: { testId: assay.id, level, date: today, val: 10 * level } }));
+      }
+    });
+    await app.evaluate(({ ipcMain }) => {
+      const key = 'westgard:listRuleSettings';
+      const read = ipcMain._invokeHandlers.get(key);
+      ipcMain._invokeHandlers.set(key, () => {
+        ipcMain._invokeHandlers.set(key, read);
+        throw Error('Mất kết nối tạm thời');
+      });
+    });
+    await openPage(page, 'Phân tích Westgard');
+    await page.locator('.wg-rules').getByRole('button', { name: 'Thử lại' }).click();
+    const rule = name => page.locator('.wg-rule-item').filter({ hasText: name }).locator('input');
+    assert.equal(await rule('12x').isChecked(), true);
+    assert.notEqual(await rule('12x').evaluate(input => getComputedStyle(input).accentColor), 'auto');
+    assert.equal(await rule('10x').isChecked(), false);
+    await page.locator('.wg-table').nth(5).waitFor();
+    const counter = await countIpcCalls(app, [
+      'westgard:analyzeLevel', 'westgard:listTestSummaries', 'westgard:listRuleSettings', 'config:listTestLevels',
+    ]);
+    await rule('10x').click();
+    await rule('10x').and(page.locator(':checked')).waitFor();
+    await page.waitForFunction(() => !document.querySelector('.wg-export-actions button').disabled);
+    assert.deepEqual(await counter.read(), {
+      'westgard:analyzeLevel': 6, 'westgard:listTestSummaries': 1,
+      'westgard:listRuleSettings': 1, 'config:listTestLevels': 0,
+    });
+    await page.getByRole('button', { name: 'Xu hướng CUSUM', exact: true }).click();
+    await page.locator('.wgCusumMulti').waitFor();
+    await page.getByRole('button', { name: 'Từng mức', exact: true }).click();
+    await page.locator('.cusumChart').nth(5).waitFor();
+    // Nếu cập nhật danh mục lỗi sau khi ghi, không cho xuất dữ liệu cũ.
+    await page.getByRole('button', { name: 'Levey-Jennings', exact: true }).click();
+    await app.evaluate(({ ipcMain }) => {
+      const key = 'westgard:listTestSummaries';
+      const read = ipcMain._invokeHandlers.get(key);
+      ipcMain._invokeHandlers.set(key, () => {
+        ipcMain._invokeHandlers.set(key, read);
+        throw Error('Mất kết nối khi tải danh mục');
+      });
+    });
+    await page.getByRole('button', { name: 'Khôi phục mặc định' }).click();
+    await page.locator('main .alert[role=alert]', { hasText: 'Chưa cập nhật được danh mục nội kiểm' }).waitFor();
+    assert.equal(await page.locator('.wg-export-actions button:disabled').count(), 2);
+    await page.getByRole('button', { name: 'Thử lại' }).click();
+    await page.locator('.wg-table').nth(5).waitFor();
+    assert.equal(await rule('10x').isChecked(), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await app.close();
+  }
+});
 
 test('Westgard: lọc ngày LJ, giữ CUSUM toàn bộ chuỗi và không gọi lại engine', { timeout: 90_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
@@ -30,17 +152,16 @@ test('Westgard: lọc ngày LJ, giữ CUSUM toàn bộ chuỗi và không gọi 
     await app.evaluate(({ ipcMain, session }, folder) => {
       globalThis.__wgRangeExcel = null;
       globalThis.__wgRangePdf = null;
-      const excel = ipcMain._invokeHandlers.get('export:tableXlsx');
-      ipcMain._invokeHandlers.set('export:tableXlsx', async (event, input) => {
-        globalThis.__wgRangeExcel = input;
-        return excel(event, input);
-      });
       ipcMain._invokeHandlers.set('print:htmlToPdf', async (_event, input) => {
         globalThis.__wgRangePdf = input;
         return { ok: true, data: { path: folder } };
       });
       const nodePath = process.getBuiltinModule('node:path');
-      session.defaultSession.on('will-download', (_event, item) => item.setSavePath(nodePath.join(folder, item.getFilename())));
+      session.defaultSession.once('will-download', (_event, item) => {
+        const file = nodePath.join(folder, item.getFilename());
+        item.setSavePath(file);
+        item.once('done', (_event, state) => { globalThis.__wgRangeExcel = { file, state }; });
+      });
     }, userDataDir);
     const captured = (key) => app.evaluate(async (_electron, name) => {
       for (let attempt = 0; attempt < 100; attempt++) {
@@ -49,16 +170,22 @@ test('Westgard: lọc ngày LJ, giữ CUSUM toàn bộ chuỗi và không gọi 
       }
       throw Error('Chưa nhận được nội dung xuất: ' + name);
     }, key);
+    // Đồng hồ máy trạm vượt một tháng. Khoảng mặc định và nút chọn nhanh phải theo máy chủ.
+    await page.clock.setFixedTime(new Date(Date.now() + 32 * 86400000));
     const calls = await countIpcCalls(app, ['westgard:analyzeLevel']);
     await openPage(page, 'Phân tích Westgard');
     const filter = page.getByRole('group', { name: 'Khoảng ngày Levey-Jennings', exact: true });
     const from = filter.getByRole('textbox', { name: 'Từ ngày', exact: true });
     const to = filter.getByRole('textbox', { name: 'Đến ngày', exact: true });
     await filter.waitFor();
+    assert.equal(await to.inputValue(), baseline.today.split('-').reverse().join('/'));
     const guideSummary = page.locator('.wg-guide > summary');
     const guideNotice = page.locator('.wg-guide > .alert.info');
+    const guideDivider = () => guideSummary.evaluate(el => getComputedStyle(el).borderBottomWidth);
+    assert.equal(await guideDivider(), '0px');
     await guideSummary.click();
     await guideNotice.waitFor();
+    assert.equal(await guideDivider(), '1px');
     const noticeLayout = await guideNotice.evaluate((notice) => {
       const style = getComputedStyle(notice);
       const summary = notice.previousElementSibling;
@@ -92,9 +219,25 @@ test('Westgard: lọc ngày LJ, giữ CUSUM toàn bộ chuỗi và không gọi 
     assert.equal(await page.locator('.wg-table tr', { hasText: '5.44' }).count(), 0);
     await page.getByRole('button', { name: 'Xuất Excel', exact: true }).click();
     const excel = await captured('__wgRangeExcel');
-    assert.ok(excel.rows.length >= 2);
-    assert.ok(excel.rows.every((row) => row[2] === baseline.first.split('-').reverse().join('/')));
-    assert.ok(excel.rows.some((row) => row[8] === 'Loại bỏ' && row[11].includes('2-2s')));
+    assert.equal(excel.state, 'completed');
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.readFile(excel.file);
+    assert.deepEqual(book.worksheets.map(sheet => sheet.name), ['Westgard']);
+    const [sheet] = book.worksheets;
+    assert.equal(sheet.pageSetup.orientation, 'landscape');
+    assert.equal(sheet.pageSetup.fitToWidth, 1);
+    assert.equal(sheet.pageSetup.printArea, 'A1:M' + sheet.rowCount);
+    const data = sheet.getSheetValues().filter(Boolean).map(row => row.slice(1));
+    const text = data.flat().join(' ');
+    assert.ok(text.includes(seeded.testName));
+    assert.match(text, /Mã biểu mẫu:.*Phiên bản:.*Phân tích Westgard.*Khoảng hiển thị:.*Z-score.*Bằng chứng lịch sử.*NGƯỜI LẬP BÁO CÁO.*PHÊ DUYỆT/);
+    assert.equal(data.filter(row => row[0] === 'Mức').length, 1);
+    const headerRow = sheet.getSheetValues().findIndex(row => row?.[1] === 'Mức');
+    assert.equal(sheet.pageSetup.printTitlesRow, `${headerRow}:${headerRow}`);
+    const rows = data.filter(row => /^Mức \d+$/.test(row[0]));
+    assert.ok(rows.length >= 2);
+    assert.ok(rows.every(row => row[2] === baseline.first.split('-').reverse().join('/')));
+    assert.ok(rows.some(row => row[4] === 5.46 && typeof row[7] === 'number' && row[8] === 'Loại bỏ' && row[11].includes('2-2s')));
     await page.getByRole('button', { name: 'In PDF', exact: true }).click();
     const pdf = await captured('__wgRangePdf');
     writeFileSync(path.join(userDataDir, 'westgard-report.html'), pdf.html, 'utf8');
@@ -102,6 +245,9 @@ test('Westgard: lọc ngày LJ, giữ CUSUM toàn bộ chuỗi và không gọi 
     assert.ok(pdf.html.includes(baseline.first.split('-').reverse().join('/')));
     assert.ok(!pdf.html.includes(baseline.previous.split('-').reverse().join('/')));
     assert.match(pdf.html, /data:image\/png;base64/);
+    const image = sheet.getImages().find(image => image.range.br.col === 13);
+    assert.ok(image, 'Biểu đồ trải hết 13 cột của bảng Westgard');
+    assert.ok(pdf.html.includes(book.getImage(image.imageId).buffer.toString('base64')), 'Excel và PDF dùng cùng ảnh biểu đồ');
     for (const days of [7, 14, 30, 60, 90]) {
       const preset = filter.getByRole('button', { name: `${days} ngày`, exact: true });
       await preset.click();
@@ -127,10 +273,13 @@ test('Westgard: lọc ngày LJ, giữ CUSUM toàn bộ chuỗi và không gọi 
     await from.fill(baseline.today.split('-').reverse().join('/'));
     await from.press('Enter');
     await page.getByRole('button', { name: 'Xu hướng CUSUM', exact: true }).click();
+    await checkRoles(page, 'cusum');
     await page.locator('.wgCusumMulti').waitFor();
+    await page.locator('.wg-multi-panel .wg-panel-intro').filter({ hasText: 'không tự loại điểm QC' }).waitFor();
     assert.equal(await filter.count(), 0);
     assert.equal(await page.locator('.wg-date-filter').count(), 0);
     await page.getByRole('button', { name: 'Từng mức', exact: true }).click();
+    await page.locator('.wg-level-panel .wg-panel-intro').filter({ hasText: 'Tam giác vàng' }).first().waitFor();
     const cusumChart = page.locator('canvas.cusumChart').first();
     await cusumChart.hover({ position: { x: 60, y: 60 } });
     const expectedCusum = baseline.analysis[0].cusum;
@@ -165,8 +314,7 @@ test('Westgard: lọc ngày LJ, giữ CUSUM toàn bộ chuỗi và không gọi 
       const lotId = (await api.listTestLevels(seeded.testId))[0].qc_lot_id;
       must(await api.saveTestLevel({ testId: assay.id, data: { level: 1, mean: 5, sd: 0.2, qcLotId: lotId } }));
       must(await api.savePanel({ data: { name: 'Panel CUSUM một mức', instrumentId: seeded.instrumentId, testIds: [assay.id] } }));
-      const now = new Date();
-      const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const { today: date } = await api.getBusinessClock();
       must(await api.addPoint({ data: { testId: assay.id, level: 1, date, runId: '1', val: 5.2 } }));
     }, seeded);
     await page.locator('#wgTestSelect').fill('CUSUM một mức');

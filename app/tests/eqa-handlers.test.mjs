@@ -42,6 +42,32 @@ const ROWS = [
 ];
 const draft = (over = {}) => ({ data: { round: ROUND, rows: ROWS, source: 'pdf', sourceName: 'VEQAS_BC20C_01.pdf', ...over } });
 
+test('xem trước và ghi dùng cùng ngưỡng đối chiếu z, xếp loại chính thức theo PDF', () => {
+  const { db, eqa, ids } = fixture();
+  try {
+    db.prepare("INSERT OR REPLACE INTO app_meta(key,value) VALUES('eqaConfig',?)").run(JSON.stringify({ zWarn: 1.5, zReject: 2.5 }));
+    const data = draft({
+      rows: [row('ALT', 'AU5800', 101.51, 100, 1, 1.50), row('AST', 'AU5800', 102.024, 100, 1, 2)],
+      mappings: ['ALT', 'AST'].map(code => ({ code, instrument: 'AU5800', testId: ids[code + '@AU5800'] })),
+    });
+    const preview = must(eqa.previewEqaImport(data), 'xem trước');
+    assert.equal(preview.blocking, 0);
+    assert.deepEqual(preview.rows.map(r => r.providerCheck), ['mismatch', 'match']);
+    assert.match(preview.rows[0].warnings[0], /Khác xếp loại.*Chấp nhận.*Cảnh báo/);
+    assert.deepEqual(preview.rows[1].warnings, []);
+    const imported = must(eqa.importEqaRound(data, admin), 'ghi đợt');
+    const results = eqa.getEqaRound(imported.round.id).results;
+    for (const current of preview.rows) {
+      const saved = results.find(r => r.code === current.code);
+      assert.equal(saved.provider_check, current.providerCheck);
+      assert.deepEqual(saved.warnings, current.warnings);
+      assert.equal(saved.z, current.z);
+      assert.equal(saved.z_official, current.zProvider);
+      assert.equal(saved.class, current.code === 'ALT' ? 'ok' : 'warn');
+    }
+  } finally { db.close(); }
+});
+
 test('chuỗi xét nghiệm giữ cùng căn cứ lưu ý với chi tiết đợt, không đổi xếp loại chính thức', () => {
   const { db, eqa, ids } = fixture();
   try {
@@ -122,6 +148,136 @@ test('ca 1, 3: xem trước gợi ý ánh xạ; dòng z ngược dấu báo cáo
   const next = must(eqa.previewEqaImport(draft({ round: { ...ROUND, round: 'ĐỢT 02' }, rows: ROWS.slice(0, 2) })), 'xem trước kỳ sau');
   assert.equal(next.blocking, 0);
   assert.ok(next.pairs.every((p) => p.test_id));
+});
+
+test('không ghi chéo máy hay gộp hai mã vào một xét nghiệm, kể cả khi dùng ánh xạ cũ', () => {
+  const { db, eqa, ids } = fixture();
+  try {
+    const { instrument_id: instrumentId } = db.prepare('SELECT instrument_id FROM tests WHERE id=?').get(ids['ALT@AU5800']);
+    const rows = ROWS.slice(0, 2).map(r => ({ ...r, instrumentId }));
+    const choices = (alt, ast) => rows.map(({ code, instrument }, index) => ({ code, instrument, testId: index ? ast : alt }));
+    const alt = ids['ALT@AU5800'], ast = ids['AST@AU5800'], other = ids['ALT@DxC700'];
+    for (const [selected, issue] of [[choices(other, ast), 'invalid'], [choices(alt, alt), 'duplicate']]) {
+      const input = draft({ rows, mappings: selected });
+      const preview = must(eqa.previewEqaImport(input), 'kiểm tra ánh xạ sai');
+      assert.equal(preview.blocking, issue === 'duplicate' ? 2 : 1);
+      assert.equal(preview.pairs[0].mappingIssue, issue);
+      assert.equal(eqa.importEqaRound(input, admin).error.code, 'blocking');
+      assert.equal(eqa.listEqaRounds().length, 0);
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM eqa_test_map').get().n, 0);
+    }
+    const mappings = choices(alt, ast);
+    const original = must(eqa.importEqaRound(draft({ rows, mappings }), admin), 'ghi đúng máy');
+    const next = draft({ rows, round: { ...ROUND, round: 'ĐỢT 02' } });
+    // Tái hiện ánh xạ sai từ bản cũ, không thay đổi các điểm đã ghi.
+    const change = db.prepare('UPDATE eqa_test_map SET test_id=? WHERE code=?');
+    for (const [badId, issue] of [[other, 'invalid'], [ast, 'duplicate']]) {
+      change.run(badId, rows[0].code);
+      const preview = must(eqa.previewEqaImport(next), 'kiểm tra lại ánh xạ cũ');
+      assert.equal(preview.pairs[0].mappingIssue, issue);
+      assert.equal(eqa.importEqaRound(next, admin).error.code, 'blocking');
+      assert.equal(eqa.listEqaRounds().length, 1);
+    }
+    must(eqa.importEqaRound(draft({ ...next.data, mappings }), admin), 'sửa ánh xạ');
+    assert.equal(db.prepare('SELECT test_id FROM eqa_test_map WHERE code=?').get(rows[0].code).test_id, alt);
+    assert.deepEqual(eqa.getEqaRound(original.round.id).results, original.results);
+    assert.equal(eqa.getEqaSeries(other).points.length, 0);
+  } finally { db.close(); }
+});
+
+test('ngừng dùng sau xem trước phải chặn ghi và yêu cầu chọn lại dù có một gợi ý thay thế', () => {
+  const { db, eqa, ids } = fixture();
+  try {
+    const rows = ROWS.slice(0, 1), testId = ids['ALT@AU5800'];
+    const original = must(eqa.importEqaRound(draft({ rows, mappings: [{ code: rows[0].code, instrument: 'AU5800', testId }] }), admin));
+    const next = draft({ round: { ...ROUND, round: 'ĐỢT 02' }, rows });
+    assert.equal(must(eqa.previewEqaImport(next)).blocking, 0);
+    db.prepare('UPDATE tests SET active=0 WHERE id=?').run(testId);
+    assert.equal(eqa.importEqaRound(next, admin).error.code, 'blocking');
+    const { instrument_id: instrumentId } = db.prepare('SELECT instrument_id FROM tests WHERE id=?').get(testId);
+    const updated = must(createConfigHandlers(db).saveTest({ data: { name: 'GPT', instrumentId } }, admin));
+    const pending = must(eqa.previewEqaImport(next));
+    assert.equal(pending.pairs[0].test_id, null);
+    assert.equal(pending.pairs[0].mappingIssue, 'invalid');
+    assert.deepEqual(pending.pairs[0].suggestions, [updated.id]);
+    assert.match(pending.rows[0].errors.join(' '), /ngừng sử dụng/);
+    const replace = draft({ ...next.data, mappings: [{ code: rows[0].code, instrument: rows[0].instrument, testId: updated.id }] });
+    assert.equal(must(eqa.previewEqaImport(replace)).blocking, 0);
+    must(eqa.importEqaRound(replace, admin));
+    assert.equal(eqa.getEqaRound(original.round.id).results[0].test_id, testId);
+    assert.equal(must(eqa.previewEqaImport(next)).pairs[0].test_id, updated.id);
+    const unknown = draft({ ...next.data, mappings: [{ ...replace.data.mappings[0], testId: 'missing' }] });
+    assert.equal(must(eqa.previewEqaImport(unknown)).blocking, 1, 'không quay về ánh xạ cũ khi người nhập chọn mã không hợp lệ');
+  } finally { db.close(); }
+});
+
+test('cùng tên và nhà cung cấp nhưng khác mã chương trình hoặc mã đơn vị không dùng chung đợt và ánh xạ', () => {
+  const { db, eqa, ids } = fixture();
+  try {
+    const rows = [ROWS[0]];
+    const mappings = [{ code: rows[0].code, instrument: rows[0].instrument, testId: ids['ALT@AU5800'] }];
+    const original = must(eqa.importEqaRound(draft({ rows, mappings }), admin));
+    const programs = [original.round.program_id];
+    for (const change of [{ unitCode: '10027' }, { programCode: 'BC05A_25' }]) {
+      const round = { ...ROUND, ...change };
+      const input = draft({ round, rows });
+      const preview = must(eqa.previewEqaImport(input));
+      assert.equal(preview.existing, null, 'không coi là nhập lại đợt cũ');
+      assert.equal(preview.pairs[0].test_id, null, 'chỉ gợi ý, chưa được dùng ánh xạ của chương trình khác');
+      assert.equal(eqa.importEqaRound(input, admin).error.code, 'blocking');
+      const saved = must(eqa.importEqaRound(draft({ round, rows, mappings }), admin));
+      programs.push(saved.round.program_id);
+      assert.equal(must(eqa.previewEqaImport(input)).existing.id, saved.round.id);
+    }
+    assert.equal(new Set(programs).size, 3);
+    const ambiguous = draft({ round: { ...ROUND, unitCode: '' }, rows, mappings });
+    const review = must(eqa.previewEqaImport(ambiguous));
+    assert.match(review.round_errors.join(' '), /nhiều chương trình/);
+    assert.equal(review.existing, null);
+    assert.equal(eqa.importEqaRound(ambiguous, admin).error.code, 'blocking');
+    const schedule = { programName: ROUND.program, provider: ROUND.provider, year: ROUND.year, round: 'ĐỢT 02', dueDate: '2026-03-15' };
+    assert.equal(eqa.saveEqaSchedule({ data: schedule }, admin).error.code, 'ambiguous-program');
+    assert.equal(must(eqa.saveEqaSchedule({ data: { ...schedule, programId: programs[1] } }, admin)).program_id, programs[1]);
+    assert.equal(eqa.listEqaRounds().length, 3);
+    assert.deepEqual(eqa.getEqaRound(original.round.id).results, original.results);
+  } finally { db.close(); }
+});
+
+test('kiểm lại toàn đợt nhiều máy trước khi ghi, một ánh xạ sai không được thay số liệu hoặc ánh xạ đang lưu', () => {
+  const { db, eqa, ids } = fixture();
+  try {
+    const machine = db.prepare('SELECT instrument_id FROM tests WHERE id=?');
+    const testIds = ['ALT@AU5800', 'AST@AU5800', 'ALT@DxC700', 'AST@DxC700'].map(key => ids[key]);
+    const rows = ROWS.map((r, i) => ({ ...r, instrumentId: machine.get(testIds[i]).instrument_id }));
+    const mappings = rows.map(({ code, instrument }, i) => ({ code, instrument, testId: testIds[i] }));
+    const saved = must(eqa.importEqaRound(draft({ rows, mappings }), admin));
+    const replacement = { rows: [{ ...rows[0], result: 56 }, ...rows.slice(1)],
+      expectedVersion: saved.round.row_version, replaceReason: 'Báo cáo đã cập nhật kết quả' };
+    const current = () => db.prepare('SELECT pair_key,test_id FROM eqa_test_map ORDER BY pair_key').all();
+    const before = current();
+    const pending = draft(replacement);
+    assert.equal(must(eqa.previewEqaImport(pending)).blocking, 0);
+    // Một lựa chọn mới sai máy hoặc trùng với một ánh xạ đã lưu của cùng mẫu.
+    for (const [testId, blocked] of [[testIds[2], 1], [testIds[1], 2]]) {
+      const conflict = draft({ ...replacement, mappings: [{ ...mappings[0], testId }] });
+      const preview = must(eqa.previewEqaImport(conflict));
+      assert.equal(preview.blocking, blocked);
+      assert.ok(preview.rows.slice(2).every(r => !r.errors.length), 'máy thứ hai có cùng mã và mẫu vẫn hợp lệ');
+      assert.equal(eqa.importEqaRound(conflict, admin).error.code, 'blocking');
+      assert.deepEqual(current(), before);
+    }
+    // Máy thứ hai ngừng dùng sau khi người nhập đã xem trước cả đợt.
+    db.prepare('UPDATE instruments SET active=0 WHERE id=?').run(rows[2].instrumentId);
+    assert.equal(eqa.importEqaRound(pending, admin).error.code, 'blocking');
+    const preview = must(eqa.previewEqaImport(pending));
+    assert.equal(preview.blocking, 2);
+    assert.ok(preview.pairs.slice(2).every(p => p.mappingIssue === 'invalid' && !p.test_id && !p.suggestions.length));
+    assert.deepEqual(current(), before);
+    const after = eqa.getEqaRound(saved.round.id);
+    assert.equal(after.round.row_version, saved.round.row_version);
+    assert.deepEqual(after.decisions, saved.decisions);
+    assert.deepEqual(after.results, saved.results);
+  } finally { db.close(); }
 });
 
 test('N-06, N-07: chuỗi xét nghiệm qua các đợt, xét nghiệm cần chú ý, tỷ lệ chấp nhận', () => {

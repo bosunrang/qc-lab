@@ -1,25 +1,38 @@
+import { discardDossierForm, useDossierForm } from '../../lib/dossier-drafts';
 // Các phần NỘI DUNG của hồ sơ, sửa qua `updateNce` (main ghi lịch sử từng
 // trường): ghi nhận và xử lý tức thời, phân tầng và nguy cơ, điều tra và
 // nguyên nhân. Mỗi phần có chế độ xem và chế độ sửa riêng.
-import { useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { DateField } from '../../components/DateField';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
 import { useNceStore } from '../../store/nce-store';
 import { controlValue, findFieldControl, formErrorFrom, pickField, type FieldErrorMap, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
 import type { NceDossierView, NceUserOption } from '../../../shared/qc-api';
-import { checklistKeys, checklistLabel } from '../../../main/domain/nce/checklist';
+import { iqcContainmentMissing, nceEqaCauseMissing } from '../../../main/domain/nce/gates';
+import { checklistKeys, checklistLabel, checklistMissing, prepareChecklist } from '../../../main/domain/nce/checklist';
 import {
   NCE_CAUSE_CATEGORY_LABEL, NCE_CAUSE_STATUS_LABEL, NCE_PHASE_LABEL, NCE_RISK_LEVEL_LABEL, NCE_TIER_LABEL,
 } from '../../../main/domain/nce/labels';
 import { nceRiskText } from '../../../main/domain/nce/presentation';
 import { NCE_DRAFT_BLANK } from '../../../main/domain/nce/containment-draft';
 import { useDetectedAtCorrection } from './DetectedAtCorrection';
-import { QcRunDetails } from './DossierTimeline';
+import { QcRunItem } from './DossierTimeline';
+import { checkCounts, type MissingTarget, type NceStage } from './workflow';
 import type { DossierError } from './dossier-session';
-import { dateText, timeText, Field, OptionSelect, RUN_ROLE_LABEL, ScaleSelect, Section, UserSelect, type DossierWrite, type DossierWriteOptions, type SectionDisclosure } from './shared';
+import { dateText, timeText, Field, OptionSelect, ScaleSelect, Section, UserSelect, type DossierWrite, type DossierWriteOptions, type SectionDisclosure } from './shared';
 
-export interface SectionProps { dossier: NceDossierView; users: readonly NceUserOption[]; busy: boolean; pending: boolean; run: (write: DossierWrite, options?: DossierWriteOptions) => Promise<boolean>; onIdentity?: () => void; error?: DossierError | null; disclosure?: SectionDisclosure; headingLevel?: 2 | 3; onSaved?: () => void }
+export interface SectionProps { jump?: MissingTarget; versionFor: (draft: number) => number; dirtySteps: readonly NceStage[]; dossier: NceDossierView; users: readonly NceUserOption[]; busy: boolean; pending: boolean; run: (write: DossierWrite, options?: DossierWriteOptions) => Promise<boolean>; onIdentity?: () => void; error?: DossierError | null; disclosure?: SectionDisclosure; headingLevel?: 2 | 3; onSaved?: () => void; onContinue?: () => void }
+
+// Chỉ mở một lần cho mỗi lần bấm. Không ghi đè bản nháp đã có.
+export function useMissingEditor(props: SectionProps, name: MissingTarget['editor'], start: (() => void) | null) {
+  const seen = useRef<MissingTarget | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!props.jump || props.jump.editor !== name || seen.current === props.jump) return;
+    seen.current = props.jump;
+    if (!props.busy) start?.();
+  }, [props.jump, name, props.busy, start]);
+}
 
 type Patch = Record<string, unknown>;
 
@@ -36,10 +49,17 @@ const CAUSE_FIELD_ERRORS: FieldErrorMap = {
 };
 
 /** Khung xem/sửa dùng chung: nút "Sửa" mở bản nháp, "Lưu" gửi đúng các trường của phần đó. */
-export function useEditor<T extends Patch>(props: SectionProps, initial: () => T, fieldErrors: FieldErrorMap = {}) {
+export function useEditor<T extends Patch>(props: SectionProps, stage: NceStage, initial: () => T, fieldErrors: FieldErrorMap = {}) {
   const update = useNceStore((s) => s.update);
-  const [draft, setDraft] = useState<T | null>(null);
+  const [values, setDraft] = useState<T | null>(null);
+  const [opened, setOpened] = useState<T | null>(null);
+  const changed = useDossierForm(values, stage);
   const [draftVersion, setDraftVersion] = useState(0);
+  // Khi chính người dùng vừa lưu bước khác, chỉ giữ các ô họ đã chỉnh.
+  // Ví dụ chuyển sang CAPA có thể tự gia hạn hồ sơ trong lúc bước 1 đang mở.
+  const draft = values && opened && props.versionFor(draftVersion) !== draftVersion
+    ? { ...initial(), ...Object.fromEntries(Object.entries(values).filter(([key, value]) => !Object.is(opened[key], value))) }
+    : values;
   const [fieldError, setFieldError] = useState<FormError | null>(null);
   const formRoot = useRef<HTMLDivElement>(null);
   const errorId = useInvalidField(formRoot, fieldError);
@@ -47,7 +67,7 @@ export function useEditor<T extends Patch>(props: SectionProps, initial: () => T
     setFieldError(null);
     setDraft((current) => current && { ...current, [key]: value });
   };
-  const save = async () => {
+  const save = async (advance = false) => {
     if (!draft) return;
     setFieldError(null);
     // Trường còn "chưa xác định" (null, ví dụ chưa ghi có giữ kết quả hay
@@ -55,7 +75,7 @@ export function useEditor<T extends Patch>(props: SectionProps, initial: () => T
     const patch = Object.fromEntries(Object.entries(draft).filter(([, value]) => value !== null));
     // Phiên bản thuộc BẢN NHÁP, không lấy phiên bản vừa được tự nạp lại:
     // người khác sửa trong lúc mở form thì main phải trả `stale`.
-    if (await props.run((base) => update({ ...base, expectedVersion: draftVersion, patch }), {
+    if (await props.run((base) => update({ ...base, expectedVersion: props.versionFor(draftVersion), patch }), {
       handleValidationError: (error) => {
         const root = formRoot.current;
         if (!root || root.closest('.nce-stage[hidden]')) return false;
@@ -68,13 +88,33 @@ export function useEditor<T extends Patch>(props: SectionProps, initial: () => T
         setFieldError({ message: mapped.message, fields: [field] });
         return true;
       },
-    })) { setFieldError(null); setDraft(null); props.onSaved?.(); }
+    })) { setFieldError(null); setDraft(null); props.onSaved?.(); if (advance) props.onContinue?.(); }
   };
-  const begin = () => { setFieldError(null); setDraft(initial()); setDraftVersion(props.dossier.record.row_version); };
-  const actions = (canEdit: boolean): ReactNode => !canEdit ? null : draft
-    ? <>{draftVersion !== props.dossier.record.row_version && <span className="nce-editor-warning">Hồ sơ đã được cập nhật ở nơi khác</span>}<button type="button" className="btn ghost sm" disabled={props.pending} onClick={() => setDraft(null)}>Bỏ qua</button><button type="button" className="btn sm" disabled={props.busy} onClick={() => void save()}>Lưu</button></>
-    : <button type="button" className="btn ghost sm" disabled={props.busy} onClick={begin}>Sửa</button>;
-  return { draft, set, actions, begin, fieldError, formRoot, errorId };
+  const begin = () => {
+    const data = initial();
+    setFieldError(null); setOpened(data); setDraft(data);
+    setDraftVersion(props.dossier.record.row_version);
+  };
+  const bottomActions = stage === 'identity' || stage === 'check';
+  const canAdvance = !!props.onContinue;
+  const buttons = (advance: boolean) => <>
+    {props.versionFor(draftVersion) !== props.dossier.record.row_version && <span className="nce-editor-warning">Hồ sơ đã được cập nhật ở nơi khác</span>}
+    <button type="button" className="btn ghost sm" disabled={props.pending} onClick={() => void discardDossierForm(changed, () => { setFieldError(null); setDraft(null); })}>Huỷ</button>
+    <button type="button" className={advance ? 'btn ghost sm' : 'btn sm'} disabled={props.busy} onClick={() => void save()}>Lưu</button>
+  </>;
+  const actions = (canEdit: boolean): ReactNode => !canEdit ? null : !draft
+    ? <button type="button" className="btn ghost sm" disabled={props.busy} onClick={begin}>Sửa</button>
+    : bottomActions ? null : buttons(false);
+  const continueButton = (validate: () => FormError | undefined) => (bottomActions || props.onContinue) && draft && props.dossier.can.edit &&
+    <div className="nce-form-actions nce-field-wide nce-sticky-actions">
+      {bottomActions && buttons(canAdvance)}
+      {canAdvance && <button type="button" className="btn" disabled={props.busy} onClick={() => {
+        const problem = validate();
+        if (problem) setFieldError(problem);
+        else void save(true);
+      }}>Lưu và tiếp tục →</button>}
+    </div>;
+  return { draft, set, actions, begin, fieldError, formRoot, errorId, continueButton };
 }
 
 const CHECK_STATUS_LABEL: Record<string, string> = { ok: 'Đạt', abnormal: 'Bất thường', na: 'Không áp dụng' };
@@ -82,29 +122,47 @@ const CHECK_STATUS_LABEL: Record<string, string> = { ok: 'Đạt', abnormal: 'B�
 export function IdentitySection(props: SectionProps) {
   const { record, runs, can, containment_draft: containmentDraft } = props.dossier;
   const incidentRuns = runs.filter((run) => run.role !== 'rerun');
-  const editor = useEditor(props, () => ({
+  const editor = useEditor(props, 'identity', () => ({
     description: record.description, correction: record.correction, holdResults: record.hold_results === null ? null : !!record.hold_results,
     containmentNote: record.containment_note,
     phase: record.phase, ownerUserId: record.owner_user_id, dueDate: record.due_date,
   }), IDENTITY_FIELD_ERRORS);
-  const d = editor.draft;
+  useMissingEditor(props, 'identity', can.edit && !editor.draft ? editor.begin : null);
+  const d = can.edit ? editor.draft : null;
   const focusContainment = useRef(false);
   const correction = useDetectedAtCorrection(props);
   const containmentMissing = props.dossier.missing.some((item) => item.code === 'containment' || item.code === 'containment-blank');
-  const holdStatus = record.hold_results === 1
-    ? 'Đã dừng / giữ'
-    : record.hold_results === 0
-      ? 'Không cần dừng / giữ'
-      : 'Chưa xác định';
+  function validateIdentity() {
+    if (!d) return;
+    if (d.holdResults === null) return { fields: ['idHold'], message: 'Ghi rõ có dừng hoặc giữ kết quả liên quan hay không.' };
+    if (record.source === 'iqc') {
+      const problem = iqcContainmentMissing(d)[0];
+      if (problem) return { fields: [problem.code === 'hold-iqc' ? 'idHold' : 'idContainment'], message: problem.message };
+    }
+  }
   return (
     <Section title="Ghi nhận và xử lý tức thời" actions={editor.actions(can.edit)}>
+      {/* Ghi nhận chỉ giữ bằng chứng gây sự cố; diễn biến và quyết định về
+          sau được xem trong dòng thời gian tổng thể ở Phê duyệt & lịch sử. */}
+      {incidentRuns.length > 0 && <section className="nce-timeline" aria-label="Bằng chứng QC của sự cố">
+        <details className="nce-timeline-disclosure" open>
+          <summary><span>Bằng chứng QC của sự cố ({incidentRuns.length})</span><span className="nce-timeline-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4" /></svg></span></summary>
+          <div className="nce-timeline-content">
+            <ol>
+              {incidentRuns.map((run) => (
+                <QcRunItem key={run.id} run={run} label={run.role === 'trigger' ? 'Lần chạy QC bị loại' : undefined} />
+              ))}
+            </ol>
+          </div>
+        </details>
+      </section>}
       {d ? (
         <div className="nce-form-grid" ref={editor.formRoot}>
           <FormErrorMessage rootRef={editor.formRoot} error={editor.fieldError} id={editor.errorId} />
-          <Field label="Mô tả sự kiện" htmlFor="idDesc" wide><textarea id="idDesc" rows={3} value={d.description} onChange={(e) => editor.set('description', e.target.value)} /></Field>
-          <Field label="Xử lý tức thời đã thực hiện" htmlFor="idCorr" wide><textarea id="idCorr" rows={2} value={d.correction} onChange={(e) => editor.set('correction', e.target.value)} /></Field>
-          <Field label="Phạm vi kiểm soát và thông báo" htmlFor="idContainment" wide>
-            <textarea id="idContainment" ref={(element) => {
+          <Field label="Mô tả sự kiện" htmlFor="idDesc" required wide><textarea id="idDesc" aria-required="true" rows={3} value={d.description} onChange={(e) => editor.set('description', e.target.value)} /></Field>
+          <Field label="Xử lý tức thời đã thực hiện" htmlFor="idCorr" required wide><textarea id="idCorr" aria-required="true" rows={2} value={d.correction} onChange={(e) => editor.set('correction', e.target.value)} /></Field>
+          <Field label="Phạm vi kiểm soát và thông báo" htmlFor="idContainment" required={record.source === 'iqc'} wide>
+            <textarea id="idContainment" aria-required={record.source === 'iqc'} ref={(element) => {
               // Nút bổ sung mở đúng bản nháp hiện hành và đưa con trỏ tới mục thiếu.
               if (element && focusContainment.current) {
                 focusContainment.current = false;
@@ -116,34 +174,28 @@ export function IdentitySection(props: SectionProps) {
             {!d.containmentNote.trim() && containmentDraft && <div className="nce-field-assist"><button type="button" className="btn ghost sm" onClick={() => editor.set('containmentNote', containmentDraft)}>Điền sẵn từ dữ liệu</button><span>Xét nghiệm, máy, lô QC và khoảng nghi ngờ; bạn bổ sung đã giữ kết quả từ lúc nào và đã báo cho ai.</span></div>}
             {d.containmentNote.includes(NCE_DRAFT_BLANK) && <p className="nce-field-assist is-warning" role="status">Còn chỗ {NCE_DRAFT_BLANK} cần bổ sung trước khi cho hoạt động trở lại.</p>}
           </Field>
-          <Field label="Dừng/giữ kết quả liên quan" htmlFor="idHold">
-            <select id="idHold" value={d.holdResults === null ? '' : d.holdResults ? 'yes' : 'no'} onChange={(e) => editor.set('holdResults', e.target.value === 'yes')}>
+          <Field label="Dừng/giữ kết quả liên quan" htmlFor="idHold" required>
+            <select id="idHold" aria-required="true" value={d.holdResults === null ? '' : d.holdResults ? 'yes' : 'no'} onChange={(e) => editor.set('holdResults', e.target.value === 'yes')}>
               {d.holdResults === null && <option value="">— Chưa xác định —</option>}
-              <option value="yes">Có — đã dừng/giữ</option><option value="no">Không cần</option>
+              <option value="yes">Có — đã dừng/giữ</option><option value="no">{record.source === 'iqc' ? 'Chưa dừng/giữ' : 'Không cần'}</option>
             </select>
           </Field>
-          <Field label="Giai đoạn quá trình" htmlFor="idPhase"><OptionSelect id="idPhase" value={d.phase} options={NCE_PHASE_LABEL} onChange={(v) => editor.set('phase', v as typeof d.phase)} /></Field>
-          <Field label="Người phụ trách" htmlFor="idOwner"><UserSelect id="idOwner" value={d.ownerUserId} users={props.users} onChange={(v) => editor.set('ownerUserId', v)} /></Field>
-          <DateField label="Hạn hoàn thành" id="idDue" value={d.dueDate} onChange={(v) => editor.set('dueDate', v)} />
+          <Field label="Giai đoạn quá trình" htmlFor="idPhase" required><OptionSelect id="idPhase" required value={d.phase} options={NCE_PHASE_LABEL} onChange={(v) => editor.set('phase', v as typeof d.phase)} /></Field>
+          <Field label="Người phụ trách" htmlFor="idOwner" required><UserSelect id="idOwner" required value={d.ownerUserId} users={props.users} onChange={(v) => editor.set('ownerUserId', v)} /></Field>
+          <DateField required label="Hạn hoàn thành" id="idDue" value={d.dueDate} onChange={(v) => editor.set('dueDate', v)} />
+          {editor.continueButton(validateIdentity)}
         </div>
       ) : (
         <div className="nce-identity-view">
-          <div className="nce-identity-heading">
-            <div className="nce-identity-heading-main">
-              <p className="nce-eyebrow">Sự cố đã ghi nhận</p>
-              <h3 className="nce-identity-lead">{record.description || <span className="nce-identity-empty">Chưa ghi nhận sự cố</span>}</h3>
-              <p className="nce-identity-reporter">Người báo cáo <b>{record.reported_by_name || '—'}</b></p>
-            </div>
-            <div className="nce-identity-control"><span>Kiểm soát kết quả</span><span className="tag none">{holdStatus}</span></div>
-          </div>
-          <dl className="nce-identity-status" aria-label="Trạng thái xử lý sự cố">
+          <dl className="nce-identity-status" aria-label="Thông tin ghi nhận">
             <div><dt>Giai đoạn</dt><dd>{NCE_PHASE_LABEL[record.phase] ?? record.phase}</dd></div>
-            <div><dt>Người phụ trách</dt><dd>{record.owner_name || <span className="nce-identity-empty">Chưa phân công</span>}</dd></div>
-            <div><dt>Hạn hoàn thành</dt><dd>{dateText(record.due_date)}</dd></div>
+            <div><dt>Người báo cáo</dt><dd>{record.reported_by_name || '—'}</dd></div>
+            <div><dt>Ngày phát hiện</dt><dd className="nce-detected-value"><time dateTime={record.detected_at}>{dateText(record.detected_at)}</time>{correction.button}</dd></div>
+            <div><dt>Ngày lập hồ sơ</dt><dd><time dateTime={record.created_at}>{timeText(record.created_at)}</time></dd></div>
           </dl>
           <dl className="nce-identity-details">
             <div className="nce-identity-row"><dt>Xử lý tức thời</dt><dd>{record.correction || <span className="nce-identity-empty">Chưa ghi nhận xử lý tức thời.</span>}</dd></div>
-            <div className="nce-identity-row">
+            <div className={`nce-identity-row${containmentMissing ? ' nce-identity-heading' : ''}`}>
               <dt>Phạm vi &amp; thông báo</dt>
               <dd><div className="nce-identity-scope"><div>{record.containment_note || <span className="nce-identity-empty">Chưa bổ sung phạm vi kiểm soát và thông báo.</span>}{containmentMissing && <small className="nce-identity-required">Cần bổ sung trước khi cho hoạt động trở lại.</small>}</div>{containmentMissing && can.edit && <button type="button" className="btn ghost sm" aria-label="Bổ sung phạm vi kiểm soát và thông báo" disabled={props.busy} onClick={() => { focusContainment.current = true; editor.begin(); }}>Bổ sung →</button>}</div></dd>
             </div>
@@ -151,41 +203,21 @@ export function IdentitySection(props: SectionProps) {
           </dl>
         </div>
       )}
-      <div className="nce-identity-milestones">
-        <dl className="nce-identity-dates">
-          <div><dt>Ngày phát hiện</dt><dd><time dateTime={record.detected_at}>{dateText(record.detected_at)}</time></dd></div>
-          <div><dt>Ngày lập hồ sơ</dt><dd><time dateTime={record.created_at}>{timeText(record.created_at)}</time></dd></div>
-        </dl>
-        {correction.button}
-      </div>
       {correction.form}
-      {/* Ghi nhận chỉ giữ bằng chứng gây sự cố; diễn biến và quyết định về
-          sau được xem trong dòng thời gian tổng thể ở Phê duyệt & lịch sử. */}
-      {incidentRuns.length > 0 && <section className="nce-timeline" aria-label="Bằng chứng QC của sự cố">
-        <details className="nce-timeline-disclosure">
-          <summary><span>Bằng chứng QC của sự cố ({incidentRuns.length})</span><span className="nce-timeline-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4" /></svg></span></summary>
-          <div className="nce-timeline-content">
-            <ol>
-              {incidentRuns.map((run) => (
-                <li key={run.id} className="has-run"><QcRunDetails run={run} head={<><time dateTime={run.date}>{dateText(run.date)}</time><span className="nce-timeline-text"><b>{run.role === 'trigger' ? 'Lần chạy QC bị loại' : RUN_ROLE_LABEL[run.role]}</b>{run.run_id && <small>lần {run.run_id}</small>}</span></>} /></li>
-              ))}
-            </ol>
-          </div>
-        </details>
-      </section>}
     </Section>
   );
 }
 
 export function TierRiskSection(props: SectionProps) {
   const { record, can, capa_triggers: triggers, recurrence } = props.dossier;
-  const editor = useEditor(props, () => ({
+  const editor = useEditor(props, 'capa', () => ({
     tier: record.tier, tierReason: record.tier_reason, riskSeverity: record.risk_severity, riskProbability: record.risk_probability,
     riskLevel: record.risk_level, riskBasis: record.risk_basis,
   }), TIER_FIELD_ERRORS);
-  const d = editor.draft;
+  useMissingEditor(props, 'tier', can.edit && !editor.draft ? editor.begin : null);
+  const d = can.edit ? editor.draft : null;
   return (
-    <Section title="Phân tầng và đánh giá nguy cơ" actions={editor.actions(can.edit)} disclosure={props.disclosure} headingLevel={props.headingLevel}>
+    <Section group="tier" title="Phân tầng và đánh giá nguy cơ" actions={editor.actions(can.edit)} disclosure={props.disclosure} headingLevel={props.headingLevel}>
       {triggers.length > 0 && (
         <div className="alert warn">Phải xử lý theo CAPA đầy đủ vì: {triggers.map((t) => t.message).join('; ')}.</div>
       )}
@@ -193,14 +225,14 @@ export function TierRiskSection(props: SectionProps) {
       {d ? (
         <div className="nce-capa-form" ref={editor.formRoot}>
           <FormErrorMessage rootRef={editor.formRoot} error={editor.fieldError} id={editor.errorId} />
-          <Field label="Tầng xử lý" htmlFor="tierSel"><OptionSelect id="tierSel" value={d.tier} options={NCE_TIER_LABEL} placeholder="— Chưa phân tầng —" onChange={(v) => editor.set('tier', v as typeof d.tier)} /></Field>
-          {d.tier === 'low' && <Field label="Lý do không cần RCA/CAPA" htmlFor="tierReason" wide><textarea id="tierReason" rows={2} value={d.tierReason} onChange={(e) => editor.set('tierReason', e.target.value)} /></Field>}
+          <Field label="Tầng xử lý" htmlFor="tierSel" required><OptionSelect id="tierSel" required value={d.tier} options={NCE_TIER_LABEL} placeholder="— Chưa phân tầng —" onChange={(v) => editor.set('tier', v as typeof d.tier)} /></Field>
+          {d.tier === 'low' && <Field label="Lý do không cần RCA/CAPA" htmlFor="tierReason" required wide><textarea id="tierReason" aria-required="true" rows={2} value={d.tierReason} onChange={(e) => editor.set('tierReason', e.target.value)} /></Field>}
           <div className="nce-form-grid nce-capa-risk-grid">
-          <Field label="Mức độ nghiêm trọng (1–5)" htmlFor="riskS"><ScaleSelect id="riskS" value={d.riskSeverity} onChange={(v) => editor.set('riskSeverity', v)} /></Field>
-          <Field label="Khả năng xảy ra (1–5)" htmlFor="riskP"><ScaleSelect id="riskP" value={d.riskProbability} onChange={(v) => editor.set('riskProbability', v)} /></Field>
-          <Field label={`Phân loại theo SOP (điểm ${nceRiskText(d.riskSeverity, d.riskProbability)})`} htmlFor="riskL"><OptionSelect id="riskL" value={d.riskLevel} options={NCE_RISK_LEVEL_LABEL} placeholder="— Chưa phân loại —" onChange={(v) => editor.set('riskLevel', v as typeof d.riskLevel)} /></Field>
+          <Field label="Mức độ nghiêm trọng (1–5)" htmlFor="riskS" required><ScaleSelect id="riskS" required value={d.riskSeverity} onChange={(v) => editor.set('riskSeverity', v)} /></Field>
+          <Field label="Khả năng xảy ra (1–5)" htmlFor="riskP" required><ScaleSelect id="riskP" required value={d.riskProbability} onChange={(v) => editor.set('riskProbability', v)} /></Field>
+          <Field label={`Phân loại theo SOP (điểm ${nceRiskText(d.riskSeverity, d.riskProbability)})`} htmlFor="riskL" required><OptionSelect id="riskL" required value={d.riskLevel} options={NCE_RISK_LEVEL_LABEL} placeholder="— Chưa phân loại —" onChange={(v) => editor.set('riskLevel', v as typeof d.riskLevel)} /></Field>
           </div>
-          <Field label="Căn cứ phân loại (mã SOP, bảng ma trận)" htmlFor="riskB" wide><input id="riskB" value={d.riskBasis} onChange={(e) => editor.set('riskBasis', e.target.value)} /></Field>
+          <Field label="Căn cứ phân loại (mã SOP, bảng ma trận)" htmlFor="riskB" required wide><input id="riskB" aria-required="true" value={d.riskBasis} onChange={(e) => editor.set('riskBasis', e.target.value)} /></Field>
         </div>
       ) : (
         <div className="nce-capa-record">
@@ -223,20 +255,44 @@ function parseChecklist(json: string): Record<string, { status: string; note: st
   try { return JSON.parse(json || '{}'); } catch { return {}; }
 }
 
-export function QuickCheckSection(props: SectionProps) {
+export function QuickCheckSection(props: SectionProps & { onChecks: (counts: ReturnType<typeof checkCounts> | null) => void }) {
   const { record, can } = props.dossier;
   const eqaLinked = !!record.eqa_result_id;
   const labels: Record<string, string> = eqaLinked ? { ok: 'Đã loại trừ', abnormal: 'Nghi ngờ', root: 'Nguyên nhân gốc', na: 'Không áp dụng' } : CHECK_STATUS_LABEL;
   const keys = checklistKeys(record.source, eqaLinked);
-  const editor = useEditor(props, () => ({
+  const editor = useEditor(props, 'check', () => ({
     checklist: Object.fromEntries(keys.map((key) => [key, parseChecklist(record.checklist_json)[key] ?? { status: '', note: '' }])),
   }));
-  const d = editor.draft;
+  useMissingEditor(props, 'check', can.edit && !editor.draft ? editor.begin : null);
+  const d = can.edit ? editor.draft : null;
+  const [filter, setFilter] = useState<'all' | 'remaining' | 'abnormal'>('all');
+  // Giữ mục vừa chọn khi cần nhập bằng chứng, kể cả khi không còn thuộc bộ lọc.
+  const [pinned, setPinned] = useState('');
+  useLayoutEffect(() => {
+    if (props.jump?.checkKey || editor.fieldError) { setFilter('all'); setPinned(''); }
+  }, [props.jump, editor.fieldError]);
+  function validateChecks() {
+    if (!d) return;
+    const checks = prepareChecklist(record.source, d.checklist, eqaLinked);
+    const problem = checklistMissing(record.source, checks, eqaLinked)[0];
+    if (!problem) return;
+    setFilter('all');
+    const note = problem.code.startsWith('check-note-');
+    const key = problem.code.slice(note ? 'check-note-'.length : 'check-'.length);
+    return { fields: [`nce-${note ? 'note' : 'choice'}-${key}`], message: problem.message };
+  }
   const checklist = d?.checklist ?? parseChecklist(record.checklist_json);
   const setCheck = (key: string, field: 'status' | 'note', value: string) => d && editor.set('checklist', { ...d.checklist, [key]: { ...d.checklist[key], [field]: value } });
-  const assessed = keys.filter((key) => labels[checklist[key]?.status]).length;
-  const abnormal = keys.filter((key) => checklist[key]?.status === 'abnormal').length;
+  const { assessed, notes, abnormal } = checkCounts(record, checklist);
+  const editing = !!d;
+  const { onChecks } = props;
+  useLayoutEffect(() => {
+    onChecks(editing ? { assessed, notes, abnormal } : null);
+  }, [editing, assessed, notes, abnormal, onChecks]);
   const remaining = keys.filter((key) => !labels[checklist[key]?.status]);
+  const flagged = keys.filter(key => ['abnormal', 'root'].includes(checklist[key]?.status));
+  const matches = filter === 'remaining' ? remaining : filter === 'abnormal' ? flagged : keys;
+  const visibleKeys = keys.filter(key => matches.includes(key) || (editing && key === pinned));
   const hints = props.dossier.checklist_hints ?? {};
   // Chỉ đánh dấu Đạt cho mục CHƯA đánh giá; mục đã chọn Bất thường/Không áp
   // dụng giữ nguyên. Mục có lời nhắc từ dữ liệu cũng bỏ qua để người rà soát
@@ -254,13 +310,23 @@ export function QuickCheckSection(props: SectionProps) {
               đó) hoặc khi mục đã có ghi chú. */}
           <div className="nce-checklist-summary">
             <p className="nce-checklist-total">{assessed}/{keys.length} mục đã đánh giá</p>
-            {abnormal > 0 && <span className="tag rej">{abnormal} bất thường</span>}
-            {d && quickOk.length > 0 && <button type="button" className="btn ghost sm nce-checklist-all-ok" onClick={markRemainingOk}>
+            {notes > 0 && <span className="tag warn">Thiếu bằng chứng {notes}</span>}
+            {abnormal > 0 && <span className="tag rej">{abnormal} {eqaLinked ? 'nghi ngờ' : 'bất thường'}</span>}
+            {d && filter !== 'abnormal' && quickOk.length > 0 && <button type="button" className="btn ghost sm nce-checklist-all-ok" onClick={markRemainingOk}>
               Đánh dấu {quickOk.length === remaining.length ? `${quickOk.length} mục còn lại` : `${quickOk.length} mục không có lời nhắc`} là Đạt
             </button>}
           </div>
-          <ul className="nce-checklist-list" aria-label="Danh sách kiểm tra nhanh">
-            {keys.map((key) => {
+          <div className="nce-filters" role="group" aria-label="Lọc mục kiểm tra">
+            {([['all', 'Tất cả', keys.length], ['remaining', 'Chưa đánh giá', remaining.length],
+              ['abnormal', eqaLinked ? 'Nghi ngờ / nguyên nhân gốc' : 'Bất thường', flagged.length]] as const).map(([value, text, count]) =>
+              <button type="button" key={value} className={filter === value ? 'on' : ''} aria-pressed={filter === value}
+                onClick={() => { setFilter(value); setPinned(''); }}>{text} <span className="count">{count}</span></button>)}
+          </div>
+          <div className="nce-checklist-fields" ref={editor.formRoot}>
+          <FormErrorMessage rootRef={editor.formRoot} error={editor.fieldError} id={editor.errorId} />
+          {!visibleKeys.length && <p className="nce-note" role="status">Không có mục phù hợp với bộ lọc.</p>}
+          <ul className="nce-checklist-list" hidden={!visibleKeys.length} aria-label="Danh sách kiểm tra nhanh">
+            {visibleKeys.map((key) => {
               const item = checklist[key] ?? { status: '', note: '' };
               const label = checklistLabel(key, record.source, eqaLinked);
               // Chỉ tách phần mô tả để trình bày; nhãn chuẩn của nghiệp vụ
@@ -271,7 +337,7 @@ export function QuickCheckSection(props: SectionProps) {
               const tone = item.status === 'ok' ? 'ok' : item.status === 'abnormal' ? 'rej' : item.status === 'na' ? 'warn' : 'none';
               const needsNote = eqaLinked || item.status === 'abnormal' || item.status === 'na';
               return (
-                <li className={`nce-checklist-row is-${item.status || 'empty'}`} key={key}>
+                <li data-check-key={key} className={`nce-checklist-row is-${item.status || 'empty'}`} key={key}>
                   <div className="nce-checklist-row-main">
                     <div className="nce-checklist-text">
                       <span className="nce-checklist-title">{parts?.[1] ?? label}</span>
@@ -281,14 +347,17 @@ export function QuickCheckSection(props: SectionProps) {
                     {d
                       ? <div className="dayseg nce-checklist-choice" role="group" aria-label={`Kết quả: ${label}`}>
                         {Object.entries(labels).map(([value, text]) => (
-                          <button type="button" key={value} className={item.status === value ? 'on' : ''} aria-pressed={item.status === value}
-                            onClick={() => setCheck(key, 'status', value)}>{text}</button>
+                          <button type="button" key={value} id={value === 'ok' ? `nce-choice-${key}` : undefined} className={item.status === value ? 'on' : ''} aria-pressed={item.status === value}
+                            onClick={() => {
+                              setPinned(eqaLinked || value === 'abnormal' || value === 'na' || item.note ? key : '');
+                              setCheck(key, 'status', value);
+                            }}>{text}</button>
                         ))}
                       </div>
                       : <span className={`tag ${tone}`}>{labels[item.status] ?? 'Chưa đánh giá'}</span>}
                   </div>
                   {d
-                    ? (needsNote || item.note) && <textarea className="nce-checklist-note-input" aria-label={`Bằng chứng: ${label}`} rows={2} maxLength={2000}
+                    ? (needsNote || item.note) && <textarea id={`nce-note-${key}`} className="nce-checklist-note-input" aria-required={needsNote} aria-label={`Bằng chứng: ${label}`} rows={2} maxLength={2000}
                       placeholder={item.status === 'abnormal' ? 'Bắt buộc: ghi phát hiện và xử lý đã làm…' : item.status === 'na' ? 'Bắt buộc: ghi lý do không áp dụng…' : 'Nhật ký, mã phiếu hoặc ghi chú…'}
                       value={item.note} onChange={(e) => setCheck(key, 'note', e.target.value)} />
                     : item.note
@@ -298,6 +367,8 @@ export function QuickCheckSection(props: SectionProps) {
               );
             })}
           </ul>
+          </div>
+          {editor.continueButton(validateChecks)}
         </>
       )}
     </Section>
@@ -307,21 +378,26 @@ export function QuickCheckSection(props: SectionProps) {
 export function InvestigationSection(props: SectionProps) {
   const { record, can } = props.dossier;
   const causeLabels = Object.fromEntries(Object.entries(NCE_CAUSE_CATEGORY_LABEL).filter(([key]) => !key || (record.eqa_result_id ? key.startsWith('eqa_') : !key.startsWith('eqa_'))));
-  const editor = useEditor(props, () => ({
+  const editor = useEditor(props, record.eqa_result_id ? 'check' : 'capa', () => ({
     causeStatus: record.cause_status, causeCategory: record.cause_category, causeText: record.cause_text, causeCheckPlan: record.cause_check_plan,
   }), CAUSE_FIELD_ERRORS);
-  const d = editor.draft;
+  useMissingEditor(props, 'cause', can.edit && !editor.draft ? editor.begin : null);
+  const d = can.edit ? editor.draft : null;
   return (
-    <Section title={record.eqa_result_id ? 'Phân loại nguyên nhân ngoại kiểm' : 'Điều tra và nguyên nhân'} actions={editor.actions(can.edit)} disclosure={props.disclosure} headingLevel={props.headingLevel}>
+    <Section group="cause" title={record.eqa_result_id ? 'Phân loại nguyên nhân ngoại kiểm' : 'Điều tra và nguyên nhân'} actions={editor.actions(can.edit)} disclosure={props.disclosure} headingLevel={props.headingLevel}>
       <div className="nce-capa-guidance" role="note"><p>{record.eqa_result_id ? 'Đối chiếu báo cáo nhà cung cấp, lỗi hành chính, sáu nhóm kỹ thuật và chương trình/mẫu. Ghi 5 Whys cùng bằng chứng; phân loại nguyên nhân hành chính, kỹ thuật, chương trình/mẫu hoặc chưa xác định kèm kế hoạch theo dõi.' : 'Luật QC chỉ gợi ý kiểu sai số, không chứng minh nguyên nhân. Đối chiếu nhật ký máy, hiệu chuẩn, vật liệu QC và phương pháp; không hiệu chuẩn lại hay đổi Mean chỉ để hết cảnh báo.'}</p></div>
       {d ? (
         <div className="nce-form-grid nce-capa-form" ref={editor.formRoot}>
           <FormErrorMessage rootRef={editor.formRoot} error={editor.fieldError} id={editor.errorId} />
-          <Field label="Kết luận nguyên nhân" htmlFor="causeStatus"><OptionSelect id="causeStatus" value={d.causeStatus} options={NCE_CAUSE_STATUS_LABEL} placeholder="— Chưa kết luận —" onChange={(v) => editor.set('causeStatus', v as typeof d.causeStatus)} /></Field>
-          {d.causeStatus !== 'undetermined' && <Field label="Nhóm nguyên nhân" htmlFor="causeCat"><OptionSelect id="causeCat" value={d.causeCategory} options={causeLabels} placeholder="— Chọn nhóm —" onChange={(v) => editor.set('causeCategory', v)} /></Field>}
+          <Field label="Kết luận nguyên nhân" htmlFor="causeStatus" required={record.tier === 'capa' || !!record.eqa_result_id}><OptionSelect id="causeStatus" required={record.tier === 'capa' || !!record.eqa_result_id} value={d.causeStatus} options={NCE_CAUSE_STATUS_LABEL} placeholder="— Chưa kết luận —" onChange={(v) => editor.set('causeStatus', v as typeof d.causeStatus)} /></Field>
+          {d.causeStatus !== 'undetermined' && <Field label="Nhóm nguyên nhân" htmlFor="causeCat" required={record.tier === 'capa' || !!record.eqa_result_id}><OptionSelect id="causeCat" required={record.tier === 'capa' || !!record.eqa_result_id} value={d.causeCategory} options={causeLabels} placeholder="— Chọn nhóm —" onChange={(v) => editor.set('causeCategory', v)} /></Field>}
           {d.causeStatus !== 'undetermined'
-            ? <Field label="Mô tả nguyên nhân (trực tiếp, góp phần, gốc)" htmlFor="causeText" wide><textarea id="causeText" rows={3} value={d.causeText} onChange={(e) => editor.set('causeText', e.target.value)} /></Field>
-            : <Field label="Kế hoạch kiểm tra tiếp để xác định nguyên nhân" htmlFor="causePlan" wide><textarea id="causePlan" rows={3} value={d.causeCheckPlan} onChange={(e) => editor.set('causeCheckPlan', e.target.value)} /></Field>}
+            ? <Field label="Mô tả nguyên nhân (trực tiếp, góp phần, gốc)" htmlFor="causeText" required={record.tier === 'capa'} wide><textarea id="causeText" aria-required={record.tier === 'capa'} rows={3} value={d.causeText} onChange={(e) => editor.set('causeText', e.target.value)} /></Field>
+            : <Field label="Kế hoạch kiểm tra tiếp để xác định nguyên nhân" htmlFor="causePlan" required={record.tier === 'capa'} wide><textarea id="causePlan" aria-required={record.tier === 'capa'} rows={3} value={d.causeCheckPlan} onChange={(e) => editor.set('causeCheckPlan', e.target.value)} /></Field>}
+          {record.eqa_result_id && editor.continueButton(() => {
+            const problem = nceEqaCauseMissing(d)[0];
+            if (problem) return { fields: [problem.code === 'cause-eqa-status' ? 'causeStatus' : 'causeCat'], message: problem.message };
+          })}
         </div>
       ) : (
         <dl className="nce-capa-details">

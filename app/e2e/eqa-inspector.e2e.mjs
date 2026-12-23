@@ -1,9 +1,11 @@
 // Chi tiết phải gọn khi khớp báo cáo, nhưng vẫn lộ sai lệch và tín hiệu đã có.
+import { checkRoles } from './ui-roles.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { bootstrapAndLogin, launchApp, openPage } from './helpers.mjs';
+import { assertBackButton } from './back-button.mjs';
 
 const sourceName = 'VEQAS_BC20C_09_09-01_10026_Beckman_DxC700_AU_3_bao_cao_ngoai_kiem.pdf';
 async function addRound(page, context, number, z, zProvider = z) {
@@ -52,6 +54,7 @@ test('ngoại kiểm: chi tiết điểm và xét nghiệm gọn, giữ đúng �
     await inspector.getByText('Ngày báo cáo: 20/01/2026', { exact: true }).waitFor();
     await inspector.screenshot({ path: path.join(shots, 'eqa-inspector-compact.png') });
     await inspector.locator('summary', { hasText: 'Đối chiếu và nhóm so sánh' }).click();
+    await checkRoles(page, 'eqaDetails');
     await inspector.getByText('z tính lại', { exact: true }).waitFor();
     await inspector.getByText('z nhà cung cấp', { exact: true }).waitFor();
     await inspector.locator('summary', { hasText: 'Tệp báo cáo' }).click();
@@ -75,10 +78,16 @@ test('ngoại kiểm: chi tiết điểm và xét nghiệm gọn, giữ đúng �
     const selectedPoint = await page.evaluate(() => new URLSearchParams(location.hash.split('?')[1]).get('point'));
     await table.getByRole('button', { name: 'Mở đợt báo cáo', exact: true }).click();
     await page.locator(`.eqa-results-table tr[data-eqa-result="${selectedPoint}"].is-selected`).waitFor();
+    await page.getByRole('dialog', { name: 'Chi tiết kết quả ngoại kiểm' }).getByRole('button', { name: 'Đóng', exact: true }).click();
     await page.getByText('VEQAS-2026-01', { exact: true }).waitFor();
-    await page.getByRole('button', { name: '← Quay lại', exact: true }).click();
+    await page.getByRole('button', { name: 'Huỷ đợt', exact: true }).click();
+    const cancelDialog = page.getByRole('dialog', { name: 'Huỷ đợt ngoại kiểm' });
+    await cancelDialog.getByRole('button', { name: 'Quay lại', exact: true }).click();
+    await cancelDialog.waitFor({ state: 'hidden' });
+    const back = await assertBackButton(page);
+    await back.press('Enter');
     await chart.waitFor();
-    await page.getByRole('button', { name: 'Quay lại', exact: false }).click();
+    await back.click();
     await inspector.getByRole('heading', { name: 'Uric acid (UA)', exact: true }).waitFor();
 
     await addRound(page, context, 2, 3.4);
@@ -94,7 +103,7 @@ test('ngoại kiểm: chi tiết điểm và xét nghiệm gọn, giữ đúng �
     await chart.getByText('Chưa đủ đợt đánh giá xu hướng · 3/6', { exact: true }).waitFor();
     await chart.locator('.eqa-zmap-legend').getByText('Không thành công', { exact: true }).waitFor();
     assert.ok((await chart.locator('canvas').boundingBox()).height >= 300, 'nhiều đợt giữ biểu đồ đủ cao');
-    await page.getByRole('button', { name: 'Quay lại', exact: false }).click();
+    await back.click();
     await inspector.getByRole('heading', { name: 'Uric acid (UA)', exact: true }).waitFor();
 
     for (const [number, z] of [[4, 0.2], [5, -0.2], [6, 0.2]]) await addRound(page, context, number, z);
@@ -131,5 +140,50 @@ test('ngoại kiểm: chi tiết điểm và xét nghiệm gọn, giữ đúng �
     assert.doesNotMatch(await inspector.innerText(), /vượt TEa|trong TEa/);
     assert.deepEqual(errors, []);
     console.log(`Ảnh chi tiết ngoại kiểm: ${shots}`);
+  } finally { await app.close(); }
+});
+
+test('ngoại kiểm: khung kết quả cao bằng bảng z-score nhiều dòng khi đặt cạnh nhau', { timeout: 90_000 }, async () => {
+  const { app, page, errors, userDataDir } = await launchApp();
+  const shots = process.env.QCLAB_EQA_SCREENSHOT_DIR || userDataDir;
+  mkdirSync(shots, { recursive: true });
+  try {
+    await bootstrapAndLogin(page);
+    await page.evaluate(async sourceName => {
+      const api = window.qcApi;
+      const must = result => { if (!result.ok) throw new Error(JSON.stringify(result.error)); return result.data; };
+      const machine = must(await api.saveInstrument({ data: { name: 'AU480' } }));
+      const rows = [], mappings = [];
+      for (const code of ['ALT', 'AST', 'CREA', 'DBIL', 'GGT', 'GLU', 'HDL-C', 'Fe', 'LDL-C', 'TBIL', 'TC', 'TG', 'Urea', 'UA']) {
+        const name = code === 'ALT' ? 'Alanine aminotransferase (ALT)' : code;
+        const assay = must(await api.saveTest({ data: { name, instrumentId: machine.id, unit: 'U/L' } }));
+        mappings.push({ code, instrument: machine.name, testId: assay.id });
+        rows.push({ ref: code, code, instrument: machine.name, sample: '11-01', unit: 'U/L',
+          result: 14.1, assigned: 13.394, sigmaP: 1.756, zProvider: 0.4, peer: {} });
+      }
+      must(await api.importEqaRound({ data: {
+        round: { program: 'Sinh hóa', provider: 'Trung tâm ngoại kiểm', programCode: 'BC', unitCode: 'E2E',
+          year: 2026, round: 'ĐỢT 11', reportCode: 'E2E-11', reportDate: '2026-12-03' },
+        source: 'pdf', sourceName, rows, mappings,
+      } }));
+    }, sourceName);
+    await page.setViewportSize({ width: 1630, height: 1000 });
+    await openPage(page, 'Phân tích ngoại kiểm');
+    const map = page.getByRole('region', { name: 'Bảng tổng hợp z-score', exact: true });
+    const inspector = page.getByRole('region', { name: 'Kết quả đang chọn' });
+    await map.getByRole('button', { name: /Alanine .*ĐỢT 11/ }).click();
+    await inspector.getByText('E2E-11', { exact: true }).waitFor();
+    for (const height of [1000, 1120]) {
+      await page.setViewportSize({ width: 1630, height });
+      const left = await map.boundingBox(), right = await inspector.boundingBox();
+      assert.ok(right.x > left.x && Math.abs(right.y - left.y) <= 1);
+      assert.ok(Math.abs(right.height - left.height) <= 1, 'mép dưới khớp cả phần chú giải');
+      assert.ok(await inspector.evaluate(node => node.scrollHeight <= node.clientHeight + 1));
+    }
+    await page.locator('.eqa-review-workspace').screenshot({ path: path.join(shots, 'eqa-inspector-aligned.png') });
+    await page.setViewportSize({ width: 1000, height: 1000 });
+    const top = await map.boundingBox(), below = await inspector.boundingBox();
+    assert.ok(below.y >= top.y + top.height && below.height < top.height, 'cửa sổ hẹp xếp dọc theo chiều cao nội dung');
+    assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });

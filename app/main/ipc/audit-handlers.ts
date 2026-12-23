@@ -1,20 +1,41 @@
 import type { Db } from '../db/sqlite-like';
 // Hình dạng trang nhật ký lấy từ hợp đồng dùng chung (đã có `total`).
-import type { ActivityArchivePreview, ActivityPage } from '../../shared/qc-api';
+import type { ActivityArchivePreview, ActivityPage, ActivityQuery } from '../../shared/qc-api';
 import { rowToAuditEntry, setActivityAnchor, type Actor, type IpcResult, requireAdmin } from './shared';
 import { writeCommand } from './write-command';
 import { activityPageWindow, activitySearchText, type ActivityLike, type ActivityPageWindow, type ActivitySearchFields } from '../domain/audit-filter';
 import { textKey } from '../domain/text-utils';
 import { localDayStartIso, validLocalDate } from '../domain/local-date';
-import { formatAuditDateTimeVN, formatAuditDetailVN } from '../domain/audit-format';
+import { auditInventoryTarget, formatAuditDateTimeVN, formatAuditDetailVN } from '../domain/audit-format';
 import { roleLabel } from '../domain/page-roles';
 
 type ActivityRow = ActivityLike & { id: string };
 import { verifyAuditChain, type ChainVerifyResult } from '../domain/audit-chain';
 
-export interface AuditQueryInput { query?: unknown; from?: unknown; to?: unknown; page?: unknown; pageSize?: unknown }
+type AuditQueryInput = { [K in keyof ActivityQuery]?: unknown };
 export interface AuditArchiveInput { data?: { months?: unknown } }
 const INVALID_ARCHIVE_MONTHS = 'Chỉ chấp nhận 12, 24 hoặc 36 tháng.';
+
+// Dùng mã tài khoản để giữ đúng người khi đổi tên. Các bản ghi cũ có thể thiếu mã.
+const actorKeySql = `CASE WHEN user_id <> '' THEN 'id:' || user_id
+  WHEN username <> '' THEN 'login:' || username ELSE 'name:' || user END`;
+
+// Tên trên dòng phiếu là ảnh chụp lúc ghi. Không tra tên hiện tại của mặt hàng.
+const stockReferenceSql = `CASE
+  WHEN type IN ('inventory.in','inventory.out','inventory.dispose','inventory.opening','inventory.count') THEN
+    (SELECT group_concat(item_name, ', ') FROM inventory_lines WHERE voucher_id = activity.target)
+  WHEN type IN ('inventory.editMovement','inventory.deleteMovement','inventory.request','inventory.reverse','inventory.cancelDispose') THEN
+    (SELECT number FROM inventory_vouchers WHERE id = activity.target)
+  WHEN type = 'inventory.usage' THEN
+    (SELECT l.item_name FROM inventory_usages u JOIN inventory_lines l ON l.id = u.line_id WHERE u.id = activity.target)
+  END AS stock_reference`;
+
+function targetLabel(row: Record<string, unknown>): string {
+  const type = String(row.type);
+  return type.startsWith('inventory.')
+    ? auditInventoryTarget(type, String(row.detail || ''), String(row.stock_reference || ''))
+    : '';
+}
 
 function getAnchor(db: Db): string {
   const row = db.prepare("SELECT value FROM app_meta WHERE key='activityAnchor'").get() as { value: string } | undefined;
@@ -76,6 +97,10 @@ export function createAuditHandlers(db: Db) {
     const params: string[] = [];
     if (from) { conditions.push('ts >= ?'); params.push(localDayStartIso(from)); }
     if (to) { conditions.push('ts < ?'); params.push(localDayStartIso(to, 1)); }
+    if (typeof input.actorKey === 'string' && input.actorKey) {
+      conditions.push(`(${actorKeySql}) = ?`);
+      params.push(input.actorKey);
+    }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const page = Number(input.page) || 1, pageSize = Number(input.pageSize) || 25;
 
@@ -84,25 +109,33 @@ export function createAuditHandlers(db: Db) {
     if (!text) {
       const count = Number((db.prepare(`SELECT COUNT(*) AS n FROM activity ${where}`).get(...params) as { n: number }).n);
       pageWindow = activityPageWindow(count, page, pageSize);
-      rows = db.prepare(`SELECT * FROM activity ${where} ORDER BY seq DESC LIMIT ? OFFSET ?`).all(...params, pageWindow.size, pageWindow.offset) as Record<string, unknown>[];
+      rows = db.prepare(`SELECT *, ${stockReferenceSql} FROM activity ${where} ORDER BY seq DESC LIMIT ? OFFSET ?`).all(...params, pageWindow.size, pageWindow.offset) as Record<string, unknown>[];
     } else {
-      const candidates = db.prepare(`SELECT id, seq, ts, user, username, role, type, target, detail FROM activity ${where} ORDER BY seq DESC`).all(...params) as (ActivitySearchFields & { id: string })[];
-      const matched = candidates.filter((row) => activitySearchText(row).includes(text)).map((row) => row.id);
+      const candidates = db.prepare(`SELECT id, seq, ts, user, username, role, type, target, detail, ${stockReferenceSql} FROM activity ${where} ORDER BY seq DESC`).all(...params) as (ActivitySearchFields & { id: string; stock_reference: string | null })[];
+      const matched = candidates.filter((row) => activitySearchText(row, targetLabel(row)).includes(text)).map((row) => row.id);
       pageWindow = activityPageWindow(matched.length, page, pageSize);
       const pageIds = matched.slice(pageWindow.offset, pageWindow.offset + pageWindow.size);
       rows = [];
       // Theo lô 500 id vì SQLite giới hạn số tham số của một câu lệnh.
       for (let start = 0; start < pageIds.length; start += 500) {
         const chunk = pageIds.slice(start, start + 500);
-        rows.push(...db.prepare(`SELECT * FROM activity WHERE id IN (${chunk.map(() => '?').join(',')})`).all(...chunk) as Record<string, unknown>[]);
+        rows.push(...db.prepare(`SELECT *, ${stockReferenceSql} FROM activity WHERE id IN (${chunk.map(() => '?').join(',')})`).all(...chunk) as Record<string, unknown>[]);
       }
       rows.sort((a, b) => Number(b.seq) - Number(a.seq));
     }
-    // `total` = TOÀN BỘ nhật ký (không phụ thuộc bộ lọc) — trang Nhật ký hiện
-    // cả "N dòng hoạt động đã ghi nhận" và "khớp/tổng".
+    // Ngưỡng kiểm tra chuỗi hash và lưu trữ luôn tính trên toàn bộ nhật ký.
     const total = Number((db.prepare('SELECT COUNT(*) AS n FROM activity').get() as { n: number }).n);
     const { page: shownPage, pageCount, offset, resultFrom, resultTo, filteredCount } = pageWindow;
-    return { ok: true, data: { page: shownPage, pageCount, offset, resultFrom, resultTo, filteredCount, rows: rows.map(rowToAuditEntry), total } };
+    const data: ActivityPage = { page: shownPage, pageCount, offset, resultFrom, resultTo, filteredCount, rows: rows.map(rowToAuditEntry), total };
+    const labels = rows.map(row => [String(row.id), targetLabel(row)]).filter(([, label]) => label);
+    if (labels.length) data.targetLabels = Object.fromEntries(labels);
+    if (input.includeActors === true) {
+      // SQLite lấy tên cùng dòng với MAX(seq), kể cả khi tài khoản đã ngừng hoạt động.
+      data.actors = db.prepare(`SELECT actor_key, user, username FROM (
+        SELECT ${actorKeySql} AS actor_key, user, username, MAX(seq) FROM activity GROUP BY actor_key
+      ) ORDER BY user, username`).all() as ActivityPage['actors'];
+    }
+    return { ok: true, data };
   }
 
   /** Luôn xuất TOÀN BỘ nhật ký theo thứ tự ghi (cũ đến mới), không

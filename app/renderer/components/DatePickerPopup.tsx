@@ -6,6 +6,7 @@ import {
   setPickerMonth, pickDate, validIsoDate, parseFlexibleDate, todayIso,
 } from '../state/date-picker-store';
 import { registerLayer } from '../lib/layer-stack';
+import { BackButton } from './BackButton';
 
 const MONTHS = ['Tháng 1', 'Tháng 2', 'Tháng 3', 'Tháng 4', 'Tháng 5', 'Tháng 6',
   'Tháng 7', 'Tháng 8', 'Tháng 9', 'Tháng 10', 'Tháng 11', 'Tháng 12'];
@@ -70,9 +71,10 @@ export function DatePickerPopup() {
   if (state.mode === 'month') {
     return createPortal(
       <div id="vnDatePicker" className="vn-date-picker" ref={popupRef}>
-        <div className="vn-date-head">
+        <div className="vn-date-head vn-month-head">
+          <BackButton label="Quay lại chọn ngày" onBack={() => setPickerMode('day')} />
+          <b>Chọn tháng/năm</b>
           <button type="button" onClick={() => setPickerYear(year - 1)} title="Năm trước">‹</button>
-          <button type="button" className="vn-date-title" onClick={() => setPickerMode('day')} title="Quay lại chọn ngày">Chọn tháng/năm</button>
           <button type="button" onClick={() => setPickerYear(year + 1)} title="Năm sau">›</button>
         </div>
         <div className="vn-year-row">

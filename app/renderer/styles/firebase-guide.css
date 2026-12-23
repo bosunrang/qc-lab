@@ -1,0 +1,9 @@
+/* Tài liệu mở trong cửa sổ riêng, dùng cùng phông và bề mặt với ứng dụng. */
+.firebase-guide{max-width:948px;margin:0 auto;padding:var(--space-10) var(--page-gutter);line-height:var(--leading-body);}
+.firebase-guide article{background:var(--surface);border:1px solid var(--surface-border);border-radius:var(--radius-md);padding:var(--space-8);box-shadow:var(--shadow-panel);}
+.firebase-guide h1{font-size:var(--title-page);font-weight:var(--title-page-weight);margin-bottom:var(--space-4);}
+.firebase-guide h2{margin-top:var(--space-8);color:var(--accent-text);font-size:var(--title-panel);font-weight:var(--title-panel-weight);}
+.firebase-guide pre{overflow:auto;padding:var(--space-4);background:var(--surface-muted);border:1px solid var(--surface-divider);border-radius:var(--radius-sm);}
+.firebase-guide :is(pre,code){font-family:Consolas,monospace;font-size:var(--text-xs);line-height:var(--leading-snug);}
+.firebase-guide li{margin:var(--space-2-5) 0;}
+.firebase-guide .note{padding:var(--space-3) var(--space-3-5);border-left:3px solid var(--accent);background:var(--accent-surface-tint);}

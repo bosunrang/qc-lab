@@ -1,40 +1,44 @@
-import type { NceRecordRow, QcLot, QcPanel, Test, TestSummary } from '../../shared/qc-api';
+import type { EqaScheduleRow, NceRecordRow, QcPanel, Test, TestSummary } from '../../shared/qc-api';
+import { needsAction } from '../../main/domain/eqa/schedule';
 import { compareIsoDate, compareRunId } from '../../main/domain/sort-order';
+import { isoLocalDate, isoLocalDateAfter, validLocalDate } from '../../main/domain/local-date';
 
 const RANK = { unevaluated: -1, ok: 0, warn: 1, rej: 2 } as const;
 
 export type DashboardStatus = keyof typeof RANK;
 type LevelSummary = TestSummary['levels'][number];
 
+/** Cả danh sách máy và công việc trong ca đều định vị theo điểm của chính mức đã chọn. */
+export function qcEntryState(testId: string, level: number | undefined, target: { date: string; id?: string }) {
+  return { testId, level, sheetDate: target.date, pointId: target.id };
+}
+
 export interface DashboardTestItem extends TestSummary {
   status: DashboardStatus;
   totalPoints: number;
   todayCount: number;
   missingToday: boolean;
+  alertLevel?: LevelSummary;
+  missingTarget?: LevelSummary;
+  entry: ReturnType<typeof qcEntryState>;
   latest: { date: string; runId: string; val: number; level: number } | null;
-  search: string;
 }
 
-/** 1 dòng trong panel "Cần xử lý / Theo dõi" — theo MỨC, không theo xét
- * nghiệm (xem ghi chú 2 đầu file). */
+/** Một cảnh báo trong ca ứng với một mức QC của xét nghiệm. */
 export interface DashboardAlertItem {
   key: string;
   test: DashboardTestItem;
   level: LevelSummary;
-  point: { date: string; runId: string; val: number };
+  point: NonNullable<LevelSummary['latest']>;
   rules: string[];
 }
 
 export interface DashboardMissingTargetItem { key: string; test: DashboardTestItem; level: LevelSummary }
 
-export interface DashboardExpiringLot { key: string; lot: string; level: number; days: number; count: number }
+export interface DashboardExpiringLot { key: string; lotId: string | null; lot: string; level: number; days: number; count: number }
 
 export interface DashboardOverdueInfo { overdue: boolean; days: number; label: string; owner: string }
-
-export function normalizeDashboardSearch(value: unknown): string {
-  return String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().trim();
-}
-
+export interface OverdueAction extends NceRecordRow { testName: string; overdueDays: number; overdueLabel: string; owner: string }
 
 export function operationalDashboardSummaries(summaries: TestSummary[], tests: Test[], panels: QcPanel[]): TestSummary[] {
   const activeTests = new Set(tests.filter(test => test.active !== 0).map(test => test.id));
@@ -57,7 +61,7 @@ export function dashboardNceOverdue(record: Pick<NceRecordRow, 'overdue_days' | 
   return days > 0 ? { overdue: true, days, label: `Quá hạn ${days} ngày`, owner } : { overdue: false, days: 0, label: '', owner };
 }
 
-/** Thứ tự bảng xét nghiệm ở Tổng quan: loại bỏ → cảnh báo → chưa đủ QC hôm nay
+/** Thứ tự xét nghiệm trong thẻ thiết bị: loại bỏ → cảnh báo → chưa đủ QC hôm nay
  * → đạt → trạng thái khác. */
 export function dashboardTestRank(test: Pick<DashboardTestItem, 'status' | 'todayCount' | 'levels'>): number {
   if (test.status === 'rej') return 0;
@@ -69,10 +73,8 @@ export function dashboardTestRank(test: Pick<DashboardTestItem, 'status' | 'toda
 
 
 export function daysToExpiry(value: string, now: Date = new Date()): number | null {
-  if (!value) return null;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
-  const target = match ? new Date(+match[1], +match[2] - 1, +match[3]) : new Date(value);
-  const time = target.getTime();
+  if (!validLocalDate(value)) return null;
+  const time = new Date(value + 'T00:00:00').getTime();
   // So với 0 giờ hôm nay, không với giờ hiện tại: nếu không, đúng ngày hết
   // hạn mà quá 12 giờ trưa thì làm tròn thành "Hết hạn 1 ngày".
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -98,28 +100,146 @@ export function levelTargetOk(level: LevelSummary): boolean {
   return level.mean != null && level.sd != null && Number.isFinite(level.mean) && Number.isFinite(level.sd) && level.sd > 0;
 }
 
-// Generic theo hồ sơ NCE: store bơm vào `OverdueAction` (NceRecordRow + tên
-// xét nghiệm đã join sẵn) — giữ nguyên kiểu đó ở đầu ra để trang đọc được
-// `testName` mà không cần cast.
-export function buildDashboardViewModel<TOverdue extends NceRecordRow>(
-  testSummaries: TestSummary[], lots: QcLot[], overdueActions: TOverdue[], now: Date = new Date(),
-) {
-  const tests: DashboardTestItem[] = testSummaries.map(test => {
-    // Chỉ đọc kết luận từ mức có điểm và Mean/SD hợp lệ. Nếu còn điểm
-    // thiếu dải QC, giữ tín hiệu cảnh báo hoặc loại bỏ của các mức đã đánh giá.
-    const evaluated = test.levels.reduce<DashboardStatus>((worst, level) =>
-      level.latest && levelTargetOk(level) && RANK[level.latestVerdict] > RANK[worst] ? level.latestVerdict : worst, 'unevaluated');
-    const status = evaluated === 'ok' && test.levels.some(level => level.latest && !levelTargetOk(level))
-      ? 'unevaluated' : evaluated;
-    const latestCandidates = test.levels.flatMap(level => level.latest ? [{ ...level.latest, level: level.level }] : []);
-    latestCandidates.sort((a, b) => compareIsoDate(a.date, b.date) || compareRunId(a.runId, b.runId));
-    const todayCount = test.levels.filter(level => level.todayPointCount > 0).length;
+/** Thẻ máy và liên kết nhập QC cùng dùng mức cần chú ý nhất của xét nghiệm. */
+function summarizeTest(test: TestSummary, today: string): DashboardTestItem {
+  let status: DashboardStatus = 'unevaluated';
+  let latest: DashboardTestItem['latest'] = null;
+  let alertLevel: LevelSummary | undefined;
+  let missingTarget: LevelSummary | undefined;
+  let pending: LevelSummary | undefined;
+  let hasUnratedPoint = false;
+  let todayCount = 0, totalPoints = 0;
+
+  for (const level of test.levels) {
+    totalPoints += level.pointCount;
+    if (level.todayPointCount > 0) todayCount++;
+    else pending ??= level;
+
+    const point = level.latest;
+    if (point && (!latest || (compareIsoDate(point.date, latest.date) || compareRunId(point.runId, latest.runId)) >= 0)) {
+      latest = { ...point, level: level.level };
+    }
+    if (!levelTargetOk(level)) {
+      missingTarget ??= level;
+      if (point) hasUnratedPoint = true;
+    } else if (point && RANK[level.latestVerdict] > RANK[status]) {
+      status = level.latestVerdict;
+      if (status !== 'ok') alertLevel = level;
+    }
+  }
+  // Điểm thiếu dải QC ngăn kết luận đạt, vẫn giữ cảnh báo và vi phạm của mức khác.
+  if (status === 'ok' && hasUnratedPoint) status = 'unevaluated';
+  const attention = alertLevel ?? missingTarget;
+  const entryLevel = attention ?? pending ?? test.levels[0];
+  // Cảnh báo giữ đúng ngày của điểm. Mức chờ nhập dẫn tới hôm nay dù đã có điểm cũ.
+  const point = !attention && pending ? null : entryLevel?.latest;
+  return {
+    ...test, status, totalPoints, todayCount, latest, alertLevel, missingTarget,
+    missingToday: Boolean(pending),
+    entry: qcEntryState(test.testId, entryLevel?.level, point ?? { date: today }),
+  };
+}
+
+/** Tách tiến độ trong ngày khỏi kết luận gần nhất, kể cả khi sang ngày mới. */
+function deviceSummaries(tests: DashboardTestItem[]) {
+  const groups = new Map<string, DashboardTestItem[]>();
+  for (const test of tests) {
+    // Không gộp các máy trùng tên. Máy chủ cũ chỉ gửi tên máy.
+    const id = test.instrumentId ?? test.instrumentName;
+    if (!id) continue;
+    const members = groups.get(id) ?? [];
+    members.push(test);
+    groups.set(id, members);
+  }
+  return Array.from(groups, ([id, members]) => {
+    const first = members[0];
+    const started = members.some(test => test.todayCount > 0);
+    // Chỉ tô phần đã nhập đủ mức hôm nay. Nhãn máy vẫn theo kết luận gần nhất.
+    const progress = { ok: 0, warn: 0, rej: 0, unevaluated: 0 };
+    for (const test of members) {
+      if (!test.missingToday) progress[test.status]++;
+    }
+    const complete = progress.ok + progress.warn + progress.rej + progress.unevaluated;
+    const rejected = members.filter(test => test.status === 'rej').length;
+    const warnings = members.filter(test => test.status === 'warn').length;
+    const missing = members.filter(test => test.missingTarget).length;
+    const latest = members.reduce((date, test) => test.latest && test.latest.date > date ? test.latest.date : date, '');
+    const state: 'rej' | 'warn' | 'target' | 'idle' | 'partial' | 'ok' = rejected ? 'rej' : warnings ? 'warn' : missing ? 'target' : !started ? 'idle'
+      : complete < members.length ? 'partial' : 'ok';
+    const priority = { rej: 0, warn: 1, target: 2, idle: 3, partial: 4, ok: 5 }[state];
     return {
-      ...test, status, totalPoints: test.levels.reduce((sum, level) => sum + level.pointCount, 0), todayCount,
-      missingToday: todayCount < test.levels.length, latest: latestCandidates.at(-1) || null,
-      search: normalizeDashboardSearch([test.testName, test.instrumentName, ...test.levels.map(level => level.lot)].join(' ')),
+      id, name: first.instrumentName, section: first.instrumentSection, latest, started, complete, progress, rejected, warnings, missing,
+      state, priority, needsReview: Boolean(rejected || warnings || missing),
+      // Giữ cột Z theo thứ tự Panel QC, chỉ xếp danh sách trong khung trượt theo mức ưu tiên.
+      chartTests: members,
+      tests: [...members].sort((a, b) => dashboardTestRank(a) - dashboardTestRank(b) || a.testName.localeCompare(b.testName, 'vi')),
     };
-  });
+  }).sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name, 'vi', { numeric: true }));
+}
+
+export type DashboardDevice = ReturnType<typeof deviceSummaries>[number];
+
+/** Cộng trên điểm, không lấy trung bình các tỷ lệ của máy. Ngày trống là khoảng ngắt. */
+function dailyPassRates(tests: DashboardTestItem[], now: Date) {
+  const days = Array.from({ length: 30 }, (_, index) => ({
+    date: isoLocalDateAfter(index - 29, now), passed: 0, evaluated: 0, rejected: 0 as number | null,
+  }));
+  const byDate = new Map(days.map(day => [day.date, day]));
+  for (const test of tests) {
+    for (const level of test.levels) {
+      if (!levelTargetOk(level)) continue;
+      for (const counts of level.daily ?? []) {
+        const day = byDate.get(counts.date);
+        if (!day) continue;
+        day.passed += counts.passed;
+        day.evaluated += counts.evaluated;
+        // Máy chủ cũ chỉ gửi số đạt. Không suy đoán số cảnh báo khi thiếu phân loại.
+        if (counts.rejected == null && counts.evaluated !== counts.passed) day.rejected = null;
+        else if (day.rejected !== null) day.rejected += counts.rejected ?? 0;
+      }
+    }
+  }
+  return days.map(passSummary);
+}
+
+const percent = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 });
+
+/** Chỉ hiện 0% hoặc 100% khi số điểm thực sự đạt đúng hai biên này. */
+export function qcPassRateText(rate: number | null) {
+  if (rate === null) return '—';
+  const text = percent.format(rate);
+  if (rate > 0 && text === '0') return '<0,1%';
+  if (rate < 100 && text === '100') return '>99,9%';
+  return text + '%';
+}
+
+function passSummary<T extends { passed: number; evaluated: number; rejected: number | null }>(counts: T) {
+  const { passed, evaluated, rejected } = counts;
+  return {
+    ...counts, rate: evaluated ? 100 * passed / evaluated : null,
+    warnings: rejected === null ? null : evaluated - passed - rejected,
+  };
+}
+
+/** Đếm theo điểm trong kỳ. Riêng Hôm nay giữ đủ 7 ngày trên biểu đồ để đối chiếu. */
+export function qcPassPeriod(daily: ReturnType<typeof dailyPassRates>, period: number) {
+  const days = daily.slice(-period);
+  const trendDays = period === 1 ? daily.slice(-7) : days;
+  let passed = 0, evaluated = 0;
+  let rejected: number | null = 0;
+  for (const day of days) {
+    passed += day.passed;
+    evaluated += day.evaluated;
+    rejected = rejected === null || day.rejected === null ? null : rejected + day.rejected;
+  }
+  return { days, trendDays, ...passSummary({ passed, evaluated, rejected }) };
+}
+
+export function buildDashboardViewModel(
+  testSummaries: TestSummary[], overdueActions: OverdueAction[], now: Date = new Date(),
+) {
+  const today = isoLocalDate(now);
+  const tests = testSummaries.map(test => summarizeTest(test, today));
 
   const totalPoints = tests.reduce((sum, test) => sum + test.totalPoints, 0);
   const todayPoints = tests.reduce((sum, test) => sum + test.todayCount, 0);
@@ -146,11 +266,7 @@ export function buildDashboardViewModel<TOverdue extends NceRecordRow>(
     }
   }
 
-  // Gom lô sắp hết hạn theo `qcLotId` (hoặc `lot|level` nếu chưa gán lô) —
-  // giữ bản có `days` NHỎ NHẤT và đếm số mức/xét nghiệm dùng chung lô đó,
-  // đúng `dashboardExpiringLots()`. Nguồn là lô đang gắn vào MỨC QC, không
-  // phải toàn bộ bảng `qc_lots` — một lô chưa xét nghiệm nào dùng thì không
-  // hiện ở Tổng quan.
+  // Chỉ đếm lô đang gắn vào mức QC, giữ hạn gần nhất khi nhiều xét nghiệm dùng chung.
   const grouped = new Map<string, DashboardExpiringLot>();
   for (const test of tests) {
     for (const level of test.levels) {
@@ -158,7 +274,7 @@ export function buildDashboardViewModel<TOverdue extends NceRecordRow>(
       if (days == null || days > 30) continue;
       const key = level.qcLotId || `${level.lot}|${level.level}`;
       const current = grouped.get(key);
-      if (!current) grouped.set(key, { key, lot: level.lot, level: level.level, days, count: 1 });
+      if (!current) grouped.set(key, { key, lotId: level.qcLotId, lot: level.lot, level: level.level, days, count: 1 });
       else if (days < current.days) grouped.set(key, { ...current, lot: level.lot, level: level.level, days, count: current.count + 1 });
       else current.count++;
     }
@@ -171,14 +287,44 @@ export function buildDashboardViewModel<TOverdue extends NceRecordRow>(
   });
 
   return {
-    tests,
+    tests, devices: deviceSummaries(tests), daily: dailyPassRates(tests, now),
     kpi: { totalPoints, todayPoints, rejected, warnings, missingToday, completeTests, completionPercent },
     urgent, watch, noTarget, overdueActions, expiringLots,
     mood: shift.mood, moodText: shift.text,
-    // `lots` không còn dùng để dựng danh sách hết hạn (đọc từ mức QC) nhưng
-    // vẫn nhận vào để không đổi chữ ký khi trang cần tra thêm thông tin lô.
-    lotCount: lots.length,
   };
 }
+
+type WorkItem = { key: string } & (
+  | { kind: 'qc'; item: DashboardAlertItem }
+  | { kind: 'target'; item: DashboardMissingTargetItem }
+  | { kind: 'lot'; item: DashboardExpiringLot }
+  | { kind: 'eqa'; item: EqaScheduleRow }
+  | { kind: 'nce'; item: OverdueAction }
+);
+
+/** Một nguồn cho chuông, ba dòng đầu trang và toàn bộ khung trượt.
+ * Không giới hạn từng nhóm trước khi xếp thứ tự. */
+export function dashboardWork(model: ReturnType<typeof buildDashboardViewModel>, schedules: EqaScheduleRow[]) {
+  const urgent: WorkItem[] = model.urgent.map(item => ({ kind: 'qc', key: 'qc-' + item.key, item }));
+  const watch: WorkItem[] = model.noTarget.map(item => ({ kind: 'target', key: 'target-' + item.key, item }));
+  const deadlines: { days: number; row: WorkItem }[] = [];
+  for (const item of model.overdueActions) {
+    deadlines.push({ days: -item.overdueDays, row: { kind: 'nce', key: 'nce-' + item.id, item } });
+  }
+  for (const item of schedules.filter(needsAction)) {
+    deadlines.push({ days: item.days_left, row: { kind: 'eqa', key: 'eqa-' + item.id, item } });
+  }
+  for (const item of model.expiringLots) {
+    deadlines.push({ days: item.days, row: { kind: 'lot', key: 'lot-' + item.key, item } });
+  }
+  for (const item of model.watch) watch.push({ kind: 'qc', key: 'qc-' + item.key, item });
+  for (const { days, row } of deadlines.sort((a, b) => a.days - b.days)) {
+    (days < 0 ? urgent : watch).push(row);
+  }
+  const rows = [...urgent, ...watch];
+  return { urgent, watch, count: rows.length, preview: rows.slice(0, 3) };
+}
+export type DashboardWork = ReturnType<typeof dashboardWork>;
+export type DashboardWorkItem = WorkItem;
 
 

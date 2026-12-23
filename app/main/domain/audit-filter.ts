@@ -1,6 +1,6 @@
 import { textKey } from './text-utils';
 import { roleLabel } from './page-roles';
-import { formatAuditDateTimeVN } from './audit-format';
+import { auditActionLabel, formatAuditDateTimeVN, formatAuditDetailVN } from './audit-format';
 import { isoLocalDate, validLocalDate } from './local-date';
 
 export interface ActivityLike {
@@ -33,10 +33,13 @@ export type ActivitySearchFields = Pick<ActivityLike, 'seq' | 'ts' | 'user' | 'u
 /** Chuỗi đem so khớp, đúng các giá trị người dùng thấy ở bảng Nhật ký (giờ
  * Việt Nam, nhãn vai trò), bỏ dấu. Main (`audit.query`) và hàm lọc thuần bên
  * dưới dùng chung để hai nơi không lệch nhau. */
-export function activitySearchText(activity: ActivitySearchFields): string {
+export function activitySearchText(activity: ActivitySearchFields, targetLabel = ''): string {
+  const action = auditActionLabel(activity.type);
+  const detail = formatAuditDetailVN(activity.detail);
   return textKey([
     activity.seq, formatAuditDateTimeVN(activity.ts), activity.user, activity.username,
     roleLabel(activity.role), activity.type, activity.target, activity.detail,
+    action !== activity.type ? action : '', targetLabel, detail !== activity.detail ? detail : '',
   ].join(' '));
 }
 

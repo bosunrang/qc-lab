@@ -139,8 +139,8 @@ test('nguồn chọn tại danh mục đi qua cổng Bias, ngoại kiểm và Si
     const teaBefore = period.levels[0].tea;
     const view = must(eqa.importEqaRound({ data: {
       round: { program: 'TEa vận hành', provider: 'TT', year: 2026, round: '01', reportDate: '2026-10-20' },
-      rows: [{ ref: 'NA', code: 'NA', instrument: 'Máy', sample: 'M1', unit: 'mmol/L', result: 142.8, assigned: 140, sigmaP: 2 }],
-      mappings: [{ code: 'NA', instrument: 'Máy', testId: t.id }], source: 'pdf', sourceName: 'test.pdf',
+      rows: [{ ref: 'NA', code: 'NA', instrument: inst.name, instrumentId: inst.id, sample: 'M1', unit: 'mmol/L', result: 142.8, assigned: 140, sigmaP: 2 }],
+      mappings: [{ code: 'NA', instrument: inst.name, testId: t.id }], source: 'pdf', sourceName: 'test.pdf',
     } }, actor), 'ngoại kiểm');
     assert.equal(eqa.getEqaRound(view.round.id).results[0].within_tea, true);
     const saved = must(config.saveTest({ id: t.id, data: { ...draft, operationalTeaSource: 'ricos' } }, actor), 'chọn Ricos');

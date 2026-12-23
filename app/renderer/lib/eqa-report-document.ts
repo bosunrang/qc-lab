@@ -1,5 +1,6 @@
 // Phiếu BMQL một trang: cùng mô hình nội dung trên màn hình, PDF và Word.
 import type { EqaReportView, EqaReviewKind, EqaReviewDraft } from '../../shared/qc-api';
+import { REPORT_PALETTE_CSS } from '../../main/domain/report-palette';
 import { REPORT_FONT_FAMILY, REPORT_FONT_SIZE, REPORT_TYPOGRAPHY_CSS } from '../../main/domain/report-typography';
 import { assertCompactEqaPaper, eqaPaperModel, EQA_ASSESSMENT_LABELS, type EqaPaperStage } from '../../main/domain/eqa/report-form';
 import { escapeHtml, type PrintIdentity } from './print-document';
@@ -44,7 +45,7 @@ export function buildEqaPaperBody(identity: PrintIdentity, report: EqaReportView
 
 export function buildEqaReportHtml(identity: PrintIdentity, report: EqaReportView, drafts: readonly EqaReviewDraft[] = []): string {
   assertCompactEqaPaper(report, drafts);
-  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${eqaPaperModel(report, drafts).title}</title><style>${REPORT_TYPOGRAPHY_CSS}${EQA_PAPER_CSS}</style></head><body><article class="eqa-paper">${buildEqaPaperBody(identity, report, drafts)}</article></body></html>`;
+  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${eqaPaperModel(report, drafts).title}</title><style>${REPORT_TYPOGRAPHY_CSS}${REPORT_PALETTE_CSS}${EQA_PAPER_CSS}</style></head><body><article class="eqa-paper">${buildEqaPaperBody(identity, report, drafts)}</article></body></html>`;
 }
 
 /** Gói Word OOXML thật, dùng cùng nội dung phiếu và giữ nguyên kết luận đã ký. */

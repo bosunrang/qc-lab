@@ -6,10 +6,11 @@ import type { PublicUser } from '../../shared/qc-api';
 import type { Actor } from './shared';
 import { writeAudit, requireAdmin } from './shared';
 import type { Db } from '../db/sqlite-like';
+import { isoLocalDate } from '../domain/local-date';
 import type { createAuthHandlers } from './auth-handlers';
 import type { BackupHandlers } from './backup-handlers';
 import type { createFirebaseHandlers } from './firebase-handlers';
-import type { ExportTableInput } from './export-handlers';
+import type { ExportTableInput } from '../../shared/qc-api';
 import type { HostApiName, OperationTable, SoftwareApiName } from './operations';
 import { logEvent } from '../logging/log-sink';
 import { buildLogBundle } from '../logging/log-bundle';
@@ -111,7 +112,7 @@ export function createDesktopOperations(h: DesktopHandlers, host: DesktopHost): 
       run: async (ctx) => {
         const actor = ctx.actor();
         const denied = requireAdmin(actor); if (denied) return denied;
-        const filePath = await host.pickBackupSavePath(`qclab-backup-${new Date().toISOString().slice(0, 10)}.sqlite`);
+        const filePath = await host.pickBackupSavePath(`qclab-backup-${isoLocalDate()}.sqlite`);
         if (!filePath) return { ok: true as const, data: null };
         return backup.exportBackupTo(filePath, actor);
       },

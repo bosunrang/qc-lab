@@ -1,5 +1,5 @@
 import type { Db } from './sqlite-like';
-import type { ArchivedBlock } from '../../shared/qc-api';
+import type { ArchivedBlock, ArchivedGroupTest } from '../../shared/qc-api';
 import { listPreviousLotMetadata, type PreviousLotMetadata } from './lot-lineage';
 import { evaluateQcSets } from './westgard-evaluation';
 import { acceptedRunPoints, rejectedLevelsByRun, pointTarget } from '../domain/westgard-engine';
@@ -49,24 +49,34 @@ export function createHistoricalWestgard(db: Db, cutoff?: string) {
     return [...byId.values()];
   }
 
-  /** Xét nghiệm nào từng dùng ít nhất một lô của nhóm này. Chỉ hiện xét
-   * nghiệm có dữ liệu thật để phân tích, không phải mọi xét nghiệm hệ thống. */
-  function listArchivedGroupTests(groupId: string): { id: string; label: string }[] {
-    const lotIds = new Set(lotsOfArchivedGroup(groupId).map(l => l.id));
-    if (!lotIds.size) return [];
+  /** Đọc một lượt cho bộ lọc máy. Lô có thể đã chuyển nhóm, xét nghiệm có
+   * thể đã đổi lô nên cần cả liên kết hiện tại và hai nguồn lịch sử. */
+  function listArchivedGroupTests(groupId?: string): ArchivedGroupTest[] {
     const rows = db.prepare(`
-      SELECT tl.test_id as test_id, tl.qc_lot_id as qc_lot_id, tl.mean_sd_history_json as history, t.name as name
-      FROM test_levels tl JOIN tests t ON t.id = tl.test_id
-    `).all() as { test_id: string; qc_lot_id: string | null; history: string; name: string }[];
-    const matched = new Map<string, string>();
-    for (const row of rows) {
-      let hit = !!(row.qc_lot_id && lotIds.has(row.qc_lot_id));
-      if (!hit) {
-        try { hit = (JSON.parse(row.history || '[]') as { qcLotId: string }[]).some(h => lotIds.has(h.qcLotId)); } catch { /* ignore */ }
-      }
-      if (hit) matched.set(row.test_id, row.name);
-    }
-    return [...matched.entries()].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label, 'vi'));
+      WITH selected_groups AS (
+        SELECT id, archived_lot_ids_json FROM lot_groups
+        WHERE id = ? OR (? IS NULL AND (active = 0 OR status = 'stopped'))
+      ),
+      group_lots(group_id, lot_id) AS (
+        SELECT g.id, l.id FROM selected_groups g JOIN qc_lots l ON l.group_id = g.id
+        UNION
+        SELECT g.id, l.id FROM selected_groups g
+        JOIN json_each(CASE WHEN json_valid(g.archived_lot_ids_json) THEN g.archived_lot_ids_json END) snapshot
+        JOIN qc_lots l ON l.id = snapshot.value
+        WHERE typeof(snapshot.key) = 'integer'
+      ),
+      test_lots(test_id, lot_id) AS (
+        SELECT test_id, qc_lot_id FROM test_levels WHERE qc_lot_id IS NOT NULL
+        UNION
+        SELECT tl.test_id, json_extract(h.value, '$.qcLotId') FROM test_levels tl
+        JOIN json_each(CASE WHEN json_valid(tl.mean_sd_history_json) THEN tl.mean_sd_history_json END) h
+        WHERE typeof(h.key) = 'integer' AND h.type = 'object'
+      )
+      SELECT DISTINCT gl.group_id, t.id, t.name AS label
+      FROM group_lots gl JOIN test_lots tl ON tl.lot_id = gl.lot_id
+      JOIN tests t ON t.id = tl.test_id
+    `).all(groupId ?? null, groupId ?? null) as ArchivedGroupTest[];
+    return rows.map(row => ({ ...row })).sort((a, b) => a.label.localeCompare(b.label, 'vi'));
   }
 
   /** Phân tích Westgard cho một xét nghiệm trong nhóm lô đã dừng/lưu trữ.

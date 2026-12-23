@@ -5,9 +5,32 @@ import test from 'node:test';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { eqaSeries, eqaJPoint, eqaAssignedUncertainty } = require('../../app-dist/main/domain/eqa/series.js');
+const { eqaClass, eqaPct, eqaWithinTea } = require('../../app-dist/main/domain/eqa/evaluation.js');
 
 const chain = (zs, year = 2026) => zs.map((z, i) => ({ id: `r${i + 1}`, year, roundNo: i + 1, round: `ĐỢT ${String(i + 1).padStart(2, '0')}`, sample: '', z }));
 const signalsAt = (result, i) => result.points[i].signals;
+
+test('ranh giới làm tròn đối xứng và đồng nhất giữa xếp loại, điểm J và chuỗi', () => {
+  for (const sign of [-1, 1]) {
+    for (const [z, cls, j] of [[0.995, 'ok', 2], [1.995, 'ok', 4], [2.004, 'ok', 4], [2.005, 'warn', 4], [2.995, 'rej', 8]]) {
+      const point = eqaSeries(chain([sign * z])).points[0];
+      assert.deepEqual([point.cls, eqaClass(sign * z), point.j], [cls, cls, sign * j]);
+      assert.equal(point.signals.includes('reject'), cls === 'rej');
+    }
+  }
+});
+
+test('đối chiếu TEa và độ không đảm bảo tại ngưỡng, thiếu số liệu và số không hợp lệ', () => {
+  assert.equal(eqaWithinTea(eqaPct(1.1, 1), 10), true);
+  assert.equal(eqaWithinTea(-10.00001, 10), false);
+  assert.equal(eqaWithinTea(eqaPct(1, 0), 10), null);
+  assert.equal(eqaWithinTea(3, null), null);
+  const check = (sd, n = 4) => eqaAssignedUncertainty(11, 10, 1, { all: { mean: 10, sd, n } });
+  assert.equal(check(0.48).uncertain, false);
+  assert.equal(check(0.48001).uncertain, true);
+  assert.equal(check(0.48, 1.5), null);
+  assert.equal(check(Infinity), null);
+});
 
 test('điểm J: 0/2/4/8 theo |z| < 1 / < 2 / < 3 / ≥ 3, mang dấu', () => {
   assert.deepEqual([0.99, 1, -1.99, 2.5, -3, 3.004].map(eqaJPoint), [0, 2, -2, 4, -8, 8]);

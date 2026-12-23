@@ -1,13 +1,12 @@
-// Phần dùng chung giữa bảng lô đang vận hành và tab nhóm lô đã dừng/lưu trữ
-// của trang Phân tích Westgard. Tách khỏi `WestgardPage.tsx` ngày 2026-09-26
-// (kế hoạch kiến trúc D.7).
-import { useMemo, useState } from 'react';
+// Bảng điểm dùng chung cho lô đang vận hành, lô cũ và nhóm lô đã dừng hoặc lưu trữ.
+import { qcMeasurement, qcZText } from '../../lib/westgard-view';
+import { useMemo, useRef, useState } from 'react';
 import { vnDate as formatVnDate } from '../../lib/format';
 import type { LevelAnalysis } from '../../../shared/qc-api';
 import { Pagination, pageBounds } from '../../components/Pagination';
 import { POINT_FILTERS, POINT_PAGE_SIZE, effectiveFilter, filterCounts, pointRows, type PointFilter } from './point-filter';
 
-export const VERDICT_LABEL: Record<string, string> = { ok: 'Đạt', warn: 'Cảnh báo', rej: 'Loại bỏ', none: 'Chưa đánh giá' };
+const VERDICT_LABEL: Record<string, string> = { ok: 'Đạt', warn: 'Cảnh báo', rej: 'Loại bỏ', none: 'Chưa đánh giá' };
 /** Định dạng ngày ISO theo cách hiển thị tiếng Việt. */
 export const vnDate = (iso: string) => formatVnDate(iso, '—');
 /** Mã chạy tự sinh có dạng YYYY-MM-DD-1; trong bảng chỉ cần số lần chạy.
@@ -16,41 +15,31 @@ const runLabel = (runId: string) => {
   const generated = /^(?:\d{4}-\d{2}-\d{2})-(\d+)$/.exec(runId);
   return generated ? `Lần ${generated[1]}` : `Lần chạy: ${runId}`;
 };
-/** `none` không có Mean/SD nên z-score là NaN: tuyệt đối không đưa chuỗi
- * "NaNs" vào bảng, Excel hoặc PDF vì dễ bị hiểu là một kết quả xét nghiệm. */
-const zText = (z: number) => Number.isFinite(z) ? `${z >= 0 ? '+' : ''}${z.toFixed(2)}s` : '—';
 
-/** Nhãn cho điểm tự nó đạt nhưng cả lần chạy bị loại. Nêu rõ MỨC nguồn để
- * không bị hiểu nhầm là chính điểm đang xem sai.
- *
- * Đọc thẳng `runRejectedBy` do main trả (`rejectedLevelsByRun()`), KHÔNG tự
- * dò lại. Bản trước quét `analysisByLevel` tìm mức khác có điểm cùng
- * ngày + mã run mang verdict 'rej' — một bản sao thứ hai của cùng một phép
- * tính, và sai ở hai chỗ: chỉ nêu được MỘT mức dù nhiều mức cùng hỏng, và
- * khi bảng đang mở "Xem lô cũ" thì điểm hiển thị là của lô đã chuyển tiếp
- * trong khi vòng dò vẫn đọc điểm của LÔ ĐANG CHẠY — tra nhầm chuỗi, nên
- * gần như luôn rơi về nhãn chung chung. Tab "Nhóm lô đã dừng" thậm chí
- * không gọi nó, chỉ in cứng nhãn chung. */
+/** Lấy mức gây loại từ kết quả của chính lần chạy đang xem, tránh dò nhầm
+ * sang lô đang vận hành khi xem dữ liệu lịch sử. */
 const runExclusionLabel = (point: { runRejectedBy?: number[] }) => {
   const by = point.runRejectedBy || [];
   return by.length ? `Lần chạy bị loại ở ${by.map((level) => `Mức ${level}`).join(', ')}` : 'Lần chạy bị loại ở mức khác';
 };
 
-/** Bảng điểm Westgard của một mức: kết luận, luật, bằng chứng lịch sử và loại
- * sai số. Dùng chung cho lô đang vận hành, lô cũ đang mở và tab nhóm lô đã
- * dừng — trước đây là hai bản chép gần giống nhau; điểm lịch sử có
- * `cusumSignal: null` nên phần CUSUM tự ẩn. */
 export function WestgardPointTable({ points, decimals, label }: { points: LevelAnalysis['points']; decimals: number; label: string }) {
   // `null` = chưa chọn: mặc định "Có vi phạm", hoặc "Tất cả" khi không có vi
   // phạm nào (xem `effectiveFilter()`).
   const [chosen, setChosen] = useState<PointFilter | null>(null);
   const [page, setPage] = useState(1);
+  const filterRef = useRef<HTMLDivElement>(null);
+  const changePage = (next: number) => {
+    setPage(next);
+    // Khi trang cuối chỉ còn vài điểm, giữ người xem ở đúng bảng của mức QC này.
+    filterRef.current?.scrollIntoView({ block: 'nearest' });
+  };
   const counts = useMemo(() => filterCounts(points), [points]);
   const filter = effectiveFilter(chosen, counts);
   const view = useMemo(() => pointRows(points, filter, page), [points, filter, page]);
   return (
     <>
-      <div className="wg-table-filter">
+      <div className="wg-table-filter" ref={filterRef}>
         <div className="dayseg" role="group" aria-label={`Lọc điểm QC ${label}`}>
           {POINT_FILTERS.map(({ key, label: text }) => (
             <button type="button" key={key} className={filter === key ? 'on' : ''} aria-pressed={filter === key}
@@ -66,29 +55,34 @@ export function WestgardPointTable({ points, decimals, label }: { points: LevelA
             {!view.rows.length && <tr><td colSpan={7} className="hint wg-table-empty">Không có điểm nào thuộc nhóm "{POINT_FILTERS.find((item) => item.key === filter)?.label}".</td></tr>}
             {view.rows.map(({ point: p, seq }) => (
               <tr key={p.id}>
-                <td title={`Mã lần chạy: ${p.runId}`}>{seq}</td><td title={`Mã lần chạy: ${p.runId}`}>{vnDate(p.date)}<small className="hint" style={{ display: 'block' }}>{runLabel(p.runId)}</small></td>
-                <td className="num">{p.val.toFixed(decimals)}</td>
-                <td className="num">{zText(p.z)}</td>
+                <td className="table-emphasis" title={`Mã lần chạy: ${p.runId}`}>{seq}</td>
+                <td title={`Mã lần chạy: ${p.runId}`}>
+                  {vnDate(p.date)}
+                  <small className="hint wg-run-label">{runLabel(p.runId)}</small>
+                </td>
+                <td className="num">{qcMeasurement(p.val, decimals)}</td>
+                <td className="num">{qcZText(p.z, 's')}</td>
                 <td className="wg-verdict-cell">
-                  <span className={`tag ${p.verdict}`}>{VERDICT_LABEL[p.verdict]}</span>{p.runRejected && p.verdict !== 'rej' && <span className="tag none" title="Điểm này đạt riêng lẻ nhưng không được dùng cho thống kê vì một mức khác trong cùng run bị loại">{runExclusionLabel(p)}</span>}
+                  <span className={`tag ${p.verdict}`}>{VERDICT_LABEL[p.verdict]}</span>
+                  {p.runRejected && p.verdict !== 'rej' && <span className="tag none" title="Điểm này đạt riêng lẻ nhưng không được dùng cho thống kê vì một mức khác trong cùng run bị loại">{runExclusionLabel(p)}</span>}
                   {p.cusumSignal && <span className="tag warn" title="Tín hiệu xu hướng CUSUM; không tự loại điểm QC">Cảnh báo CUSUM</span>}
                 </td>
                 <td className="wg-evidence-cell">
                   <div className="wg-rule-chips">
-                  {p.rules.map((r) => <span className="pill" key={r}>{r}</span>)}
-                  {p.cusumSignal && <span className="pill warn" title="CUSUM vượt ngưỡng h; cần rà soát xu hướng">{p.cusumSignal}</span>}
-                  {p.supportRules.map((r) => <span className="pill hint wg-support-rule" key={`s-${r}`} title="Điểm lịch sử cấu thành quy tắc — chỉ là bằng chứng" aria-label={`Bằng chứng lịch sử cho luật ${r}`}><span aria-hidden="true">↩</span><span>{r}</span></span>)}
-                  {!p.rules.length && !p.cusumSignal && !p.supportRules.length && '—'}
+                    {p.rules.map((r) => <span className="pill" key={r}>{r}</span>)}
+                    {p.cusumSignal && <span className="pill warn" title="CUSUM vượt ngưỡng h; cần rà soát xu hướng">{p.cusumSignal}</span>}
+                    {p.supportRules.map((r) => <span className="pill wg-support-rule" key={`s-${r}`} title="Điểm lịch sử cấu thành quy tắc — chỉ là bằng chứng" aria-label={`Bằng chứng lịch sử cho luật ${r}`}><span aria-hidden="true">↩</span><span>{r}</span></span>)}
+                    {!p.rules.length && !p.cusumSignal && !p.supportRules.length && '—'}
                   </div>
                 </td>
-                <td className="hint">{p.errorType !== '—' ? <div className="wg-error-type"><b>{p.errorType}</b><small>{p.errorDesc}</small></div> : '—'}</td>
+                <td>{p.errorType !== '—' ? <div className="wg-error-type"><b>{p.errorType}</b><small>{p.errorDesc}</small></div> : '—'}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <Pagination page={view.page} pageCount={view.pageCount} {...pageBounds(view.page, POINT_PAGE_SIZE, view.total)} total={view.total}
-        unit="điểm" label={`Phân trang điểm QC ${label}`} onPageChange={setPage} />
+      <Pagination footer page={view.page} pageCount={view.pageCount} {...pageBounds(view.page, POINT_PAGE_SIZE, view.total)} total={view.total}
+        unit="điểm" label={`Phân trang điểm QC ${label}`} onPageChange={changePage} />
     </>
   );
 }

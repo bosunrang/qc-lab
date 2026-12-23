@@ -30,7 +30,7 @@ test('Tổng quan: ngoại kiểm nằm trong Cần xử lý / Theo dõi, giữ 
     assert.ok((await late.getAttribute('class')).includes('rej'));
     assert.ok((await soon.getAttribute('class')).includes('warn'));
     assert.equal(await page.locator('.dash-eqa-alert').count(),0,'không còn dải nhắc việc ngoài khung');
-    assert.equal(await panel.getByText('Không có điểm bị loại/cảnh báo cần xử lý ngay.',{exact:true}).count(),0,'còn lịch thì không báo hết việc');
+    assert.equal(await panel.getByText('Không có công việc cần xử lý hoặc theo dõi.',{exact:true}).count(),0,'còn lịch thì không báo hết việc');
     assert.equal(await panel.getByRole('link',{name:'Mở lịch ngoại kiểm',exact:true}).count(),2);
     await page.screenshot({path:path.join(shots,'followup-wide.png'),fullPage:true});
     await page.setViewportSize({width:1050,height:1000});
@@ -79,7 +79,7 @@ test('Tổng quan: ngoại kiểm nằm trong Cần xử lý / Theo dõi, giữ 
       if(!r.ok)throw new Error(r.error.message);
     },seed.soon);
     await soon.waitFor({state:'hidden'});
-    await panel.getByText('Không có điểm bị loại/cảnh báo cần xử lý ngay.',{exact:true}).waitFor();
+    await panel.getByText('Không có công việc cần xử lý hoặc theo dõi.',{exact:true}).waitFor();
 
     // Cảnh báo QC vẫn hiện trong cùng panel sau khi thêm nguồn công việc ngoại kiểm.
     await page.evaluate(async data=>{
@@ -92,7 +92,7 @@ test('Tổng quan: ngoại kiểm nằm trong Cần xử lý / Theo dõi, giữ 
       const r=await window.qcApi.saveEqaSchedule({data:{programId:data.program,year:Number(data.today.slice(0,4)),round:'12',sampleType:'Sinh hóa',instrumentIds:[data.machine],dueDate:data.due}});
       if(!r.ok)throw new Error(r.error.message);return r.data;
     },{program:seed.late.program_id,today:seed.today,machine:seed.a.id,due:seed.next});
-    const pendingRow=panel.locator('.shift-item').filter({hasText:`Ngoại kiểm · Sinh hóa · 12/`});
+    const pendingRow=panel.locator('.shift-item').filter({hasText:`Ngoại kiểm · Sinh hóa · Đợt 12/`});
     await pendingRow.waitFor();await qcItem.waitFor();
     assert.match(await panel.locator('.shift-item').first().innerText(),/Glucose E2E/,'QC bị loại vẫn ưu tiên phía trên');
 

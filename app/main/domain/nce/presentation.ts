@@ -5,9 +5,18 @@
 import type { NceDecisionRow, NceDossierView, NceRecordRow, NceRevisionRow, NceRunKeyView, QcPointView } from '../../../shared/qc-api';
 import { compareQcRunKey, qcRunKey } from '../sort-order';
 import { NCE_DECISION_LABEL, NCE_EFFECTIVENESS_RESULT_LABEL, NCE_PATIENT_OUTCOME_LABEL } from './labels';
-import { runLabel as nceRunLabel } from './format';
+import { runLabel } from './format';
 
-export { nceRunLabel };
+/** Chỉ rút gọn mã tự sinh khớp ngày đang hiển thị. Giữ nguyên mã từ máy và mã nhập tay. */
+export function nceRunText({ date, runId }: NceRunKeyView): string {
+  if (!runId.startsWith(`${date}-`)) return runId;
+  const match = /^(\d+)(-chay-lai)?$/.exec(runId.slice(date.length + 1));
+  return match ? match[1] + (match[2] ? ' (chạy lại)' : '') : runId;
+}
+
+export function nceRunLabel(run: NceRunKeyView): string {
+  return runLabel({ date: run.date, runId: nceRunText(run) });
+}
 
 export type NceListFilter = 'active' | 'mine' | 'approve' | 'overdue' | 'closed' | 'all';
 
@@ -52,19 +61,28 @@ export function nceRerunOptions(points: readonly Pick<QcPointView, 'date' | 'run
 /** Giữ cả các lần không được chọn để giải thích bộ lọc, không tự kết luận QC đạt. */
 export function nceRerunChoices(points: readonly Pick<QcPointView, 'date' | 'run_id' | 'level' | 'voided'>[], failures: readonly NceRunKeyView[], notBeforeDate: string): NceRunChoice[] {
   const latest = failures.map((run) => qcRunKey(run)).sort(compareQcRunKey).at(-1);
-  const byRun = new Map<string, NceRunChoice>();
+  const byRun = new Map<string, NceRunKeyView & { levels: number[] }>();
   for (const point of points) {
     const run = { date: point.date, runId: point.run_id };
     const key = qcRunKey(run);
-    const option = byRun.get(key) ?? { ...run, key, label: nceRunLabel(run), levels: [], exclusionReasons: [] };
-    if (!point.voided && !option.levels.includes(point.level)) option.levels.push(point.level);
-    byRun.set(key, option);
+    let group = byRun.get(key);
+    if (!group) {
+      group = { ...run, levels: [] };
+      byRun.set(key, group);
+    }
+    if (!point.voided && !group.levels.includes(point.level)) group.levels.push(point.level);
   }
-  return [...byRun.values()].map((o) => ({ ...o, levels: o.levels.sort((a, b) => a - b), exclusionReasons: [
-    ...(o.date < notBeforeDate ? [`Trước ngày phát hiện ${nceRunLabel({ date: notBeforeDate, runId: '' })}`] : []),
-    ...(latest && compareQcRunKey(o.key, latest) <= 0 ? ['Không sau lần chạy bị loại gần nhất đã gắn hồ sơ'] : []),
-    ...(!o.levels.length ? ['Tất cả điểm của lần chạy đã huỷ'] : []),
-  ] })).sort((a, b) => compareQcRunKey(b.key, a.key));
+  const detected = runLabel({ date: notBeforeDate, runId: '' });
+  return Array.from(byRun, ([key, run]) => {
+    // Mã nhập tay có thể trùng nhãn rút gọn của một lần chạy khác cùng ngày.
+    const short = { date: run.date, runId: nceRunText(run) };
+    const label = runLabel(byRun.has(qcRunKey(short)) ? run : short);
+    const exclusionReasons: string[] = [];
+    if (run.date < notBeforeDate) exclusionReasons.push(`Trước ngày phát hiện ${detected}`);
+    if (latest && compareQcRunKey(key, latest) <= 0) exclusionReasons.push('Không sau lần chạy bị loại gần nhất đã gắn hồ sơ');
+    if (!run.levels.length) exclusionReasons.push('Tất cả điểm của lần chạy đã huỷ');
+    return { ...run, key, label, levels: run.levels.sort((a, b) => a - b), exclusionReasons };
+  }).sort((a, b) => compareQcRunKey(b.key, a.key));
 }
 
 export type NceStepState = 'done' | 'current' | 'todo';

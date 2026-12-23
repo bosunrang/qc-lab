@@ -1,19 +1,24 @@
 // Chỉ điều phối phần đang xem. Điều kiện hợp lệ và các mục thiếu vẫn lấy
 // từ main; thu gọn giữ component trong DOM để không làm mất bản nháp.
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { NCE_CAUSE_STATUS_LABEL, NCE_EFFECTIVENESS_RESULT_LABEL, NCE_RISK_LEVEL_LABEL, NCE_TIER_LABEL } from '../../../main/domain/nce/labels';
 import { ActionsSection } from './DossierActions';
 import { InvestigationSection, TierRiskSection, type SectionProps } from './DossierContent';
 import { EffectivenessSection } from './DossierDecisions';
 import { decisionPayload } from './decision-data';
 
-type Part = 'tier' | 'cause' | 'actions' | 'effectiveness';
+import type { CapaPart as Part } from './workflow';
 
 export function CapaWorkflow(props: SectionProps & { showAll: boolean }) {
   const { showAll, ...sectionProps } = props;
   const { record, actions, decisions, missing } = props.dossier;
   const [selected, setSelected] = useState<Part | null | undefined>(undefined);
   const [showExtra, setShowExtra] = useState(false);
+  useLayoutEffect(() => {
+    if (props.jump?.stage !== 'capa' || !props.jump.part) return;
+    setSelected(props.jump.part);
+    if (props.jump.part !== 'tier') setShowExtra(true);
+  }, [props.jump]);
   const full = record.tier === 'capa';
   // Hồ sơ ngoại kiểm phân loại nguyên nhân ở bước Rà soát (trước ảnh hưởng bệnh nhân, N-12).
   const eqaLinked = !!record.eqa_result_id;

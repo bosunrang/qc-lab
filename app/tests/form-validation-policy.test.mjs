@@ -11,10 +11,7 @@ test('CSS có một quy tắc chung cho viền, focus và lời nhắc lỗi', (
   const css = source('../renderer/styles/app.css');
   assert.match(css, /QUY TẮC LỖI BIỂU MẪU TOÀN APP/);
   assert.match(css, /\.field\{[^}]*align-self:start/s);
-  assert.match(css, /\.field-row\{[^}]*align-items:flex-start/s);
-  assert.match(css, /\.row-flex\{[^}]*align-items:flex-start/s);
   assert.match(css, /\.grid2\{[^}]*align-items:start/s);
-  assert.match(css, /\.grid4\{[^}]*align-items:start/s);
   assert.match(css, /\.field-error\{[^}]*var\(--danger-text\)/s);
   assert.match(css, /\[aria-invalid="true"\][^}]*--focus-ring:var\(--danger-accent\)/s);
   assert.match(css, /input\[type="checkbox"\].*aria-invalid/s);
@@ -38,12 +35,13 @@ test('hộp thoại hệ thống được gắn ở tầng gốc cho cả đăng
 
 test('các biểu mẫu đặc thù cũng theo quy tắc lỗi dưới ô', () => {
   const license = source('../renderer/components/SoftwareLicense.tsx');
-  const report = source('../renderer/pages/ReportPage.tsx');
+  const report = source('../renderer/pages/report/ReportFields.tsx');
   const entry = source('../renderer/pages/entry/EntrySheet.tsx');
   const range = source('../renderer/pages/entry/RangeWorkflowModal.tsx');
   assert.match(license, /id="activation-error" className="field-error"/);
   assert.doesNotMatch(license, /id="activation-error" className="auth-err"/);
-  assert.match(report, /id="report-range-error" className="field-error"/);
+  assert.match(report, /report-range-error/);
+  assert.match(report, /id=\{errorId\} className="field-error"/);
   assert.match(entry, /aria-invalid=\{!!error \|\| undefined\}/);
   assert.doesNotMatch(entry, /noteErr|pointErr/);
   assert.match(range, /<FormErrorMessage/);

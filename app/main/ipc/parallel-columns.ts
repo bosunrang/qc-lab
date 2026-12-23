@@ -23,12 +23,7 @@ export function pointsForLot(db: Db, testId: string, level: number, lot: string,
  *
  * `override`: Mean/SD ứng viên đang được lưu cùng lúc với việc chấp nhận lô,
  * dùng thay cho bản đã lưu của đúng hồ sơ đó. */
-export function listParallelColumns(db: Db, testId: string, override?: { transitionId: string; criteria: readonly TransitionCriterion[] }, cutoff?: string): ParallelEntryColumn[] {
-  const test = db.prepare('SELECT rule_actions_json,rule_scopes_json FROM tests WHERE id=?').get(testId) as { rule_actions_json: string; rule_scopes_json: string } | undefined;
-  if (!test) return [];
-  // Phạm vi within/across phải giống MỌI endpoint khác của xét nghiệm này,
-  // nên đếm mức ĐANG VẬN HÀNH chứ không phải mọi dòng `test_levels`.
-  const levelCount = countOperationalLevels(db, testId);
+export function parallelLotTargets(db: Db, testId: string, override?: { transitionId: string; criteria: readonly TransitionCriterion[] }) {
   const rows = db.prepare(`SELECT tr.id transition_id,tr.start_date,tr.criteria_json,tl.level,
       ql.id lot_id,ql.lot_no,ql.exp
     FROM lot_transitions tr
@@ -38,7 +33,7 @@ export function listParallelColumns(db: Db, testId: string, override?: { transit
     WHERE tr.status='active' ORDER BY tr.rowid`)
     .all(testId) as { transition_id: string; start_date: string; criteria_json: string; level: number; lot_id: string; lot_no: string; exp: string }[];
   const seen = new Set<number>();
-  const columns: { row: typeof rows[number]; target: { mean: number; sd: number; low?: number | null; high?: number | null }; pts: ActivePoint[] }[] = [];
+  const columns: { row: typeof rows[number]; target: { mean: number; sd: number; low?: number | null; high?: number | null } }[] = [];
   for (const row of rows) {
     if (seen.has(row.level)) continue;
     let criteria: readonly TransitionCriterion[] = [];
@@ -46,10 +41,21 @@ export function listParallelColumns(db: Db, testId: string, override?: { transit
     else try { const parsed = JSON.parse(row.criteria_json || '[]'); if (Array.isArray(parsed)) criteria = parsed; } catch { /* hồ sơ hỏng không tạo cột nhập */ }
     const target = criteria.find((item) => item.testId === testId && Number(item.level) === row.level && Number.isFinite(Number(item.mean)) && Number(item.sd) > 0);
     if (!target) continue;
-    columns.push({ row, target: { ...target, mean: Number(target.mean), sd: Number(target.sd) }, pts: pointsForLot(db, testId, row.level, row.lot_no, cutoff) });
+    columns.push({ row, target: { ...target, mean: Number(target.mean), sd: Number(target.sd) } });
     seen.add(row.level);
   }
+  return columns;
+}
+
+export function listParallelColumns(db: Db, testId: string, override?: { transitionId: string; criteria: readonly TransitionCriterion[] }, cutoff?: string): ParallelEntryColumn[] {
+  const test = db.prepare('SELECT rule_actions_json,rule_scopes_json FROM tests WHERE id=?').get(testId) as { rule_actions_json: string; rule_scopes_json: string } | undefined;
+  if (!test) return [];
+  const columns = parallelLotTargets(db, testId, override).map(({ row, target }) => ({
+    row, target, pts: pointsForLot(db, testId, row.level, row.lot_no, cutoff),
+  }));
   if (!columns.length) return [];
+  // Phạm vi within/across phải giống mọi nơi khác của xét nghiệm này.
+  const levelCount = countOperationalLevels(db, testId);
   // Đánh giá CẢ BỘ cột song song qua cùng một đường với chuỗi đang vận hành
   // và tab lô lịch sử. Bản trước gọi `westgardByPoint()` cho TỪNG cột, tức
   // chỉ kênh trong-mức: hai mức của lô mới đo cùng một lần chạy mà một mức

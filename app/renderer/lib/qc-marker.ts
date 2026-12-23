@@ -36,9 +36,8 @@ export function traceMarker(ctx: Pick<CanvasRenderingContext2D, 'beginPath' | 'a
   }
 }
 
-/** Kiểu nét của đường theo thứ tự mức trên biểu đồ nhiều mức: liền, gạch, chấm,
- * rồi lặp. Đi kèm màu để in đen trắng vẫn tách được mức. */
-const LEVEL_DASHES: readonly (readonly number[])[] = [[], [8, 5], [2, 4]];
+/** Sáu kiểu nét đi kèm màu để khi in đen trắng vẫn phân biệt được mức QC. */
+const LEVEL_DASHES: readonly (readonly number[])[] = [[], [8, 5], [2, 4], [9, 3, 2, 3], [4, 3], [10, 3, 2, 3, 2, 3]];
 export function levelDash(index: number): number[] {
   return [...LEVEL_DASHES[index % LEVEL_DASHES.length]];
 }
@@ -65,4 +64,16 @@ export function pickRejectLabels(items: readonly { x: number; above: boolean; wi
     picked.push(index);
   });
   return picked;
+}
+
+/** Vòng ngoài chia đều cho các mức trùng nhau, chừa tâm cho ký hiệu kết luận. */
+export function strokeLevelRing(ctx: CanvasRenderingContext2D, x: number, y: number, colors: string[]) {
+  if (colors.length < 2) return;
+  const angle = 2 * Math.PI / colors.length;
+  colors.forEach((color, index) => {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, 8, angle * index, angle * (index + 1));
+    ctx.stroke();
+  });
 }

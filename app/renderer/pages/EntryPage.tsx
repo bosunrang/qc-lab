@@ -1,3 +1,4 @@
+import { qcMeasurement, qcZText } from '../lib/westgard-view';
 // Trang Nhập QC: điều phối dữ liệu và trạng thái chung, còn từng khối hiển
 // thị nằm ở `pages/entry/`. Tách ngày 2026-09-26 (kế hoạch kiến trúc D.6):
 // trước đó một component 1.070 dòng giữ 35 state, nên gõ một ký tự vào ô lý
@@ -7,6 +8,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
+import { useBusinessDay } from '../lib/useBusinessDay';
+import { invalidWestgardRange, westgardDateRange, type WestgardDateRange, type WestgardDatePreset } from '../lib/westgard-date-range';
 import { useCatalog } from '../lib/useCatalog';
 import { useManageStore } from '../store/manage-store';
 import { useWestgardStore } from '../store/westgard-store';
@@ -16,23 +19,23 @@ import { canWrite, isAdmin } from '../lib/permissions';
 import { useStoreInvalidation } from '../lib/useStoreInvalidation';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
-import { LoadNotice } from '../components/LoadNotice';
+import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
 import { confirmDialog, errorDialog, reasonDialog } from '../state/dialog-store';
 import { showToast } from '../state/toast-store';
 import { extremeQcPointDeviation } from '../../main/domain/entry-validation';
-import { isoLocalDate, isoLocalDateAfter } from '../../main/domain/local-date';
+import { isoLocalDate, isoLocalDateAfter, validLocalDate } from '../../main/domain/local-date';
 import { describeRunChanges, flipsRejection, RETRO_REASON_MIN } from '../../main/domain/run-conclusion-change';
 import type { QcChartPoint } from '../components/QcChart';
 import type { EntryWindow, EntryWindowRequest, QcPointView, TestLevel, TestSummary } from '../../shared/qc-api';
 import { createOperationalCatalog } from './entry/operational';
 import { EntryTree, TreeToggleIcon } from './entry/EntryTree';
-import { EntrySheet } from './entry/EntrySheet';
+import { EntrySheet, type SheetJump } from './entry/EntrySheet';
 import { EntryLjPanel } from './entry/EntryLjPanel';
 import { EntryPointsPanel } from './entry/EntryPointsPanel';
 import { EntryRangePanel } from './entry/EntryRangePanel';
 import { VoidPointModal } from './entry/VoidPointModal';
 import { RangeWorkflowModal, type RangeMode } from './entry/RangeWorkflowModal';
-import { formatQcValue, parseQcValueText, vnDate, type DisplayColumn, type EntryColumn } from './entry/shared';
+import { parseQcValueText, vnDate, type DisplayColumn, type EntryColumn } from './entry/shared';
 import { lotNoOfLevel } from '../lib/lot-label';
 
 const EMPTY_LEVELS: TestLevel[] = [];
@@ -45,12 +48,21 @@ function visibleContentTop(viewport: HTMLElement): number {
 }
 
 export function EntryPage() {
-  const { instruments, lots, lotGroups, tests, panels, levelsByTestId, loadLevels } = useManageStore(useShallow((s) => ({
-    instruments: s.instruments, lots: s.lots, lotGroups: s.lotGroups, tests: s.tests, panels: s.panels, levelsByTestId: s.levelsByTestId,
-    loadLevels: s.loadLevels, })));
-  const { summaries, loadSummaries } = useWestgardStore(useShallow((s) => ({ summaries: s.summaries, loadSummaries: s.loadSummaries })));
-  const { activeTestId, entryWindow, loadedRequest, windowError, rangeCandidate, rangeError, loadTestData, resetTestData, loadRangeCandidate, addPoint, setDayNote } = useEntryStore(useShallow((s) => ({
-    activeTestId: s.activeTestId, entryWindow: s.entryWindow, loadedRequest: s.loadedRequest, windowError: s.windowError,
+  const { today, clockError, refreshDay } = useBusinessDay();
+  if (!today) return <>
+    <PageHeader title="Nhập QC & Biểu đồ" />
+    <LoadNotice state={clockError ? 'error' : 'loading'} what="ngày làm việc" error={clockError} onRetry={() => void refreshDay()} />
+  </>;
+  return <EntryContent today={today} clockError={clockError} refreshDay={refreshDay} />;
+}
+
+function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBusinessDay>) {
+  const { instruments, lots, lotGroups, tests, panels } = useManageStore(useShallow((s) => ({
+    instruments: s.instruments, lots: s.lots, lotGroups: s.lotGroups, tests: s.tests, panels: s.panels,
+  })));
+  const summaries = useWestgardStore(s => s.summaries);
+  const { activeTestId, levels: loadedLevels, entryWindow, loadedRequest, windowError, rangeCandidate, rangeError, loadTestData, resetTestData, loadRangeCandidate, addPoint, setDayNote } = useEntryStore(useShallow((s) => ({
+    activeTestId: s.activeTestId, levels: s.levels, entryWindow: s.entryWindow, loadedRequest: s.loadedRequest, windowError: s.windowError,
     rangeCandidate: s.rangeCandidate, rangeError: s.rangeError,
     loadTestData: s.loadTestData, resetTestData: s.resetTestData, loadRangeCandidate: s.loadRangeCandidate, addPoint: s.addPoint, setDayNote: s.setDayNote,
   })));
@@ -60,7 +72,6 @@ export function EntryPage() {
   // thấy ô nhập/nút huỷ — main process cũng chặn (requireWrite), đây chỉ để
   // không hiện nút rồi mới báo lỗi.
   const role = useAuthStore((s) => s.user)?.role;
-  const writable = canWrite(role);
   const admin = isAdmin(role);
 
   /** Mức của "Thống kê toàn bộ & Dải kiểm soát". Thẻ biểu đồ là các khối
@@ -70,18 +81,27 @@ export function EntryPage() {
   const [treeCollapsed, setTreeCollapsed] = useState(() => {
     try { return localStorage.getItem(ENTRY_TREE_COLLAPSE_KEY) === '1'; } catch { return false; }
   });
-  const [viewYear, setViewYear] = useState(() => new Date().getFullYear());
-  const [viewMonth, setViewMonth] = useState(() => new Date().getMonth() + 1);
-  const [todayJumpTestId, setTodayJumpTestId] = useState('');
+  const [currentYear, currentMonth] = today.split('-').map(Number);
+  const [period, setPeriod] = useState<{ year: number; month: number } | null>(null);
+  const { year: viewYear, month: viewMonth } = period ?? { year: currentYear, month: currentMonth };
+  const changePeriod = useCallback((year: number, month: number) => {
+    setPeriod(year === currentYear && month === currentMonth ? null : { year, month });
+  }, [currentYear, currentMonth]);
+  const [sheetJump, setSheetJump] = useState<SheetJump | null>(null);
   const [panelAnchor, setPanelAnchor] = useState<{ testId: string; section: string; offset: number } | null>(null);
   const entryMainRef = useRef<HTMLDivElement>(null);
   const [voiding, setVoiding] = useState<QcPointView | null>(null);
   // Mỗi mức chỉ mở một chuỗi lô cũ trên biểu đồ/bảng chi tiết. Worksheet vẫn
   // hiện mọi điểm lô cũ theo ngày ở dạng chỉ đọc để lịch sử tháng liền mạch.
   const [lotSelection, setLotSelection] = useState({ testId: '', lots: EMPTY_LOT_SELECTION });
-  const [ljDays, setLjDays] = useState(30);
-  const [ljFrom, setLjFrom] = useState(() => isoLocalDateAfter(-29));
-  const [ljTo, setLjTo] = useState(() => isoLocalDate());
+  const [chartPeriod, setChartPeriod] = useState<WestgardDatePreset | WestgardDateRange>(30);
+  const chartRange = useMemo(() => typeof chartPeriod === 'number'
+    ? westgardDateRange(chartPeriod, today) : chartPeriod, [chartPeriod, today]);
+  const { from: ljFrom, to: ljTo } = chartRange;
+  const invalidRange = invalidWestgardRange(chartRange);
+  const changeRange = useCallback((range: WestgardDateRange, preset?: WestgardDatePreset) => {
+    setChartPeriod(preset ?? range);
+  }, []);
 
   function setTreeVisibility(collapsed: boolean) {
     setTreeCollapsed(collapsed);
@@ -93,45 +113,36 @@ export function EntryPage() {
   // hay Panel ở máy khác. Nhãn Đạt/Cảnh báo/Loại trên cây lấy từ `summaries`
   // của MỌI xét nghiệm, nên không lọc theo testId.
   const catalogStatus = useCatalog(['instruments', 'lots', 'lotGroups', 'summaries', 'tests', 'panels']);
+  // Lô hoặc nhóm lô có thể đã đổi mà chưa tải lại được: chỉ cho xem.
+  const writable = canWrite(role) && !catalogStatus.error;
   const catalog = useMemo(() => createOperationalCatalog(tests, panels, lots, lotGroups), [tests, panels, lots, lotGroups]);
-  const operationalSummaries = useMemo(() => summaries.filter(catalog.isOperationalTest), [summaries, catalog]);
+  const operationalSummaries = useMemo(() => catalog.orderedSummaries(summaries), [summaries, catalog]);
   const currentSummary = operationalSummaries.find((s) => s.testId === selectedTestId);
   const testId = currentSummary?.testId || '';
   const testName = currentSummary?.testName || '';
   const decimals = currentSummary?.decimalPlaces ?? 2;
+  const unit = currentSummary?.unit?.trim();
   const previousLotOpen = lotSelection.testId === testId ? lotSelection.lots : EMPTY_LOT_SELECTION;
-  const windowRequest = useMemo<EntryWindowRequest>(() => ({
-    worksheetFrom: isoLocalDate(new Date(viewYear, viewMonth - 1, 1)),
-    worksheetTo: isoLocalDate(new Date(viewYear, viewMonth, 0)),
-    chartFrom: ljFrom, chartTo: ljTo, previousLots: previousLotOpen,
-  }), [viewYear, viewMonth, ljFrom, ljTo, previousLotOpen]);
+  // Khoảng biểu đồ sai không được làm gián đoạn việc nhập theo tháng.
+  const windowRequest = useMemo<EntryWindowRequest>(() => {
+    const worksheetFrom = isoLocalDate(new Date(viewYear, viewMonth - 1, 1));
+    const worksheetTo = isoLocalDate(new Date(viewYear, viewMonth, 0));
+    return { worksheetFrom, worksheetTo, chartFrom: invalidRange ? worksheetFrom : ljFrom,
+      chartTo: invalidRange ? worksheetTo : ljTo, previousLots: previousLotOpen };
+  }, [viewYear, viewMonth, invalidRange, ljFrom, ljTo, previousLotOpen]);
   const sameTest = activeTestId === testId;
-  const windowReady = sameTest && loadedRequest === windowRequest;
-  const worksheetReady = sameTest && loadedRequest?.worksheetFrom === windowRequest.worksheetFrom
+  const windowReady = sameTest && !windowError && loadedRequest === windowRequest;
+  const worksheetReady = sameTest && !windowError && loadedRequest?.worksheetFrom === windowRequest.worksheetFrom
     && loadedRequest.worksheetTo === windowRequest.worksheetTo;
   const { current, parallelColumns, previousLotSeries, voidedPoints } = sameTest && entryWindow ? entryWindow : EMPTY_WINDOW;
-  const pointsByLevel = useMemo(() => Object.fromEntries(Object.entries(current).map(([level, value]) => [level, value.points])), [current]);
-  // `listTestLevels()` CỐ Ý trả về đủ mọi mức kèm cờ `operational` (Bảng
-  // Mean/SD và Lịch sử dữ liệu cần thấy cả mức đã dừng). Thẻ Nhập QC thì chỉ
-  // được dựng cột cho mức ĐANG VẬN HÀNH — cùng tập mà `listOperationalLevels()`
-  // gác ở main. Thiếu bộ lọc này thì một mức gắn lô thuộc nhóm đã dừng vẫn
-  // hiện ô nhập (gõ vào luôn bị `level-not-operational` chặn), cột luôn trống
-  // vì `queryPoints()` không trả điểm nào, và nặng nhất là `rowClass()` lấy
-  // `levels.length` làm số mức phải nhập đủ nên MỌI ngày quá khứ trong tháng
-  // bị kẻ vệt cam "còn thiếu" dù đã nhập đủ.
-  //
-  // Phải memo: `levelNums` là dependency của effect nạp dữ liệu, mảng mới mỗi
-  // lần render sẽ thành vòng lặp nạp vô hạn.
-  const allLevels = levelsByTestId[testId] || EMPTY_LEVELS;
+  // Bảng cấu hình giữ cả mức đã dừng. Chỉ dựng cột và đếm tiến độ
+  // cho các mức đang vận hành, cùng tập với điểm trả về từ main.
+  const allLevels = sameTest && loadedLevels ? loadedLevels : EMPTY_LEVELS;
   const levels = useMemo(() => allLevels.filter((l) => l.operational !== 0), [allLevels]);
-  // Giữ theo GIÁ TRỊ: sau mỗi lần ghi, `loadLevels` trả mảng mới dù tập mức
-  // không đổi; nếu `levelNums` đổi theo thì effect dưới nạp lại dữ liệu thêm
-  // một lượt ngoài lượt của `useStoreInvalidation` (e2e `reload-count`).
+  // Giữ danh sách mức ổn định khi chỉ cập nhật điểm.
   const levelKey = levels.map((l) => l.level).join(',');
   const levelNums = useMemo(() => (levelKey ? levelKey.split(',').map(Number) : []), [levelKey]);
-  const testDataReady = !!levelKey && windowReady && (todayJumpTestId === testId || panelAnchor?.testId === testId);
-  const jumpToToday = testDataReady && todayJumpTestId === testId;
-  useEffect(() => { if (testId) loadLevels(testId); }, [testId, loadLevels]);
+  const testDataReady = !!levelKey && windowReady;
   // Giữ mức đang xem nếu xét nghiệm mới có mức đó, chờ nạp danh mục mức trước khi chọn lại.
   useEffect(() => {
     if (testId && allLevels === EMPTY_LEVELS) return;
@@ -142,23 +153,22 @@ export function EntryPage() {
     if (testId) void loadTestData(testId, windowRequest);
     else resetTestData();
   }, [testId, windowRequest, loadTestData, resetTestData]);
-  useEffect(() => { if (testId && rangeLevel != null) loadRangeCandidate(testId, rangeLevel); }, [testId, rangeLevel, loadRangeCandidate]);
+  const reloadRange = useCallback(() => {
+    if (testId && rangeLevel != null && levelNums.includes(rangeLevel)) void loadRangeCandidate(testId, rangeLevel);
+  }, [testId, rangeLevel, levelNums, loadRangeCandidate]);
+  useEffect(reloadRange, [reloadRange]);
+  useStoreInvalidation(['nce_records', 'nce_runs', 'tea_refs', 'tea_ref_level_defaults', 'tea_ref_versions'], testId || undefined, reloadRange);
   useStoreInvalidation(['qc_points', 'test_levels', 'lot_transitions', 'qc_lots', 'lot_groups', 'tests', 'app_meta', 'nce_cuts', 'qc_panels', 'qc_panel_tests'], testId || undefined, () => {
-    // Khung dữ liệu lấy tập mức từ main; danh mục mức dùng để dựng nhãn cột.
-    if (testId) loadLevels(testId);
     if (testId) void loadTestData(testId, windowRequest);
-    if (testId && rangeLevel != null) loadRangeCandidate(testId, rangeLevel);
+    reloadRange();
   });
 
   const selectLeaf = useCallback((summary: TestSummary, resetMonth = true) => {
-    setTodayJumpTestId('');
+    setSheetJump(null);
     setPanelAnchor(null);
     setLotSelection((selection) => selection.testId === summary.testId ? selection : { testId: summary.testId, lots: EMPTY_LOT_SELECTION });
     selectTreeTest(summary.testId, catalog.machineKeyOf(summary), catalog.lotGroupOf(summary).key);
-    if (resetMonth) {
-      const now = new Date();
-      setViewYear(now.getFullYear()); setViewMonth(now.getMonth() + 1);
-    }
+    if (resetMonth) setPeriod(null);
   }, [selectTreeTest, catalog]);
   const selectFromTree = useCallback((summary: TestSummary) => {
     const content = entryMainRef.current;
@@ -173,10 +183,10 @@ export function EntryPage() {
       ? { testId: summary.testId, section, offset: top - panel.getBoundingClientRect().top }
       : null;
     selectLeaf(summary, inWorksheet);
-    if (inWorksheet) setTodayJumpTestId(summary.testId);
+    if (inWorksheet) setSheetJump({ testId: summary.testId });
     else if (anchor) setPanelAnchor(anchor);
   }, [selectLeaf, testId]);
-  const clearTodayJump = useCallback(() => setTodayJumpTestId(''), []);
+  const clearSheetJump = useCallback(() => setSheetJump(null), []);
 
   useLayoutEffect(() => {
     if (!panelAnchor || panelAnchor.testId !== testId) return;
@@ -208,7 +218,9 @@ export function EntryPage() {
   // `location.key`): `summaries` nạp lại sau mỗi lần lưu, nếu áp lại thì
   // trang kéo người dùng về xét nghiệm lúc mới vào dù họ đã chọn cái khác.
   const location = useLocation();
-  const navState = location.state as { testId?: string; level?: number } | null;
+  const navState = location.state as {
+    testId?: string; level?: number; chartDate?: string; sheetDate?: string; pointId?: string;
+  } | null;
   const handledNavKey = useRef<string | null>(null);
   const handledNavLevelKey = useRef<string | null>(null);
   useEffect(() => {
@@ -218,14 +230,27 @@ export function EntryPage() {
       : undefined;
     if (wanted) {
       handledNavKey.current = location.key;
-      selectLeaf(wanted);
+      const sheetDate = validLocalDate(navState?.sheetDate);
+      const date = validLocalDate(navState?.chartDate);
+      selectLeaf(wanted, !sheetDate && !date);
+      if (sheetDate) {
+        const [year, month] = sheetDate.split('-').map(Number);
+        changePeriod(year, month);
+        setSheetJump({ testId: wanted.testId, date: sheetDate, level: navState?.level, pointId: navState?.pointId });
+      } else if (date) {
+        // Mở đúng khoảng 30 ngày kết thúc tại ngày đã xem trên Tổng quan.
+        const end = new Date(date + 'T12:00:00');
+        setPeriod({ year: end.getFullYear(), month: end.getMonth() + 1 });
+        setChartPeriod({ from: isoLocalDateAfter(-29, end), to: date });
+        setPanelAnchor({ testId: wanted.testId, section: 'charts', offset: 0 });
+      }
       return;
     }
     // Quay lại bằng menu thì giữ nhánh người dùng đã đóng, kể cả khi nhánh
     // đó chứa xét nghiệm đang xem. Chỉ mở nhánh khi có lựa chọn mới.
     const first = operationalSummaries[0];
     if (!testId && first) selectLeaf(first);
-  }, [catalogStatus.state, operationalSummaries, navState?.testId, location.key, selectLeaf, testId]);
+  }, [catalogStatus.state, operationalSummaries, navState, location.key, selectLeaf, changePeriod, testId]);
   // Mức được yêu cầu cũng chỉ áp một lần; `levelNums` đổi sau khi đặt dải PXN
   // thì không kéo dải QC đang xem về lại mức đó.
   useEffect(() => {
@@ -236,13 +261,6 @@ export function EntryPage() {
       setRangeLevel(wantedLevel);
     }
   }, [testId, levelNums, navState?.testId, navState?.level, location.key]);
-
-  /** Preset "N ngày": đặt Đến = hôm nay, Từ = hôm nay − (N−1) ngày. */
-  const applyDayPreset = useCallback((days: number) => {
-    setLjDays(days);
-    const now = new Date();
-    setLjFrom(isoLocalDateAfter(1 - days, now)); setLjTo(isoLocalDate(now));
-  }, []);
 
   /** Cột nhập được xếp theo mức: lô đang vận hành trước, lô chuyển tiếp ngay
    * sau nó. Lô song song dùng Mean/SD của hồ sơ chuyển lô và chuỗi Westgard
@@ -310,6 +328,7 @@ export function EntryPage() {
 
   // Chỉ xoá ô nhập khi lưu thành công; nếu thất bại thì hiển thị lỗi trả về.
   const commitRun = useCallback(async (column: EntryColumn, date: string, runId: string, raw: string): Promise<{ saved: boolean; fieldError?: string }> => {
+    if (clockError) return { saved: false, fieldError: clockError };
     const val = parseQcValueText(raw);
     if (val == null) return { saved: false };
     if (Number.isNaN(val)) {
@@ -318,12 +337,19 @@ export function EntryPage() {
     const deviation = extremeQcPointDeviation(val, column.mean, column.sd);
     if (deviation != null) {
       const confirmed = await confirmDialog(
-        `Giá trị ${formatQcValue(val, decimals)} lệch ${deviation >= 0 ? '+' : ''}${deviation.toFixed(2)}SD, vượt ngưỡng ±5SD so với Mean/SD hiện tại. Hãy kiểm tra đơn vị, dấu thập phân và mức QC trước khi lưu.`,
-        { title: 'Giá trị QC bất thường', confirmLabel: 'Vẫn lưu', cancelLabel: 'Kiểm tra lại', danger: false },
+        `Kiểm tra lại đơn vị, dấu thập phân và mức QC trước khi lưu kết quả ${testName}.`,
+        {
+          title: 'Giá trị QC vượt ngưỡng ±5 SD', confirmLabel: 'Vẫn lưu', cancelLabel: 'Kiểm tra lại', danger: false,
+          qcWarning: {
+            level: column.level,
+            value: [qcMeasurement(val, decimals), unit].filter(Boolean).join(' '),
+            deviation: qcZText(deviation, 'SD').replace(/SD$/, ' SD'),
+          },
+        },
       );
       if (!confirmed) return { saved: false };
     }
-    const input = { testId, level: column.level, date, val, runId, lotNo: column.parallel ? column.lot : undefined };
+    const input = { testId, level: column.level, date, val, runId, lotNo: column.lot };
     let result = await addPoint(input);
     // N27: điểm nhập lùi ngày làm đổi trạng thái loại bỏ của lần chạy đã có —
     // main đã huỷ phần ghi và nói rõ lần chạy nào; hỏi lý do rồi gửi lại.
@@ -353,11 +379,15 @@ export function EntryPage() {
     else if (result.data.verdict === 'warn' || retroRejects) showToast(`${result.data.verdict === 'warn' ? `Mức ${column.level}${lotSuffix} cảnh báo${rules ? ` — ${rules}` : ''}.` : `Đã lưu Mức ${column.level}${lotSuffix} ngày ${vnDate(date)}.`}${retro}`, 'warn');
     else showToast(`Đã lưu Mức ${column.level}${lotSuffix} ngày ${vnDate(date)}.${retro}`);
     return { saved: true };
-  }, [testId, decimals, addPoint]);
+  }, [testId, testName, decimals, unit, addPoint, clockError]);
 
   const saveDayNote = useCallback(async (date: string, note: string) => {
-    const result = await setDayNote(testId, date, note);
-    if (!result.ok) await errorDialog(result.error.message, { title: 'Chưa lưu được ghi chú' });
+    try {
+      const result = await setDayNote(testId, date, note);
+      if (!result.ok) await errorDialog(result.error.message, { title: 'Chưa lưu được ghi chú' });
+    } catch {
+      await errorDialog('Kiểm tra lại ghi chú sau khi kết nối được khôi phục.', { title: 'Chưa xác nhận được ghi chú' });
+    }
   }, [testId, setDayNote]);
 
   const openVoid = useCallback((point: QcPointView) => setVoiding(point), []);
@@ -367,9 +397,7 @@ export function EntryPage() {
     setVoiding(null);
   }, []);
   const closeRange = useCallback(() => setRangeMode(null), []);
-  const onRangeApplied = useCallback(async () => {
-    await Promise.all([loadLevels(testId), loadTestData(testId, windowRequest), loadSummaries()]);
-  }, [testId, windowRequest, loadLevels, loadTestData, loadSummaries]);
+  const selectedRange = rangeCandidate?.testId === testId && rangeCandidate.level === rangeLevel ? rangeCandidate : null;
 
   // Hai trạng thái rỗng thay toàn bộ thân trang: chưa khai báo xét nghiệm và
   // đã có xét nghiệm nhưng chưa sẵn sàng nhập (thiếu Panel QC, nhóm lô đang
@@ -383,6 +411,8 @@ export function EntryPage() {
   return (
     <div>
       <PageHeader title="Nhập QC & Biểu đồ" subtitle="Ghi nhận kết quả theo ngày, mức QC và lô đang vận hành" />
+      {clockError && <LoadNotice state="error" what="ngày làm việc" error={clockError} onRetry={() => void refreshDay()} />}
+      {catalogStatus.state === 'ready' && <RefreshNotice error={catalogStatus.error} what="danh mục nội kiểm" onRetry={catalogStatus.retry} />}
       {catalogStatus.state !== 'ready' ? (
         <LoadNotice state={catalogStatus.state} error={catalogStatus.error} what="danh mục nội kiểm" onRetry={catalogStatus.retry} />
       ) : emptyState ? (
@@ -405,18 +435,18 @@ export function EntryPage() {
           {testId && (
             <>
               {sameTest && windowError && <LoadNotice state="error" error={windowError} what="dữ liệu QC" onRetry={() => void loadTestData(testId, windowRequest)} />}
-              <EntrySheet key={testId} testId={testId} testName={testName} entryColumns={entryColumns} levels={levels}
-                pointsByLevel={pointsByLevel} previousLotSeries={previousLotSeries} decimals={decimals} writable={writable && worksheetReady}
-                jumpToToday={jumpToToday} onTodayJumpHandled={clearTodayJump}
-                viewYear={viewYear} viewMonth={viewMonth} onViewYear={setViewYear} onViewMonth={setViewMonth}
+              <EntrySheet key={testId} testId={testId} testName={testName} entryColumns={entryColumns}
+                previousLotSeries={previousLotSeries} decimals={decimals} writable={writable && worksheetReady}
+                jump={testDataReady && sheetJump?.testId === testId ? sheetJump : null} onJumpHandled={clearSheetJump}
+                todayStr={today} viewYear={viewYear} viewMonth={viewMonth} onPeriod={changePeriod}
                 onCommitRun={commitRun} onSaveNote={saveDayNote} />
               <EntryLjPanel key={`charts:${testId}`} displayColumns={displayColumns} levelCount={levels.length}
                 previousLotSeries={previousLotSeries} decimals={decimals}
-                ljFrom={ljFrom} ljTo={ljTo} ljDays={ljDays} onFrom={setLjFrom} onTo={setLjTo} onPreset={applyDayPreset}
+                range={chartRange} today={today} onChange={changeRange} ready={windowReady} error={sameTest && !!windowError}
                 onTogglePreviousLot={togglePreviousLot} />
-              <EntryPointsPanel displayColumns={displayColumns} voidedPoints={voidedPoints} decimals={decimals}
-                writable={writable && windowReady} cumulativeReady={windowReady} ljFrom={ljFrom} ljTo={ljTo} onVoid={openVoid} />
-              <EntryRangePanel rangeCandidate={rangeCandidate} rangeError={rangeError} levelNums={levelNums} rangeLevel={rangeLevel}
+              {!invalidRange && windowReady && <EntryPointsPanel displayColumns={displayColumns} voidedPoints={voidedPoints} decimals={decimals}
+                writable={writable} ljFrom={ljFrom} ljTo={ljTo} onVoid={openVoid} />}
+              <EntryRangePanel rangeCandidate={selectedRange} rangeError={sameTest ? rangeError : null} onRetry={reloadRange} levelNums={levelNums} rangeLevel={rangeLevel}
                 decimals={decimals} writable={writable} onRangeLevel={setRangeLevel} onOpen={setRangeMode} />
             </>
           )}
@@ -425,9 +455,9 @@ export function EntryPage() {
       )}
 
       {voiding && <VoidPointModal point={voiding} decimals={decimals} onClose={closeVoid} onVoided={onVoided} />}
-      {rangeMode && rangeCandidate && (
-        <RangeWorkflowModal mode={rangeMode} testId={testId} testName={testName} rangeCandidate={rangeCandidate}
-          decimals={decimals} onClose={closeRange} onApplied={onRangeApplied} />
+      {rangeMode && rangeCandidate && rangeCandidate.testId === testId && rangeCandidate.level === rangeLevel && (
+        <RangeWorkflowModal key={`${testId}:${rangeLevel}:${rangeMode}`} mode={rangeMode} testId={testId} testName={testName} rangeCandidate={rangeCandidate}
+          decimals={decimals} unit={currentSummary?.unit} onClose={closeRange} />
       )}
     </div>
   );

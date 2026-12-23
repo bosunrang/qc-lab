@@ -8,13 +8,13 @@ import type { Db } from '../db/sqlite-like';
 import { uid } from '../domain/text-utils';
 import { PASSWORD_HASH_ITERATIONS, hashPasswordAsync, verifyPasswordAsync } from '../domain/password-hash';
 import {
-  validateUserCreate, validateUserUpdate, validateNewPassword, validateLoginInput, validateSetAvatar,
+  validateUserCreate, validateUserUpdate, validateCapabilities, validateNewPassword, validateLoginInput, validateSetAvatar,
   type UserCreateInput, type UserUpdateInput, type LoginInput,
 } from '../domain/auth-validation';
-import { canWriteRole, roleLabel, roleOf } from '../domain/page-roles';
+import { pageById, roleLabel, roleOf } from '../domain/page-roles';
 import { parseUserCapabilities } from '../domain/capabilities';
 import { type Actor, type IpcResult, type PermissionDenied, writeAudit, withTransaction } from './shared';
-import { writeCommand, writeCommandAsync } from './write-command';
+import { writeCommand, writeCommandAsync, type WriteTx } from './write-command';
 import { LoginThrottle } from '../lan/login-throttle';
 
 /** Hash giả cùng số vòng với hash thật, dùng khi tên đăng nhập không tồn tại
@@ -57,7 +57,7 @@ function parsePagePerms(value: string | null): string[] | null {
   if (!value) return null;
   try {
     const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed.map(String) : null;
+    return Array.isArray(parsed) ? parsed.map(String).filter(id => pageById(id)) : null;
   } catch { return null; }
 }
 
@@ -180,17 +180,29 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
       failed('Tài khoản đã bị khoá');
       return { ok: false, error: { code: 'inactive', message: 'Tài khoản đã bị khoá.' } };
     }
+    const user = toPublicUser(row);
+    if (user.pagePerms?.length === 0) {
+      failed('Tài khoản không còn thẻ được phép dùng');
+      return { ok: false, error: { code: 'forbidden', message: 'Tài khoản chưa có thẻ được phép dùng. Vui lòng liên hệ quản trị viên để cấp quyền.' } };
+    }
     // Đăng nhập chưa có phiên nên không qua writeCommand(); chỉ ghi nhật ký.
     // eslint-disable-next-line no-restricted-syntax -- thao tác trước đăng nhập
     writeAudit(db, { userId: row.id, username: row.username, name: row.name, role: row.role, clientId }, 'Đăng nhập', `Đăng nhập thành công · ${clientLabel(clientId)}`, row.username);
-    return { ok: true, data: toPublicUser(row) };
+    return { ok: true, data: user };
+  }
+
+  // Ghi quyền trong cùng giao dịch với thông tin tài khoản, giữ nhật ký cấp/thu riêng.
+  function saveCapabilities(tx: WriteTx, id: string, username: string, before: string[], after: string[]) {
+    db.prepare('UPDATE users SET capabilities_json=? WHERE id=?').run(JSON.stringify(after), id);
+    const list = (items: string[]) => (items.length ? items.join(', ') : 'không có quyền riêng');
+    tx.audit('Phân quyền nghiệp vụ', `"${username}": ${list(before)} → ${list(after)}`, username);
   }
 
   const createUser = writeCommandAsync(db, 'createUser', adminOnly, async (w, input: { data: UserCreateInput }): Promise<IpcResult<PublicUser>> => {
     const existingUsernames = () => (db.prepare('SELECT username FROM users').all() as { username: string }[]).map(r => r.username);
     const result = validateUserCreate(input.data, existingUsernames());
     if (!result.ok) return { ok: false, error: { code: result.code, message: result.message } };
-    const { username, name, initials, role, password, pagePerms } = result.data;
+    const { username, name, initials, role, password, pagePerms, capabilities } = result.data;
     const id = uid();
     const passHash = await hashPasswordAsync(password);
     // Kiểm trùng tên lần nữa: một lần tạo khác cùng tên có thể vừa xong.
@@ -199,8 +211,9 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     w.commit((tx) => {
       db.prepare('INSERT INTO users(id,username,name,initials,role,page_perms_json,pass_hash,active,must_change_password) VALUES (?,?,?,?,?,?,?,1,1)')
         .run(id, username, name, initials, role, JSON.stringify(pagePerms), passHash);
-      tx.changed(['users']);
       tx.audit('Thêm người dùng', `Tạo tài khoản "${username}": ${roleLabel(role)} · ${pagePerms.length} thẻ · yêu cầu đổi mật khẩu`, username);
+      if (capabilities.length) saveCapabilities(tx, id, username, [], capabilities);
+      tx.changed(['users']);
     });
     return { ok: true, data: toPublicUser(db.prepare('SELECT * FROM users WHERE id=?').get(id) as unknown as UserRow) };
   });
@@ -223,13 +236,13 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     if (!existing) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy người dùng.' } };
     const result = validateUserUpdate(input.data);
     if (!result.ok) return { ok: false, error: { code: result.code, message: result.message } };
-    const { name, role, active, initials, pagePerms } = result.data;
+    const { name, role, active, initials, pagePerms, capabilities } = result.data;
     if (wouldRemoveLastActiveAdmin(db, id, role, active)) {
       return { ok: false, error: { code: 'last-admin', message: 'Phải còn ít nhất 1 quản trị viên đang hoạt động.' } };
     }
     // Tự sửa quyền của CHÍNH MÌNH bị chặn — một admin hạ quyền chính mình rồi
     // mất luôn trang Người dùng là không tự cứu được. Đổi tên/khoá thì không rơi vào đây.
-    if (id === actor.userId && (pagePerms !== undefined || role !== existing.role)) {
+    if (id === actor.userId && (pagePerms !== undefined || capabilities !== undefined || role !== existing.role)) {
       return { ok: false, error: { code: 'self-perms', message: 'Không thể tự sửa quyền của tài khoản đang đăng nhập. Hãy dùng tài khoản quản trị khác nếu cần thay đổi.' } };
     }
     const permsText = pagePerms !== undefined ? ` · ${pagePerms.length} thẻ` : '';
@@ -238,6 +251,10 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
       // `pagePerms` là field tuỳ chọn: thiếu field nghĩa là giữ nguyên, không phải xoá.
       if (pagePerms !== undefined) db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(pagePerms), id);
       tx.audit('Sửa người dùng', `Cập nhật "${existing.username}": ${roleLabel(role)}${permsText}, ${active ? 'hoạt động' : 'đã khoá'}`, existing.username);
+      if (capabilities !== undefined) {
+        const before = parseUserCapabilities(existing.capabilities_json).sort();
+        if (before.join() !== capabilities.join()) saveCapabilities(tx, id, existing.username, before, capabilities);
+      }
       tx.changed(['users']);
     });
     return { ok: true, data: toPublicUser(db.prepare('SELECT * FROM users WHERE id=?').get(id) as unknown as UserRow) };
@@ -252,17 +269,13 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     const id = String(input?.id || '');
     const existing = db.prepare('SELECT * FROM users WHERE id=?').get(id) as UserRow | undefined;
     if (!existing) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy người dùng.' } };
-    const requested = Array.isArray(input?.capabilities) ? input.capabilities : null;
-    if (!requested) return { ok: false, error: { code: 'invalid-capabilities', message: 'Danh sách quyền nghiệp vụ không hợp lệ.' } };
-    const capabilities = parseUserCapabilities(requested).sort();
-    if (capabilities.length !== new Set(requested).size) return { ok: false, error: { code: 'invalid-capabilities', message: 'Có mã quyền nghiệp vụ không hợp lệ.' } };
-    if (capabilities.length && !canWriteRole(existing.role)) return { ok: false, error: { code: 'viewer-capabilities', message: 'Tài khoản chỉ xem không được cấp quyền nghiệp vụ.' } };
+    const checked = validateCapabilities(input.capabilities, existing.role);
+    if (!checked.ok) return { ok: false, error: { code: checked.code, message: checked.message } };
+    const capabilities = checked.data;
     const before = parseUserCapabilities(existing.capabilities_json).sort();
     if (JSON.stringify(before) === JSON.stringify(capabilities)) return w.noChange(toPublicUser(existing));
     w.commit((tx) => {
-      db.prepare('UPDATE users SET capabilities_json=? WHERE id=?').run(JSON.stringify(capabilities), id);
-      const list = (items: string[]) => (items.length ? items.join(', ') : 'không có quyền riêng');
-      tx.audit('Phân quyền nghiệp vụ', `"${existing.username}": ${list(before)} → ${list(capabilities)}`, existing.username);
+      saveCapabilities(tx, id, existing.username, before, capabilities);
       tx.changed(['users']);
     });
     return { ok: true, data: toPublicUser(db.prepare('SELECT * FROM users WHERE id=?').get(id) as unknown as UserRow) };

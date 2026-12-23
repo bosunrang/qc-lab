@@ -128,8 +128,8 @@ const ASSIGNED_LEVEL_TEXT: Readonly<Record<EqaPeerLevel, string>> = { all: 'Tấ
 
 interface DetailRow { page: number; name: string; code: string; unit: string; result: number | null; assigned: number | null; sigmaP: number | null; z: number | null; peer: EqaPeer; methodGroup: string; level: EqaPeerLevel | null }
 
-/** Ghép phần chữ nằm trong một vùng ngang. Báo cáo RIQAS đặt nhãn trục biểu
- * đồ cùng hàng với bảng, nên cần giới hạn vùng thay vì đọc cả dòng. */
+/** Ghép phần chữ nằm trong một vùng ngang để tách số liệu khỏi cảnh báo
+ * của VEQAS hoặc nhãn trục biểu đồ của RIQAS trên cùng dòng. */
 function textInRange(line: Line, minX: number, maxX: number): string {
   return line.items.filter((item) => item.x >= minX && item.x <= maxX).map((item) => item.str.trim()).filter(Boolean).join(' ');
 }
@@ -148,7 +148,9 @@ function parseDetailPage(lines: readonly Line[], page: number, instrumentGroup: 
   const { name, code, unit } = splitVeqasTitle(title);
   const at = (label: string) => {
     const line = lines.find((l) => startsWithLabel(l, label));
-    return line ? splitTrailingNumbers(line.text, 1).nums[0] ?? null : null;
+    // Trên mẫu VEQAS, khung kết quả kết thúc ở x ≈ 270 điểm, cảnh báo bắt đầu
+    // ở x ≈ 352. Chỉ lấy số bên trái để cả chữ và số trong cảnh báo không lẫn vào.
+    return line ? splitTrailingNumbers(textInRange(line, 0, 300), 1).nums[0] ?? null : null;
   };
   const result = at('Kết quả đơn vị'), assigned = at('Giá trị ấn định so sánh'), sigmaP = at('σp'), z = at('z-score');
   if (result === null || assigned === null || sigmaP === null) return { page, error: `trang ${page} (${code || 'không rõ mã'}): không đọc được kết quả, giá trị ấn định hoặc σp` };

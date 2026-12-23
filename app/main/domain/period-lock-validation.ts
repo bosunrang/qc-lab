@@ -1,11 +1,11 @@
 import { cleanText } from './text-utils';
 
-const YM_RE = /^\d{4}-\d{2}$/;
+const YM_RE = /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/;
 
 export type ValidationResult<T> = { ok: true; data: T } | { ok: false; code: string; message: string };
 
 export function isValidYm(value: unknown): value is string {
-  return YM_RE.test(String(value || ''));
+  return typeof value === 'string' && YM_RE.test(value);
 }
 
 export function ymOfDate(date: string): string {
@@ -21,7 +21,7 @@ export interface PreparedLockPeriod { ym: string; note: string; acknowledge: boo
  * khoá trước chỉ chặn việc nhập QC khi kỳ đó diễn ra — cùng mốc với cổng ký
  * biên bản tháng (`validateReviewSignature`). */
 export function validateLockPeriod(input: LockPeriodInput, today: string): ValidationResult<PreparedLockPeriod> {
-  const ym = cleanText(input.ym, 7).trim();
+  const ym = input.ym;
   if (!isValidYm(ym)) return { ok: false, code: 'invalid-period', message: 'Kỳ phải có định dạng YYYY-MM.' };
   if (ym > today.slice(0, 7)) return { ok: false, code: 'future-period', message: 'Không khoá kỳ chưa tới.' };
   const note = cleanText(input.note, 500).trim();
@@ -32,7 +32,7 @@ export interface UnlockPeriodInput { ym?: unknown; note?: unknown }
 export interface PreparedUnlockPeriod { ym: string; note: string }
 
 export function validateUnlockPeriod(input: UnlockPeriodInput): ValidationResult<PreparedUnlockPeriod> {
-  const ym = cleanText(input.ym, 7).trim();
+  const ym = input.ym;
   if (!isValidYm(ym)) return { ok: false, code: 'invalid-period', message: 'Kỳ phải có định dạng YYYY-MM.' };
   const note = cleanText(input.note, 500).trim();
   if (note.length < 5) return { ok: false, code: 'missing-note', message: 'Nhập lý do mở khoá (ít nhất 5 ký tự).' };

@@ -21,8 +21,10 @@ export function SigmaPercentInput({ period, level, value, kind, disabled, onComm
     onFocus={() => setDraft({ period, value: current })}
     onChange={(event) => setDraft({ period: draft?.period ?? period, value: event.currentTarget.value })}
     onBlur={(event) => {
+      // Trình duyệt cũng trả chuỗi rỗng khi người dùng gõ dở dấu âm hoặc số mũ.
+      const invalid = event.currentTarget.validity.badInput;
       const value = event.currentTarget.value;
       setDraft(null);
-      if (draft) void onCommit(draft.period, level, value);
+      if (draft && !invalid) void onCommit(draft.period, level, value);
     }} />;
 }

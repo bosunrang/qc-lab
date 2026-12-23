@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
 import { bootstrapAndLogin, launchApp, openPage, todayIn } from './helpers.mjs';
+import { assertBackButton } from './back-button.mjs';
 
 test('NCE phê duyệt: điều kiện dẫn về đúng bước, huỷ có xác nhận và giữ lịch sử', { timeout: 90_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
@@ -37,7 +38,8 @@ test('NCE phê duyệt: điều kiện dẫn về đúng bước, huỷ có xác
     await review.screenshot({ path: path.join(userDataDir, 'nce-review-open.png') });
     await cancelGroup.getByRole('button', { name: 'Huỷ hồ sơ', exact: true }).click();
     const confirmation = page.getByRole('dialog');
-    await confirmation.getByRole('button', { name: 'Quay lại', exact: true }).click();
+    const back = await assertBackButton(confirmation);
+    await back.press('Space');
     assert.equal(await cancelGroup.locator('#cancelReason').inputValue(), reason);
     await cancelGroup.getByRole('button', { name: 'Huỷ hồ sơ', exact: true }).click();
     await confirmation.getByRole('button', { name: 'Huỷ hồ sơ', exact: true }).click();
@@ -47,6 +49,12 @@ test('NCE phê duyệt: điều kiện dẫn về đúng bước, huỷ có xác
     await review.getByRole('region', { name: 'Dòng thời gian hồ sơ' }).getByText('Huỷ hồ sơ', { exact: true }).waitFor();
     await review.screenshot({ path: path.join(userDataDir, 'nce-review-cancelled.png') });
     console.log(`Ảnh bước phê duyệt: ${userDataDir}`);
+    await navigation.getByRole('button', { name: /Cho hoạt động trở lại/ }).click();
+    const cancelled = page.locator('.nce-stage:visible');
+    assert.match(await cancelled.innerText(), /Hồ sơ đã huỷ trước khi có quyết định/);
+    await cancelled.getByText(reason, { exact: true }).waitFor();
+    assert.match(await cancelled.innerText(), /Quản trị E2E/);
+    assert.equal(await cancelled.locator('input,textarea,select').count(), 0);
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });

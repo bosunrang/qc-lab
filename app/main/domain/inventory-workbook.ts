@@ -1,0 +1,46 @@
+import type { Cell } from 'exceljs';
+import type { InventoryImport } from '../../shared/qc-api';
+import { checkedWorkbookBytes } from './workbook-bytes';
+import { checkStock, stockText } from './inventory';
+
+function cell({ value, numFmt }: Cell, isCode: boolean): string {
+  if (value == null) return '';
+  if (isCode && typeof value === 'number') {
+    checkStock(Math.abs(value) < 1e15, 'Mã hàng dài quá 15 chữ số. Hãy nhập mã dưới dạng văn bản trong Excel.');
+    // Mã dạng số có thể được Excel thêm số 0 ở đầu bằng định dạng như 00000.
+    if (Number.isInteger(value) && value >= 0 && /^0+$/.test(numFmt)) {
+      return String(value).padStart(numFmt.length, '0');
+    }
+  }
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  checkStock(typeof value === 'string' || typeof value === 'number', 'Chỉ đọc giá trị, không dùng ô công thức hoặc liên kết trong sổ kho.');
+  return stockText(String(value), 'Giá trị ô', false, 1000);
+}
+
+export async function readCatalogWorkbook(input: InventoryImport) {
+  checkStock(typeof input?.content === 'string', 'Thiếu dữ liệu danh mục.');
+  const bytes = await checkedWorkbookBytes(input.content, { max: 5 * 1024 * 1024, unpacked: 48 * 1024 * 1024, entries: 600, label: '5 MB' });
+  const { default: ExcelJS } = await import('exceljs');
+  const book = new ExcelJS.Workbook();
+  try { await book.xlsx.load(bytes.buffer); }
+  catch { throw new Error('Không đọc được danh mục. Hãy chọn tệp .xlsm hoặc .xlsx.'); }
+  const sheet = book.worksheets.find(s => /^Product_Master$/i.test(s.name.trim()));
+  checkStock(sheet && !book.worksheets.some(s => /^(In_Out|InOut_Report)$/i.test(s.name.trim())),
+    'Chỉ hỗ trợ nhập danh mục Product_Master. Vui lòng chọn tệp danh mục không kèm giao dịch.');
+  const header = sheet.getRow(1);
+  const labels = ['Tên sản phẩm','ĐVT','Mã hàng','Nhóm'];
+  checkStock(/^(STT|ID)$/i.test(header.getCell(1).text.trim()) &&
+    labels.every((label, i) => header.getCell(i + 2).text.trim().toLowerCase() === label.toLowerCase()),
+    'Product_Master cần 5 cột ở dòng 1 gồm STT, Tên sản phẩm, ĐVT, Mã hàng và Nhóm.');
+  checkStock(sheet.rowCount <= 3001, 'Tối đa 3.000 mặt hàng mỗi đợt.');
+  const items = [];
+  for (let row = 2; row <= sheet.rowCount; row++) {
+    try {
+      const line = sheet.getRow(row);
+      const cells = Array.from({ length: 5 }, (_, i) => cell(line.getCell(i + 1), i === 3));
+      if (cells.some(Boolean)) items.push({ row, cells });
+    } catch (error) { throw new Error(`${sheet.name} · dòng ${row} · ${(error as Error).message}`); }
+  }
+  checkStock(items.length, 'Không tìm thấy mặt hàng trong danh mục.');
+  return { items, digest: Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).join('-') };
+}

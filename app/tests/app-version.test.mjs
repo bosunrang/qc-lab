@@ -9,14 +9,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { loadConfigFromFile, normalizePath } from 'vite';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const pkg = JSON.parse(read('../../package.json'));
 
-test('VER01: Vite bơm phiên bản từ package.json, có khai báo kiểu đi kèm', () => {
-  const config = read('../../vite.app-renderer.config.mjs');
-  assert.match(config, /readFileSync\(new URL\('\.\/package\.json'/, 'đọc thẳng package.json');
-  assert.match(config, /define: \{ 'import\.meta\.env\.VITE_APP_VERSION': JSON\.stringify\(APP_VERSION\) \}/);
+test('VER01: Vite theo dõi package.json và cấp đúng phiên bản cho bản dev và bản dựng', async () => {
+  const configFile = fileURLToPath(new URL('../../vite.app-renderer.config.mjs', import.meta.url));
+  const manifest = normalizePath(fileURLToPath(new URL('../../package.json', import.meta.url)));
+  for (const [command, mode] of [['serve', 'development'], ['build', 'production']]) {
+    const { config, dependencies } = await loadConfigFromFile({ command, mode }, configFile);
+    assert.equal(config.define['import.meta.env.VITE_APP_VERSION'], JSON.stringify(pkg.version));
+    assert.ok(dependencies.map(normalizePath).includes(manifest), 'Vite phải theo dõi package.json khi đổi phiên bản');
+  }
   // Thiếu khai báo thì `tsc` của renderer gãy; để đây cho lỗi nói đúng nguyên nhân.
   assert.match(read('../renderer/vite-env.d.ts'), /readonly VITE_APP_VERSION: string;/);
 });

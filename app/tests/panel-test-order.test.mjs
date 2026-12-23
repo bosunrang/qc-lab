@@ -19,6 +19,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
+import { createOperationalCatalog } from '../renderer/pages/entry/operational.ts';
 const require = createRequire(import.meta.url);
 
 const { applySchema } = require('../../app-dist/main/db/schema.js');
@@ -104,6 +105,29 @@ assert.deepEqual(docPanel(), xn, 'listPanels phai tra ve dung thu tu da luu, kho
 const daoNguoc = [...xn].reverse();
 assert.equal(handlers.savePanel({ id: panel.data.id, data: { name: 'Điện giải', instrumentId: may.id, testIds: daoNguoc } }, actor).ok, true);
 assert.deepEqual(docPanel(), daoNguoc, 'luu lai voi thu tu khac thi listPanels phai tra ve thu tu MOI');
+
+// Cây nhập QC giữ nguyên các nhánh, chỉ xếp xét nghiệm trong từng nhánh.
+// Panel ngừng, xét nghiệm ngừng và lô ngừng không được chiếm vị trí.
+{
+  const tests = ['Na', 'K', 'Cl', 'ALT', 'AST', 'Fe', 'Ca', 'P', 'Mg'].map(id => ({
+    id, instrument_id: id === 'Fe' ? 'máy B' : 'máy A', active: id === 'Ca' ? 0 : 1,
+  }));
+  const panels = [
+    { active: 0, testIds: ['Na', 'K', 'P'] },
+    { active: 1, testIds: ['Fe', 'AST', 'K', 'Na', 'Ca', 'Mg'] },
+    { active: 1, testIds: ['Na', 'Cl', 'K', 'ALT'] },
+  ];
+  const lots = ['a', 'b', 'c'].map(id => ({ id, group_id: id }));
+  const groups = lots.map(({ id }) => ({ id, lotIds: [id], active: 1, status: id === 'c' ? 'stopped' : 'active' }));
+  const summaries = tests.map(({ id }) => ({
+    testId: id, levels: [{ qcLotId: id === 'Mg' ? 'c' : ['ALT', 'AST'].includes(id) ? 'b' : 'a' }],
+  }));
+  const readTree = () => createOperationalCatalog(tests, panels, lots, groups).orderedSummaries(summaries).map(t => t.testId);
+  assert.deepEqual(readTree(), ['K', 'Na', 'Cl', 'AST', 'ALT', 'Fe']);
+  panels[1].testIds = ['Na', 'K', 'AST', 'Fe'];
+  assert.deepEqual(readTree(), ['Na', 'K', 'Cl', 'AST', 'ALT', 'Fe']);
+  assert.deepEqual(summaries.map(t => t.testId), tests.map(t => t.id), 'không đảo danh mục dùng chung');
+}
 
 console.log('app panel test order tests passed');
 

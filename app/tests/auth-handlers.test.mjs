@@ -118,7 +118,18 @@ const defaultPerms = await auth.createUser({
   data: { username: 'kts5', name: 'Pham Van D', role: 'viewer', password: 'mat-khau-kts5-1' },
 }, secondAdminActor);
 assert.equal(defaultPerms.ok, true);
-assert.deepEqual(defaultPerms.data.pagePerms, ['dash', 'entry', 'westgard', 'sigma', 'reagent', 'eqa', 'method', 'report']);
+assert.deepEqual(defaultPerms.data.pagePerms, ['dash', 'entry', 'westgard', 'sigma', 'inventory', 'reagent', 'eqa', 'report']);
+
+// Mô phỏng tài khoản từ phiên bản cũ, gồm quyền ký và quyền mở trang đã gỡ.
+const legacyAccount = db.prepare('UPDATE users SET page_perms_json=?, capabilities_json=? WHERE id=?');
+const credentials = { data: { username: 'kts5', password: 'mat-khau-kts5-1' } };
+legacyAccount.run('["method","report"]', '["method.approve"]', defaultPerms.data.id);
+const migrated = await auth.login(credentials);
+assert.deepEqual(migrated.data.pagePerms, ['report']);
+assert.deepEqual(migrated.data.capabilities, []);
+legacyAccount.run('["method"]', '[]', defaultPerms.data.id);
+assert.equal((await auth.login(credentials)).error.code, 'forbidden');
+legacyAccount.run(JSON.stringify(defaultPerms.data.pagePerms), '[]', defaultPerms.data.id);
 
 const narrowed = auth.updateUser({ id: withPerms.data.id, data: { name: 'Nguyen Thi Lan', role: 'technician', active: true, pagePerms: ['report'] } }, secondAdminActor);
 assert.equal(narrowed.ok, true);
@@ -156,6 +167,28 @@ assert.equal(auth.getUser(secondAdminActor.userId).avatar, fakePng, 'phai doc la
 const clearOk = auth.clearAvatar(secondAdminActor);
 assert.equal(clearOk.ok, true);
 assert.equal(auth.getUser(secondAdminActor.userId).avatar, '', 'xoa anh phai tro ve rong, khong con anh cu');
+
+// Lưu thông tin và quyền cùng lúc, từ chối toàn bộ khi có quyền không hợp lệ.
+const account = {
+  username: 'ktv-quyen', name: 'Hà Lan', role: 'technician', password: 'mat-khau-ktv-123',
+  pagePerms: ['entry'], capabilities: ['qc.config'],
+};
+const invalidViewer = await auth.createUser({ data: { ...account, role: 'viewer' } }, secondAdminActor);
+assert.equal(invalidViewer.error.code, 'viewer-capabilities');
+const createdWithCaps = await auth.createUser({ data: account }, secondAdminActor);
+assert.equal(createdWithCaps.ok, true);
+assert.deepEqual(createdWithCaps.data.capabilities, ['qc.config']);
+const accountId = createdWithCaps.data.id;
+const editAccount = { name: 'Hà Vân', role: 'technician', active: true, pagePerms: ['dash'] };
+const invalidEdit = auth.updateUser({ id: accountId, data: { ...editAccount, capabilities: ['qc.config', 'unknown'] } }, secondAdminActor);
+assert.equal(invalidEdit.error.code, 'invalid-capabilities');
+assert.deepEqual(auth.getUser(accountId), createdWithCaps.data);
+const changeRole = auth.updateUser({ id: accountId, data: { ...editAccount, role: 'viewer' } }, secondAdminActor);
+assert.deepEqual(changeRole.data.capabilities, []);
+assert.deepEqual(changeRole.data.pagePerms, ['dash']);
+const grants = listActivity(db, 1000).filter(row => row.target === account.username && row.type === 'Phân quyền nghiệp vụ');
+assert.equal(grants.length, 2);
+assert.match(grants[0].detail, /qc\.config → không có quyền riêng/);
 
 const chronological = listActivity(db, 1000).slice().reverse();
 const verify = verifyAuditChain(chronological, '');

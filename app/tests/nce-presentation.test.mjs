@@ -36,6 +36,20 @@ test('ứng viên lần rerun: sau lần hỏng muộn nhất, bỏ điểm đã
   assert.deepEqual(verify.map((o) => `${o.runId}:${o.levels.join('')}`), ['r10:1', 'r2:12', 'r1:1'], 'không có lần hỏng: từ ngày phát hiện');
 });
 
+test('nhãn lần chạy bỏ ngày lặp, giữ mã gốc và phân biệt mã nhập tay trùng số', () => {
+  const date = '2026-12-23';
+  const runId = '2026-12-23-1-chay-lai';
+  assert.equal(nceRunLabel({ date, runId }), '23/12/2026 · lần 1 (chạy lại)');
+  assert.equal(nceRunLabel({ date, runId: date + '-12' }), '23/12/2026 · lần 12');
+  for (const id of ['2026-12-22-1', '2026-12-23-LIS-1', 'A-chay-lai']) {
+    assert.equal(nceRunLabel({ date, runId: id }), '23/12/2026 · lần ' + id);
+  }
+  const points = [runId, '1', date + '-1'].map(run_id => ({ date, run_id, level: 1, voided: 0 }));
+  const options = nceRerunOptions(points, [], date);
+  assert.equal(new Set(options.map(o => o.label)).size, 3);
+  assert.equal(options.find(o => o.label.includes('(chạy lại)')).runId, runId);
+});
+
 test('thanh bước theo trạng thái', () => {
   const states = (status) => nceSteps(status).map((s) => s.state).join(',');
   assert.equal(states('open'), 'done,current,todo,todo');

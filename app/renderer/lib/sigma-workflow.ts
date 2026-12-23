@@ -25,8 +25,12 @@ export function designBlockedReason(level: SigmaLevelResult): string {
   return cohortStatusLabel(level.cohortStatus ?? '');
 }
 
-export function governingSigmaLevel(period: SigmaPeriodView | undefined): SigmaLevelResult | undefined {
+export function governingSigmaLevel(period: SigmaPeriodView | undefined, operationalLevels: readonly number[]): SigmaLevelResult | undefined {
   if (!period?.levels.length || !period.levels.every(sigmaDesignEligible)) return undefined;
+  // Kỳ cũ có thể thiếu mức mới hoặc chứa mức đã dừng, kể cả khi tổng số mức bằng nhau.
+  const recorded = new Set(period.levels.map(level => level.level));
+  if (operationalLevels.length < 2 || recorded.size !== operationalLevels.length
+    || !operationalLevels.every(level => recorded.has(level))) return undefined;
   return [...period.levels].sort((a, b) => a.sigma!.sigma - b.sigma!.sigma)[0];
 }
 /** Dòng nháp của hộp thoại Bias; dòng lấy từ ngoại kiểm giữ mã kết quả và nhãn (SB-7). */

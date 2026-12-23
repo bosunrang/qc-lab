@@ -1,4 +1,4 @@
-import type { Db } from '../db/sqlite-like';
+import { dataVersion, type Db } from '../db/sqlite-like';
 import type { ArchivedBlock } from '../../shared/qc-api';
 import { createHistoricalWestgard } from '../db/historical-westgard';
 import { listPreviousLotSeriesData, type PreviousLotSeriesData } from '../db/lot-lineage';
@@ -59,8 +59,10 @@ export class PreviousLotCache<T extends { series: { lot: string }[] }> {
     }
   }
 
-  get(testId: string, compute: () => T): T {
-    if (this.unreportedWrite) {
+  private version?: number;
+  get(testId: string, compute: () => T, version?: number): T {
+    if (this.unreportedWrite || this.version !== version) {
+      this.version = version;
       this.entries.clear();
       this.unreportedWrite = false;
     }
@@ -90,5 +92,5 @@ export function previousLotsOf(db: Db, testId: string): PreviousLots {
   return cache.get(testId, () => {
     const series = listPreviousLotSeriesData(db, testId);
     return { series, blocks: createHistoricalWestgard(db).listPreviousLotBlocks(testId, series) };
-  });
+  }, dataVersion(db));
 }

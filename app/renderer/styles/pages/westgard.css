@@ -1,31 +1,37 @@
-/* Phân tích Westgard — workspace biểu đồ và bảng bằng chứng theo hệ
-   Clinical Precision. */
+/* Bộ lọc và bảng điểm của trang Phân tích Westgard. */
 
 .wg-test-picker{
-  display:grid; grid-template-columns:minmax(240px,1fr) minmax(300px,1.15fr); gap:var(--field-gap); align-items:start; margin:var(--panel-content-gap) var(--panel-padding) 0; max-width:760px;
+  display:grid; gap:var(--field-gap); align-items:start; margin:var(--panel-content-gap) var(--panel-padding) 0;
 }
-.wg-test-picker.wg-test-picker-3{
-  grid-template-columns:minmax(200px,0.9fr) minmax(220px,1fr) minmax(270px,auto); max-width:1100px;
+.wg-test-picker>.field{min-width:0;}
+.wg-test-picker-archived{
+  grid-template-columns:minmax(168px,0.8fr) minmax(0,1.12fr) minmax(218px,0.98fr) minmax(258px,1.5fr);
+  max-width:1320px;
 }
-/* Xét nghiệm đang vận hành: một ô chọn xét nghiệm, nút xuất đứng ngay sau. */
-.wg-test-picker.wg-test-picker-current{
-  grid-template-columns:minmax(300px,520px) auto; justify-content:start; max-width:none;
+@media(max-width:1280px){
+  .wg-test-picker-archived{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);}
+}
+/* Dành phần rộng hơn cho tên xét nghiệm và số lô, giữ hai nút xuất cạnh nhau. */
+.wg-test-picker-current{
+  grid-template-columns:clamp(160px,22%,260px) minmax(0,520px) max-content; justify-content:start;
 }
 /* Căn nút theo đáy ô chọn thật, không dùng nhãn trống có lề khác nhãn field. */
 .wg-test-picker-current>.wg-export-actions{align-self:end;}
+@media(max-width:850px){
+  .wg-test-picker-current{grid-template-columns:minmax(160px,1fr) minmax(0,2fr);}
+  .wg-test-picker-current>.wg-export-actions{grid-column:1/-1;}
+}
+@media(max-width:600px){
+  .wg-test-picker-current,.wg-test-picker-archived{grid-template-columns:minmax(0,1fr);}
+}
 .wg-rules{
   margin:var(--space-3) var(--panel-padding) 0;
+  accent-color:var(--accent);
 }
-/* Trước đây đặt inline bằng token --type-body đã bị xoá nên không có tác dụng. */
-.wg-rules>b{font-size:var(--title-sub);}
-/* Header đã có `margin-bottom: var(--panel-content-gap)`. Tab chọn vùng
-   xem bắt đầu ngay sau nhịp đó; cộng thêm margin-top ở JSX sẽ làm khoảng
-   cách từ đường viền header tới tab bị gấp đôi. */
-.wg-archive-view-mode{margin:0 var(--panel-padding);}
-/* Ghi chú là hàng riêng dưới ba ô chọn và không bị giới hạn chiều rộng, để
-   câu không bị ngắt vô cớ ở phần "nhóm lô còn hoạt động". */
+.wg-rules>b{font-size:var(--title-sub);font-weight:var(--title-sub-weight);}
+.wg-archive-view-mode{margin:var(--panel-content-gap) var(--panel-padding) 0;}
 .wg-archive-note{margin:var(--space-3) var(--panel-padding) var(--space-3-5);max-width:none;}
-.panel.wg-prev-lot{background:var(--surface-subtle);border:1px dashed var(--surface-divider);}
+.panel.wg-prev-lot{background:var(--surface);border:1px dashed var(--surface-border);}
 .panel.wg-prev-lot .wg-lot-name{color:var(--text-archived);}
 .wg-prev-toggle{margin-left:var(--space-2);padding:var(--space-0-5) var(--space-2-5);font-size:var(--text-xs);font-weight:var(--weight-bold);}
 /* Kết luận + "Cảnh báo CUSUM" xếp dọc, không nằm cạnh nhau: hai chip nói hai
@@ -42,51 +48,35 @@
 .wg-table th.wg-evidence-head,.wg-table td.wg-evidence-cell{text-align:center;vertical-align:middle;}
 .wg-table .wg-evidence-cell>.wg-rule-chips{justify-content:center;}
 .wg-level-title{
-  display:flex; align-items:baseline; gap:var(--space-2); min-width:0;
+  display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--space-2); min-width:0;
   font-size:var(--title-panel);font-weight:var(--title-panel-weight);color:var(--text-primary);
 }
 .wg-level-meta{
-  display:flex; align-items:center; gap:var(--space-1-5); margin-left:auto; color:var(--text-tertiary); font-size:var(--text-xs); font-weight:var(--weight-bold); white-space:nowrap;
+  display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-1-5); margin-left:auto; min-width:0; color:var(--text-tertiary); font-size:var(--text-xs); font-weight:var(--weight-bold);
 }
-.wg-level-meta span+span:before{
-  content:"|"; margin-right:var(--space-1-5); color:var(--text-disabled);
-}
+.wg-level-meta>span{overflow-wrap:anywhere;}
+.wg-level-meta>span+span{padding-left:var(--space-1-5);border-left:1px solid var(--surface-divider);}
 .wg-observed-meta{color:var(--text-secondary);font-weight:var(--weight-semibold);}
 .wg-lot-name{
-  font-size:var(--text-sm); font-weight:var(--weight-bold); color:var(--text-secondary);
+  overflow-wrap:anywhere;font-size:var(--title-card); font-weight:var(--title-card-weight); color:var(--text-secondary);
 }
 .wg-lot-name.is-current{color:var(--text-accent);}
-.wg-guide{
-  margin:var(--space-3) var(--panel-padding) 0; border:1px solid var(--surface-border); border-radius:var(--radius-md); background:var(--surface); overflow:hidden;
-}
-.wg-guide summary{
-  cursor:pointer; padding:var(--space-2-5) var(--table-cell-px); font-size:var(--text-sm); font-weight:var(--weight-bold); color:var(--text-primary); list-style:none;
-}
-.wg-guide summary::-webkit-details-marker{
-  display:none;
-}
-.wg-guide summary:after{
-  content:"+"; float:right; color:var(--text-tertiary); font-weight:var(--weight-bold);
-}
-.wg-guide[open] summary:after{
-  content:"-";
-}
+.wg-guide{margin:var(--space-3) var(--panel-padding) 0;}
 .wg-guide>.alert.info{
   margin:var(--space-2-5) var(--space-3) var(--space-4);
 }
 .wg-guide .chart-scroll{
-  padding:0 var(--table-cell-px) var(--space-3-5);
+  padding:0 var(--subpanel-header-px) var(--space-3-5);
 }
 .wg-guide table{
   width:100%; min-width:760px; margin:0; border:1px solid var(--surface-border); border-radius:var(--table-radius); table-layout:fixed;
 }
 .wg-guide th,.wg-guide td{
-  padding:var(--table-cell-py) var(--table-cell-px-compact); font-size:var(--table-body-size); vertical-align:top;
+  padding:var(--table-cell-py) var(--table-cell-px); vertical-align:middle;
 }
-.wg-guide th{font-size:var(--table-head-size-sm);letter-spacing:var(--table-head-tracking-sm);height:var(--table-header-h-sm);}
-.wg-guide tbody tr{height:var(--table-row-h-compact);}
+.wg-guide th{font-size:var(--table-head-size-sm);letter-spacing:var(--table-head-tracking-sm);height:var(--table-header-h);}
 .wg-guide td:first-child{
-  font-weight:var(--weight-bold); white-space:nowrap;
+  font-weight:var(--table-emphasis-weight); white-space:nowrap;
 }
 .wg-guide th:nth-child(1),.wg-guide td:nth-child(1){width:8%}
 .wg-guide th:nth-child(2),.wg-guide td:nth-child(2){width:28%}
@@ -103,10 +93,10 @@
   display:grid; gap:var(--space-0-5); line-height:var(--leading-snug);
 }
 .wg-error-type b{
-  color:var(--text-secondary); font-weight:var(--weight-bold);
+  color:var(--text-secondary); font-weight:var(--table-emphasis-weight);
 }
 .wg-error-type small{
-  color:var(--text-tertiary); font-size:var(--text-xs);
+  color:var(--text-tertiary); font-size:var(--table-note-size);font-weight:var(--table-note-weight);
 }
 .wg-table{
   width:100%; min-width:920px; margin:0; table-layout:fixed;
@@ -114,7 +104,8 @@
 .wg-table th:nth-child(1), .wg-table td:nth-child(1){
   width:7%
 }
-.wg-table th, .wg-table td, .wg-table th:nth-child(7), .wg-table td:nth-child(7){
+.wg-run-label{display:block;}
+.wg-table th, .wg-table td{
   text-align:center;
 }
 .wg-table th:nth-child(2), .wg-table td:nth-child(2){
@@ -143,23 +134,22 @@
   min-height:var(--panel-header-h);
   display:flex;
   align-items:center;
-  padding:var(--space-2-5) var(--panel-header-px);
+  padding:var(--panel-header-py) var(--panel-header-px);
   background:var(--surface-section-header);
   font-size:var(--title-panel);
   font-weight:var(--title-panel-weight);
   line-height:var(--leading-heading);
 }
 .wg-cusum-heading,.wg-lj-heading{
-  display:flex; align-items:center; justify-content:space-between; gap:var(--space-3);
-  min-height:var(--panel-header-h); padding:var(--space-2-5) var(--panel-header-px); background:var(--surface-section-header); border-bottom:1px solid var(--surface-divider);
+  display:flex; align-items:center; justify-content:space-between; gap:var(--toolbar-gap);
+  min-height:var(--toolbar-h); padding:var(--panel-header-py) var(--panel-header-px); background:var(--surface-section-header); border-bottom:1px solid var(--surface-divider);flex-wrap:wrap;
 }
 .wg-cusum-heading .panel-title,.wg-lj-heading .panel-title{
   min-height:0; margin:0; padding:0; background:transparent;
   font-size:var(--title-panel); font-weight:var(--title-panel-weight); line-height:var(--leading-heading);
 }
 .wg-cusum-view-mode{flex:0 0 auto;}
-.wg-lj-heading{flex-wrap:wrap;gap:var(--field-gap);}
-.wg-date-filter{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--space-3);min-width:0;max-width:100%;}
+.wg-date-filter{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--toolbar-gap);min-width:0;max-width:100%;}
 .wg-date-filter .lj-date-field{grid-template-columns:minmax(54px,max-content) 164px;}
 .wg-date-filter .lj-date-field>p{grid-column:2;}
 .wg-date-presets{height:var(--control-h);flex:none;max-width:100%;}
@@ -197,27 +187,26 @@
    `<h3>`. Selector bám đúng cấu trúc JSX: mỗi panel Westgard có một h3 làm
    tiêu đề, nên không cần guard `:first-child`. */
 .panel>h3:has(.wg-level-title){
-  display:flex; align-items:baseline; justify-content:space-between; gap:var(--space-3-5); flex-wrap:wrap;
-  min-height:var(--panel-header-h); margin:0; padding:var(--space-2-5) var(--panel-header-px);
+  display:flex; align-items:center; justify-content:space-between; gap:var(--toolbar-gap); flex-wrap:wrap;
+  min-height:var(--panel-header-h); margin:0; padding:var(--panel-header-py) var(--panel-header-px);
   background:var(--surface-section-header); border-bottom:1px solid var(--surface-divider);
 }
 .wg-target-warning{margin:var(--panel-content-gap) var(--panel-padding) 0;}
 
-/* Quy tắc bố cục riêng của workspace Westgard. */
 .wg-panel-intro{margin:var(--panel-content-gap) var(--panel-padding) var(--space-2);}
 .wg-rule-item{display:inline-flex;align-items:center;gap:var(--space-2);margin:var(--space-1) var(--space-3) var(--space-1) 0;font-size:var(--text-sm);vertical-align:middle;}
 .wg-rule-item label{display:inline-flex;align-items:center;gap:var(--space-1-5);margin:0;}
 .wg-rule-item input{width:auto;}
 .wg-rule-reset{display:inline-flex;vertical-align:middle;margin:var(--space-1) 0;}
 
-
-
 /* Thanh lọc bảng điểm (`WestgardPointTable`): mặc định chỉ hiện điểm có vi
    phạm, mới nhất trước; cùng lề ngang với khung bảng bên dưới. */
-.wg-table-filter{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--space-2) var(--space-3);margin:var(--space-3) var(--panel-padding) 0;}
+.wg-table-filter{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--toolbar-gap);
+  margin:var(--panel-header-py) var(--panel-padding) 0;scroll-margin-block-start:calc(var(--panel-header-h) * 2);
+}
 /* Bảng ngay dưới thanh lọc dùng đúng lề panel như tiêu đề "Mức …" và thanh
    lọc. Không có rule này, `.chart-scroll{padding:14px}` của trang Nhập QC
    (CSS các trang gộp chung một gói) làm bảng lệch trái 6px. */
-.wg-table-filter + .chart-scroll{box-sizing:border-box;padding:var(--space-3) var(--panel-padding) var(--panel-padding);}
-.wg-table-filter ~ .table-pagination{margin:0 var(--panel-padding) var(--panel-padding);}
+.wg-table-filter + .chart-scroll{box-sizing:border-box;padding:var(--panel-header-py) var(--panel-padding);}
 .wg-table td.wg-table-empty{padding:var(--space-5) var(--space-4);text-align:center;}

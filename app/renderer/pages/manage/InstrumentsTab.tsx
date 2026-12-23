@@ -7,7 +7,8 @@ import { useManageStore } from '../../store/manage-store';
 import { Modal } from '../../components/Modal';
 import { RowActionButton } from '../../components/RowActionButton';
 import { reportFormError, confirmDialog, errorDialog } from '../../state/dialog-store';
-import { EmptyState, FieldRow } from './shared';
+import { TableTitle } from '../../components/TableTitle';
+import { EmptyState, useConfigList, RequiredMark, FieldRow } from './shared';
 import type { Instrument } from '../../../shared/qc-api';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
@@ -22,7 +23,6 @@ export function InstrumentsTab({ createRequest = 0, onCreateRequestHandled }: { 
   const [err, setErr] = useState<FormError | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const errorId = useInvalidField(formRef, err);
-  const [query, setQuery] = useState('');
 
   function openNew() { setErr(null); setEditing('new'); }
   useEffect(() => {
@@ -46,31 +46,33 @@ export function InstrumentsTab({ createRequest = 0, onCreateRequestHandled }: { 
   }
   const saving = useAsyncAction(submit);
   async function remove(i: Instrument) {
-    if (!(await confirmDialog(`Xoá máy xét nghiệm "${i.name}"?`, { danger: true }))) return;
+    if (!(await confirmDialog('Máy sẽ bị xoá khỏi danh sách máy xét nghiệm. Bạn không thể hoàn tác sau khi xoá.', {
+      title: `Xoá máy ${i.name}?`, intent: 'delete', confirmLabel: 'Xoá máy', danger: true,
+    }))) return;
     const result = await removeInstrument(i.id);
-    if (!result.ok) await errorDialog(result.error.message);
+    if (!result.ok) await errorDialog(result.error.message, { title: `Không thể xoá máy ${i.name}` });
   }
-  const visible = instruments.filter((i) => !query || i.name.toLowerCase().includes(query.toLowerCase()) || i.manufacturer.toLowerCase().includes(query.toLowerCase()) || i.serial.toLowerCase().includes(query.toLowerCase()));
+  const list = useConfigList(instruments, 'máy', 'Phân trang máy xét nghiệm',
+    i => `${i.name} ${i.manufacturer} ${i.serial}`);
   const testCountOf = (id: string) => tests.filter((t) => t.instrument_id === id).length;
   const panelCountOf = (id: string) => panels.filter((p) => p.instrument_id === id).length;
 
   return (
     <>
-        <div className="rcfg-toolbar">
-          <div><h2>Danh sách máy</h2><p>Quản lý máy xét nghiệm, hãng và số sê-ri.</p></div>
-          <div className="rcfg-tools">
-            <input className="search-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Tìm theo tên máy, hãng, số sê-ri…" aria-label="Tìm máy xét nghiệm" />
-            <button className="btn teal" onClick={openNew}>＋ Thêm máy xét nghiệm</button>
-          </div>
+      <div className="rcfg-toolbar">
+        <TableTitle>Danh sách máy</TableTitle>
+        <input className="search-input" {...list.search} placeholder="Tìm theo tên máy, hãng, số sê-ri…" aria-label="Tìm máy xét nghiệm" />
+        <button className="btn teal" onClick={openNew}>＋ Thêm máy xét nghiệm</button>
       </div>
-      <div className="panel rcfg-list">
+      <div ref={list.scrollRef} className="panel rcfg-list">
         {!instruments.length ? <EmptyState title="Chưa có máy xét nghiệm">Thêm máy xét nghiệm đầu tiên để bắt đầu cấu hình QC.</EmptyState>
-          : !visible.length ? <EmptyState title="Không tìm thấy máy xét nghiệm">Thử đổi từ khoá tìm kiếm hoặc xoá bộ lọc hiện tại.</EmptyState>
+          : !list.rows.length ? <EmptyState title="Không tìm thấy máy xét nghiệm">Thử đổi từ khoá tìm kiếm hoặc xoá bộ lọc hiện tại.</EmptyState>
           : <table className="instrument-table">
-            <thead><tr><th>Máy xét nghiệm</th><th>Khoa</th><th>Nhà sản xuất</th><th>Số sê-ri</th><th className="num">Xét nghiệm</th><th className="num">Panel</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+            <thead><tr><th scope="col" className="num">STT</th><th>Máy xét nghiệm</th><th>Khoa</th><th>Nhà sản xuất</th><th>Số sê-ri</th><th className="num">Xét nghiệm</th><th className="num">Panel</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
             <tbody>
-              {visible.map((i) => (
+              {list.rows.map((i, index) => (
                 <tr key={i.id}>
+                  <td className="num">{index + list.from}</td>
                   <td><b>{i.name}</b></td>
                   <td>{i.section || <span className="cell-missing">Chưa phân khoa</span>}</td>
                   <td>{i.manufacturer || <span className="cell-missing">Chưa khai</span>}</td>
@@ -84,12 +86,12 @@ export function InstrumentsTab({ createRequest = 0, onCreateRequestHandled }: { 
             </tbody>
           </table>}
         {editing && (
-          <Modal busy={saving.busy} title={editing === 'new' ? 'Thêm máy xét nghiệm' : 'Sửa máy xét nghiệm'} onClose={() => setEditing(null)} size="lg" className="rcfg-modal"
+          <Modal busy={saving.busy} title={editing === 'new' ? 'Thêm máy xét nghiệm' : 'Sửa máy xét nghiệm'} onClose={() => setEditing(null)} className="rcfg-modal"
             footer={<><button className="btn ghost" onClick={() => setEditing(null)}>Huỷ</button><button className="btn teal" type="submit" form="instrument-form" disabled={saving.busy}>{saving.busy ? 'Đang lưu…' : editing === 'new' ? 'Thêm máy xét nghiệm' : 'Lưu thay đổi'}</button></>}>
             <form id="instrument-form" ref={formRef} onSubmit={(e) => { e.preventDefault(); void saving.run(e.currentTarget); }}>
               <FormErrorMessage rootRef={formRef} error={err} id={errorId} />
               <FieldRow>
-                <div className="field"><label htmlFor="instrument-name">Tên hiển thị</label><input id="instrument-name" name="name" placeholder="VD: AU5800-01" defaultValue={editing !== 'new' ? editing.name : ''} autoFocus /></div>
+                <div className="field"><label htmlFor="instrument-name">Tên hiển thị<RequiredMark /></label><input id="instrument-name" aria-required="true" name="name" placeholder="VD: AU5800-01" defaultValue={editing !== 'new' ? editing.name : ''} autoFocus /></div>
                 <div className="field"><label htmlFor="instrument-section">Khoa / Khu vực</label><input id="instrument-section" name="section" placeholder="Hoá sinh" defaultValue={editing !== 'new' ? editing.section : ''} /></div>
               </FieldRow>
               <FieldRow>
@@ -103,6 +105,7 @@ export function InstrumentsTab({ createRequest = 0, onCreateRequestHandled }: { 
           </Modal>
         )}
       </div>
+      {list.footer}
     </>
   );
 }

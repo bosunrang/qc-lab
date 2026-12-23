@@ -83,6 +83,10 @@ test('kích hoạt offline: chặn IPC/LAN, từ chối mã sai máy, nhận mã
     const far = deadline(8);
     await replace(far.expiresAt);
     await page.locator('.sidebar-license-expiry').getByText(far.label, { exact: true }).waitFor();
+    const footerSizes = await page.locator('.sidebar-runtime-copy b, .sidebar-runtime-copy span, .sidebar-license-expiry')
+      .evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).fontSize));
+    assert.deepEqual(footerSizes, ['14px', '11px', '11px'], 'giữ cỡ tiêu đề và đồng bộ cổng, phiên bản, hạn dùng');
+    await page.locator('.sidebar-footer').screenshot({ path: path.join(userDataDir, 'sidebar-footer.png') });
     assert.equal(await page.locator('.license-expiry-notice').count(), 0, 'chưa cảnh báo khi còn 8 ngày');
     const soon = deadline(7);
     await replace(soon.expiresAt);

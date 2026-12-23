@@ -1,0 +1,200 @@
+import { useMemo, useState } from 'react';
+import type { InventoryData, InventoryItem, InventoryVoucher } from '../../../shared/qc-api';
+import { availableStock, countLocks, isStockAdjustment, stockKinds, stockLedger } from '../../../main/domain/inventory';
+import { uid } from '../../../main/domain/text-utils';
+import { useAsyncAction } from '../../components/AsyncButton';
+import { RowActionIcon } from '../../components/RowActionButton';
+import { confirmDialog, errorDialog } from '../../state/dialog-store';
+import { showToast } from '../../state/toast-store';
+import { Modal } from '../../components/Modal';
+import { StatCard } from '../../components/StatCard';
+import type { EditorDraft } from './Editor';
+import type { MovementStart } from './MovementEditor';
+import { TableTitle } from '../../components/TableTitle';
+import { date, Exports, type LotBalance, MovementNote, MovementTag, type Period, periodLabel, PeriodPicker, periodValid, qty, Status, StockTable, tableRows, totals } from './Shared';
+
+export function StockCard({ data, item, initialLotId, initial, close, detail }: {
+  data: InventoryData; item: InventoryItem; initialLotId: string; initial: Period; close: () => void; detail: (id: string, lineId: string) => void;
+}) {
+  const [lotId,choose] = useState(initialLotId);
+  const [period,set] = useState(initial);
+  const p = period.mode === 'all' ? { ...period,to:data.today } : period;
+  const valid = periodValid(p,data.today);
+  const ledger = useMemo(() => stockLedger(data,p.from,valid ? p.to : ''), [data,p.from,p.to,valid]);
+  const filter = (l: LotBalance) => l.item_id === item.id && (!lotId || l.id === lotId);
+  const lots = ledger.lots.filter(filter);
+  const lot = lots[0];
+  const sum = totals(lots);
+  const entries = ledger.movements.filter(e => filter(e.lot));
+  const adjusted = entries.some(e => isStockAdjustment(e.voucher.kind));
+  const disposed = entries.some(e => e.voucher.kind === 'dispose');
+  const headers = ['Ngày','Số phiếu',...(!lotId ? ['Số lô'] : []),'Nhập','Xuất',...(disposed ? ['Huỷ'] : []),
+    ...(adjusted ? ['Điều chỉnh'] : []),'Tồn','Người tạo'];
+  let balance = sum.start;
+  const rows = entries.map(({voucher:v,lot:l,line}) => {
+    balance += line.delta;
+    const author = ledger.origins.get(v.id) ?? v;
+    return [date(v.day),v.number,...(!lotId ? [l.lot || '—'] : []),
+      v.kind === 'in' ? line.delta/1000 : '—',v.kind === 'out' ? -line.delta/1000 : '—',
+      ...(disposed ? [v.kind === 'dispose' ? -line.delta/1000 : '—'] : []),
+      ...(adjusted ? [isStockAdjustment(v.kind) ? line.delta/1000 : '—'] : []),balance/1000,author.actor];
+  });
+  const title = 'Thẻ kho · ' + item.name;
+  return <Modal size="xl" placement="right" className="rcfg-history-detail-modal stock-card" title={title} guardUnsaved={false} onClose={close}>
+    <div className="stock-meta">{lotId && lot && <><Status lot={lot} day={p.to} /><span>Hạn dùng {date(lot.expiry)}</span></>}
+      <span className="hint">Đơn vị tính</span><b>{item.unit}</b>
+      {disposed && <span className="hint">Huỷ trong kỳ {qty(sum.disposed)} {item.unit}</span>}
+      {adjusted && <span className="hint">Điều chỉnh trong kỳ {qty(sum.adjustment)} {item.unit}</span>}
+      <span className="hint">Có thể xuất {qty(lots.reduce((s,l) => s + availableStock(l,p.to),0))} {item.unit}</span></div>
+    <div className="stock-summary">
+      <StatCard label="Tồn đầu kỳ" value={qty(sum.start)} /><StatCard label="Nhập trong kỳ" value={qty(sum.incoming)} />
+      <StatCard label="Xuất trong kỳ" value={qty(sum.outgoing)} /><StatCard label="Tồn cuối kỳ" value={qty(sum.end)} tone="accent" />
+    </div>
+    <section className="config-shell-main">
+      <div className="rcfg-toolbar">
+        <TableTitle>Biến động trong kỳ</TableTitle>
+        <select aria-label="Chọn lô thẻ kho" value={lotId} onChange={e => choose(e.target.value)}><option value="">Tất cả lô</option>
+          {data.lots.filter(l => l.item_id === item.id).map(l => <option key={l.id} value={l.id}>Lô {l.lot || '—'}</option>)}</select>
+        <PeriodPicker period={p} today={data.today} change={set} />
+        <Exports sheet={{ title, subtitle: periodLabel(p), headers:['Mặt hàng','ĐVT','Tồn đầu kỳ',...(lotId ? ['Số lô'] : []),...headers],
+          rows:rows.map(r => [item.name,item.unit,sum.start/1000,...(lotId ? [lot?.lot || '—'] : []),...r]) }} />
+      </div>
+      <StockTable key={lotId + periodLabel(p)} headers={headers} unit="giao dịch" empty={valid ? 'Không có biến động trong kỳ.' : 'Kiểm tra khoảng ngày.'}
+        rows={tableRows(rows, (r,i) => r.map((c,j) => j === 1 ? <button className="stock-link" onClick={() => detail(entries[i].voucher.id,entries[i].line.id)}>{c}</button>
+          : headers[j] === 'Tồn' ? <b>{c.toLocaleString('vi-VN')}</b>
+          : typeof c === 'number' ? c.toLocaleString('vi-VN') : c))} />
+    </section>
+  </Modal>;
+}
+
+export function VoucherDetail({ data, voucher:v, origin, admin, write, close, edit, detail, lineId, repeat, revise, removed }: {
+  data: InventoryData; voucher: InventoryVoucher; origin: InventoryVoucher; admin: boolean; write: boolean;
+  close: () => void; edit: (d: EditorDraft) => void; detail: (id: string, lineId?: string) => void;
+  lineId: string; repeat: (next: MovementStart) => void; revise: (next: MovementStart) => void; removed: () => void;
+}) {
+  const linked = data.vouchers.find(a => a.reverse_of === v.id || a.id === v.reverse_of);
+  const prior = data.vouchers.find(a => a.id === v.replaces_id);
+  const next = data.vouchers.find(a => a.replaces_id === v.id);
+  const lines = data.lines.filter(l => l.voucher_id === v.id);
+  const multiple = lines.length > 1;
+  const ordinary = v.kind === 'in' || v.kind === 'out';
+  const lineIds = new Set(lines.map(line => line.id));
+  const used = data.usages.some(u => lineIds.has(u.line_id));
+  const index = multiple ? lines.findIndex(l => l.id === lineId) : 0;
+  const original = lines[index];
+  const lots = new Map(data.lots.map(l => [l.id, l]));
+  const items = new Map(data.items.map(i => [i.id, i]));
+  const lot = original && lots.get(original.lot_id);
+  const item = lot && items.get(lot.item_id);
+  const compact = !multiple && ordinary && !!item && !!lot;
+  const canCopy = write && ordinary && !!item?.active && !!lot;
+  const correct = write && !linked && !used && (admin || !v.correction);
+  const lock = (ordinary || v.kind === 'dispose') && lot && countLocks(data).get(lot.id);
+  const locked = lock && v.day <= lock.day;
+  const canChange = correct && admin && ordinary && !!lot && !locked;
+  const canSelect = multiple && ordinary && write;
+  const canRequest = correct && !admin;
+  // Phiếu xuất huỷ được huỷ tại ngày gốc nên cũng tuân theo mốc chốt kiểm kê.
+  const canReverse = correct && admin && (v.kind === 'opening' || (v.kind === 'dispose' && !locked));
+  const target = multiple ? 'dòng ' + original?.position : 'phiếu';
+
+  function prepare(editing: boolean) {
+    if (!lot || (v.kind !== 'in' && v.kind !== 'out')) return;
+    const usable = editing || v.kind === 'in' || stockLedger(data,'',data.today).lots.some(l => l.id === lot.id && availableStock(l,data.today) > 0);
+    const start: MovementStart = { kind:v.kind,day:editing ? v.day : data.today,note:v.note,line:{
+      itemId:lot.item_id,lot:usable ? lot.lot : '',expiry:usable ? lot.expiry : '',quantity:String(Math.abs(original.delta)/1000),
+    }};
+    if (editing) revise({...start,edit:{
+      voucherId:v.id, lineId:original.id, lotId:lot.id, position:original.position, number:v.number, multiple,
+    }});
+    else repeat(start);
+  }
+
+  const { busy,run:remove } = useAsyncAction(async () => {
+    if (!canChange || !item || !lot) return;
+    const confirmed = await confirmDialog(
+      `Xoá giao dịch ${v.kind === 'in' ? 'nhập' : 'xuất'} ${qty(Math.abs(original.delta))} ${item.unit} ${original.item_name}${lot.lot ? ' · Lô ' + lot.lot : ''}? ` +
+        (multiple ? 'Các dòng khác vẫn được giữ. ' : '') + 'Kho sẽ tính lại số dư và lưu phiếu gốc để tra cứu.',
+      {title:'Xoá ' + target + ' · ' + v.number, intent:'delete', confirmLabel:'Xác nhận xoá', danger:true},
+    );
+    if (!confirmed) return;
+    try {
+      const result = await window.qcApi.saveInventoryAdmin({requestId:uid() + uid(),revision:data.revision,
+        draft:{kind:'deleteMovement',voucherId:v.id,lineId:original.id}});
+      if (!result.ok) return errorDialog(result.error.message,{title:'Chưa xoá được giao dịch'});
+      showToast('Đã xoá giao dịch trên phiếu ' + v.number + '.');
+      removed();
+    } catch (e) { await errorDialog((e as Error).message,{title:'Chưa xoá được giao dịch'}); }
+  });
+
+  const recorded = new Date(origin.created_at).toLocaleString('vi-VN');
+  const authors = <>
+    <div><dt>Người tạo phiếu</dt><dd>{origin.actor || '—'}</dd></div>
+    <div><dt>Thời gian tạo</dt><dd><time dateTime={origin.created_at}>{recorded}</time></dd></div>
+    {origin.id !== v.id && <>
+      <div><dt>Người sửa gần nhất</dt><dd>{v.actor || '—'}</dd></div>
+      <div><dt>Thời gian sửa gần nhất</dt><dd><time dateTime={v.created_at}>{new Date(v.created_at).toLocaleString('vi-VN')}</time></dd></div>
+    </>}
+  </>;
+  const links = <>
+    {prior && <button className="stock-link" onClick={() => detail(prior.id)}>Thay cho phiếu {prior.number}</button>}
+    {next && <button className="stock-link" onClick={() => detail(next.id)}>Phiếu thay thế · {next.number}</button>}
+    {linked && <button className="stock-link" onClick={() => detail(linked.id)}>{v.reverse_of ? 'Phiếu gốc' : linked.kind === 'void' ? 'Phiếu huỷ' : 'Phiếu đảo'} · {linked.number}</button>}
+  </>;
+  return <Modal title={stockKinds[v.kind] + ' · ' + v.number} size={compact ? 'md' : 'xl'} placement="right"
+    className={'rcfg-history-detail-modal stock-card stock-voucher' + (compact ? ' stock-item-detail' : '')}
+    guardUnsaved={false} busy={busy} onClose={close} footer={(canChange || canRequest || canReverse || canCopy) && <>
+      {canChange && <button className="btn ghost stock-item-remove" disabled={busy} onClick={() => remove()}>
+        <RowActionIcon kind="delete" />Xoá {target}
+      </button>}
+      {(canRequest || canReverse) && <button className="btn ghost" onClick={() => edit({kind:canReverse ? 'reverse' : 'request',voucherId:v.id,reason:''})}>
+        {canReverse ? v.kind === 'dispose' ? 'Huỷ phiếu' : 'Đảo phiếu' : 'Đề nghị sửa phiếu'}
+      </button>}
+      {canCopy && <button className={canChange ? 'btn ghost' : 'btn teal'} disabled={busy} onClick={() => prepare(false)}>
+        {multiple ? 'Lập mới từ dòng ' + original.position : 'Lập mới tương tự'}
+      </button>}
+      {canChange && <button className="btn teal" disabled={busy} onClick={() => prepare(true)}>
+        <RowActionIcon kind="edit" />Sửa {target}
+      </button>}
+    </>}>
+    {compact ? <section className="config-shell-main">
+      <div className="rcfg-toolbar"><TableTitle>{original.item_name}</TableTitle><MovementTag kind={v.kind} /></div>
+      <dl className="stock-item-info">
+        <div><dt>Ngày</dt><dd>{date(v.day)}</dd></div>
+        <div><dt>Số lượng</dt><dd>{qty(Math.abs(original.delta))} {item.unit}</dd></div>
+        <div><dt>Mã hàng</dt><dd>{item.source_code || item.code}</dd></div>
+        <div><dt>Nhóm</dt><dd>{item.category}</dd></div>
+        {!!item.track_lot && <div><dt>Số lô</dt><dd>{lot.lot || '—'}</dd></div>}
+        {!!item.track_expiry && <div><dt>Hạn dùng</dt><dd>{date(lot.expiry)}</dd></div>}
+        {authors}
+        <div className="stock-wide"><dt>Ghi chú</dt><dd><MovementNote line={original} note={v.note} /></dd></div>
+        {v.recipient && <div className="stock-wide"><dt>Nơi nhận</dt><dd>{v.recipient}</dd></div>}
+      </dl>
+    </section> : <>
+      <div className="stock-meta"><b>{date(v.day)}</b>
+        {!ordinary && <><span>{v.actor}</span><span>Ghi lúc {recorded}</span></>}
+        {v.recipient && <span>Nơi nhận · {v.recipient}</span>}{v.note && <span>Ghi chú · {v.note}</span>}
+      </div>
+      {ordinary && <dl className="stock-item-info stock-voucher-authors">{authors}</dl>}
+    </>}
+    {(prior || next || linked) && <div className="stock-meta">{links}</div>}
+    {linked?.kind === 'void' && <div className="hint">{v.kind === 'count' ? 'Đã huỷ chốt' : v.kind === 'dispose' ? 'Đã huỷ phiếu' : next ? 'Đã thay thế' : 'Đã xoá'} · {linked.actor}{linked.note && ' · ' + linked.note}</div>}
+    {lock && locked && !linked && <div className="hint">Lô đã chốt kiểm kê ngày {date(lock.day)} · {lock.number}</div>}
+    {v.kind === 'count' && !linked && <div className="hint">Xem số thực đếm và quản lý phiếu tại thẻ Kiểm kê.</div>}
+    {v.source_id && <div className="hint">Excel · Dòng {v.source_row} · {v.source_name} · {v.source_id}</div>}
+    {v.correction && <div>Đề nghị sửa · {v.correction}</div>}
+    {used && <div className="hint">Phiếu đã ghi sổ sử dụng nên không thể sửa hoặc xoá.</div>}
+    {!compact && <section className="config-shell-main">
+      <StockTable key={v.id} active={index} clearSelection={() => detail(v.id)}
+        headers={['Mặt hàng','Số lô','Hạn dùng','ĐVT','Biến động']} unit="dòng" rows={tableRows(lines, l => {
+        const lot = lots.get(l.lot_id)!;
+        const item = items.get(lot.item_id)!;
+        const name = canSelect ? <button className="stock-link" aria-pressed={l.id === lineId}
+          aria-label={'Chọn dòng ' + l.position + ' · ' + l.item_name} disabled={busy}
+          onClick={() => detail(v.id,l.id)}>{l.item_name}</button> : <b>{l.item_name}</b>;
+        const lotCell = l.is_first_out ? <>{lot.lot}<div><MovementNote line={l} note="" /></div></> : lot.lot || '—';
+        return [name,lotCell,date(lot.expiry),item.unit,<b>{qty(l.delta)}</b>];
+      })} />
+    </section>}
+  </Modal>;
+}

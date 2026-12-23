@@ -1,25 +1,60 @@
 import { FormErrorMessage } from '../../components/FormErrorMessage';
 // Tab "LotsTab" của trang Cấu hình chung — tách khỏi ManagePage.tsx
 // (2026-09-03) khi file đó lên 1121 dòng gồm 6 tab. Phần dùng chung ở ./shared.
-import { useRef, useState } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useManageStore } from '../../store/manage-store';
 import { useWestgardStore } from '../../store/westgard-store';
 import { Modal } from '../../components/Modal';
 import { DateField } from '../../components/DateField';
-import { RowActionButton } from '../../components/RowActionButton';
-import { Pagination, pageBounds } from '../../components/Pagination';
+import { RowActionButton, RowActionIcon } from '../../components/RowActionButton';
+import { MoreActions } from '../../components/MoreActions';
+import { SearchClearButton } from '../../components/SearchSelect';
+import { ResizeHandle, useStoredWidth } from '../../components/ResizeHandle';
 import { reportFormError, confirmDialog, infoDialog, errorDialog, reauthDialog } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
 import { vnDate } from '../../lib/format';
-import { EmptyState, lotStatus } from './shared';
+import { EmptyState, RequiredMark, lotStatus, useConfigPagination } from './shared';
 import type { QcLot, LotGroup } from '../../../shared/qc-api';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
 
-const LOTS_PAGE_SIZE = 15;
-const LOT_GROUPS_PAGE_SIZE = 10;
+const LOTS_PAGE_SIZE = 10;
+const LOT_GROUPS_PAGE_SIZE = 8;
+const LOT_LIST_MIN = 560;
+const LOT_GROUPS_MIN = 400;
+
+function LotSearch({ label, placeholder, value, onChange }: {
+  label: string; placeholder: string; value: string; onChange: (value: string) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  function clear() {
+    onChange('');
+    input.current?.focus();
+  }
+  return (
+    <div className="search-select">
+      <input ref={input} className="search-input" value={value} aria-label={label} placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={e => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Enter') e.preventDefault();
+          if (e.key === 'Escape' && value) { e.preventDefault(); clear(); }
+        }} />
+      {value && <SearchClearButton ariaLabel={`Xoá nội dung ô ${label}`} title="Xoá tìm kiếm"
+        onClear={clear} onEscape={clear} />}
+    </div>
+  );
+}
+
+function ExpiryIcon({ name }: { name: 'soon' | 'expired' }) {
+  const paths = {
+    soon: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',
+    expired: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v6m0 3v.2',
+  };
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
+}
 
 /** Mã lỗi `saveLot` (`validateLot` + handler) → ô cần sửa. */
 const LOT_FIELD_ERRORS: FieldErrorMap = { 'missing-lot-no': 'lotNo', 'duplicate-lot': 'lotNo', 'level-in-use': 'level' };
@@ -27,38 +62,42 @@ const LOT_FIELD_ERRORS: FieldErrorMap = { 'missing-lot-no': 'lotNo', 'duplicate-
  * trùng có thể do tên HOẶC do bộ lô, chỉ ra một ô sẽ dẫn người dùng sai chỗ. */
 const LOT_GROUP_FIELD_ERRORS: FieldErrorMap = { 'not-enough-lots': 'lotIds', 'missing-name': 'name' };
 
-/** Thứ tự hiển thị nhóm lô: nhóm đang thật sự hoạt động lên ĐẦU, "Đã dừng"/
- * "Đã lưu trữ" đẩy xuống CUỐI — người dùng yêu cầu để nhóm đang dùng không
- * bị chìm giữa các nhóm không còn liên quan. Cùng logic trạng thái đã tính
- * ở chỗ render (archived/operational/inUse), tách riêng để dùng cho sort. */
-function groupSortPriority(g: LotGroup): number {
-  if (g.active === 0) return 3; // Đã lưu trữ — luôn cuối cùng
-  if (g.status === 'stopped') return 2; // Đã dừng
-  if (g.status !== 'planned' && g.inUse) return 0; // Đang hoạt động — luôn đầu tiên
-  return 1; // Dự kiến / Chưa dùng
+/** Dùng cùng trạng thái cho nhãn, thứ tự hiển thị và thao tác của nhóm. */
+function groupStatus(g: LotGroup) {
+  if (g.active === 0) return { text: 'Đã lưu trữ', cls: 'none', priority: 3, action: null };
+  if (g.status === 'stopped') return { text: 'Đã dừng', cls: 'rej', priority: 2, action: 'activate' };
+  if (g.status === 'planned') return { text: 'Dự kiến', cls: 'warn', priority: 1, action: 'activate' };
+  if (g.inUse) return { text: 'Đang hoạt động', cls: 'ok', priority: 0, action: 'stop' };
+  return { text: 'Chưa dùng', cls: 'none', priority: 1, action: 'activate' };
 }
 
-export function LotsTab() {
+export function LotsTab({ initialLotId }: { initialLotId?: string }) {
+  const listRef = useRef<HTMLElement>(null);
+  const [listWidth, setListWidth] = useStoredWidth('qclab.lotListWidth');
 
-  function suggestGroupName(box: HTMLInputElement, checked: Set<string>) {
-    const form = box.form;
-    if (!form) return;
-    const nameEl = form.elements.namedItem('name') as HTMLInputElement | null;
-    if (!nameEl) return;
-    nameEl.value = lots.filter((lot) => checked.has(lot.id)).map((lot) => lot.lot_no).filter(Boolean).join('/');
+  // Chừa đủ chỗ cho ô tìm kiếm và nút thêm nhóm kể cả khi thu thanh bên.
+  function listMaxNow() {
+    const list = listRef.current;
+    if (!list?.parentElement) return LOT_LIST_MIN;
+    const divider = list.nextElementSibling?.clientWidth ?? 0;
+    return Math.max(LOT_LIST_MIN, list.parentElement.clientWidth - divider - LOT_GROUPS_MIN);
   }
+
+  function resizeList(width: number) {
+    setListWidth(Math.round(Math.max(LOT_LIST_MIN, Math.min(width, listMaxNow()))));
+  }
+
+  // Nếu cửa sổ thu hẹp, lưới tự co cột lô mà vẫn giữ lựa chọn cho lần mở rộng sau.
+  const columns = listWidth == null ? undefined : {
+    '--lot-columns': `minmax(0,${Math.max(LOT_LIST_MIN, listWidth)}px) var(--space-4) minmax(${LOT_GROUPS_MIN}px,1fr)`,
+  } as CSSProperties;
 
   const { lots: allLots, lotGroups: allGroups, lotTransitions, saveLot, saveLotGroup, removeLot, removeLotGroup, stopLotGroup, activateLotGroup } = useManageStore(useShallow((s) => ({ lots: s.lots, lotGroups: s.lotGroups, lotTransitions: s.lotTransitions, saveLot: s.saveLot, saveLotGroup: s.saveLotGroup, removeLot: s.removeLot, removeLotGroup: s.removeLotGroup, stopLotGroup: s.stopLotGroup, activateLotGroup: s.activateLotGroup })));
 
-  const transitionToNo = (lotId: string): string | undefined => {
-    const accepted = lotTransitions.find((tr) => tr.from_lot_id === lotId && tr.status === 'accepted');
-    return accepted ? allLots.find((lot) => lot.id === accepted.to_lot_id)?.lot_no : undefined;
-  };
   const { summaries } = useWestgardStore(useShallow((s) => ({ summaries: s.summaries })));
-  const allLevels = summaries.flatMap((summary) => summary.levels);
   const [query, setQuery] = useState('');
-  const [lotPage, setLotPage] = useState(1);
-  const [lotGroupPage, setLotGroupPage] = useState(1);
+  const [selectedLotId, setSelectedLotId] = useState<string | null>(initialLotId ?? null);
+  const [groupQuery, setGroupQuery] = useState('');
   const [editingLot, setEditingLot] = useState<QcLot | 'new' | null>(null);
   const [editingGroup, setEditingGroup] = useState<LotGroup | 'new' | null>(null);
   const [lotErr, setLotErr] = useState<FormError | null>(null);
@@ -68,32 +107,58 @@ export function LotsTab() {
   const lotErrorId = useInvalidField(lotFormRef, lotErr);
   const groupErrorId = useInvalidField(groupFormRef, groupErr);
   const [groupChecked, setGroupChecked] = useState<Set<string>>(new Set());
+  const [customGroupName, setCustomGroupName] = useState<string | null>(null);
+  const [pickerQuery, setPickerQuery] = useState('');
 
-  // Lọc theo bộ field của tab này (số lô, mô tả, nhà cung cấp, chương trình,
-  // tên nhóm lô, mức, hạn dùng).
-  const q = query.trim().toLowerCase();
-  const groupNameOfLot = (id: string) => allGroups.find((g) => g.lotIds.includes(id))?.name || '';
-  const match = (values: unknown[]) => !q || values.some((v) => String(v ?? '').toLowerCase().includes(q));
-  const lots = allLots.filter((l) => match([l.lot_no, l.description, l.supplier, l.program, groupNameOfLot(l.id), l.level, l.exp]));
-  // Modal nhóm lô dùng một cột mặc định, rồi mở rộng theo số mức đang có lô.
-  const groupLevelCount = new Set(allLots.map((l) => l.level)).size;
-  const lotGroups = allGroups.filter((g) => match([g.name, g.note, ...g.lotIds.map((id) => allLots.find((l) => l.id === id)?.lot_no)]));
-  const lotPageCount = Math.max(1, Math.ceil(lots.length / LOTS_PAGE_SIZE));
-  const currentLotPage = Math.min(lotPage, lotPageCount);
-  const pagedLots = lots.slice((currentLotPage - 1) * LOTS_PAGE_SIZE, currentLotPage * LOTS_PAGE_SIZE);
-  const sortedLotGroups = [...lotGroups].sort((a, b) => groupSortPriority(a) - groupSortPriority(b));
-  const lotGroupPageCount = Math.max(1, Math.ceil(sortedLotGroups.length / LOT_GROUPS_PAGE_SIZE));
-  const currentLotGroupPage = Math.min(lotGroupPage, lotGroupPageCount);
-  const pagedLotGroups = sortedLotGroups.slice((currentLotGroupPage - 1) * LOT_GROUPS_PAGE_SIZE, currentLotGroupPage * LOT_GROUPS_PAGE_SIZE);
+  function filterLots(value: string) {
+    setQuery(value);
+    setSelectedLotId(null);
+  }
+
+
+  // Mỗi ô tìm kiếm chỉ lọc khung của mình. Hộp sửa nhóm luôn có đủ các lô để chọn.
+  const lotById = new Map(allLots.map((lot) => [lot.id, lot]));
+  const lotQuery = (selectedLotId && lotById.get(selectedLotId)?.lot_no) || query;
+  const q = lotQuery.trim().toLowerCase();
+  const groupQ = groupQuery.trim().toLowerCase();
+  const match = (term: string, values: unknown[]) => values.some((v) => String(v ?? '').toLowerCase().includes(term));
+  // Chỉ lọc chính xác theo mã định danh khi mở từ “Xem lô” trên Tổng quan.
+  const lots = allLots.filter((lot) => selectedLotId ? lot.id === selectedLotId
+    : !q || match(q, [lot.lot_no, lot.description, lot.supplier, lot.program, lot.level, lot.exp]));
+  const lotGroups = allGroups.filter((g) => !groupQ
+    || match(groupQ, [g.name, g.note, ...g.lotIds.map((id) => lotById.get(id)?.lot_no)]));
+  // Lọc trong từng cột để giữ nguyên vị trí các mức và toàn bộ lựa chọn khi tìm.
+  const pickerTerm = pickerQuery.trim().toLowerCase();
+  const lotColumns = editingGroup ? [1, 2, 3, 4, 5, 6]
+    .map(level => ({ level, items: allLots.filter(lot => lot.level === level) }))
+    .filter(column => column.items.length)
+    .map(({ level, items }) => ({
+      level,
+      total: items.length,
+      items: pickerTerm ? items.filter(lot => lot.lot_no.toLowerCase().includes(pickerTerm)) : items,
+    })) : [];
+  // Ghép theo thứ tự chọn như saveLotGroup. Chỉ tự đặt tên khi chưa có tên riêng.
+  const groupName = customGroupName ?? Array.from(groupChecked, id => lotById.get(id)?.lot_no)
+    .filter(Boolean).join('/').slice(0, 200);
+  const originalGroup = editingGroup === 'new' ? null : editingGroup;
+  const groupChanged = groupName !== (originalGroup?.name ?? '')
+    || groupChecked.size !== (originalGroup?.lotIds.length ?? 0)
+    || originalGroup?.lotIds.some(id => !groupChecked.has(id)) === true;
+  const lotList = useConfigPagination(lots, 'lô QC', 'Phân trang lô QC', lotQuery, LOTS_PAGE_SIZE);
+  const sortedLotGroups = lotGroups.map(group => ({ group, status: groupStatus(group) }))
+    .sort((a, b) => a.status.priority - b.status.priority);
+  const groupList = useConfigPagination(sortedLotGroups, 'nhóm lô', 'Phân trang nhóm lô', groupQuery, LOT_GROUPS_PAGE_SIZE);
+  const noMatch = (clear: () => void) => <EmptyState size="compact" title="Không có kết quả phù hợp"
+    action={<button className="btn ghost sm" onClick={clear}>Xoá tìm kiếm</button>} />;
 
   async function removeLotRow(lot: QcLot) {
-    if (!(await confirmDialog(`Xoá lô QC ${lot.lot_no}?`, { title: 'Xoá lô QC', danger: true, confirmLabel: 'Xoá lô QC' }))) return;
+    if (!(await confirmDialog(`Xoá lô QC ${lot.lot_no}?`, { title: 'Xoá lô QC', intent: 'delete', danger: true, confirmLabel: 'Xoá lô QC' }))) return;
     const result = await removeLot(lot.id);
     if (!result.ok) await errorDialog(result.error.message);
   }
 
   async function removeGroup(group: LotGroup) {
-    if (!(await confirmDialog(`Xoá nhóm lô ${group.name}? Các lô QC bên trong vẫn được giữ nguyên.`, { title: 'Xoá nhóm lô', danger: true, confirmLabel: 'Xoá nhóm lô' }))) return;
+    if (!(await confirmDialog(`Xoá nhóm lô ${group.name}? Các lô QC bên trong vẫn được giữ nguyên.`, { title: 'Xoá nhóm lô', intent: 'delete', danger: true, confirmLabel: 'Xoá nhóm lô' }))) return;
     const result = await removeLotGroup(group.id);
     if (!result.ok) await errorDialog(result.error.message);
   }
@@ -128,6 +193,7 @@ export function LotsTab() {
     const data = {
       lotNo: String(fd.get('lotNo') || ''), level: Number(fd.get('level') || 1),
       description: String(fd.get('description') || ''), supplier: String(fd.get('supplier') || ''),
+      program: editingLot && editingLot !== 'new' ? editingLot.program : '',
       exp: String(fd.get('exp') || ''), opened: String(fd.get('opened') || ''),
       active: editingLot !== 'new' && editingLot ? editingLot.active === 1 : true,
       depleted: editingLot !== 'new' && editingLot ? editingLot.depleted === 1 : false,
@@ -138,7 +204,8 @@ export function LotsTab() {
       // Chỉ ĐẾM để hỏi người dùng trước khi ghi (không ghi gì, không hiển
       // thị lâu dài) — đọc tức thời là đúng, không cần store.
       const preview = await window.qcApi.previewLotRename({ id, lotNo: data.lotNo });
-      if (preview.ok && preview.data.rename && preview.data.rename.affected > 0) {
+      if (!preview.ok) { await reportFormError(formErrorFrom(preview.error, LOT_FIELD_ERRORS), setLotErr); return; }
+      if (preview.data.rename && preview.data.rename.affected > 0) {
         const plan = preview.data.rename;
         const lockNote = plan.lockedCount
           ? ` Trong đó ${plan.lockedCount} điểm thuộc kỳ đã khoá (${plan.lockedPeriods.join(', ')}).`
@@ -180,66 +247,98 @@ export function LotsTab() {
 
   const savingLot = useAsyncAction(submitLot);
   const savingGroup = useAsyncAction(submitGroup);
-  async function openNewGroup() {
-    if (!lots.length) { await infoDialog('Hãy tạo lô QC trước khi tạo nhóm lô.'); return; }
-    setGroupErr(null); setGroupChecked(new Set()); setEditingGroup('new');
+
+  function toggleGroupLot(id: string, checked: boolean) {
+    const next = new Set(groupChecked);
+    if (checked) next.add(id); else next.delete(id);
+    setGroupChecked(next);
+    if (next.size >= 2 && groupErr?.fields.includes('lotIds')) setGroupErr(null);
+  }
+
+  function openGroup(group: LotGroup | 'new') {
+    if (group === 'new' && !allLots.length) { void infoDialog('Hãy tạo lô QC trước khi tạo nhóm lô.'); return; }
+    setGroupErr(null);
+    setPickerQuery('');
+    setGroupChecked(new Set(group === 'new' ? [] : group.lotIds));
+    setCustomGroupName(group === 'new' ? null : group.name);
+    setEditingGroup(group);
   }
 
   return (
     <>
-      <div className="rcfg-toolbar">
-        <div>
-          <h2>Lô &amp; Nhóm QC</h2>
-          <p>Quản lý từng lô và nhóm lô QC.</p>
-        </div>
-        <div className="rcfg-tools">
-          <input className="search-input" value={query} onChange={(e) => { setQuery(e.target.value); setLotPage(1); setLotGroupPage(1); }} placeholder="Tìm theo số lô, nhóm lô QC..." aria-label="Tìm lô hoặc nhóm lô QC" />
-        </div>
-      </div>
-      <div className="lot-config-grid">
-      <div className="panel rcfg-list lot-config-left">
-        <div className="rcfg-panel-h"><h3>Lô QC</h3><button className="btn teal sm" onClick={() => { setLotErr(null); setEditingLot('new'); }}>+ Thêm lô</button></div>
-        {lots.length ? <table className="lot-table">
-          <thead><tr><th>Số lô</th><th>Mức</th><th>Hạn dùng</th><th>Trạng thái</th><th className="num">Gán</th><th>Thao tác</th></tr></thead>
-          <tbody>
-            {pagedLots.map((l) => (
-              <tr key={l.id}>
-                <td><b>{l.lot_no}</b>{l.description && <div className="hint">{l.description}</div>}</td><td><span className="pill">M{l.level}</span></td><td>{l.exp ? vnDate(l.exp) : '—'}</td>
-                <td><span className={`tag ${lotStatus(l, transitionToNo(l.id)).cls}`}>{lotStatus(l, transitionToNo(l.id)).text}</span></td>
-                <td className="num">{allLevels.filter((level) => level.qcLotId === l.id).length}</td>
-                <td><div className="lot-row-actions">
-                  <RowActionButton kind="edit" label={`Sửa lô QC ${l.lot_no}`} onClick={() => { setLotErr(null); setEditingLot(l); }} />
-                  <RowActionButton kind="delete" label={`Xoá lô QC ${l.lot_no}`} onClick={() => removeLotRow(l)} />
-                </div></td>
-              </tr>
-            ))}
-          </tbody>
-        </table> : <EmptyState title="Chưa có lô QC">Tạo từng lô QC độc lập, sau đó ghép nhóm và thiết lập Mean/SD.</EmptyState>}
-        <Pagination page={currentLotPage} pageCount={lotPageCount} {...pageBounds(currentLotPage, LOTS_PAGE_SIZE, lots.length)} total={lots.length} unit="lô QC" label="Phân trang lô QC" onPageChange={setLotPage} />
-      </div>
+      <div className="lot-config-grid" style={columns}>
+        <section ref={listRef} className="panel" aria-labelledby="lot-list-title">
+          <div className="lot-panel-head">
+            <h3 id="lot-list-title">Lô QC</h3>
+            <LotSearch label="Tìm lô QC" placeholder="Tìm theo số lô…" value={lotQuery} onChange={filterLots} />
+            <button className="btn teal sm" onClick={() => { setLotErr(null); setEditingLot('new'); }}>+ Thêm lô</button>
+          </div>
+          <div ref={lotList.scrollRef} className="rcfg-list lot-config-left">
+            {lots.length ? <table className="lot-table">
+              <thead><tr><th scope="col" className="num">STT</th><th>Số lô</th><th>Mức QC</th><th>Hạn dùng</th><th>Trạng thái</th><th className="num">Xét nghiệm đã gán</th><th>Thao tác</th></tr></thead>
+              <tbody>
+                {lotList.rows.map((l, index) => {
+                  const next = l.depleted && lotTransitions.find((tr) => tr.from_lot_id === l.id && tr.status === 'accepted');
+                  const status = lotStatus(l, next ? lotById.get(next.to_lot_id)?.lot_no : undefined);
+                  const assigned = summaries.filter((s) => s.levels.some((level) => level.qcLotId === l.id));
+                  return <tr key={l.id}>
+                    <td className="num">{lotList.from + index}</td>
+                    <td><b>{l.lot_no}</b>{l.description && <div className="hint">{l.description}</div>}</td>
+                    <td><span className="lot-level">M{l.level}</span></td>
+                    <td>{l.exp ? vnDate(l.exp) : '—'}</td>
+                    <td><span className={`tag ${status.cls}`}>{status.expiry && <ExpiryIcon name={status.expiry} />}{status.text}</span></td>
+                    <td className="num" title={assigned.map((s) => `${s.testName} · ${s.instrumentName}`).join('\n')}>{assigned.length}</td>
+                    <td><div className="lot-row-actions">
+                      <RowActionButton kind="edit" label={`Sửa lô QC ${l.lot_no}`} onClick={() => { setLotErr(null); setEditingLot(l); }} />
+                      <RowActionButton kind="delete" label={`Xoá lô QC ${l.lot_no}`} onClick={() => removeLotRow(l)} />
+                    </div></td>
+                  </tr>;
+                })}
+              </tbody>
+            </table> : q ? noMatch(() => filterLots('')) : <EmptyState title="Chưa có lô QC">Tạo từng lô QC độc lập, sau đó ghép nhóm và thiết lập Mean/SD.</EmptyState>}
+          </div>
+          {lotList.footer}
+        </section>
 
-      <div className="panel rcfg-list lot-config-right">
-        <div className="rcfg-panel-h"><h3>Nhóm lô QC</h3><button className="btn teal sm" onClick={openNewGroup}>+ Thêm nhóm lô</button></div>
-        {lotGroups.length ? <div className="lot-group-list">{pagedLotGroups.map((g) => {
-          const groupLots = allLots.filter((lot) => g.lotIds.includes(lot.id));
-          const archived = g.active === 0;
-          const operational = g.status !== 'stopped' && g.status !== 'planned';
-          const statusClass = archived || g.status === 'stopped' ? 'rej' : g.status === 'planned' ? 'warn' : operational && g.inUse ? 'ok' : 'none';
-          const statusText = archived ? 'Đã lưu trữ' : g.status === 'stopped' ? 'Đã dừng' : g.status === 'planned' ? 'Dự kiến' : operational && g.inUse ? 'Đang hoạt động' : 'Chưa dùng';
-          return <article className="lot-group-card" key={g.id}>
-            <div className="lot-group-card-h"><div><b>{g.name}</b><small>{g.note || 'Nhóm lô để gán Mean/SD theo Panel'}</small></div><span className={`tag ${statusClass}`}>{statusText}</span></div>
-            <div className="lot-group-chipline">{groupLots.length ? groupLots.map((lot) => <span className="pill" key={lot.id}>{lot.lot_no} · M{lot.level}</span>) : <span className="hint">Chưa chọn lô QC</span>}</div>
-            <div className="lot-group-actions">
-              {!archived && (operational && g.inUse
-                ? <button className="btn ghost sm btn-stop-tint" onClick={() => stopGroup(g)}>Dừng</button>
-                : <button className="btn teal sm" onClick={() => activateGroup(g)}>Kích hoạt</button>)}
-              <RowActionButton kind="edit" label={`Sửa nhóm lô ${g.name}`} onClick={() => { setGroupErr(null); setGroupChecked(new Set(g.lotIds)); setEditingGroup(g); }} />
-              <RowActionButton kind="delete" label={`Xoá nhóm lô ${g.name}`} onClick={() => removeGroup(g)} />
-            </div>
-          </article>;
-        })}</div> : <EmptyState title="Chưa có nhóm lô QC">Chọn ít nhất hai lô QC để tạo một nhóm lô dùng cho Mean/SD.</EmptyState>}
-        <Pagination page={currentLotGroupPage} pageCount={lotGroupPageCount} {...pageBounds(currentLotGroupPage, LOT_GROUPS_PAGE_SIZE, lotGroups.length)} total={lotGroups.length} unit="nhóm lô" label="Phân trang nhóm lô" onPageChange={setLotGroupPage} />
-      </div>
+        <ResizeHandle targetRef={listRef} label="Độ rộng bảng lô QC" min={LOT_LIST_MIN}
+          max={Infinity} maxNow={listMaxNow} onResize={resizeList} />
+
+        <section className="panel" aria-labelledby="lot-groups-title">
+          <div className="lot-panel-head">
+            <h3 id="lot-groups-title">Nhóm lô QC</h3>
+            <LotSearch label="Tìm nhóm lô QC" placeholder="Tìm nhóm…" value={groupQuery} onChange={setGroupQuery} />
+            <button className="btn teal sm" onClick={() => openGroup('new')}>+ Thêm nhóm lô</button>
+          </div>
+          <div ref={groupList.scrollRef} className="rcfg-list lot-config-right">
+            {lotGroups.length ? <div className="lot-group-list">{groupList.rows.map(({ group: g, status }) => {
+              const groupLots = g.lotIds.map(id => lotById.get(id)).filter((lot): lot is QcLot => !!lot)
+                .sort((a, b) => a.level - b.level || a.lot_no.localeCompare(b.lot_no, 'vi', { numeric: true }));
+              const statusAction = status.action === 'stop'
+                ? { label: 'Dừng nhóm lô', icon: <RowActionIcon kind="pause" />, run: () => stopGroup(g) }
+                : { label: 'Kích hoạt nhóm lô', icon: <RowActionIcon kind="play" />, run: () => activateGroup(g) };
+              return <article className="lot-group-card" key={g.id}>
+                <div className="lot-group-card-h">
+                  <b>{g.name}</b>
+                  {g.note && <p className="hint">{g.note}</p>}
+                </div>
+                <div className="lot-group-lots">
+                  {groupLots.length ? groupLots.map((lot) => (
+                    <span className="lot-group-lot" key={lot.id}>
+                      <span className="lot-level">M{lot.level}</span> {lot.lot_no}
+                    </span>
+                  )) : <span className="hint">Chưa chọn lô QC</span>}
+                </div>
+                <span className={`tag ${status.cls}`}>{status.text}</span>
+                <MoreActions variant="row" label={`Thao tác với nhóm lô ${g.name}`} items={[
+                  { label: 'Sửa nhóm lô', icon: <RowActionIcon kind="edit" />, run: () => openGroup(g) },
+                  ...(status.action ? [statusAction] : []),
+                  { label: 'Xoá nhóm lô', icon: <RowActionIcon kind="delete" />, danger: true, separate: true, run: () => removeGroup(g) },
+                ]} />
+              </article>;
+            })}</div> : groupQ ? noMatch(() => setGroupQuery('')) : <EmptyState title="Chưa có nhóm lô QC">Chọn ít nhất hai lô QC để tạo một nhóm lô dùng cho Mean/SD.</EmptyState>}
+          </div>
+          {groupList.footer}
+        </section>
       </div>
 
       {editingLot && (
@@ -248,7 +347,7 @@ export function LotsTab() {
           <form id="lot-form" ref={lotFormRef} onSubmit={(e) => { e.preventDefault(); void savingLot.run(e.currentTarget); }}>
             <FormErrorMessage rootRef={lotFormRef} error={lotErr} id={lotErrorId} />
             <div className="grid2">
-              <div className="field"><label htmlFor="lot-no">Số lô</label><input id="lot-no" name="lotNo" placeholder="VD: 1234UE" defaultValue={editingLot !== 'new' ? editingLot.lot_no : ''} autoFocus /></div>
+              <div className="field"><label htmlFor="lot-no">Số lô<RequiredMark /></label><input id="lot-no" aria-required="true" name="lotNo" placeholder="VD: 1234UE" defaultValue={editingLot !== 'new' ? editingLot.lot_no : ''} autoFocus /></div>
               <div className="field">
                 <label htmlFor="lot-level">Mức QC</label>
                 <select id="lot-level" name="level" defaultValue={editingLot !== 'new' ? editingLot.level : 1}>
@@ -269,34 +368,47 @@ export function LotsTab() {
       )}
 
       {editingGroup && (
-        <Modal busy={savingGroup.busy} title={editingGroup === 'new' ? 'Thêm nhóm lô' : 'Sửa nhóm lô'} onClose={() => setEditingGroup(null)} size={groupLevelCount >= 3 ? 'xl' : groupLevelCount === 2 ? 'lg' : 'md'} className={`rcfg-modal rcfg-group-modal${groupLevelCount >= 3 ? ' levels-3plus' : groupLevelCount === 2 ? ' levels-2' : ''}`}
+        <Modal busy={savingGroup.busy} guardUnsaved={groupChanged} title={editingGroup === 'new' ? 'Thêm nhóm lô' : 'Sửa nhóm lô'} onClose={() => setEditingGroup(null)}
+          size={lotColumns.length >= 3 ? 'lg' : lotColumns.length === 2 ? 'md' : 'sm'} className="rcfg-modal rcfg-group-modal"
           footer={<><button className="btn ghost" onClick={() => setEditingGroup(null)}>Huỷ</button><button className="btn teal" type="submit" form="lot-group-form" disabled={savingGroup.busy}>{savingGroup.busy ? 'Đang lưu…' : editingGroup === 'new' ? 'Thêm nhóm lô' : 'Lưu thay đổi'}</button></>}>
           <form id="lot-group-form" ref={groupFormRef} onSubmit={(e) => { e.preventDefault(); void savingGroup.run(e.currentTarget); }}>
             <FormErrorMessage rootRef={groupFormRef} error={groupErr} id={groupErrorId} />
-            <label id="lot-group-picker-label" className="lot-group-picker-label">Chọn các lô QC</label>
-            <div className="lot-level-picker" role="group" aria-labelledby="lot-group-picker-label">
-              {[1, 2, 3, 4, 5, 6].map((level) => {
-                const levelLots = lots.filter((lot) => lot.level === level);
-                if (!levelLots.length) return null;
-                return <div className="lot-level-col" key={level}>
-                  <div className="lot-level-title">Mức {level}</div>
-                  {levelLots.map((lot) => {
-                    const locked = !!lot.depleted && !groupChecked.has(lot.id);
-                    return <label className={`choice-card${lot.depleted ? ' lot-opt-depleted' : ''}`} title={locked ? 'Lô đã hết QC — không thể chọn' : undefined} key={lot.id}>
-                      <input type="checkbox" data-field="lotIds" checked={groupChecked.has(lot.id)} disabled={locked} onChange={(e) => {
-                        const next = new Set(groupChecked);
-                        if (e.target.checked) next.add(lot.id); else next.delete(lot.id);
-                        setGroupChecked(next);
-                        suggestGroupName(e.currentTarget, next);
-                      }} />
-                      <span><b>{lot.lot_no}</b><small>HSD {lot.exp ? vnDate(lot.exp) : '—'}{lot.depleted ? ' · Đã hết' : ''}</small></span>
-                    </label>;
-                  })}
-                </div>;
-              })}
-              {!lots.length && <EmptyState size="compact">Chưa có lô QC để tạo nhóm.</EmptyState>}
+            <div className="field">
+              <label htmlFor="lot-group-name" className="lot-group-heading">
+                Tên nhóm lô
+                {customGroupName === null && groupChecked.size > 0 && <span aria-hidden="true">Tự động theo số lô</span>}
+              </label>
+              <input id="lot-group-name" name="name" placeholder="Tự động theo số lô đã chọn" maxLength={200} autoFocus
+                value={groupName} onChange={e => setCustomGroupName(e.target.value)}
+                onBlur={e => { if (!e.target.value.trim()) setCustomGroupName(null); }} />
             </div>
-            <div className="field"><label htmlFor="lot-group-name">Tên nhóm lô</label><input id="lot-group-name" name="name" placeholder="Tự động: 1102/1103" defaultValue={editingGroup !== 'new' ? editingGroup.name : ''} autoFocus /></div>
+            <div role="group" aria-labelledby="lot-group-picker-label">
+              <div className="lot-group-heading lot-picker-toolbar">
+                <span id="lot-group-picker-label">Chọn các lô QC<RequiredMark /></span>
+                <span role="status">Đã chọn {groupChecked.size} lô</span>
+                <LotSearch label="Tìm theo số lô" placeholder="Tìm theo số lô…" value={pickerQuery} onChange={setPickerQuery} />
+              </div>
+              <div className="lot-level-picker">
+                {lotColumns.map(({ level, total, items }) => (
+                  <section className="lot-level-col" key={`${level}:${pickerTerm}`} data-lot-count={total} aria-label={`Mức ${level}`}>
+                    <div className="lot-level-title"><span>Mức {level}</span><span>Hạn dùng</span></div>
+                    {!items.length && <EmptyState size="compact">Không có lô phù hợp</EmptyState>}
+                    {items.map((lot) => {
+                      const checked = groupChecked.has(lot.id);
+                      const depleted = lot.depleted === 1;
+                      const locked = depleted && !checked;
+                      return <label className={`choice-card${depleted ? ' lot-opt-depleted' : ''}`} title={locked ? 'Lô đã hết QC — không thể chọn' : undefined} key={lot.id}>
+                        <input type="checkbox" data-field="lotIds" checked={checked} disabled={locked}
+                          onChange={e => toggleGroupLot(lot.id, e.target.checked)} />
+                        <b>{lot.lot_no}</b>
+                        <small>{lot.exp ? vnDate(lot.exp) : '—'}{depleted && <span>Đã hết</span>}</small>
+                      </label>;
+                    })}
+                  </section>
+                ))}
+                {!allLots.length && <EmptyState size="compact">Chưa có lô QC để tạo nhóm.</EmptyState>}
+              </div>
+            </div>
           </form>
         </Modal>
       )}

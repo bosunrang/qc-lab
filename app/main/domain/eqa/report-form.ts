@@ -2,6 +2,7 @@
 // Chỉ dùng kết luận và tín hiệu main đã trả; không suy nguyên nhân hay tự ký.
 import type { EqaReportReview, EqaReportView, EqaReviewAssessment, EqaReviewDraft } from '../../../shared/qc-api';
 import { EQA_CLASS_LABEL } from './evaluation';
+import { eqaSourceSummary } from './report-source';
 
 export const EQA_PAPER_LIMITS = { conclusion: 500, communication: 250, warningNote: 250, carReference: 80 } as const;
 export const EQA_ASSESSMENT_LABELS = { pending: 'Chưa kết luận', appropriate: 'Phù hợp', not_appropriate: 'Không phù hợp' } as const;
@@ -29,6 +30,7 @@ export function eqaPaperModel(report: EqaReportView, drafts: readonly EqaReviewD
   const activeDraft = drafts.at(-1);
   const receipt = activeDraft ? activeDraft.receivedDate : current.find((r) => r.received_date)?.received_date || '';
   const rows = report.rounds.flatMap((r) => r.results);
+  const source = report.scope.roundId && report.rounds[0] ? eqaSourceSummary(report.rounds[0], report.scope.instrumentId) : null;
   const instruments = [...new Set(rows.map((r) => r.instrument_name))];
   const chainSignal = rows.some((r) => r.trend?.unsuccessful || r.trend?.signals.some((s) => s !== 'reject'));
   const enough = rows.length > 0 && rows.every((r) => r.trend?.enough);
@@ -44,8 +46,8 @@ export function eqaPaperModel(report: EqaReportView, drafts: readonly EqaReviewD
     title: report.scope.roundId ? 'PHIẾU XEM XÉT KẾT QUẢ NGOẠI KIỂM' : 'PHIẾU XEM XÉT HỆ THỐNG NGOẠI KIỂM',
     period: report.scope.roundId ? `${report.rounds[0]?.round.round || '—'} / ${report.scope.year}` : `${report.rounds.length} đợt / ${report.scope.year}`,
     instruments: report.scope.instrumentId ? instruments[0] || 'Chưa có kết quả' : `Tất cả máy (${instruments.length})${instruments.length === 1 ? ` · ${instruments[0]}` : ''}`,
-    reportCode: report.scope.roundId ? report.rounds[0]?.round.report_code || 'Chưa ghi nhận' : `${report.rounds.length} báo cáo đợt`,
-    reportDate: report.scope.roundId ? eqaPaperDate(report.rounds[0]?.round.report_date || '') : `Năm ${report.scope.year}`,
+    reportCode: report.scope.roundId ? source?.report_code || 'Chưa ghi nhận' : `${report.rounds.length} báo cáo đợt`,
+    reportDate: report.scope.roundId ? source?.multipleDates ? 'Nhiều ngày báo cáo' : eqaPaperDate(source?.report_date || '') : `Năm ${report.scope.year}`,
     receivedDate: eqaPaperDate(receipt),
     totals: `${t.total} kết quả: ${t.ok} chấp nhận, ${t.warn} cảnh báo, ${t.rej} không chấp nhận.`,
     attention,

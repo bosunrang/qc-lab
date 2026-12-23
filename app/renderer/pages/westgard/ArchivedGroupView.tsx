@@ -4,29 +4,32 @@
 import { QcChartLegend, QcMultiChart } from '../../components/QcChart';
 import { EmptyState } from '../../components/EmptyState';
 import { WestgardPointTable, vnDate } from './shared';
+import { MachineFilter } from '../../components/MachineFilter';
 import { statText } from '../../lib/westgard-view';
 import type { ArchivedWestgardState } from './useArchivedWestgard';
 
 export function ArchivedGroupPicker({ state }: { state: ArchivedWestgardState }) {
   const {
-    archivedQuery, setArchivedQuery, archivedMatchedTests, archivedOrderedTests, archivedTestId, setArchivedTestId,
-    archivedTestsLoading, archivedTestOptions, archivedTestPickerLabel, archivedGroupOptions, archivedGroups, archivedGroupId, setArchivedGroupId,
+    archivedQuery, setArchivedQuery, archivedTestCount, archivedTestId, setArchivedTestId,
+    archivedTestsLoading, archivedTestOptions, archivedGroupOptions, archivedGroups, archivedGroupId, setArchivedGroupId,
   } = state;
   return (
     <>
-      <div className="wg-test-picker wg-test-picker-3">
+      <div className="wg-test-picker wg-test-picker-archived">
+        <MachineFilter id="wg-archived-machine" {...state.machineFilter} />
+        <div className="field"><label htmlFor="wg-archived-test">Chọn xét nghiệm <span className="hint">({archivedTestOptions.length}/{archivedTestCount})</span></label>
+          <select id="wg-archived-test" value={archivedTestId} disabled={archivedTestsLoading || !archivedTestOptions.length} onChange={(e) => setArchivedTestId(e.target.value)}>
+            {!archivedTestOptions.length && <option value="">{archivedTestsLoading ? 'Đang nạp xét nghiệm…' : state.error ? 'Chưa tải được xét nghiệm' : 'Không có xét nghiệm phù hợp'}</option>}
+            {archivedTestOptions.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+          </select>
+        </div>
         <div className="field">
           <label htmlFor="wg-archived-search">Tìm nhanh</label>
           <input id="wg-archived-search" type="search" placeholder="Tên xét nghiệm hoặc số lô..." value={archivedQuery} onChange={(e) => setArchivedQuery(e.target.value)} />
         </div>
-        <div className="field"><label htmlFor="wg-archived-test">Chọn xét nghiệm <span className="hint">({archivedMatchedTests.length || archivedOrderedTests.length}/{archivedOrderedTests.length})</span></label>
-          <select id="wg-archived-test" value={archivedTestId} disabled={archivedTestsLoading || !archivedTestOptions.length} onChange={(e) => setArchivedTestId(e.target.value)}>
-            {!archivedTestOptions.length && <option value="">{archivedTestsLoading ? 'Đang nạp xét nghiệm...' : 'Nhóm lô này chưa dùng cho xét nghiệm nào'}</option>}
-            {archivedTestOptions.map((t) => <option key={t.id} value={t.id}>{archivedTestPickerLabel(t)}</option>)}
-          </select>
-        </div>
         <div className="field"><label htmlFor="wg-archived-group">Nhóm lô đã dừng/lưu trữ <span className="hint">({archivedGroupOptions.length}/{archivedGroups.length})</span></label>
-          <select id="wg-archived-group" value={archivedGroupId} onChange={(e) => setArchivedGroupId(e.target.value)}>
+          <select id="wg-archived-group" value={archivedGroupId} disabled={archivedTestsLoading || !archivedGroupOptions.length} onChange={(e) => setArchivedGroupId(e.target.value)}>
+            {!archivedGroupOptions.length && <option value="">Không có nhóm lô phù hợp</option>}
             {archivedGroupOptions.map((g) => <option key={g.id} value={g.id}>{g.name} · {g.active === 0 ? 'đã lưu trữ' : 'đã dừng'}{g.stopped_at ? ` ${vnDate(g.stopped_at)}` : ''}</option>)}
           </select>
         </div>
@@ -37,14 +40,21 @@ export function ArchivedGroupPicker({ state }: { state: ArchivedWestgardState })
 }
 
 export function ArchivedGroupResults({ state }: { state: ArchivedWestgardState }) {
-  const { archivedGroupId, archivedTestsLoading, archivedTestId, archivedTests, archivedBlocksLoading, archivedBlocks, archivedDecimals, archivedStatusLabel } = state;
+  if (state.error) return <div className="panel" role="alert">
+    <EmptyState action={<button className="btn ghost sm" onClick={state.retry}>Thử lại</button>}>{state.error}</EmptyState>
+  </div>;
+  const { archivedGroupId, archivedTestsLoading, archivedTestId, archivedBlocksLoading, archivedBlocks, archivedDecimals, archivedStatusLabel } = state;
   return (
     <>
-      {archivedGroupId && archivedTestsLoading && (
+      {archivedTestsLoading && (
         <div className="panel"><EmptyState>Đang nạp xét nghiệm và dữ liệu lịch sử của nhóm lô…</EmptyState></div>
       )}
 
-      {archivedGroupId && !archivedTestsLoading && !archivedTestId && !archivedTests.length && (
+      {!archivedTestsLoading && !archivedGroupId && (
+        <div className="panel"><EmptyState title="Không tìm thấy kết quả">Thử đổi máy xét nghiệm hoặc xoá nội dung tìm nhanh.</EmptyState></div>
+      )}
+
+      {archivedGroupId && !archivedTestsLoading && !archivedTestId && (
         <div className="panel"><EmptyState title="Không tìm thấy xét nghiệm nào">Nhóm lô này không gắn với xét nghiệm/mức nào có Mean/SD lịch sử hợp lệ.</EmptyState></div>
       )}
 
@@ -68,9 +78,9 @@ export function ArchivedGroupResults({ state }: { state: ArchivedWestgardState }
 
       {archivedTestId && archivedBlocks.map((b) => (
         <div className={`panel wg-level-panel${b.analysis.points.length ? ' wg-prev-lot' : ''}`} key={`${b.level}-${b.lotId}`}>
-          <h3>
+          <h3 className="table-title">
             <div className="wg-level-title"><span>Mức {b.level}</span><span className="wg-lot-name">Lô {b.lotNo}</span></div>
-            <div className="wg-level-meta"><span className="tag rej">{archivedStatusLabel}</span><span>Mean {statText(b.mean, archivedDecimals)}</span><span>SD {statText(b.sd, archivedDecimals)}</span><span>{b.analysis.points.length} điểm</span></div>
+            <div className="wg-level-meta"><span className="tag none">{archivedStatusLabel}</span><span>Mean {statText(b.mean, archivedDecimals)}</span><span>SD {statText(b.sd, archivedDecimals)}</span><span>{b.analysis.points.length} điểm</span></div>
           </h3>
           {!b.analysis.points.length ? (
             <EmptyState title="Chưa có dữ liệu">Không tìm thấy điểm QC nào cho lô này.</EmptyState>

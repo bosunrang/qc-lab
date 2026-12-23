@@ -13,7 +13,26 @@ before(async () => {
   model = await server.ssrLoadModule('/pages/eqa/overview-model.ts');
 });
 after(async () => { await server?.close(); });
-const rounds = ['r1', 'r2', 'r3'].map((id) => ({ id }));
+test('Tỷ lệ chấp nhận không che mất thiểu số khi tổng hợp nhiều mẫu', async () => {
+  const { eqaAcceptanceRate } = await server.ssrLoadModule('/pages/eqa/annual-model.ts');
+  assert.equal(eqaAcceptanceRate(0, 0), '—');
+  assert.equal(eqaAcceptanceRate(0, 5000), '0.0%');
+  assert.equal(eqaAcceptanceRate(1, 5000), '<0.1%');
+  assert.equal(eqaAcceptanceRate(4999, 5000), '>99.9%');
+  assert.equal(eqaAcceptanceRate(5000, 5000), '100.0%');
+  assert.equal(eqaAcceptanceRate(50, 56), '89.3%');
+});
+
+test('Cờ độ không đảm bảo sát ngưỡng không in 0,30 lớn hơn 0,3 và z′ nhất quán', async () => {
+  const { eqaResultNotes } = await server.ssrLoadModule('/pages/eqa/shared.tsx');
+  const notes = ratio => eqaResultNotes({
+    warnings: [], provider_check: 'none', assigned_check: { ratio, n: 10, uncertain: true, z_prime: -2.005 },
+  });
+  assert.match(notes(0.30001)[0], /u\(x_pt\) > 0,3·σp .*z′ = -2\.01/);
+  assert.match(notes(0.32)[0], /0\.32·σp > 0,3·σp/);
+});
+
+const rounds = ['r1', 'r2', 'r3'].map((id) => ({ id, by_instrument: [] }));
 const cell = (id, round, z, cls = 'ok', sample = '') => ({ result_id: id, round_id: round, z, class: cls, sample });
 const row = (id, cells) => ({ test_id: id, test_name: id, unit: 'mmol/L', cells });
 
@@ -61,7 +80,8 @@ test('ngoại kiểm: không tự chọn ô nặng nhất; loại URL sai điể
 
 test('ngoại kiểm: đường z tách mẫu A/B, ngắt ở đợt thiếu và dùng chung thang đo', () => {
   const values = row('Na', [cell('a1', 'r1', 1, 'ok', 'A'), cell('a3', 'r3', 2, 'ok', 'A'), cell('b1', 'r1', -1, 'ok', 'B'), cell('b2', 'r2', -2.5, 'warn', 'B')]);
-  const [a, b] = model.overviewSparkline(values, rounds, 4);
+  const grid = model.overviewGrid([values, row('K', [cell('k', 'r2', -4, 'rej')])], rounds, 'machine');
+  const [a, b] = model.overviewSparkline(grid.byTest.get('Na'), rounds, grid.extent);
   assert.equal(a.sample, 'A');
   assert.equal(b.sample, 'B');
   assert.equal((a.path.match(/M/g) ?? []).length, 2, 'thiếu r2 của mẫu A phải ngắt đường');
@@ -69,6 +89,52 @@ test('ngoại kiểm: đường z tách mẫu A/B, ngắt ở đợt thiếu và
   assert.deepEqual(a.points.map((point) => point.x), [6, 106]);
   assert.equal(a.points[0].y, 16);
   assert.equal(b.points[0].y, 24, 'hai giá trị ±1 đối xứng theo cùng thang z');
-  const single = model.overviewSparkline(row('K', [cell('only', 'r1', 0)]), [rounds[0]], 4);
+  const one = model.overviewGrid([row('K', [cell('only', 'r1', 0)])], [rounds[0]], 'machine');
+  const single = model.overviewSparkline(one.byTest.get('K'), [rounds[0]], one.extent);
   assert.equal(single[0].points[0].x, 56);
+});
+
+test('ngoại kiểm: bảng z giữ đợt thiếu, sắp mẫu theo số và lấy ngày đúng máy', () => {
+  const first = { ...rounds[0], by_instrument: [
+    { instrument_id: 'a', report_date: '2026-01-01' }, { instrument_id: 'b', report_date: '2026-01-02' },
+  ] };
+  const grid = model.overviewGrid([
+    row('Na', [cell('n10', 'r1', -5, 'rej', 'M10'), cell('n2', 'r1', 1, 'ok', 'M2')]),
+    row('K', [cell('k2', 'r1', 2, 'ok', 'M2')]),
+  ], [first, rounds[1]], 'b');
+  assert.deepEqual(grid.columns.map(c => [c.sample, c.multi, c.date]), [
+    ['M2', true, '2026-01-02'], ['M10', true, '2026-01-02'], ['', false, undefined],
+  ]);
+  assert.equal(grid.byTest.get('K').get('M2').get('r1').result_id, 'k2');
+  assert.equal(grid.byTest.get('Na').get('M2').get('r1').result_id, 'n2');
+  assert.equal(grid.extent, 5);
+});
+
+test('Các mẫu z sát nhau giữ tâm và ưu tiên màu loại khi đảo thứ tự mẫu', () => {
+  for (const reversed of [false, true]) {
+    const points = [cell('a', 'r1', 3, 'rej', 'A'), cell('b', 'r1', 2.99, 'warn', 'B')];
+    const grid = model.overviewGrid([row('Na', reversed ? points.reverse() : points)], [rounds[0]], 'machine');
+    const lines = model.overviewSparkline(grid.byTest.get('Na'), [rounds[0]], grid.extent);
+    const [under, top] = model.overviewSparkMarkers(reversed ? lines.reverse() : lines);
+    assert.equal(top.class, 'rej');
+    assert.equal(under.class, 'warn');
+    assert.ok(under.radius > top.radius && under.covered && !top.covered);
+    assert.equal(under.x, top.x);
+    assert.ok(under.y > top.y && under.y - top.y < .05);
+  }
+});
+
+test('Hiển thị cặp độ lệch và TEa nhất quán cho cả hai dấu, sát ngưỡng và thiếu dữ liệu', async () => {
+  const { teaDisplay } = await import('../renderer/pages/eqa/tea-display.ts');
+  for (const digits of [1, 2]) {
+    for (const sign of [-1, 1]) {
+      for (const pct of [1.499, 1.5, 1.501, 1.5000001]) {
+        const pair = teaDisplay({ pct: sign * pct, tea_pct: 1.5, within_tea: pct <= 1.5 }, digits);
+        assert.equal(Number.parseFloat(pair.deviation), sign * pct);
+        assert.equal(Number.parseFloat(pair.limit), 1.5);
+      }
+    }
+  }
+  assert.deepEqual(teaDisplay({ pct: null, tea_pct: null, within_tea: null }), { deviation: '—', limit: '—' });
+  assert.equal(teaDisplay({ pct: 0, tea_pct: .0001, within_tea: true }).limit, '0.0001%');
 });

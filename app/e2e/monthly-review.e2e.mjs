@@ -94,12 +94,31 @@ test('biên bản tháng: gom việc còn tồn, ký và đổi tháng không gi
     await followup.locator('summary').focus();
     await page.keyboard.press('Enter');
     await followup.locator('.monthly-review-nce-list').waitFor();
+    assert.equal(await followup.locator('summary').evaluate(el => getComputedStyle(el).borderBottomWidth), '1px');
+    assert.equal(await followup.locator('li').first().evaluate(el => getComputedStyle(el).borderTopWidth), '0px', 'không lặp đường kẻ ở dòng đầu');
     assert.doesNotMatch(await followup.innerText(), /hồ sơ NCE chưa đóng/, 'không nhắc lại mã hồ sơ đã có trong danh sách');
     assert.equal(await followup.locator('.monthly-review-nce-list li').count(), 1);
     assert.match(await followup.locator('.monthly-review-nce-list').innerText(), /Glucose E2E/);
     await panel.screenshot({ path: path.join(userDataDir, 'monthly-review-expanded.png') });
     await followup.locator('summary').click();
     await panel.getByText(`Chưa ký · tháng ${ym.slice(5)}/${ym.slice(0, 4)}`, { exact: true }).waitFor();
+    await app.evaluate(({ ipcMain }) => {
+      const handlers = ipcMain._invokeHandlers;
+      const read = handlers.get('report:getMonthlyReview');
+      handlers.set('report:getMonthlyReview', () => {
+        handlers.set('report:getMonthlyReview', read);
+        throw new Error('Lỗi tải thử nghiệm');
+      });
+    });
+    const refresh = panel.getByRole('button', { name: 'Tải lại số liệu' });
+    await refresh.click();
+    const loadError = panel.getByRole('alert').filter({ hasText: 'Hãy tải lại số liệu' });
+    await loadError.waitFor();
+    assert.ok(await panel.getByRole('button', { name: 'Ký xem xét' }).isDisabled());
+    assert.ok(await panel.getByRole('button', { name: 'In bản chưa ký' }).isDisabled());
+    await refresh.click();
+    await loadError.waitFor({ state: 'detached' });
+    await refresh.waitFor();
     await panel.locator('#review-conclusion').selectOption('monitor');
     await panel.locator('#review-note').fill('Theo dõi hồ sơ NCE chưa đóng và hiệu lực hành động.');
     await panel.getByRole('button', { name: 'Ký xem xét', exact: true }).click();
@@ -109,10 +128,14 @@ test('biên bản tháng: gom việc còn tồn, ký và đổi tháng không gi
     await panel.screenshot({ path: path.join(userDataDir, 'monthly-review-desktop.png') });
     await page.setViewportSize({ width: 800, height: 900 });
     await followup.locator('summary').click();
+    await panel.locator('#review-conclusion').selectOption('monitor');
+    await panel.locator('#review-note').fill('Nháp chỉ thuộc kỳ này');
     const previousMonth = Number(ym.slice(5)) === 1 ? 12 : Number(ym.slice(5)) - 1;
     if (previousMonth === 12) await panel.locator('#review-year').selectOption(String(Number(ym.slice(0, 4)) - 1));
     await panel.locator('#review-month').selectOption(String(previousMonth));
     await panel.getByText(/Không có kết quả QC trong tháng/).waitFor();
+    assert.equal(await panel.locator('#review-note').inputValue(), '');
+    assert.equal(await panel.locator('#review-conclusion').inputValue(), 'ok');
     assert.equal(await panel.locator('.monthly-review-followup').count(), 0);
     assert.equal(await panel.locator('.monthly-review-signed-conclusion').count(), 0);
     assert.match(await panel.locator('.monthly-review-status').innerText(), /Chưa ký/);

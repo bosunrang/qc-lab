@@ -34,11 +34,10 @@ test('traceMarker vẽ đúng hình, tam giác lấy trọng tâm làm tâm', ()
   assert.equal(calls.at(-1)[0], 'closePath');
 });
 
-test('ba mức đầu có ba kiểu nét khác nhau, mức 1 nét liền', () => {
-  const dashes = [0, 1, 2].map((i) => JSON.stringify(levelDash(i)));
-  assert.equal(new Set(dashes).size, 3);
+test('sáu mức có sáu kiểu nét khác nhau, mức 1 nét liền', () => {
+  const dashes = [0, 1, 2, 3, 4, 5].map((i) => JSON.stringify(levelDash(i)));
+  assert.equal(new Set(dashes).size, 6);
   assert.deepEqual(levelDash(0), []);
-  assert.deepEqual(levelDash(3), levelDash(0), 'lặp lại sau ba mức');
   const dash = levelDash(1); dash.push(99);
   assert.notDeepEqual(levelDash(1), dash, 'trả bản sao, người gọi sửa không ảnh hưởng bảng gốc');
 });
@@ -63,7 +62,7 @@ test('nhãn cùng phía chồng nhau thì bỏ nhãn sau, khác phía thì giữ
 test('QcChart vẽ mọi điểm qua traceMarker, không còn chấm tròn tự vẽ', () => {
   const source = fs.readFileSync(path.join(APP, 'renderer', 'components', 'QcChart.tsx'), 'utf8');
   assert.doesNotMatch(source, /ctx\.arc\(/);
-  assert.match(source, /setLineDash\(levelDash\(li\)\)/, 'đường và chú giải nhiều mức dùng kiểu nét theo mức');
+  assert.equal(source.match(/setLineDash\(dashes\[li\]\)/g)?.length, 2, 'đường và chú giải nhiều mức dùng kiểu nét theo mức');
   // Kết luận do luật quyết định, không do khoảng SD: điểm trong ±3SD vẫn bị loại theo 2-2s/R-4s.
   const legend = source.slice(source.indexOf('export function QcChartLegend('), source.indexOf('</ul>;', source.indexOf('export function QcChartLegend(')));
   assert.doesNotMatch(legend, /ngoài 3SD|2–3SD|Trong ±2SD/, 'chú giải không gắn kết luận với khoảng SD');
@@ -78,7 +77,7 @@ test('PDF Westgard có biểu đồ L-J tổng hợp đặt trên bảng số li
   const page = fs.readFileSync(path.join(APP, 'renderer', 'pages', 'WestgardPage.tsx'), 'utf8');
   // Ảnh in vẽ bằng chính `drawMulti()` của biểu đồ trên màn hình, không có bản vẽ thứ hai.
   assert.match(chart, /export function renderQcMultiChartPng\([^)]*\)[^{]*\{[\s\S]*?drawMulti\(ctx, width, height, series\);/);
-  const printPdf = page.slice(page.indexOf('async function printPdf('), page.indexOf('printHtmlToPdf(html'));
+  const printPdf = page.slice(page.indexOf('async function exportReport('), page.indexOf('printHtmlToPdf(html'));
   assert.match(printPdf, /renderQcMultiChartPng\(multiSeries\)/, 'PDF dùng cùng các đường đang xem trên màn hình');
   assert.match(printPdf, /\$\{chart\}<table>/, 'biểu đồ đứng ngay trên bảng số liệu');
   assert.match(printPdf, /hình rỗng: lần chạy bị loại/, 'bản in có chú giải hình điểm bằng chữ');

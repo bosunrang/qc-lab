@@ -11,15 +11,15 @@ export function normalizeSearch(value: unknown): string {
 export interface TestSelectionOptions<T> {
   items: readonly T[];
   idOf: (item: T) => string;
+  allowAll?: boolean;
 }
 
-export function useTestSelection<T>({ items, idOf }: TestSelectionOptions<T>) {
+export function useTestSelection<T>({ items, idOf, allowAll = false }: TestSelectionOptions<T>) {
   const [chosenId, setChosenId] = useState('');
-  // Mục đã chọn mất khỏi danh sách (bị xoá, ngừng vận hành) thì nhảy về mục
-  // đầu, để ô chọn và vùng phân tích không lệch nhau.
+  // Khi đổi bộ lọc, quay về tất cả nếu màn hình cho phép, nếu không chọn mục đầu.
   const selectedId = items.some((item) => idOf(item) === chosenId)
     ? chosenId
-    : items.length ? idOf(items[0]) : '';
+    : !allowAll && items.length ? idOf(items[0]) : '';
   useEffect(() => { if (selectedId !== chosenId) setChosenId(selectedId); }, [selectedId, chosenId]);
   return { selectedId, select: setChosenId };
 }

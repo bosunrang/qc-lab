@@ -90,7 +90,7 @@ test('mọi cổng ghi chỉ lưu mã SE/RE/rỗng', t => {
   // 2. Hoàn dải nhà sản xuất không tạo hồ sơ NCE (D-12), nên không có dòng
   // nào mang nhãn "Hoàn dải QC" trong cột loại sai số.
   db.prepare("UPDATE test_levels SET applied='lab', mfg_mean=100, mfg_sd=2 WHERE test_id=? AND level=1").run(assay.id);
-  const reverted = entry.revertManufacturerRange({ data: { testId: assay.id, level: 1, reason: 'Hoàn dải theo SOP để đối chiếu' } }, actor);
+  const reverted = entry.revertManufacturerRange({ data: { testId: assay.id, level: 1, expectedFingerprint: entry.rangeCandidate(assay.id, 1).data.fingerprint, reason: 'Hoàn dải theo SOP để đối chiếu' } }, actor);
   assert.equal(reverted.ok, true, JSON.stringify(reverted));
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM nce_records').get().n, 1, 'chỉ có hồ sơ của lần huỷ điểm');
 

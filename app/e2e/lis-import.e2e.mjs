@@ -1,3 +1,4 @@
+import { checkRoles, checkTableHeadingGap } from './ui-roles.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
@@ -39,6 +40,8 @@ test('LIS: giao diện chặn dữ liệu sai và tự xác nhận lại bản t
     const modal = page.getByRole('dialog', { name: 'Hàng chờ QC từ LIS Gateway', exact: true });
     await modal.getByText('Sẵn sàng nhận (1)', { exact: true }).waitFor();
     await modal.getByText('Chưa khớp cấu hình (2)', { exact: true }).waitFor();
+    await checkRoles(page, 'lis');
+    await checkTableHeadingGap(modal.locator('.modal-b > h4'), 2);
     assert.equal(await modal.getByRole('button', { name: 'Nhận', exact: true }).count(), 1);
     await modal.getByRole('button', { name: 'Nhận', exact: true }).click();
     const warning = page.locator('.info-modal');

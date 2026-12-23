@@ -20,6 +20,7 @@
 // Sigma và phép so sánh hoá chất. Quy tắc gọn: thao tác nào handler đòi quyền
 // admin thì `lan: false` (test canh điều này).
 import type { QcApi } from '../../shared/qc-api';
+import { businessClock } from '../domain/local-date';
 import { describeError, logEvent } from '../logging/log-sink';
 import type { Actor } from './shared';
 import { canWriteRole } from '../domain/page-roles';
@@ -29,9 +30,9 @@ import type { createConfigHandlers } from './config-handlers';
 import type { createEntryHandlers } from './entry-handlers';
 import type { createLisHandlers } from './lis-handlers';
 import type { createNceHandlers } from './nce-handlers';
+import type { createInventoryHandlers } from './inventory-handlers';
 import type { createReagentHandlers } from './reagent-handlers';
 import type { createEqaHandlers } from './eqa-handlers';
-import type { createMethodHandlers } from './method-handlers';
 import type { createReportHandlers } from './report-handlers';
 import type { createSettingsHandlers } from './settings-handlers';
 import type { createSigmaHandlers } from './sigma-handlers';
@@ -79,9 +80,9 @@ export interface BusinessHandlers {
   westgard: ReturnType<typeof createWestgardHandlers>;
   sigma: ReturnType<typeof createSigmaHandlers>;
   nce: ReturnType<typeof createNceHandlers>;
+  inventory: ReturnType<typeof createInventoryHandlers>;
   reagent: ReturnType<typeof createReagentHandlers>;
   eqa: ReturnType<typeof createEqaHandlers>;
-  method: ReturnType<typeof createMethodHandlers>;
   settings: ReturnType<typeof createSettingsHandlers>;
   report: ReturnType<typeof createReportHandlers>;
   lis: ReturnType<typeof createLisHandlers>;
@@ -129,14 +130,14 @@ export function sessionContext(current: () => Actor | null): CallContext {
 
 type DataApiName = { [K in ApiName]: Result<K> extends { ok: boolean } ? never : K }[ApiName];
 const DATA_API_NAMES = [
-  'getLicenseStatus', 'getSoftwareUpdateStatus',
+  'getLicenseStatus', 'getSoftwareUpdateStatus', 'getBusinessClock',
   'hasAnyUsers', 'currentUser', 'listInstruments', 'listTests', 'listTestLevels', 'listPlannedTargets',
   'listRuleScopes', 'listLots', 'listLotGroups', 'listPanels', 'listLotTransitions',
-  'listTeaRefs', 'queryPoints', 'getEntryWindow', 'listEntryHistoryPoints', 'listVoidedEntryPoints', 'listParallelEntryColumns',
+  'listTeaRefs', 'queryPoints', 'getEntryWindow', 'getMachineQcDay', 'listEntryHistoryPoints', 'listVoidedEntryPoints', 'listParallelEntryColumns',
   'listPreviousEntryLotSeries', 'listTestSummaries', 'analyzeLevel', 'listRuleSettings', 'listArchivedBlocks',
   'listArchivedGroupTests', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listSigmaPeriods', 'listSigmaCohorts', 'getSigmaEqaBias', 'listNce', 'listNceQueue', 'getNce', 'listNceUsers', 'getNceConfig',
-  'listReagentComparisons', 'listEqaRounds', 'listEqaSchedule', 'listEqaPrograms', 'listEqaAssignees', 'getEqaRound', 'getEqaReport', 'getEqaSeries', 'getEqaInstrumentGrid', 'listEqaAttention', 'listEqaCorrective', 'getEqaCorrectiveEvidence', 'listMethodStudies', 'getMethodStudy', 'getLabProfile', 'getLoginBrand', 'getStorageInfo', 'getReportTemplateSettings',
-  'getFirebaseSettings', 'listPeriodLocks', 'queryReport', 'getQcMonthlyReview', 'backupStatus', 'getLisSettings',
+  'listReagentComparisons', 'listEqaRounds', 'listEqaSchedule', 'listEqaPrograms', 'listEqaAssignees', 'getEqaRound', 'getEqaReport', 'getEqaSeries', 'getEqaWorkload', 'getEqaInstrumentGrid', 'listEqaAttention', 'listEqaCorrective', 'getEqaCorrectiveEvidence', 'getLabProfile', 'getLoginBrand', 'getStorageInfo', 'getReportTemplateSettings', 'getWestgardPrintForm', 'getReagentPrintForm',
+  'getFirebaseSettings', 'listPeriodLocks', 'listIqcReportLotGroups', 'queryIqcReport', 'queryReport', 'getQcMonthlyReview', 'backupStatus', 'getLisSettings',
 ] as const satisfies readonly DataApiName[];
 // Trình biên dịch báo tên còn thiếu nếu `QcApi` có thêm hàm trả thẳng dữ liệu
 // mà danh sách trên chưa ghi.
@@ -170,7 +171,7 @@ async function invokeOperation(name: string, operation: AnyOperation, ctx: CallC
 /** Các thao tác nghiệp vụ chỉ gọi handler của `main/ipc`, giống nhau ở mọi
  * môi trường chạy. */
 export function createBusinessOperations(h: BusinessHandlers): OperationTable<BusinessApiName> {
-  const { auth, config, audit, entry, westgard, sigma, nce, reagent, eqa, method, settings, report, lis } = h;
+  const { auth, config, audit, entry, westgard, sigma, nce, inventory, reagent, eqa, settings, report, lis } = h;
   // Bản tóm tắt phục vụ Tổng quan/Báo cáo vẫn mở cho người chỉ xem đã đăng
   // nhập. Hồ sơ chi tiết, hàng chờ và danh sách nhân sự chỉ dành cho NCE.
   const nceReader = (ctx: CallContext) => {
@@ -198,6 +199,7 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     saveTest: { channel: 'config:saveTest', lan: false, run: (ctx, input) => config.saveTest(input, ctx.actor()) },
     listTestLevels: { channel: 'config:listTestLevels', lan: true, run: (_ctx, testId) => config.listTestLevels(testId) },
     saveTestLevel: { channel: 'config:saveTestLevel', lan: false, run: (ctx, input) => config.saveTestLevel(input, ctx.actor()) },
+    saveTargetMatrix: { channel: 'config:saveTargetMatrix', lan: false, run: (ctx, input) => config.saveTargetMatrix(input, ctx.actor()) },
     listPlannedTargets: { channel: 'config:listPlannedTargets', lan: true, run: () => config.listPlannedTargets() },
     savePlannedTargets: { channel: 'config:savePlannedTargets', lan: false, run: (ctx, input) => config.savePlannedTargets(input, ctx.actor()) },
     listRuleScopes: { channel: 'config:listRuleScopes', lan: true, run: (_ctx, testId) => config.listRuleScopes(testId) },
@@ -235,6 +237,8 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     queryPoints: { channel: 'entry:queryPoints', lan: true, run: (_ctx, testId, level) => entry.queryPoints(testId, level) },
     // Máy trạm đọc cùng dữ liệu theo khoảng như máy chính để nhập và kiểm tra QC.
     getEntryWindow: { channel: 'entry:getWindow', lan: true, run: (_ctx, testId, request) => entry.getEntryWindow(testId, request) },
+    // Máy trạm đọc cùng các điểm của Nhập QC, gộp một lượt theo máy và ngày.
+    getMachineQcDay: { channel: 'entry:getMachineQcDay', lan: true, run: (_ctx, instrumentId, date) => entry.getMachineQcDay(instrumentId, date) },
     listEntryHistoryPoints: { channel: 'entry:listHistoryPoints', lan: true, run: (_ctx, testId) => entry.listHistoryPoints(testId) },
     listVoidedEntryPoints: { channel: 'entry:listVoidedPoints', lan: true, run: (_ctx, testId) => entry.listVoidedPoints(testId) },
     // Máy trạm được đọc cùng căn cứ phân loại trước khi huỷ điểm QC.
@@ -248,6 +252,7 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     voidPoint: { channel: 'entry:voidPoint', lan: true, run: (ctx, input) => entry.voidPoint(input, ctx.actor()) },
     setDayNote: { channel: 'entry:setDayNote', lan: true, run: (ctx, input) => entry.setDayNote(input, ctx.actor()) },
 
+    getBusinessClock: { channel: 'clock:businessDay', lan: true, run: () => businessClock() },
     listTestSummaries: { channel: 'westgard:listTestSummaries', lan: true, run: () => westgard.listTestSummaries() },
     analyzeLevel: { channel: 'westgard:analyzeLevel', lan: true, run: (_ctx, testId, level) => westgard.analyzeLevel(testId, level) },
     // Ba dòng cấu hình luật dưới đây chỉ cần quyền ghi nhưng vẫn là việc quản
@@ -282,17 +287,8 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     getEqaRound: { channel: 'eqa:getRound', lan: true, run: (ctx, id) => { ctx.actor(); return eqa.getEqaRound(id); } },
     listEqaCorrective: { channel: 'eqa:listCorrective', lan: true, run: (ctx, scope) => { ctx.actor(); return eqa.listEqaCorrective(scope); } },
     getEqaCorrectiveEvidence: { channel: 'eqa:getCorrectiveEvidence', lan: true, run: (ctx, input) => { ctx.actor(); return eqa.getEqaCorrectiveEvidence(input); } },
-    listMethodStudies: { channel: 'method:list', lan: true, run: (ctx) => { ctx.actor(); return method.list(); } },
-    // Chọn nhanh thông tin phương pháp là nhập liệu của KTV, dùng được cả ở máy trạm.
-    listMethodQuickValues: { channel: 'method:listQuickValues', lan: true, run: (ctx, input) => { ctx.actor(); return method.listQuickValues(input); } },
-    addMethodQuickValue: { channel: 'method:addQuickValue', lan: true, run: (ctx, input) => method.addQuickListValue(input, ctx.actor()) },
-    removeMethodQuickValue: { channel: 'method:removeQuickValue', lan: true, run: (ctx, input) => method.removeQuickListValue(input, ctx.actor()) },
-    getMethodStudy: { channel: 'method:get', lan: true, run: (ctx, id) => { ctx.actor(); return method.get(id); } },
-    previewMethodWorkbook: { channel: 'method:previewWorkbook', lan: true, run: (ctx, input) => method.preview(input, ctx.actor()) },
-    getMethodEvidence: { channel: 'method:getEvidence', lan: true, run: (ctx, input) => { ctx.actor(); return method.getEvidence(input); } },
-    saveMethodStudy: { channel: 'method:save', lan: true, run: (ctx, input) => method.save(input, ctx.actor()) },
-    saveMethodPolicy: { channel: 'method:savePolicy', lan: false, run: (ctx, input) => method.savePolicy(input, ctx.actor()) },
     getEqaReport: { channel: 'eqa:getReport', lan: true, run: (ctx, scope, reviewId) => { ctx.actor(); return eqa.getEqaReport(scope, reviewId); } },
+    getEqaWorkload: { channel: 'eqa:getWorkload', lan: true, run: (ctx, scope) => { ctx.actor(); return eqa.getEqaWorkload(scope); } },
     reviewEqaReport: { channel: 'eqa:reviewReport', lan: true, run: (ctx, input) => eqa.reviewEqaReport(input, ctx.actor()) },
     getEqaSeries: { channel: 'eqa:getSeries', lan: true, run: (ctx, testId) => { ctx.actor(); return eqa.getEqaSeries(testId); } },
     listEqaAttention: { channel: 'eqa:listAttention', lan: true, run: (ctx, input) => { ctx.actor(); return eqa.listEqaAttention(input); } },
@@ -302,6 +298,8 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     cancelEqaRound: { channel: 'eqa:cancelRound', lan: true, run: (ctx, input) => eqa.cancelEqaRound(input, ctx.actor()) },
     // Lịch và hạn nộp ngoại kiểm: việc của KTV, cùng nhóm với nhập báo cáo.
     listEqaSchedule: { channel: 'eqa:listSchedule', lan: true, run: (ctx) => { ctx.actor(); return eqa.listEqaSchedule(); } },
+    // Máy trạm nhận nhắc hạn của chính tài khoản đăng nhập, dùng chung ngày nhắc trên máy chủ.
+    claimEqaReminders: { channel: 'eqa:claimReminders', lan: true, run: (ctx) => eqa.claimEqaReminders(ctx.actor()) },
     listEqaPrograms: { channel: 'eqa:listPrograms', lan: true, run: (ctx) => { ctx.actor(); return eqa.listEqaPrograms(); } },
     // KTV chọn người phụ trách ở máy trạm; chỉ trả danh tính, không mở quyền quản trị người dùng.
     listEqaAssignees: { channel: 'eqa:listAssignees', lan: true, run: (ctx) => { ctx.actor(); return eqa.listEqaAssignees(); } },
@@ -324,6 +322,12 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     returnNce: { channel: 'nce:return', lan: true, run: (ctx, input) => nce.returnNce(input, ctx.actor()) },
     cancelNce: { channel: 'nce:cancel', lan: true, run: (ctx, input) => nce.cancelNce(input, ctx.actor()) },
 
+    // Máy trạm được tra cứu, nhập xuất, ghi sổ sử dụng và đề nghị sửa. Quản trị kho làm trên máy chính.
+    getInventory: { channel: 'inventory:read', lan: true, run: (_ctx, query) => inventory.read(query) },
+    saveInventory: { channel: 'inventory:save', lan: true, run: (ctx, input) => inventory.post(input, ctx.actor()) },
+    saveInventoryAdmin: { channel: 'inventory:admin', lan: false, run: (ctx, input) => inventory.save(input, ctx.actor()) },
+    previewInventoryImport: { channel: 'inventory:preview', lan: false, run: (ctx, input) => inventory.preview(input, ctx.actor()) },
+    commitInventoryImport: { channel: 'inventory:import', lan: false, run: (ctx, input) => inventory.import(input, ctx.actor()) },
     listReagentComparisons: { channel: 'reagent:listComparisons', lan: true, run: () => reagent.listComparisons() },
     createReagentComparison: { channel: 'reagent:createComparison', lan: true, run: (ctx, input) => reagent.createComparison(input, ctx.actor()) },
     saveReagentMetadata: { channel: 'reagent:saveMetadata', lan: true, run: (ctx, input) => reagent.saveMetadata(input, ctx.actor()) },
@@ -341,6 +345,9 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     enableOperationMode: { channel: 'settings:enableOperationMode', lan: false, run: (ctx) => settings.enableOperationMode(ctx.actor()) },
 
     listPeriodLocks: { channel: 'report:listPeriodLocks', lan: true, run: () => report.listPeriodLocks() },
+    // Chỉ trả mẫu của trang được phép in, không cấp quyền đọc toàn bộ thiết lập.
+    getWestgardPrintForm: { channel: 'westgard:printForm', lan: true, run: () => report.getReportTemplateSettings().westgard },
+    getReagentPrintForm: { channel: 'reagent:printForm', lan: true, run: () => report.getReportTemplateSettings().reagent },
     getReportTemplateSettings: { channel: 'report:getTemplateSettings', lan: true, run: () => report.getReportTemplateSettings() },
     saveReportTemplateSettings: { channel: 'report:saveTemplateSettings', lan: false, run: (ctx, input) => report.saveReportTemplateSettings(input, ctx.actor()) },
     getQcMonthlyReview: { channel: 'report:getMonthlyReview', lan: true, run: (_ctx, ym) => report.getQcMonthlyReview(ym) },
@@ -348,6 +355,9 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     signQcMonthlyReview: { channel: 'report:signMonthlyReview', lan: false, run: (ctx, input) => report.signQcMonthlyReview(input, ctx.actor()) },
     lockPeriod: { channel: 'report:lockPeriod', lan: false, run: (ctx, input) => report.lockPeriod(input, ctx.actor()) },
     unlockPeriod: { channel: 'report:unlockPeriod', lan: false, run: (ctx, input) => report.unlockPeriod(input, ctx.actor()) },
+    // Máy trạm cần danh sách nhóm lô của xét nghiệm để lọc cùng báo cáo nội kiểm.
+    listIqcReportLotGroups: { channel: 'report:listIqcReportLotGroups', lan: true, run: (_ctx, testId) => report.listIqcReportLotGroups(testId) },
+    queryIqcReport: { channel: 'report:queryIqcReport', lan: true, run: (_ctx, input) => report.queryIqcReport(input) },
     queryReport: { channel: 'report:queryReport', lan: true, run: (_ctx, input) => report.queryReport(input) },
 
     getLisSettings: { channel: 'lis:getSettings', lan: true, run: (ctx) => lis.getSettings(ctx.actor()) },

@@ -6,7 +6,8 @@
 // gửi lên: một request tự dựng có thể kèm id trang mà vai trò đó không được
 // xem, và bảng `users` là nơi route guard đọc lại để quyết định cho vào.
 import { cleanText, sameText } from './text-utils';
-import { rolePageIds, selectUserPermissions } from './page-roles';
+import { canWriteRole, rolePageIds, selectUserPermissions } from './page-roles';
+import { parseUserCapabilities } from './capabilities';
 import { initialsFromName } from './name-initials';
 
 export type ValidationResult<T> = { ok: true; data: T } | { ok: false; code: string; message: string };
@@ -21,8 +22,16 @@ function cleanRole(value: unknown): Role {
   return (ROLES as readonly string[]).includes(value as string) ? (value as Role) : 'technician';
 }
 
-export interface UserCreateInput { username?: unknown; name?: unknown; initials?: unknown; role?: unknown; password?: unknown; pagePerms?: unknown }
-export interface PreparedUserCreate { username: string; name: string; initials: string; role: Role; password: string; pagePerms: string[] }
+export interface UserCreateInput { username?: unknown; name?: unknown; initials?: unknown; role?: unknown; password?: unknown; pagePerms?: unknown; capabilities?: unknown }
+export interface PreparedUserCreate { username: string; name: string; initials: string; role: Role; password: string; pagePerms: string[]; capabilities: string[] }
+
+export function validateCapabilities(requested: unknown, role: string): ValidationResult<string[]> {
+  if (!Array.isArray(requested)) return { ok: false, code: 'invalid-capabilities', message: 'Danh sách quyền nghiệp vụ không hợp lệ.' };
+  const capabilities = parseUserCapabilities(requested).sort();
+  if (capabilities.length !== new Set(requested).size) return { ok: false, code: 'invalid-capabilities', message: 'Có mã quyền nghiệp vụ không hợp lệ.' };
+  if (capabilities.length && !canWriteRole(role)) return { ok: false, code: 'viewer-capabilities', message: 'Tài khoản chỉ xem không được cấp quyền nghiệp vụ.' };
+  return { ok: true, data: capabilities };
+}
 
 /** Thu hẹp danh sách thẻ theo vai trò; KHÔNG gửi gì lên = mặc định toàn bộ
  * thẻ của vai trò đó. Chọn rỗng thì báo lỗi. */
@@ -53,14 +62,16 @@ export function validateUserCreate(input: UserCreateInput, existingUsernames: re
   }
   const perms = preparePagePerms(input.pagePerms, role);
   if (!perms.ok) return perms;
-  return { ok: true, data: { username, name, initials: initialsFromName(name), role, password, pagePerms: perms.data } };
+  const caps = validateCapabilities(input.capabilities === undefined ? [] : input.capabilities, role);
+  if (!caps.ok) return caps;
+  return { ok: true, data: { username, name, initials: initialsFromName(name), role, password, pagePerms: perms.data, capabilities: caps.data } };
 }
 
-export interface UserUpdateInput { name?: unknown; role?: unknown; active?: unknown; initials?: unknown; pagePerms?: unknown }
+export interface UserUpdateInput { name?: unknown; role?: unknown; active?: unknown; initials?: unknown; pagePerms?: unknown; capabilities?: unknown }
 /** `pagePerms` là `undefined` khi request KHÔNG gửi field đó — nghĩa là GIỮ
  * NGUYÊN giá trị đang có. Mã viết tắt luôn được tính lại từ họ tên, không tin
  * giá trị do renderer gửi lên. */
-export interface PreparedUserUpdate { name: string; role: Role; active: boolean; initials: string; pagePerms?: string[] }
+export interface PreparedUserUpdate { name: string; role: Role; active: boolean; initials: string; pagePerms?: string[]; capabilities?: string[] }
 
 export function validateUserUpdate(input: UserUpdateInput): ValidationResult<PreparedUserUpdate> {
   const name = cleanText(input.name, 200).trim();
@@ -71,6 +82,13 @@ export function validateUserUpdate(input: UserUpdateInput): ValidationResult<Pre
     const perms = preparePagePerms(input.pagePerms, role);
     if (!perms.ok) return perms;
     data.pagePerms = perms.data;
+  }
+  if (input.capabilities !== undefined) {
+    const caps = validateCapabilities(input.capabilities, role);
+    if (!caps.ok) return caps;
+    data.capabilities = caps.data;
+  } else if (role === 'viewer') {
+    data.capabilities = [];
   }
   return { ok: true, data };
 }

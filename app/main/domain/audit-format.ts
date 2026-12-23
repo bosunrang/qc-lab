@@ -20,4 +20,33 @@ export function formatAuditDetailVN(value: unknown): string {
   return String(value || '').replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (_match, year, month, day) => `${day}/${month}/${year}`);
 }
 
+const inventoryActions: Record<string, string> = {
+  'inventory.in': 'Nhập kho', 'inventory.out': 'Xuất kho', 'inventory.dispose': 'Xuất huỷ', 'inventory.item': 'Cập nhật mặt hàng',
+  'inventory.deleteItem': 'Xoá mặt hàng', 'inventory.editMovement': 'Sửa phiếu', 'inventory.deleteMovement': 'Xoá phiếu',
+  'inventory.opening': 'Chốt tồn đầu', 'inventory.count': 'Kiểm kê', 'inventory.import': 'Nhập Excel',
+  'inventory.countDraft': 'Lưu nháp kiểm kê', 'inventory.closeCount': 'Chốt kiểm kê', 'inventory.cancelCount': 'Huỷ chốt kiểm kê',
+  'inventory.cancelDispose': 'Huỷ phiếu xuất huỷ',
+  'inventory.usage': 'Ghi sổ sử dụng', 'inventory.request': 'Đề nghị sửa phiếu', 'inventory.reverse': 'Đảo phiếu',
+};
+
+export function auditActionLabel(type: string): string {
+  return Object.hasOwn(inventoryActions, type) ? inventoryActions[type] : type;
+}
+
+/** Dùng tên đã ghi tại thời điểm thao tác, kể cả khi mặt hàng đã đổi tên hoặc bị xoá. */
+export function auditInventoryTarget(type: string, detail: string, reference: string | null): string {
+  if (type === 'inventory.item' || type === 'inventory.deleteItem') {
+    return detail.replace(/^(?:Lưu|Xoá) mặt hàng · /, '').trim();
+  }
+  if (reference) return reference;
+  if (type === 'inventory.import') return 'Sổ kho Excel';
+  if (type === 'inventory.editMovement' || type === 'inventory.deleteMovement') {
+    return detail.split(' · ')[1] || '';
+  }
+  if (['inventory.in', 'inventory.out', 'inventory.dispose', 'inventory.opening', 'inventory.count', 'inventory.countDraft', 'inventory.closeCount', 'inventory.cancelCount'].includes(type)) {
+    return detail.replace(/^[^·]+ · /, '').trim();
+  }
+  return '';
+}
+
 

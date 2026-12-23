@@ -1,20 +1,19 @@
-// Gate của hệ thiết kế app (dựng lại 2026-09-18, xem docs/DESIGN-SYSTEM.md).
-//
-// Chia làm hai loại kiểm, đừng lẫn:
-//   · HỢP ĐỒNG — hình dạng của hệ thống và tương phản màu. Đây là luật cứng,
-//     sai là sai, không có baseline nào để nới.
-//   · RATCHET  — số chỗ CSS trang còn viết giá trị thô thay vì token. Việc
-//     chuyển 14 file làm theo từng đợt, nên ở đây chỉ chặn TĂNG. Sau mỗi đợt
-//     dọn thì hạ baseline xuống, không bao giờ nâng lên.
+// Quy tắc giao diện và thang giá trị dùng chung, xem docs/DESIGN-SYSTEM.md.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 import { parse as parseCss } from 'postcss';
+import { contrastRatio, flat, FONT_SIZE_TOKENS, TOKEN, tokensSrc, validTracking, validWeight, weights } from './helpers/design-tokens.mjs';
+import { cssViolations, hasRawColor, primitiveColors, references } from './helpers/css-roles.mjs';
+import { states } from '../e2e/ui-roles.mjs';
+import { column, dataMetrics, gridHeaders, headerMetrics, panelSpacing, roles, standaloneTableHeadings } from './helpers/ui-roles.mjs';
 import { readEntryPageSources, readSigmaPageSources } from './helpers/page-source.mjs';
 import { REPORT_TYPOGRAPHY_CSS } from '../main/domain/report-typography.ts';
+import { PLAIN_HTTP_PAGE } from '../main/lan/plain-http-page.ts';
 import { REPORT_PALETTE_CSS } from '../main/domain/report-palette.ts';
+import { chartLevelColor, CHART_BIAS_TEXT, CHART_LIMIT_LINE, SIGMA_CHART_COLORS } from '../renderer/lib/chart-colors.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const STYLE_DIR = join(ROOT, 'renderer/styles');
@@ -28,37 +27,11 @@ function cssFiles(dir) {
 const ALL = cssFiles(STYLE_DIR);
 const TOKENS_FILE = join(STYLE_DIR, 'tokens.css');
 const PAGE_CSS = ALL.filter((f) => f !== TOKENS_FILE);
-const tokensSrc = readFileSync(TOKENS_FILE, 'utf8');
 // Bỏ comment trước khi đếm: phần giải thích được phép nhắc lại một mã hex cũ
 // để ghi lý do, đó là tài liệu chứ không phải giá trị đang có hiệu lực.
 const pageSrc = PAGE_CSS.map((f) => readFileSync(f, 'utf8')).join('\n')
   .replace(/\/\*[\s\S]*?\*\//g, '');
 
-// Bảng token = mọi khai báo trong khối :root (nhiều token nằm chung một dòng,
-// nên không neo theo đầu dòng được).
-const rootBlock = tokensSrc.slice(tokensSrc.indexOf(':root{'), tokensSrc.indexOf('*,*::before'));
-const TOKEN = {};
-for (const m of rootBlock.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) TOKEN[m[1]] = m[2].trim();
-// Tên token khai trong Lớp 1 (primitive), tức trước dấu mốc "LỚP 2".
-const LAYER1 = new Set([...rootBlock.slice(0, rootBlock.indexOf('LỚP 2')).replace(/\/\*[\s\S]*?\*\//g, '')
-  .matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
-
-function flat(name, depth = 0) {
-  if (depth > 8) return null;
-  const v = TOKEN[name];
-  if (v === undefined) return null;
-  const m = v.match(/^var\((--[a-z0-9-]+)\)$/);
-  return m ? flat(m[1], depth + 1) : v;
-}
-
-const FONT_SIZE_TOKENS = new Set([
-  '--text-xs', '--text-sm', '--text-base', '--text-md',
-  '--text-lg', '--text-xl', '--text-2xl',
-  '--title-page', '--title-hero', '--title-panel', '--title-sub',
-  '--title-card', '--title-overline',
-  '--table-head-size', '--table-head-size-sm', '--table-body-size',
-  '--button-font-size', '--sidebar-group-font-size',
-]);
 const MANAGE_CSS = join(STYLE_DIR, 'pages', 'manage.css');
 
 function invalidFontSizes(source, file) {
@@ -145,16 +118,18 @@ test('thang chữ, độ đậm, dãn dòng, khoảng cách, bo góc đúng hìn
     ['none', 'display', 'heading', 'snug', 'body'].map((k) => TOKEN[`--leading-${k}`]),
     ['1', '1.15', '1.3', '1.4', '1.55'],
   );
+  assert.deepEqual(['display', 'tight', 'heading', 'label'].map(name => TOKEN['--tracking-' + name]),
+    ['-.03em', '-.02em', '-.01em', '.01em']);
+  assert.equal(TOKEN['--title-overline-tracking'], '.06em');
+  assert.equal(TOKEN['--table-head-tracking'], '.02em');
   // Lưới 4px + nửa bậc 2/6/10/14 cho mật độ dày. Không có số lẻ nào.
   const space = Object.entries(TOKEN)
     .filter(([k, v]) => /^--space-[0-9]/.test(k) && /px$/.test(v))
     .map(([, v]) => parseInt(v, 10));
-  assert.ok(space.length >= 11, 'thiếu bậc trong thang khoảng cách');
+  assert.deepEqual(space, [2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 56, 64]);
   for (const v of space) assert.equal(v % 2, 0, `--space-* = ${v}px là số lẻ, không thuộc lưới`);
-  assert.deepEqual(
-    ['xs', 'sm', 'md', 'lg'].map((k) => TOKEN[`--radius-${k}`]),
-    ['8px', '8px', '8px', '8px'],
-  );
+  assert.equal(flat('--radius-md'), '8px');
+  for (const k of ['xs', 'sm', 'lg']) assert.equal(TOKEN[`--radius-${k}`], 'var(--radius-md)');
 });
 
 test('tiêu đề và header bảng đi theo thang, không tự đặt cỡ', () => {
@@ -162,26 +137,100 @@ test('tiêu đề và header bảng đi theo thang, không tự đặt cỡ', ()
   // trang: header khối con trong panel là 16px ở Sigma/So sánh hoá chất, 14px
   // ở Nhập QC/Cấu hình chung, 13px ở Cài đặt. Tiêu đề hộp thoại thì 20/16/16.
   assert.deepEqual(
-    ['page', 'hero', 'panel', 'sub', 'card', 'overline'].map((k) => flat(`--title-${k}`)),
-    ['24px', '24px', '16px', '14px', '13.5px', '13px'],
-    'thang tiêu đề 6 cấp',
+    ['page', 'hero', 'expanded', 'panel', 'sub', 'card', 'overline'].map((k) => flat(`--title-${k}`)),
+    ['24px', '24px', '20px', '16px', '14px', '13.5px', '13px'],
+    'thang chữ theo vai trò tiêu đề',
   );
-  // Một hệ typography bảng; bảng gọn trong panel chỉ thu nhịp cao/đệm.
+  // Các bảng gọn giữ cùng thang chữ, chiều cao và lề tên cột.
   assert.equal(flat('--table-head-size'), '13.5px');
   assert.equal(flat('--table-head-size-sm'), '13.5px');
+  for (const key of ['--table-head-weight', '--title-panel-weight', '--title-sub-weight', '--title-card-weight']) {
+    assert.equal(flat(key), '600', key);
+  }
   assert.equal(flat('--table-body-size'), '13.5px');
   assert.equal(flat('--text-base'), '14px');
   assert.equal(flat('--text-xs'), '13px');
   assert.equal(flat('--sidebar-group-font-size'), '11px');
   assert.equal(flat('--table-header-h'), '40px');
-  assert.equal(flat('--table-header-h-sm'), '30px');
+  assert.equal(flat('--table-cell-px'), '12px');
+  assert.equal(flat('--modal-w-assay'), '940px');
   assert.equal(flat('--table-radius'), '8px', 'bảng dữ liệu chỉ bo nhẹ 8px');
   assert.equal(flat('--table-head-tracking-sm'), flat('--table-head-tracking'),
     'bảng gọn không tự đổi typography so với bảng chính');
 });
 
+test('hàng dữ liệu phân cấp theo vai trò, không phụ thuộc cách căn lề', () => {
+  assert.deepEqual(['--table-body-size', '--table-body-weight', '--table-emphasis-weight',
+    '--table-note-size', '--table-note-weight'].map(name => flat(name)), ['13.5px', '400', '700', '13px', '500']);
+  // Bắt cả bảng ít mở mà bộ dữ liệu Electron chưa có hàng.
+  parseCss(pageSrc).walkRules(rule => {
+    for (const selector of rule.selectors) {
+      if (!/(?:^|[ >])td(?:\.num)?$/.test(selector)) continue;
+      for (const { prop, value } of rule.nodes) {
+        if (prop === 'font-size') assert.equal(value, 'var(--table-body-size)', selector);
+        if (prop === 'font-weight') assert.equal(value, selector.endsWith('.num')
+          ? 'var(--table-emphasis-weight)' : 'var(--table-body-weight)', selector);
+      }
+    }
+  });
+});
+
+test('tiêu đề và hàng dữ liệu dùng chung chiều cao và lề theo vai trò', () => {
+  for (const [name, px] of Object.entries({
+    '--panel-content-gap': 16, '--panel-padding': 20, '--field-label-gap': 6,
+    '--panel-header-h': 48, '--subpanel-header-h': 44, '--panel-header-px': 20, '--panel-header-py': 8,
+    '--toolbar-gap': 8, '--toolbar-group-gap': 24, '--split-header-px': 12, '--subpanel-header-px': 16,
+    '--modal-padding': 20, '--modal-header-py': 16, '--control-h': 36, '--control-h-compact': 32,
+  })) assert.equal(flat(name), px + 'px', name);
+  assert.equal(TOKEN['--standalone-heading-px'], 'var(--space-0)');
+  assert.equal(flat('--standalone-heading-px'), '0');
+  assert.equal(TOKEN['--toolbar-h'], 'calc(var(--control-h) + 2 * var(--panel-header-py) + 1px)');
+  assert.equal(TOKEN['--modal-header-h'], 'calc(var(--control-h-compact) + 2 * var(--modal-header-py) + 1px)');
+
+  const styles = new Map();
+  parseCss(pageSrc).walkRules(rule => {
+    for (const selector of rule.selectors) {
+      const style = styles.get(selector) ?? {};
+      // Kiểm tra cả các quy tắc ghi đè ở trang ít mở. Ô thông báo trống
+      // của Westgard không phải một bản ghi. Căn dọc do từng bảng chọn.
+      const dataCell = /(?:^|[\s>])(?:td(?=[.:#\[]|$)|:is\(th,td\))[^\s>+~]*$/.test(selector)
+        && !selector.includes('::') && selector !== '.wg-table td.wg-table-empty';
+      for (const { prop, value } of rule.nodes) {
+        if (!prop) continue;
+        if (dataCell && prop.startsWith('padding')) {
+          const standard = prop === 'padding' ? 'var(--table-cell-py) var(--table-cell-px)'
+            : /-(?:inline|left|right)/.test(prop) ? 'var(--table-cell-px)' : 'var(--table-cell-py)';
+          assert.equal(value, standard, selector + ' / ' + prop);
+        }
+        if (prop === 'padding') {
+          const [top, right = top, bottom = top, left = right] = value.split(/\s+/);
+          Object.assign(style, { 'padding-left': left, 'padding-right': right, 'padding-top': top, 'padding-bottom': bottom });
+        } else style[prop] = value;
+        if (isColumnHeader(selector) && prop === 'height') assert.equal(value, 'var(--table-header-h)', selector);
+      }
+      styles.set(selector, style);
+    }
+  });
+  for (const { selectors, tokens } of [...headerMetrics, ...dataMetrics]) {
+    for (const selector of selectors) {
+      const style = styles.get(selector);
+      assert.ok(style, selector);
+      for (const [prop, name] of Object.entries(tokens)) {
+        // Một số biến thể chỉ thay chiều cao, lề vẫn lấy từ lớp cơ sở.
+        const base = {
+          '.panel>.panel-head:first-child:has(input,select,button,.btn)': '.panel>.panel-head:first-child',
+          '.eqa-schedule-rail>.panel-head:first-child': '.panel>.panel-head:first-child',
+          '.range-summary-header:has(.dayseg)': '.entry-secondary-summary',
+          '.stock-item-recent .rcfg-toolbar': '.stock-item-detail .rcfg-toolbar',
+        }[selector];
+        assert.equal(style[prop] ?? styles.get(base)?.[prop], 'var(' + name + ')', selector + ' / ' + prop);
+      }
+    }
+  }
+});
+
 test('cỡ chữ trong stylesheet giao diện dùng đúng token đã định', () => {
-  const bad = PAGE_CSS.flatMap((file) => invalidFontSizes(readFileSync(file, 'utf8'), file)
+  const bad = ALL.flatMap((file) => invalidFontSizes(readFileSync(file, 'utf8'), file)
     .map((declaration) => `${relative(ROOT, file)}:${declaration.source.start.line}: ${declaration}`));
   assert.deepEqual(bad, [], 'dùng một bậc của thang, đừng thêm tên cỡ chữ mới');
 });
@@ -212,7 +261,7 @@ test('bộ kiểm cỡ chữ nhận khai báo CSS lồng, bỏ qua chú thích v
     ['.a', '.b', '.c', '.d', '.e', '.f', '.g', '.h', '.i']);
 });
 
-test('hai mật độ bảng không bị rule trang ghi đè ngược', () => {
+test('tiêu đề bảng thường và bảng gọn dùng đúng kích thước quy định', () => {
   const source = (name) => readFileSync(join(STYLE_DIR, 'pages', name), 'utf8');
   const manage = source('manage.css');
   const sigma = source('sigma.css');
@@ -224,34 +273,35 @@ test('hai mật độ bảng không bị rule trang ghi đè ngược', () => {
     'toàn bộ control trong Cấu hình dùng mật độ 36px, không kéo theo modal');
   assert.match(manage, /\.target-head\{[^}]*font-size:var\(--table-head-size\)[^}]*letter-spacing:var\(--table-head-tracking\)/);
   assert.match(sigma, /\.sg-design-table th\{[^}]*height:var\(--table-header-h\)[^}]*font-size:var\(--table-head-size\)[^}]*letter-spacing:var\(--table-head-tracking\)/);
-  assert.match(sigma, /\.sg-design-table td\{[^}]*height:var\(--table-row-h\)[^}]*vertical-align:middle/);
+  assert.match(sigma, /\.sg-design-table td\{[^}]*height:var\(--table-row-h\)/);
   assert.match(sigma, /\.sg-level-matrix-head\{[^}]*min-height:var\(--table-header-h\)[^}]*font-size:var\(--table-head-size\)[^}]*letter-spacing:var\(--table-head-tracking\)/,
     'workspace kỳ dùng header dữ liệu chuẩn 40px/13.5px');
-  assert.match(sigma, /\.sg-period-history-item\.is-selected\{[^}]*border-color:var\(--accent-border\)[^}]*border-left:3px solid var\(--accent\)[^}]*background:var\(--accent-surface\)[^}]*color:var\(--text-accent\);\}/,
-    'kỳ đang chọn dùng vạch active teal 3px cùng viền và nền accent chung');
+  assert.match(sigma, /\.sg-period-history-item\.is-selected\{[^}]*border-color:var\(--accent-border\)[^}]*border-left:3px solid var\(--accent\)[^}]*color:var\(--text-accent\);\}/,
+    'kỳ đang chọn giữ vạch xanh 3px, viền và chữ nhấn');
   assert.match(sigma, /\.sg-level-input-row input\.sg-number\{[^}]*height:var\(--control-h\)[^}]*font-size:var\(--text-base\)[^}]*font-weight:var\(--weight-normal\)/,
     'CV/Bias trong hàng dữ liệu Sigma dùng control 36px, cân với bảng đọc');
   assert.match(sigma, /\.sg-level-input-row \.btn\{height:var\(--control-h\);min-height:var\(--control-h\);\}/,
-    'nút cạnh ô CV/Bias cùng dùng token hàng dữ liệu 36px');
-  assert.match(sigma, /\.sg-period-history-list\{[^}]*grid-auto-rows:58px[^}]*max-height:244px[^}]*overflow-y:auto/,
+    'nút cạnh ô CV/Bias cùng dùng token điều khiển 36px');
+  assert.match(sigma, /\.sg-add-period-picker label\{[^}]*gap:var\(--field-label-gap\)/);
+  assert.match(sigma, /\.sg-period-history-list\{[^}]*grid-auto-rows:var\(--table-row-h\)[^}]*max-height:calc\(4 \* var\(--table-row-h\) \+ 3 \* var\(--space-1\)\)[^}]*overflow-y:auto/,
     'lịch sử kỳ hiển thị tối đa bốn mục rồi cuộn nội bộ, không kéo dài panel');
   assert.doesNotMatch(readSigmaPageSources(), /Ngân sách MU/,
     'MU chỉ được đánh giá ở bảng chi tiết bên dưới, không lặp lại trong workspace Sigma');
   assert.doesNotMatch(readSigmaPageSources(), /<aside className="sg-period-history"/,
     'lịch sử kỳ không dùng thẻ aside vì selector sidebar toàn cục sẽ biến nó thành nền tối cao toàn viewport');
-  // Cohort và cặp mẫu là bảng phụ: cùng chữ 13.5px/.02em, chỉ header 30px.
+  // Bảng phụ cũng giữ hàng tên cột cao 40 px.
   for (const selector of ['\\.sg-cohort-table th']) {
-    assert.match(sigma, new RegExp(`${selector}\\{[^}]*font-size:var\\(--table-head-size-sm\\)[^}]*letter-spacing:var\\(--table-head-tracking-sm\\)[^}]*height:var\\(--table-header-h-sm\\)`));
+    assert.match(sigma, new RegExp(`${selector}\\{[^}]*font-size:var\\(--table-head-size-sm\\)[^}]*letter-spacing:var\\(--table-head-tracking-sm\\)[^}]*height:var\\(--table-header-h\\)`));
   }
   assert.match(sigma, /\.sg-eqa-table th\{[^}]*height:var\(--table-header-h\)[^}]*font-size:var\(--table-head-size\)[^}]*letter-spacing:var\(--table-head-tracking\)/);
   assert.match(sigma, /\.sg-eqa-del\{min-width:0;margin:0 auto;\}/);
   assert.match(sigma, /\.sg-eqa-table td input\[type=number\]\{[^}]*width:min\(100%,120px\)[^}]*height:var\(--control-h\)[^}]*margin:0 auto;/);
-  assert.match(reagent, /\.rc-pair-head \{[^}]*min-height:\s*var\(--table-header-h-sm\)[^}]*font-size:\s*var\(--table-head-size-sm\)[^}]*letter-spacing:\s*var\(--table-head-tracking-sm\)/);
+  assert.match(reagent, /\.rc-pair-head \{[^}]*min-height:\s*var\(--table-header-h\)[^}]*font-size:\s*var\(--table-head-size-sm\)[^}]*letter-spacing:\s*var\(--table-head-tracking-sm\)/);
   const westgard = source('westgard.css');
   assert.match(
     westgard,
-    /\.wg-guide th,\.wg-guide td\{[^}]*padding:var\(--table-cell-py\) var\(--table-cell-px-compact\)[^}]*font-size:var\(--table-body-size\)/,
-    'bảng hướng dẫn Westgard dùng chiều cao hàng chuẩn: padding dọc 10px, ngang gọn 8px',
+    /\.wg-guide th,\.wg-guide td\{[^}]*padding:var\(--table-cell-py\) var\(--table-cell-px\)/,
+    'bảng hướng dẫn Westgard dùng đệm chuẩn của bảng',
   );
   assert.match(
     westgard,
@@ -268,6 +318,253 @@ test('hai mật độ bảng không bị rule trang ghi đè ngược', () => {
     /\.wg-observed-meta\{color:var\(--text-secondary\);font-weight:var\(--weight-semibold\);\}/,
     'thống kê quan sát ở tiêu đề mức là thông tin phụ, không lấn át Mean/SD đích',
   );
+});
+
+// Bỏ qua chú thích nổi và dòng chia nhóm trong thân bảng.
+function isColumnHeader(selector) {
+  return /(?:^|[\s>])th(?=[.:#\[]|$)[^\s>+~]*$/.test(selector)
+    && !selector.includes('::');
+}
+
+test('giữ màu nền và màu chữ chuẩn của từng loại tiêu đề', () => {
+  assert.equal(flat('--surface-page-header'), '#ffffff');
+  assert.equal(flat('--surface-section-header'), '#fbfcfd');
+  assert.equal(TOKEN['--drawer-header-bg'], 'var(--surface-section-header)');
+  assert.equal(flat('--table-title-bg'), flat('--surface-section-header'));
+  assert.equal(flat('--table-head-bg'), '#edf2f4');
+  assert.equal(TOKEN['--table-head-ink'], 'var(--text-tertiary)');
+  assert.equal(flat('--surface'), '#ffffff');
+  assert.equal(flat('--title-page-weight'), '700');
+  assert.equal(flat('--button-font-weight'), '600');
+  assert.equal(flat('--button-font-size'), '14px');
+});
+
+test('màu hàng bảng, lưới và danh sách thống nhất theo trạng thái', () => {
+  assert.equal(flat('--table-row-bg'), '#ffffff');
+  assert.equal(flat('--table-row-hover-bg'), '#eff8f7');
+  assert.equal(flat('--table-row-selected-bg'), '#e2f1f0');
+  const merged = ':is(.monthly-review-table,.eqa-schedule-list) tbody tr';
+  const rows = ['tbody tr', '.target-row', '.assay-rule-row', '.rc-pair-row', '.sg-level-row',
+    '.tnode', '.mrow', '.refrow', '.sg-period-history-item', '.eqa-assay-item'];
+  const selected = ['tbody tr.is-selected', 'tbody tr[aria-selected="true"]', '.tn-config.on', '.mrow.on',
+    '.sg-period-history-item.is-selected', '.eqa-assay-item.is-selected',
+    '.stock-count-grid tbody tr:has(>td:first-child>input[type=checkbox]:checked)',
+    '.stock-control-table tbody tr:has(>td:first-child>input[type=checkbox]:checked)',
+    '.stock-table tbody tr.stock-current', '.stock-table tbody tr:has(.stock-inspect[aria-expanded=true])',
+    '.config-shell-main .history-table tbody tr:has(.row-action[aria-expanded="true"])'];
+  const backgrounds = new Map();
+  parseCss(pageSrc).walkDecls(/^background(?:-color)?$/, decl => {
+    for (const selector of decl.parent.selectors) {
+      backgrounds.set(selector, decl.value);
+      // Bảng có ô gộp chỉ tô các ô thuộc riêng dòng đang trỏ.
+      if (selector === merged + ':hover') continue;
+      const row = rows.find(row => selector.endsWith(row) || selector.endsWith(row + ':hover'));
+      if (row) assert.equal(decl.value, selector.endsWith(':hover') ? 'var(--table-row-hover-bg)' : 'var(--table-row-bg)', selector);
+    }
+  });
+  for (const row of rows) {
+    assert.equal(backgrounds.get(row), 'var(--table-row-bg)', row);
+    assert.equal(backgrounds.get(row + ':hover'), 'var(--table-row-hover-bg)', row);
+  }
+  for (const row of selected) assert.equal(backgrounds.get(row), 'var(--table-row-selected-bg)', row);
+  assert.equal(backgrounds.get(merged + ':hover'), 'var(--table-row-bg)');
+  const single = 'td:is(:not([rowspan]),[rowspan="1"])';
+  const hover = [...backgrounds.keys()].find(s => s.replace(/\s+>/g, '>') ===
+    merged + ':has(>' + single + ':hover)>' + single + ':not(.monthly-review-attention)');
+  assert.equal(backgrounds.get(hover), 'var(--table-row-hover-bg)');
+});
+
+test('phân tách màu của đường chia, điều khiển, trạng thái và biểu đồ', () => {
+  const styles = new Map();
+  parseCss(pageSrc).walkDecls(d => {
+    if (!d.parent.selectors) return;
+    if (d.prop.startsWith('border')) {
+      assert.doesNotMatch(d.value, /var\(--(?:border(?:-subtle)?|text-[\w-]+)\)/, d.parent.selector);
+    }
+    if (d.prop === 'color') assert.doesNotMatch(d.value, /var\(--accent-active\)/, d.parent.selector);
+    if (d.value.includes('var(--text-disabled)')) {
+      for (const selector of d.parent.selectors) assert.match(selector, /:disabled|aria-disabled|\.is-disabled/, selector);
+    }
+    if (/\.(?:tag|alert|pill|count)\b/.test(d.parent.selector)) {
+      assert.doesNotMatch(d.value, /var\(--chart-/, d.parent.selector);
+    }
+    for (const selector of d.parent.selectors) styles.set(selector + '/' + d.prop, d.value);
+  });
+  const expect = (selector, prop, token) => assert.equal(styles.get(selector + '/' + prop), 'var(' + token + ')', selector);
+  expect('.confirm-modal-actions', 'background', '--modal-footer-bg');
+  expect('.eqa-analysis-layer', 'background', '--surface-interactive-overlay');
+  expect('.sg-eqa-summary .sg-eqa-average', 'color', '--accent-text');
+  expect('.sg-mu-within', 'color', '--success-text');
+  expect('.qc-add-run-btn', 'color', '--accent-text');
+  expect('.eqa-cal-day.is-out', 'color', '--text-tertiary');
+  expect('.eqa-zcell.is-empty', 'color', '--text-tertiary');
+  expect('.eqa-zcell.is-empty .eqa-cell-button:disabled', 'color', '--text-disabled');
+  expect('.tag.warn[data-due="soon"]', 'background', '--due-soon-bg');
+  expect('.tag.warn[data-due="today"]', 'background', '--due-today-bg');
+  for (const name of ['--due-soon-bg', '--due-today-bg']) {
+    assert.match(TOKEN[name], /var\(--warning-/);
+    assert.doesNotMatch(TOKEN[name], /--chart-/);
+  }
+});
+
+test('ô chọn, gợi ý và menu thao tác dùng chung màu dropdown theo trạng thái', () => {
+  assert.equal(TOKEN['--dropdown-bg'], 'var(--surface)');
+  assert.equal(TOKEN['--dropdown-ink'], 'var(--text-primary)');
+  assert.equal(TOKEN['--dropdown-hover-bg'], 'var(--surface-subtle)');
+  assert.equal(TOKEN['--dropdown-hover-ink'], 'var(--accent)');
+  assert.equal(TOKEN['--dropdown-selected-bg'], 'var(--accent)');
+  assert.equal(TOKEN['--dropdown-selected-ink'], 'var(--on-accent)');
+  assert.equal(TOKEN['--dropdown-disabled-ink'], 'var(--text-disabled)');
+  const css = parseCss(readFileSync(join(STYLE_DIR, 'app.css'), 'utf8'));
+  const check = (selector, background, ink) => {
+    const properties = {};
+    css.walkRules(selector, rule => rule.walkDecls(decl => { properties[decl.prop] = decl.value; }));
+    if (background) assert.equal(properties.background, 'var(' + background + ')', selector);
+    if (ink) assert.equal(properties.color, 'var(' + ink + ')', selector);
+    return properties;
+  };
+  for (const selector of ['select::picker(select)', '.search-select-menu', '.dropdown-actions']) {
+    const menu = check(selector, '--dropdown-bg');
+    assert.equal(menu.border, '1px solid var(--surface-border)', selector);
+    assert.equal(menu['box-shadow'], 'none', selector);
+  }
+  for (const selector of ['option', '.search-select-option', '.dropdown-actions>button']) {
+    check(selector, '--dropdown-bg', '--dropdown-ink');
+  }
+  for (const selector of ['option:is(:hover,:focus-visible)', '.search-select-option:is(:hover,:focus-visible,.is-active)',
+    '.dropdown-actions>button:is(:hover,:focus-visible):enabled']) {
+    check(selector, '--dropdown-hover-bg', '--dropdown-hover-ink');
+  }
+  for (const selector of ['option:checked', '.search-select-option[aria-selected=true]']) {
+    check(selector, '--dropdown-selected-bg', '--dropdown-selected-ink');
+  }
+  check('option:disabled', '--dropdown-bg', '--dropdown-disabled-ink');
+  check('.dropdown-actions>button:disabled', null, '--dropdown-disabled-ink');
+});
+
+test('CSS trang không đổi màu dropdown hoặc trả danh sách về kiểu của hệ điều hành', () => {
+  const selector = /(?:^|[ >,(+~])(?:select|option)\b|\.(?:dropdown-actions|more-actions-list|search-select-(?:option|menu)|assay-machine-select|panel-test-select)\b|\[role=["']?(?:option|listbox)\b/;
+  const violations = [];
+  for (const file of cssFiles(join(STYLE_DIR, 'pages'))) {
+    parseCss(readFileSync(file, 'utf8')).walkDecls(/^(?:background(?:-color)?|color|(?:-webkit-)?appearance)$/, decl => {
+      for (const part of decl.parent.selectors) {
+        // Không tính màu của khung cha hoặc phần trang trí mũi tên. Vẫn kiểm tra ::picker(select).
+        const target = part.replace(/:has\([^)]*\)/g, '');
+        if (selector.test(target) && !/::(?:before|after|picker-icon)$/.test(target)) {
+          violations.push(relative(STYLE_DIR, file) + ' ' + part + ' ' + decl);
+        }
+      }
+    });
+  }
+  assert.deepEqual(violations, []);
+  const renderer = join(ROOT, 'renderer');
+  for (const file of readdirSync(renderer, { recursive:true }).filter(file => file.endsWith('.tsx'))) {
+    assert.doesNotMatch(readFileSync(join(renderer, file), 'utf8'), /<datalist\b/i,
+      file + ' cần dùng SuggestionField để giữ được màu danh sách gợi ý');
+  }
+});
+
+test('CSS gắn đúng token chữ và màu theo vai trò, kể cả khi hai token cùng giá trị', () => {
+  const styles = new Map();
+  const css = parseCss(pageSrc);
+  css.walkDecls(/^(?:font-size|font-weight|color|background(?:-color)?)$/i, decl => {
+    const prop = decl.prop.toLowerCase() === 'background' ? 'background-color' : decl.prop.toLowerCase();
+    const token = /^var\(\s*(--[\w-]+)\s*\)$/.exec(decl.value)?.[1];
+    for (const selector of decl.parent.selectors) {
+      const style = styles.get(selector) ?? {};
+      style[prop] = token;
+      styles.set(selector, style);
+      if (isColumnHeader(selector) || gridHeaders.includes(selector)) {
+        const compact = prop === 'font-size' && token === '--table-head-size-sm';
+        if (!compact) assert.equal(token, column[prop], `${selector} / ${prop}`);
+      }
+      if (selector.endsWith('h2.panel-title:first-child') && prop.startsWith('font-')) {
+        assert.equal(token, prop === 'font-size' ? '--title-panel' : '--title-panel-weight', selector);
+      }
+    }
+  });
+  for (const { selectors, tokens } of roles) {
+    for (const selector of selectors) {
+      for (const [prop, name] of Object.entries(tokens)) {
+        assert.ok(TOKEN[name], name);
+        assert.equal(styles.get(selector)?.[prop], name, `${selector} / ${prop}`);
+      }
+    }
+  }
+  // Tựa trên bản xem trước biểu mẫu ngoại kiểm giữ kiểu chữ của bản in.
+  for (const [selector, style] of styles) {
+    const size = style['font-size'];
+    if (!size?.startsWith('--title-') || selector === '.eqa-paper .eqa-paper-title') continue;
+    const weight = size === '--title-hero' ? '--title-page-weight' : size + '-weight';
+    assert.equal(style['font-weight'], weight, selector);
+  }
+});
+
+test('nhóm nút trên các thanh công cụ dùng khoảng cách theo vai trò', () => {
+  for (const selector of ['.wg-export-actions', '.sg-data-head-actions', '.eqa-report-actions', '.report-actions', '.rc-toolbar-primary > div']) {
+    assert.equal(styleOf(selector).gap, 'var(--toolbar-gap)', selector);
+  }
+  assert.equal(styleOf('.rc-toolbar-selcol select')['font-weight'], undefined, 'ô chọn hoá chất kế thừa độ đậm của select');
+});
+
+test('bộ chọn tháng và nút về hôm nay dùng một khai báo kích thước chung', () => {
+  const selectors = ['.qc-month-picker select', '.qc-current-month', '.qc-today-jump'];
+  for (const prop of ['height', 'min-height', 'font-size', 'padding']) {
+    const rules = new Set();
+    colorRules.walkDecls(prop, decl => {
+      if (decl.parent.selectors?.some(s => selectors.includes(s))) rules.add(decl.parent);
+    });
+    assert.equal(rules.size, 1, prop);
+    const [rule] = rules;
+    assert.ok(selectors.every(s => rule.selectors.includes(s)), prop);
+  }
+  assert.equal(styleOf('.qc-current-month').height, 'var(--control-h-compact)');
+});
+
+test('khung kho xếp dọc và tiêu đề ngoại kiểm dùng đúng token theo bố cục', () => {
+  assert.equal(styleOf('.stock-overview').gap, 'var(--panel-stack-gap)');
+  assert.equal(flat('--title-expanded-weight'), '700');
+  for (const [selector, role] of [['.eqa-analysis-heading h2', 'panel'], ['.eqa-analysis-drawer[data-expanded=true] .eqa-analysis-heading h2', 'expanded']]) {
+    const title = styleOf(selector);
+    assert.equal(title['font-size'], 'var(--title-' + role + ')');
+    assert.equal(title['font-weight'], 'var(--title-' + role + '-weight)');
+  }
+});
+
+test('nền nút nguy hiểm độc lập với màu chữ ở cả ba trạng thái', () => {
+  assert.equal(TOKEN['--button-danger-bg'], 'var(--red-600)');
+  for (const state of ['', 'hover', 'active']) {
+    const selector = '.btn.danger' + (state ? ':' + state + ':not(:disabled)' : '');
+    const token = '--button-danger' + (state ? '-' + state : '') + '-bg';
+    assert.equal(styleOf(selector).background, 'var(' + token + ')', selector);
+    assert.doesNotMatch(TOKEN[token], /--danger-text/);
+  }
+});
+
+test('vai trò chỉ có trong luồng nghiệp vụ phải có ca Electron gọi phép đo', () => {
+  const dir = join(ROOT, 'e2e');
+  const scenarios = readdirSync(dir).filter(file => file.endsWith('.e2e.mjs'))
+    .map(file => readFileSync(join(dir, file), 'utf8')).join('\n');
+  const measured = new Set([...scenarios.matchAll(/await checkRoles\(page, '([^']+)'\)/g)].map(m => m[1]));
+  assert.deepEqual(measured, new Set(Object.keys(states)));
+  const selectors = new Set([...roles, ...headerMetrics, ...dataMetrics].flatMap(rule => rule.selectors));
+  for (const selector of Object.values(states).flat()) assert.ok(selectors.has(selector), selector);
+});
+
+test('trang hướng dẫn Firebase dùng token và stylesheet riêng', () => {
+  const guide = readFileSync(join(ROOT, 'renderer/firebase-guide.html'), 'utf8');
+  assert.match(guide, /href="\.\/styles\/tokens\.css"/);
+  assert.match(guide, /href="\.\/styles\/firebase-guide\.css"/);
+  assert.doesNotMatch(guide, /<style\b|\sstyle\s*=/i);
+});
+
+test('CSS trang không định nghĩa lại token hệ thống để đổi kiểu cục bộ', () => {
+  parseCss(pageSrc).walkDecls(/^--/, decl => {
+    if (!Object.hasOwn(TOKEN, decl.prop)) return;
+    const selector = decl.parent.selector;
+    if (decl.prop === '--focus-ring' && selector.includes('[aria-invalid="true"]') && decl.value === 'var(--danger-accent)') return;
+    assert.fail(`${selector} ghi đè ${decl}`);
+  });
 });
 
 test('bản đồ z dùng đúng chữ tiêu đề cột của bảng hệ thống', () => {
@@ -325,7 +622,7 @@ test('Six Sigma dùng trực tiếp danh mục QC, không giữ bộ chọn theo
   const sigmaPage = readSigmaPageSources();
   const sigma = readFileSync(join(STYLE_DIR, 'pages', 'sigma.css'), 'utf8');
 
-  assert.match(sigmaPage, /const testOptions = useMemo\(\(\) => tests\.map\(/,
+  assert.match(sigmaPage, /const testOptions = useMemo\(\(\) => \{[\s\S]*?return tests\.map\(\(item\): SearchSelectOption => \(\{\s*value: item\.id, label: sigmaTestLabel\(item\)/,
     'tất cả xét nghiệm từ Cấu hình chung đều hiện trong Six Sigma');
   assert.doesNotMatch(sigmaPage, /SigmaTrackingModal|trackingPickerOpen|setTracking\(/,
     'không còn luồng thêm hoặc gỡ xét nghiệm riêng trong Six Sigma');
@@ -333,10 +630,12 @@ test('Six Sigma dùng trực tiếp danh mục QC, không giữ bộ chọn theo
     'không giữ CSS chết của hộp chọn theo dõi đã bỏ');
   assert.doesNotMatch(sigmaPage, /<label>Tên xét nghiệm<\/label>/,
     'tên xét nghiệm đã thể hiện ở selector, không lặp lại ở trường chỉ đọc');
-  assert.match(sigma, /\.sg-setup-heading \+ \.sg-control-row,\.sg-setup-fields\{display:grid;grid-template-columns:minmax\(0,1\.4fr\) minmax\(0,\.4fr\) minmax\(0,\.6fr\);/,
-    'hai hàng thiết lập Sigma dùng chung lưới, ô đơn vị nhỏ hơn ô thiết bị');
-  assert.match(sigma, /\.sg-setup-fields \.sg-tea-source\{grid-column:1;\}/);
-  assert.match(sigma, /\.sg-setup-fields \.sg-tea-input\{grid-column:2 \/ span 2;\}/);
+  assert.match(sigmaPage, /<MachineFilter id="sgMachineSelect"[\s\S]*?className="field sg-test-picker"[\s\S]*?className="field sg-unit-field"/,
+    'hàng chọn máy, xét nghiệm và đơn vị theo đúng thứ tự thao tác');
+  assert.match(sigma, /\.sg-control-row,\.sg-setup-fields\{grid-template-columns:minmax\(158px,\.6fr\) minmax\(0,1\.4fr\) minmax\(140px,\.4fr\);/,
+    'hàng xét nghiệm và hàng TEa dùng chung lưới ba cột');
+  assert.match(sigma, /\.sg-setup-fields \.sg-tea-source\{grid-column:1 \/ span 2;\}/);
+  assert.match(sigma, /\.sg-setup-fields \.sg-tea-input\{grid-column:3;\}/);
   assert.match(sigmaPage, /<div className="field sg-unit-field"><label htmlFor="sg-unit">Đơn vị<\/label>/,
     'đơn vị nằm trong hàng nhận diện xét nghiệm');
   assert.match(sigmaPage, /const sigmaTestLabel = \(item: typeof tests\[number\]\) => \{[\s\S]*?item\.instrument_id[\s\S]*?`\$\{item\.name\} — \$\{machine\}`/,
@@ -384,13 +683,10 @@ test('bảng Nhập QC: sàn bề rộng không đổi theo cửa sổ, chiều 
 });
 
 test('sidebar tự thu gọn ở cửa sổ hẹp: đúng bề rộng và còn tên truy cập', () => {
-  const app = readFileSync(join(STYLE_DIR, 'app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const shell = readFileSync(join(ROOT, 'renderer/components/AppShell.tsx'), 'utf8');
-  // Rule thu gọn phải đủ độ đặc hiệu để thắng `.app-shell:not(.nav-collapsed)` của ngưỡng 1280px.
-  assert.match(app, /@media\(max-width:1050px\)\{\.app-shell:not\(\.nav-collapsed\)\{grid-template-columns:var\(--sidebar-collapsed-width\)/,
-    'ngưỡng 1050px phải thật sự thu cột sidebar về bề rộng thu gọn');
-  assert.match(app, /@media\(max-width:1050px\)\{[^@]*\.nav-label[^{]*\{display:none;/, 'ngưỡng 1050px ẩn nhãn điều hướng');
-  assert.match(shell, /NAV_ICON_ONLY_QUERY = '\(max-width: 1050px\)'/, 'AppShell theo dõi đúng ngưỡng CSS ẩn nhãn');
+  assert.equal(styleOf('.app-shell.nav-collapsed')['grid-template-columns'], 'var(--sidebar-collapsed-width) minmax(0,1fr)');
+  assert.equal(styleOf('.nav-collapsed #primary-navigation :is(.nav-group,.nav-label)').display, 'none');
+  assert.match(shell, /NAV_ICON_ONLY_QUERY = '\(max-width: 1050px\)'/);
   assert.match(shell, /title=\{iconOnly \? item\.label : undefined\} aria-label=\{iconOnly \? item\.label : undefined\}/,
     'mục điều hướng chỉ còn icon phải có tooltip và tên truy cập');
 });
@@ -451,7 +747,7 @@ test('mật độ control dùng token component, không viết lại số chuẩ
 
 test('mọi var() trong CSS đều có định nghĩa và không tham chiếu vòng', () => {
   // Màu Sigma và độ rộng người dùng kéo được đặt inline từ renderer.
-  const RUNTIME = new Set(['--sg-color', '--eqa-evidence-width']);
+  const RUNTIME = new Set(['--sg-color', '--eqa-evidence-width', '--lot-columns']);
   // Token bản in được khai trong CSS độc lập, không đưa vào cascade giao diện.
   const printTokens = new Set([...(REPORT_TYPOGRAPHY_CSS + REPORT_PALETTE_CSS).matchAll(/(--report-[a-z-]+)\s*:/g)].map((match) => match[1]));
   const missing = new Set();
@@ -461,9 +757,9 @@ test('mọi var() trong CSS đều có định nghĩa và không tham chiếu v�
     const path = join(dir, entry.name);
     return entry.isDirectory() ? codeFiles(path) : /\.tsx?$/.test(entry.name) ? [path] : [];
   });
-  for (const file of [...ALL, ...cssFiles(join(ROOT, 'renderer/print')), ...codeFiles(join(ROOT, 'renderer'))]) {
-    for (const m of readFileSync(file, 'utf8').matchAll(/var\((--[a-z0-9-]+)/g)) {
-      if (!(m[1] in TOKEN) && !RUNTIME.has(m[1]) && !(!ALL.includes(file) && printTokens.has(m[1]))) missing.add(`${relative(ROOT, file)}: ${m[1]}`);
+  for (const file of [...ALL, join(ROOT, 'license-issuer/styles.css'), ...cssFiles(join(ROOT, 'renderer/print')), ...codeFiles(join(ROOT, 'renderer'))]) {
+    for (const name of references(readFileSync(file, 'utf8'))) {
+      if (!(name in TOKEN) && !RUNTIME.has(name) && !(!ALL.includes(file) && printTokens.has(name))) missing.add(`${relative(ROOT, file)}: ${name}`);
     }
   }
   assert.deepEqual([...missing], [], 'var() trỏ vào token không tồn tại — trình duyệt bỏ qua cả khai báo');
@@ -472,29 +768,438 @@ test('mọi var() trong CSS đều có định nghĩa và không tham chiếu v�
   }
 });
 
+// Đối chiếu cả tên token để hai vai trò cùng mã màu không thể thay thế nhau.
+const colorRules = parseCss(pageSrc);
+function styleOf(selector) {
+  const style = {};
+  colorRules.walkRules(rule => {
+    if (rule.selectors.includes(selector)) rule.walkDecls(d => { style[d.prop] = d.value; });
+  });
+  return style;
+}
+
+test('Nhập QC phân biệt ngày hiện tại, lô song song, điểm bị loại theo lần chạy và ô nhập', () => {
+  assert.equal(styleOf('.qc-sheet tbody tr.today').background, 'var(--qc-today-bg)');
+  assert.equal(styleOf('.qc-sheet .qc-parallel-cell').background, 'var(--qc-parallel-bg)');
+  assert.equal(styleOf('.qc-parallel-label').color, 'var(--qc-parallel-text)');
+  for (const selector of ['.qc-table-card.qc-parallel-card', '.lj-mini.lj-mini-parallel']) {
+    assert.equal(styleOf(selector)['border-color'], 'var(--qc-parallel-border)');
+  }
+  assert.equal(styleOf('.qc-value-cell.run-excluded')['border-color'], 'var(--qc-excluded-border)');
+  assert.equal(styleOf('.qc-sheet input.qc-inline-input').color, 'var(--text-primary)');
+  assert.equal(styleOf('.qc-inline-input:hover:not(:disabled,:focus)')['border-color'], 'var(--control-hover-border)');
+  assert.ok(contrastRatio('--qc-parallel-text', '--qc-parallel-bg') >= 4.5);
+});
+
+test('Westgard giữ nền trắng cho lô cũ, tách tên lô khỏi màu kết luận', () => {
+  assert.equal(styleOf('.panel.wg-prev-lot').background, 'var(--surface)');
+  assert.equal(styleOf('.panel.wg-prev-lot .wg-lot-name').color, 'var(--text-archived)');
+  assert.equal(styleOf('.wg-lot-name.is-current').color, 'var(--text-accent)');
+  assert.equal(styleOf('.wg-level-meta')['flex-wrap'], 'wrap');
+  assert.equal(styleOf('.wg-level-meta>span+span')['border-left'], '1px solid var(--surface-divider)');
+  assert.ok(contrastRatio('--text-archived', '--surface-section-header') >= 4.5);
+});
+
+test('Z theo máy dùng màu mức QC và đường tham chiếu thống nhất', () => {
+  for (let level = 1; level <= 6; level++) {
+    assert.equal(styleOf('.mz-body [data-level="' + level + '"]').background, 'var(--chart-level-' + level + ')');
+  }
+  assert.equal(styleOf('.mz-guide')['border-top'], '1px solid var(--chart-zero-line)');
+  assert.equal(styleOf('.mz-guide[data-sd="2"]')['border-top'], '1px dashed var(--chart-warning-line)');
+  assert.equal(styleOf('.mz-test[data-inspected=true]').background, 'var(--chart-column-hover-bg)');
+  for (const token of ['--chart-zero-line', '--chart-warning-line', '--chart-limit-line']) {
+    assert.ok(contrastRatio(token, '--chart-column-hover-bg') >= 3, token);
+  }
+  assert.equal(styleOf('.mz-guide[data-sd="3"]')['border-color'], 'var(--chart-limit-line)');
+  assert.equal(styleOf('.mz-body').padding, 'var(--panel-content-gap) var(--panel-padding)');
+});
+
+test('Tổng quan dùng đúng vai trò cho thẻ thiết bị, tiến độ, bộ lọc và biểu đồ tỷ lệ đạt', () => {
+  const list = styleOf('.dash-devices-grid');
+  assert.equal(list.background, 'var(--surface)');
+  assert.equal(list.padding, 'var(--space-3)');
+  assert.equal(list.gap, 'var(--space-2)');
+  const device = styleOf('.dash-device');
+  assert.equal(device.background, 'var(--surface)');
+  assert.equal(device.border, '1px solid var(--surface-divider)');
+  assert.equal(flat('--status-stripe-width'), '3px');
+  assert.equal(device['border-left-width'], 'var(--status-stripe-width)');
+  assert.equal(styleOf('.stock-summary>button>.stat-card')['border-left'], 'var(--status-stripe-width) solid currentColor');
+  for (const [tone, role] of Object.entries({ ok: 'success', warn: 'warning', rej: 'danger', none: 'neutral' })) {
+    assert.equal(styleOf(`.dash-device[data-tone="${tone}"]`)['border-left-color'], `var(--${role}-accent)`);
+  }
+  assert.equal(device['border-radius'], 'var(--radius-md)');
+  const search = styleOf('.dash-device-search');
+  assert.equal(search.background, 'var(--surface)');
+  assert.equal(search.gap, 'var(--toolbar-gap)');
+  assert.equal(styleOf('.dash-device-search span').color, 'var(--text-tertiary)');
+  const tests = styleOf('.dash-device-tests');
+  assert.equal(tests['overflow-y'], 'auto');
+  assert.equal(tests.flex, '1');
+  assert.equal(styleOf('.dash-device-test')['min-height'], 'var(--list-item-h)');
+  assert.equal(styleOf('.dash-device-test')['font-size'], 'var(--text-base)');
+  for (const selector of ['.dash-device-button', '.dash-list .shift-item']) {
+    assert.equal(styleOf(selector).background, 'var(--table-row-bg)');
+  }
+  for (const selector of ['.dash-device-button:hover', 'a.dash-device-test:hover']) {
+    assert.equal(styleOf(selector).background, 'var(--table-row-hover-bg)');
+  }
+  assert.equal(styleOf('.dash-device[data-selected=true] .dash-device-button').background, 'var(--table-row-selected-bg)');
+  assert.equal(styleOf('.dash-device-filters button.on').background, 'var(--filter-selected-bg)');
+  assert.equal(styleOf('.dash-rate strong').color, 'var(--text-primary)');
+  assert.equal(styleOf('.dash-progress').background, 'var(--surface-divider)');
+  for (const [status, role] of Object.entries({ ok: 'success', warn: 'warning', rej: 'danger', unevaluated: 'neutral' })) {
+    assert.equal(styleOf('.dash-progress>[data-status="' + status + '"]').background, 'var(--' + role + '-accent)');
+    if (status !== 'unevaluated') assert.equal(styleOf('.dash-counts [data-status="' + status + '"]').color, 'var(--' + role + '-text)');
+  }
+  assert.equal(styleOf('.dash-device-note[data-tone="rej"]').color, 'var(--danger-text)');
+  assert.equal(styleOf('.dash-device-note[data-tone="warn"]').color, 'var(--warning-text)');
+  assert.equal(styleOf('.dash-work-counts [data-tone="rej"]').color, 'var(--danger-text)');
+  assert.equal(styleOf('.dash-work-counts [data-tone="warn"]').color, 'var(--warning-text)');
+  assert.equal(styleOf('.dash-work-counts').color, 'var(--text-tertiary)');
+  assert.equal(styleOf('.dash-updated')['font-size'], 'var(--text-xs)');
+  assert.equal(styleOf('.dash-device-more').width, 'var(--control-h-sm)');
+  assert.equal(styleOf('.dash-device-more').border, '0');
+  assert.equal(styleOf('.dash-device-more').background, 'transparent');
+  assert.equal(styleOf('.dash-monitor>.mz-panel[data-expanded=true]')['z-index'], 'var(--z-modal)');
+  assert.equal(styleOf('.dash-device-test [data-tone="rej"]').color, 'var(--danger-text)');
+  assert.equal(styleOf('.dash-device-test [data-tone="warn"]').color, 'var(--warning-text)');
+  assert.equal(styleOf('div.dash-device-test').color, 'var(--text-secondary)');
+  assert.equal(styleOf('.dash-plot>svg').color, 'var(--chart-pass-rate)');
+  assert.equal(styleOf('.dash-trend .dash-trend-body').padding, 'var(--panel-content-gap) var(--panel-padding)');
+});
+
+test('ô chọn dài giữ phần chữ và mũi tên trong viền, danh sách cho phép xuống dòng', () => {
+  const select = styleOf('select'), icon = styleOf('select::picker-icon');
+  const cover = styleOf('select::before'), spacer = styleOf('select::after');
+  assert.equal(TOKEN['--select-indicator-space'], 'calc(var(--icon) + var(--space-1-5))');
+  assert.equal(select.contain, 'paint');
+  assert.equal(select.position, 'relative');
+  assert.equal(cover.width, 'var(--select-indicator-space)');
+  assert.equal(cover.background, 'inherit');
+  assert.equal(spacer.flex, '0 0 var(--select-indicator-space)');
+  assert.equal(icon.position, 'absolute');
+  assert.equal(icon.width, 'var(--icon)');
+  for (const part of [icon, cover]) assert.equal(part['padding-right'], 'inherit');
+  assert.equal(styleOf('option')['white-space'], 'normal');
+  assert.equal(styleOf('option')['overflow-wrap'], 'anywhere');
+});
+
+test('Nhập QC và Westgard dùng lề theo vai trò, chỉ một lớp tạo khoảng cách', () => {
+  const pad = 'var(--panel-content-gap) var(--panel-padding)';
+  assert.equal(styleOf('.qc-sheet-wrap').margin, pad);
+  assert.equal(styleOf('.qc-table-empty').margin, pad);
+  const body = styleOf('.entry-secondary-body');
+  assert.equal(body.padding, pad);
+  assert.equal(body.gap, 'var(--panel-content-gap)');
+  assert.equal(styleOf('.qc-table-grid').gap, 'var(--panel-content-gap)');
+  assert.equal(styleOf('.range-workflow-actions').gap, 'var(--toolbar-gap)');
+  for (const selector of ['.qc-cumulative-note', '.qc-table-grid', '.qc-voided-box', '.range-band-note', '.range-workflow-actions']) {
+    for (const [key, value] of Object.entries(styleOf(selector))) {
+      if (key.startsWith('margin')) assert.equal(value, '0', selector + ' / ' + key);
+    }
+  }
+  assert.equal(styleOf('.tree-tools').margin.split(' ')[0], 'var(--panel-header-py)');
+  assert.equal(styleOf('.wg-table-filter').margin, 'var(--panel-header-py) var(--panel-padding) 0');
+  assert.equal(styleOf('.wg-table-filter').gap, 'var(--toolbar-gap)');
+  assert.equal(styleOf('.wg-table-filter + .chart-scroll').padding.split(' ')[0], 'var(--panel-header-py)');
+});
+
+test('tiêu đề đứng riêng không cộng lề dưới trước bảng', () => {
+  for (const selector of standaloneTableHeadings) {
+    const style = styleOf(selector);
+    assert.equal(style.margin, '0', selector);
+    for (const prop of ['margin-bottom', 'margin-block', 'margin-block-end']) {
+      assert.equal(style[prop] ?? '0', '0', selector + ' / ' + prop);
+    }
+  }
+  assert.equal(styleOf('.eqa-import-block:has(>.eqa-import-heading+.eqa-map-table-wrap)')['row-gap'], '0');
+  assert.equal(styleOf('.eqa-import-block').gap, 'var(--space-3)', 'giữ khoảng cách khi có cảnh báo xen giữa');
+});
+
+test('tiêu đề khung không cộng lề vào khoảng cách của nội dung', () => {
+  for (const selector of ['.panel>.panel-head:first-child', '.panel>h2.panel-title:first-child']) {
+    assert.equal(styleOf(selector).margin, '0', selector);
+  }
+  // Bắt cả trường hợp hai token đang có cùng số px nhưng khác vai trò.
+  const top = (style, prop) => style[prop + '-top'] ?? style[prop]?.split(/\s+/)[0] ?? '0';
+  for (const [selector, token, child] of panelSpacing) {
+    const style = styleOf(selector);
+    const margin = top(style, 'margin'), padding = top(style, 'padding');
+    assert.equal(child ? padding : margin, 'var(' + token + ')', selector);
+    assert.equal(child ? margin : padding, '0', selector + ' chỉ lấy khoảng cách từ một nguồn');
+  }
+  assert.equal(styleOf('.rc-info-grid').padding.split(/\s+/)[1], 'var(--panel-padding)');
+  assert.equal(styleOf('.rc-info-grid').gap, 'var(--field-gap)');
+  const issuer = readFileSync(join(ROOT, 'license-issuer', 'styles.css'), 'utf8');
+  assert.match(issuer, /\.issuer-fields\{[^}]*padding:var\(--panel-content-gap\) var\(--panel-header-px\)/);
+});
+
+test('dải QC: chỉ thanh tóm tắt dùng màu trạng thái, phần chi tiết và ghi chú dùng nền nội dung', () => {
+  for (const selector of ['.range-conditions', '.range-checks', '.range-checks p']) {
+    assert.equal(styleOf(selector).background, 'var(--surface)', selector);
+  }
+  assert.equal(styleOf('.range-conditions.is-blocked').background, undefined);
+  for (const [selector, tone] of [['.range-toggle', 'success'], ['.range-conditions.is-blocked .range-toggle', 'warning']]) {
+    assert.equal(styleOf(selector).background, `var(--${tone}-surface)`);
+    assert.equal(styleOf(selector).color, `var(--${tone}-text)`);
+  }
+  for (const selector of ['.range-checks', '.range-checks p']) {
+    assert.equal(styleOf(selector)['border-top'], '1px solid var(--surface-divider)');
+  }
+});
+
+test('vòng lấy nét trên nút thu gọn theo nền thực của nút', () => {
+  assert.equal(styleOf('.app-shell>aside :focus-visible')['outline-color'], 'var(--focus-ring-on-dark)');
+  assert.equal(styleOf('.app-shell.nav-collapsed .nav-toggle:focus-visible')['outline-color'], 'var(--focus-ring)');
+  for (const bg of ['--surface', '--accent-surface']) assert.ok(contrastRatio('--focus-ring', bg) >= 3);
+});
+
+test('ô ngày bị khoá dùng màu vô hiệu hoá cho cả khung và nút lịch', () => {
+  const box = '.datebox:has(>input.date-text:disabled)';
+  assert.equal(styleOf(box)['border-color'], 'var(--control-disabled-border)');
+  assert.equal(styleOf(box).background, 'var(--surface-page)');
+  const icon = styleOf(box + '>.datepick');
+  assert.equal(icon.color, 'var(--text-disabled)');
+  assert.equal(icon.background, 'var(--surface-page)');
+  assert.equal(icon['border-left-color'], 'var(--control-disabled-border)');
+  assert.equal(icon.cursor, 'not-allowed');
+  assert.equal(styleOf('.datebox:has(>input.date-text:enabled)>.datepick:hover').color, 'var(--accent)');
+  assert.equal(styleOf('.datepick:hover').color, undefined);
+});
+
+test('ngày đang chọn trên lịch ngoại kiểm tách vòng lấy nét khỏi viền chọn', () => {
+  assert.equal(styleOf('.eqa-cal-day.is-selected:focus-visible')['outline-offset'], 'var(--focus-ring-offset-selected)');
+});
+
+test('Bias đạt được nhấn bằng màu chữ, Bias vượt giới hạn giữ màu nguy cơ', () => {
+  const results = readFileSync(join(ROOT, 'renderer/components/ReagentResults.tsx'), 'utf8');
+  assert.match(results, /tone=\{result\.passBias \? 'emphasis' : 'danger'\}/);
+  assert.equal(styleOf('.stat-value.emphasis').color, 'var(--accent-text)');
+  assert.equal(styleOf('.stat-value.danger').color, 'var(--danger-text)');
+  const print = readFileSync(join(ROOT, 'renderer/print/reagent.css'), 'utf8');
+  assert.match(print, /\.stat-value\.emphasis\{color:var\(--report-emphasis-text\)\}/);
+});
+
+test('hiệu số lô cũ trừ lô mới không gắn cảnh báo theo dấu, ô trống dùng chữ phụ', () => {
+  assert.equal(styleOf('.rc-pair-panel .rc-calc.dif').color, 'var(--accent-text)');
+  assert.equal(styleOf('.rc-pair-panel .rc-calc.is-empty').color, 'var(--text-tertiary)');
+  assert.doesNotMatch(pageSrc, /\.rc-calc\.neg\b/);
+  for (const bg of ['--table-row-bg', '--table-row-hover-bg']) {
+    for (const ink of ['--accent-text', '--text-tertiary']) assert.ok(contrastRatio(ink, bg) >= 4.5);
+  }
+});
+
+test('Mean/SD và Westgard nhấn tên lô hiện hành bằng cùng token chữ', () => {
+  for (const name of ['.target-level-toolbar .target-level-lot', '.wg-lot-name.is-current']) {
+    assert.equal(styleOf(name).color, 'var(--text-accent)');
+  }
+});
+
+test('thẻ lô đã hết chỉ đổi màu chữ khi ô chọn bị khoá', () => {
+  assert.equal(styleOf('.lot-opt-depleted').opacity, undefined);
+  assert.equal(styleOf('.lot-opt-depleted:has(input:disabled) :is(b,small)').color, 'var(--text-disabled)');
+});
+
+test('nút gán và huỷ gán máy dùng màu chữ nhấn cả khi rê chuột', () => {
+  const normal = styleOf('.assay-add-machine');
+  const hover = { ...normal, ...styleOf('.assay-add-machine:hover') };
+  assert.equal(normal.color, 'var(--accent-text)');
+  assert.equal(hover.color, normal.color);
+  assert.equal(hover.background, 'var(--accent-surface)');
+});
+
+test('nhóm lô xếp một cột, mỗi nhóm có viền riêng và khoảng cách theo thang chung', () => {
+  const list = styleOf('.lot-group-list');
+  const card = styleOf('.lot-group-card');
+  assert.equal(list.display, 'grid');
+  assert.equal(list['grid-template-columns'], 'minmax(0,1fr)');
+  assert.equal(list.gap, 'var(--space-2)');
+  assert.equal(card.border, '1px solid var(--surface-border)');
+  assert.equal(card['border-radius'], 'var(--radius-md)');
+  assert.equal(card.background, 'var(--surface)');
+  assert.equal(styleOf('.lot-group-card>.tag')['justify-self'], 'end', 'Các nhãn trạng thái nhóm lô thẳng mép phải');
+});
+
+test('số lô trong nhóm dùng chữ phụ, thao tác xoá trong menu dùng màu nguy hiểm', () => {
+  const codes = styleOf('.lot-group-lots');
+  assert.equal(codes.color, 'var(--text-secondary)');
+  assert.equal(codes['font-size'], 'var(--text-xs)');
+  assert.equal(codes['flex-wrap'], 'wrap');
+  assert.equal(styleOf('.dropdown-actions>button.is-danger:enabled').color, 'var(--danger-text)');
+  assert.equal(styleOf('.dropdown-actions>button.is-danger:is(:hover,:focus-visible):enabled').background, 'var(--danger-surface)');
+});
+
+test('hộp thông báo có tiêu đề và kích thước riêng, giữ nguyên màu theo trạng thái', () => {
+  assert.equal(flat('--dialog-width'), '466px');
+  assert.equal(flat('--dialog-symbol'), '44px');
+  assert.equal(flat('--radius-dialog'), '15px');
+  assert.equal(flat('--title-dialog'), '18px');
+  assert.equal(flat('--title-dialog-weight'), '700');
+  assert.equal(styleOf('.confirm-modal-title')['font-size'], 'var(--title-dialog)');
+  assert.equal(styleOf('.confirm-modal-text')['font-weight'], 'var(--weight-medium)');
+  assert.equal(styleOf('.confirm-modal-actions')['flex-wrap'], 'wrap');
+  assert.equal(styleOf('.confirm-modal-icon').color, 'var(--info-text)');
+  assert.equal(styleOf('.dialog-qc>div:last-child dd').color, 'var(--warning-text)');
+});
+
+test('nút đóng hộp thoại xác nhận không ghi đè màu rê chuột dùng chung', () => {
+  const hover = styleOf('.modal-close:hover');
+  const confirm = styleOf('.confirm-modal-h .modal-close');
+  for (const [prop, role] of [['background', 'surface'], ['border-color', 'border'], ['color', 'text']]) {
+    assert.equal(hover[prop], `var(--danger-${role})`);
+    assert.equal(confirm[prop], undefined, prop);
+  }
+});
+
+test('ô z đã chọn dành khoảng trống riêng cho vòng lấy nét bàn phím', () => {
+  const offset = styleOf('.eqa-cell-button[aria-pressed=true]:focus-visible')['outline-offset'];
+  assert.equal(offset, 'var(--focus-ring-offset-selected)');
+  assert.equal(offset, styleOf('.eqa-overview-summary button[aria-pressed=true]:focus-visible')['outline-offset']);
+});
+
+test('điểm loại bỏ trên biểu đồ nhỏ ngoại kiểm dùng màu điểm của biểu đồ chi tiết', () => {
+  const fill = styleOf('.eqa-spark-point.is-rej').fill;
+  assert.equal(fill, 'var(--chart-point-reject)');
+  assert.equal(fill, styleOf('.qc-mark.rej').background);
+});
+
+test('Khắc phục sự cố dùng màu theo vai trò cho tác vụ, số việc cần chú ý và bảng', () => {
+  assert.equal(styleOf('.nce-tabs button').background, 'var(--surface)');
+  assert.equal(styleOf('.nce-tabs button:enabled:hover').color, 'var(--text-accent)');
+  assert.equal(styleOf('.nce-tabs button.on').color, 'var(--text-accent)');
+  const urgent = styleOf('.nce-overview button:not(.on)>.nce-urgent');
+  assert.equal(urgent.color, 'var(--danger-text)');
+  assert.equal(urgent.background, 'var(--danger-surface)');
+  assert.equal(styleOf('.nce-tabs svg').width, 'var(--icon)');
+});
+
+test('Bộ lọc lần chạy QC dùng chiều cao, lề và đường phân cách của thanh công cụ', () => {
+  const bar = styleOf('.nce-queue-tools');
+  assert.equal(bar['min-height'], 'var(--toolbar-h)');
+  assert.equal(bar.padding, 'var(--panel-header-py) var(--panel-header-px)');
+  assert.equal(bar.gap, 'var(--toolbar-gap)');
+  assert.equal(bar['border-bottom'], '1px solid var(--surface-divider)');
+  assert.equal(styleOf('.nce-record-table>.nce-table').border, '0');
+});
+
+test('Bảy bước NCE dùng token điều hướng, biểu mẫu dài và bảng hành động', () => {
+  assert.equal(styleOf('.nce-step.is-done .step-number').background, 'var(--success-accent)');
+  assert.equal(styleOf('.nce-stage-link.on').background, 'var(--accent-surface)');
+  assert.equal(styleOf('.nce-gate-label')['font-size'], 'var(--text-base)');
+  assert.equal(styleOf('.nce-gate-label small').color, 'var(--text-secondary)');
+  assert.equal(styleOf('.nce-identity-status').gap, 'var(--field-gap)');
+  assert.equal(styleOf('.nce-detected-value').gap, 'var(--toolbar-gap)');
+  assert.equal(styleOf('.nce-sticky-actions').background, 'var(--surface)');
+  assert.equal(styleOf('.nce-sticky-actions')['border-top'], '1px solid var(--surface-divider)');
+  assert.equal(styleOf('.nce-sticky-actions')['z-index'], 'var(--z-sticky)');
+  assert.equal(styleOf('.nce-capa-actions-table thead th').background, 'var(--table-head-bg)');
+});
+
+test('Lập hồ sơ NCE dùng token trường, nền tóm tắt trung tính và cảnh báo theo vai trò', () => {
+  assert.equal(styleOf('.nce-create').gap, 'var(--field-gap)');
+  assert.equal(styleOf('.nce-create-columns').gap, 'var(--field-gap)');
+  assert.equal(styleOf('.nce-create-origin').background, 'var(--surface-subtle)');
+  assert.equal(styleOf('.nce-create-origin').border, '1px solid var(--surface-divider)');
+  assert.equal(styleOf('.nce-create-management')['border-top'], '1px solid var(--surface-divider)');
+  assert.equal(styleOf('.nce-create-line strong')['font-size'], 'var(--text-base)');
+  assert.equal(styleOf('.nce-create-warning').color, 'var(--warning-text)');
+});
+
+test('Khoảng cách nhóm thao tác và nội dung từng bước NCE dùng token theo vai trò', () => {
+  for (const selector of ['.nce-section-actions', '.nce-row-actions', '.nce-form-actions', '.nce-create-line', '.nce-capa-extra-toggle']) {
+    assert.equal(styleOf(selector).gap, 'var(--toolbar-gap)', selector);
+  }
+  assert.equal(styleOf('.nce-section-body').gap, 'var(--panel-content-gap)');
+});
+
+test('Tìm kiếm và bộ lọc hồ sơ NCE dùng khoảng cách thanh công cụ', () => {
+  const bar = styleOf('.nce-list-tools');
+  assert.equal(bar.padding, 'var(--panel-header-py) var(--panel-header-px)');
+  assert.equal(bar.gap, 'var(--toolbar-gap)');
+  assert.equal(bar['column-gap'], 'var(--toolbar-group-gap)');
+  assert.equal(styleOf('.nce-record-tools').gap, 'var(--toolbar-gap)');
+});
+
+test('Hồ sơ NCE: tiêu đề gọn, phân biệt lời nhắc và trạng thái đã xác nhận bằng token theo vai trò', () => {
+  assert.equal(styleOf('.nce-dossier-details').padding, 'var(--panel-content-gap) var(--panel-padding)');
+  assert.equal(styleOf('.nce-dossier-meta').gap, 'var(--field-gap)');
+  assert.equal(styleOf('.nce-stage-footer').gap, 'var(--toolbar-gap)');
+  assert.equal(styleOf('.nce-stage-status.is-info').color, 'var(--info-text)');
+  assert.equal(styleOf('.nce-jump-target').outline, 'var(--focus-ring-width) solid var(--warning-accent)');
+  assert.equal(styleOf('.nce-stage-status.is-warning').color, 'var(--warning-text)');
+  assert.equal(styleOf('.nce-stage-status.is-confirmed').color, 'var(--success-text)');
+  assert.equal(styleOf('.nce-identity-heading').background, 'var(--warning-surface)');
+  assert.equal(styleOf('.nce-release-permission')['font-size'], 'var(--text-base)');
+});
+
+test('Viền trạng thái của từng bước hồ sơ dùng chung độ rộng, kể cả khi chưa chọn trạng thái', () => {
+  for (const name of ['identity-heading', 'checklist-row', 'technical-record-head', 'technical-prefill',
+    'impact-caution', 'release-intro', 'release-record-main', 'capa-overview', 'capa-guidance',
+    'effectiveness-item', 'review-overview']) {
+    const color = name === 'checklist-row' ? 'transparent' : name === 'identity-heading' ? 'var(--warning-accent)' : 'var(--info-accent)';
+    assert.equal(styleOf('.nce-' + name)['border-left'], 'var(--status-stripe-width) solid ' + color, name);
+  }
+});
+
+test('thẻ khắc phục ngoại kiểm dùng đúng nền rê chuột, nền chọn và dấu chọn', () => {
+  const selected = styleOf('.eqa-corrective-summary>.nce-summary-card.is-active');
+  assert.equal(styleOf('.nce-summary-card:hover').background, 'var(--filter-hover-bg)');
+  assert.equal(selected.background, 'var(--filter-selected-bg)');
+  assert.equal(selected['box-shadow'], 'var(--filter-selected-mark)');
+});
+
+test('sáu mức QC có sáu màu riêng khớp với token theo số mức', () => {
+  const levels = [1, 2, 3, 4, 5, 6];
+  assert.equal(new Set(levels.map(chartLevelColor)).size, levels.length);
+  for (const level of levels) assert.equal(chartLevelColor(level), flat('--chart-level-' + level));
+});
+
 test('mọi cặp màu chữ/nền đạt WCAG AA', () => {
-  const lum = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-    .reduce((a, c, i) => a + c * [0.2126, 0.7152, 0.0722][i], 0);
-  const ratio = (a, b) => {
-    const x = lum(flat(a) ?? a); const y = lum(flat(b) ?? b);
-    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
-  };
   const fails = [];
   const need = (fg, bg, min) => {
-    const v = ratio(fg, bg);
+    const v = contrastRatio(fg, bg);
+    assert.ok(Number.isFinite(v), 'Không đọc được cặp màu ' + fg + ' trên ' + bg);
     if (v < min) fails.push(`${fg} trên ${bg} = ${v.toFixed(2)} (cần ${min})`);
   };
   // Chữ trên mọi bề mặt sáng mà nó thực sự nằm lên.
-  const lightSurfaces = ['--surface', '--surface-page', '--surface-subtle', '--surface-section-header', '--surface-sunken'];
+  const lightSurfaces = ['--surface', '--surface-page', '--surface-page-header', '--surface-subtle', '--surface-section-header', '--surface-sunken'];
   for (const bg of lightSurfaces) {
     for (const fg of ['--text-primary', '--text-secondary', '--text-tertiary', '--text-placeholder', '--accent-text']) need(fg, bg, 4.5);
     need('--text-disabled', bg, 3);
   }
-  // Chữ trắng trên nền hành động. Nút huỷ tô bằng --danger-text (xem
-  // app.css `.btn.danger`), KHÔNG phải --danger-accent — accent chỉ là thanh
-  // màu và biểu tượng, thuộc nhóm phi văn bản ngưỡng 3:1 ở dưới.
-  for (const bg of ['--accent', '--accent-hover', '--danger-text']) need('--on-accent', bg, 4.5);
+  for (const bg of ['--table-row-bg', '--table-row-hover-bg', '--table-row-selected-bg', '--row-action-hover-bg',
+    '--filter-hover-bg', '--filter-selected-bg']) {
+    for (const fg of ['--text-tertiary', '--accent-text', '--success-text']) need(fg, bg, 4.5);
+    need('--focus-ring', bg, 3);
+  }
+  need('--warning-text', '--due-soon-bg', 4.5);
+  need('--accent-text', '--accent-surface', 4.5);
+  need('--text-primary', '--accent-surface-tint', 4.5);
+  need('--text-tertiary', '--accent-surface-tint', 4.5);
+  need('--filter-text', '--filter-hover-bg', 4.5);
+  need('--filter-active-text', '--filter-selected-bg', 4.5);
+
+  // Trang LAN độc lập không nạp CSS của renderer. Đo cả hai chế độ từ HTML thực.
+  const lan = parseCss(PLAIN_HTTP_PAGE.match(/<style>([^]*?)<\/style>/)[1]);
+  const palettes = [];
+  lan.walkRules(':root', rule => {
+    palettes.push(Object.fromEntries(rule.nodes.filter(d => d.prop?.startsWith('--')).map(d => [d.prop, d.value])));
+  });
+  assert.equal(palettes.length, 2);
+  assert.equal(palettes[0]['--accent'], flat('--accent'));
+  assert.equal(palettes[1]['--accent'], flat('--teal-300'));
+  for (const palette of palettes) {
+    for (const key of ['--on-accent', '--accent', '--card']) assert.match(palette[key], /^#[0-9a-f]{6}$/i);
+    need(palette['--on-accent'], palette['--accent'], 4.5);
+    need(palette['--accent'], palette['--card'], 4.5);
+  }
+  assert.match(PLAIN_HTTP_PAGE, /a\.button\s*\{[^}]*background: var\(--accent\); color: var\(--on-accent\)/);
+
+  // Chữ trắng phải đủ tương phản trên từng nền nút hành động.
+  for (const bg of ['--accent', '--accent-hover', '--button-danger-bg', '--button-danger-hover-bg', '--button-danger-active-bg']) {
+    need('--on-accent', bg, 4.5);
+  }
   // Chip trạng thái: chữ trên nền chip VÀ trên panel trắng (chip có thể không nền).
   for (const k of ['success', 'info', 'warning', 'danger', 'neutral']) {
     need(`--${k}-text`, `--${k}-surface`, 4.5);
@@ -503,6 +1208,8 @@ test('mọi cặp màu chữ/nền đạt WCAG AA', () => {
   }
   // Dấu hiệu lấy nét và báo lỗi phải rõ cả trên nền có màu trạng thái.
   for (const bg of [...lightSurfaces, '--accent-surface', '--warning-surface', '--danger-surface']) {
+    need('--input-border', bg, 3);
+    need('--control-hover-border', bg, 3);
     need('--border-strong', bg, 3);
     need('--focus-ring', bg, 3);
     need('--danger-accent', bg, 3);
@@ -510,9 +1217,23 @@ test('mọi cặp màu chữ/nền đạt WCAG AA', () => {
   // Sidebar là bề mặt tối, hệ màu riêng.
   for (const fg of ['--sidebar-text', '--sidebar-text-muted', '--sidebar-icon']) need(fg, '--sidebar-bg', 4.5);
   need('--sidebar-active-accent', '--sidebar-bg', 3);
-  need('--sidebar-active-ink', '--sidebar-active-bg', 4.5);
-  // Vòng focus trên nền tối: sidebar và nút phân đoạn đang chọn.
-  for (const bg of ['--sidebar-bg', '--sidebar-active-bg', '--surface-inverse-soft']) need('--focus-ring-on-dark', bg, 3);
+  // Đo trên màu sau khi phủ trắng lên nền dự phòng và vùng sáng của ảnh Naviva.
+  for (const [state, percent] of [['hover', 6], ['active', 12]]) {
+    const token = `--sidebar-${state}-bg`;
+    const selector = state === 'active' ? 'a.active' : 'a:not(.active):hover';
+    assert.equal(styleOf('#primary-navigation ' + selector).background, `var(${token})`);
+    assert.equal(flat(token), `color-mix(in srgb,var(--white) ${percent}%,transparent)`);
+    for (const base of [flat('--sidebar-bg'), '#1d3760']) {
+      const bg = base.replace(/[0-9a-f]{2}/gi, hex => {
+        const channel = parseInt(hex, 16);
+        return Math.round(channel + (255 - channel) * percent / 100).toString(16).padStart(2, '0');
+      });
+      need('--sidebar-active-ink', bg, 4.5);
+      need(state === 'active' ? '--sidebar-active-accent' : '--sidebar-icon', bg, 3);
+      need('--focus-ring-on-dark', bg, 3);
+    }
+  }
+  for (const bg of ['--sidebar-bg', '--surface-inverse-soft']) need('--focus-ring-on-dark', bg, 3);
 
   const sigmaSource = readFileSync(join(ROOT, 'renderer/lib/sigma-scale.ts'), 'utf8');
   const sigmaColors = [...sigmaSource.matchAll(/\bcolor: '(#[0-9a-f]{6})'/g)].map((m) => m[1]);
@@ -530,6 +1251,11 @@ test('mọi cặp màu chữ/nền đạt WCAG AA', () => {
   assert.equal(bands.length, 4, 'đo tương phản trên mọi nền của biểu đồ Levey–Jennings');
   const pointColors = ['CHART_TEAL', 'CHART_DANGER'].map((name) => new RegExp(`${name} = '(#[0-9a-f]{6})'`).exec(chartColors)?.[1]);
   for (const bg of bands) for (const point of [warningPoint, ...pointColors]) need(point, bg, 3);
+  for (const bg of [...bands, ...Object.values(SIGMA_CHART_COLORS.bands)]) {
+    for (const level of [1, 2, 3, 4, 5, 6]) need(chartLevelColor(level), bg, 3);
+  }
+  need(CHART_BIAS_TEXT, '--surface', 4.5);
+  need(CHART_LIMIT_LINE, '--surface', 3);
   need(chartText, '--surface', 4.5);
   need(chartText, bands[0], 4.5);
 
@@ -540,30 +1266,58 @@ test('mọi cặp màu chữ/nền đạt WCAG AA', () => {
 test('chữ gợi ý và nhãn Sigma giữ màu đủ đậm khi hiển thị', () => {
   const appCss = readFileSync(join(STYLE_DIR, 'app.css'), 'utf8');
   assert.match(appCss, /input::placeholder,textarea::placeholder\{color:var\(--text-placeholder\);opacity:1;\}/);
-  assert.equal(TOKEN['--control-border'], 'var(--surface-border)', 'viền ô nhập trong biểu mẫu và bảng cùng màu với viền khung');
+  assert.equal(TOKEN['--control-border'], 'var(--surface-border)', 'viền nút giữ màu viền khung');
   for (const selector of [/\),select/, /textarea/, /\.datebox/]) {
-    assert.match(appCss, new RegExp(selector.source + '\\{[^}]*border:1px solid var\\(--control-border\\);'));
+    assert.match(appCss, new RegExp(selector.source + '\\{[^}]*border:1px solid var\\(--input-border\\);'));
   }
   const sigmaCss = readFileSync(join(STYLE_DIR, 'pages/sigma.css'), 'utf8');
   assert.match(sigmaCss, /\.sgbig\{color:var\(--on-accent\);/);
   assert.doesNotMatch(sigmaCss, /\.sgbig(?: \.(?:lab|sub))?\{[^}]*opacity\s*:/);
 });
 
-test('chỉ dùng độ đậm có file font thật', () => {
+function invalidFontWeights(source, file) {
+  const invalid = [];
+  parseCss(source, { from: file }).walkDecls(/^font(?:-weight)?$/i, decl => {
+    if (file === TOKENS_FILE && decl.parent.name === 'font-face' && decl.prop === 'font-weight') return;
+    if (decl.important || !validWeight(decl.prop.toLowerCase(), decl.value)) invalid.push(decl);
+  });
+  return invalid;
+}
+
+test('độ đậm chỉ dùng token có file font thật, kể cả khai báo lồng và viết tắt', () => {
   const faces = new Set([...tokensSrc.matchAll(/@font-face\{[^}]*font-weight:(\d+)/g)].map((m) => m[1]));
   assert.deepEqual([...faces].sort(), ['400', '500', '600', '700'],
     'danh sách @font-face đã đổi — cập nhật kỳ vọng của test này');
-  const offenders = [];
-  for (const file of ALL) {
-    const source = readFileSync(file, 'utf8').replace(/@font-face\{[^}]*\}/g, '');
-    for (const m of source.matchAll(/font-weight:\s*(\d+)/g)) {
-      if (!faces.has(m[1])) offenders.push(`${relative(ROOT, file)}: font-weight:${m[1]}`);
+  for (const name of weights) {
+    if (!name.startsWith('--weight-')) {
+      const scale = {
+        '--title-page-weight': '--weight-bold',
+        '--title-expanded-weight': '--weight-bold',
+        '--title-dialog-weight': '--weight-bold',
+        '--table-body-weight': '--weight-normal',
+        '--table-emphasis-weight': '--weight-bold',
+        '--table-note-weight': '--weight-medium',
+      }[name] ?? '--weight-semibold';
+      assert.equal(TOKEN[name], `var(${scale})`, name);
     }
+    assert.ok(faces.has(flat(name)), name);
   }
-  for (const m of readFileSync(join(ROOT, 'renderer/components/SigmaCharts.tsx'), 'utf8').matchAll(/fontWeight="(\d+)"/g)) {
-    if (!faces.has(m[1])) offenders.push(`SigmaCharts.tsx: fontWeight="${m[1]}"`);
-  }
-  assert.deepEqual(offenders, [], 'độ đậm không có file font — trình duyệt làm tròn về face gần nhất');
+  const bad = ALL.flatMap(file => invalidFontWeights(readFileSync(file, 'utf8'), file)
+    .map(decl => `${relative(ROOT, file)}:${decl.source.start.line}: ${decl}`));
+  assert.deepEqual(bad, []);
+  const chart = readFileSync(join(ROOT, 'renderer/components/QcChart.tsx'), 'utf8');
+  assert.doesNotMatch(chart, /ctx\.font\s*=\s*(?!\s*fonts\.(?:title|label|message);)/, 'canvas dùng chartFonts()');
+});
+
+test('không lách thang độ đậm qua từ khoá, font viết tắt, token khác vai trò hoặc fallback', () => {
+  const invalid = invalidFontWeights(`
+    .a { font: inherit; font-weight: var( --weight-normal ); }
+    @media (width < 800px) { .b { FONT-WEIGHT: 600; font-weight: bold;
+      font: 400 var(--text-base) var(--font-sans); font-weight: var(--weight-bold, 700);
+      font-weight: var(--text-sm); font-weight: var(--weight-normal) !important; } }
+  `);
+  assert.deepEqual(invalid.map(decl => decl.value), ['600', 'bold', '400 var(--text-base) var(--font-sans)',
+    'var(--weight-bold, 700)', 'var(--text-sm)', 'var(--weight-normal)']);
 });
 
 test('CSS trang không được đụng thẳng vào lớp primitive', () => {
@@ -573,26 +1327,23 @@ test('CSS trang không được đụng thẳng vào lớp primitive', () => {
   // tên: trước 04/12/2026 luật chỉ bắt `gray|teal|…-<số>` nên `--ink-*`,
   // `--dark-*`, `--canvas`, `--auth-overlay-*` lọt qua. Các thang chữ/khoảng
   // cách/bo góc nằm ở Lớp 1 nhưng được phép dùng trực tiếp.
-  const SCALE = /^--(?:text|weight|leading|space|radius|font)-/;
-  const primitives = Object.keys(TOKEN).filter((name) => LAYER1.has(name) && !SCALE.test(name));
-  assert.ok(primitives.includes('--teal-500') && primitives.includes('--ink-body'), 'đọc được danh sách primitive màu');
-  const hits = [];
+  assert.ok(primitiveColors.has('--teal-500') && primitiveColors.has('--ink-body'));
   for (const file of PAGE_CSS) {
     const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    for (const m of source.matchAll(/var\((--[a-z0-9-]+)[),]/g)) {
-      if (primitives.includes(m[1])) hits.push(`${relative(ROOT, file)}: ${m[1]}`);
-    }
+    assert.deepEqual(references(source).filter(name => primitiveColors.has(name)), [], relative(ROOT, file));
   }
-  assert.deepEqual(hits, [], 'dùng token vai trò ở Lớp 2 thay vì bậc màu thô');
 });
 
 // Lớp 2/3 là vai trò: màu có độ đục viết bằng color-mix() trên primitive, không
 // tự viết hex/rgba(). Trước 04/12/2026 có 18 token như vậy, trong đó
 // `--accent-control-*` dùng mã teal cũ và bóng đổ dùng 5 sắc mực khác nhau.
 test('lớp vai trò và component không viết màu thô', () => {
-  const roleBlock = rootBlock.slice(rootBlock.indexOf('LỚP 2')).replace(/\/\*[\s\S]*?\*\//g, '');
-  const raw = [...roleBlock.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)]
-    .filter(([, , value]) => /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/.test(value)).map(([, name]) => name);
+  const start = tokensSrc.indexOf('LỚP 2');
+  assert.ok(start > 0);
+  const raw = [];
+  parseCss(tokensSrc).walkDecls(/^--/, decl => {
+    if (decl.source.start.offset > start && hasRawColor(decl.value)) raw.push(decl.prop);
+  });
   assert.deepEqual(raw, [], 'thêm màu mới vào Lớp 1 rồi trỏ tới bằng var()/color-mix()');
 });
 
@@ -620,23 +1371,24 @@ test('mọi token đều có chỗ dùng', () => {
   assert.deepEqual(unused, [], 'xoá token không còn ai dùng thay vì để lại');
 });
 
-test('mọi padding/margin/gap đều nằm trên thang khoảng cách', () => {
-  // Thang: 0/2/4/6/8/10/12/14 rồi mọi bội số của 4 — đúng thang Tailwind
-  // (bội số 4 cộng nửa bậc ở đầu nhỏ). Định vị (top/left/right/bottom/inset)
-  // KHÔNG thuộc luật này: phần lớn là bù quang học 1px quanh đường viền.
-  const allowed = new Set([0, 2, 4, 6, 8, 10, 12, 14]);
-  for (let n = 16; n <= 400; n += 4) allowed.add(n);
-  const prop = /(?<![-\w])((?:padding|margin|gap|row-gap|column-gap)(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?)\s*:\s*([^;}]+)/g;
-  const bad = [];
-  for (const file of PAGE_CSS) {
-    const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    for (const m of source.matchAll(prop)) {
-      for (const v of m[2].matchAll(/\b(\d+)px\b/g)) {
-        if (!allowed.has(Number(v[1]))) bad.push(`${relative(ROOT, file)}: ${m[1]}: ${v[1]}px`);
+test('khoảng cách và giãn chữ chỉ dùng token, kể cả giá trị dự phòng và thuộc tính logic', () => {
+  function violations(source) {
+    const bad = [];
+    parseCss(source).walkDecls(decl => {
+      const prop = decl.prop.toLowerCase();
+      const value = decl.value;
+      if (/^(?:(?:scroll-)?(?:padding|margin)(?:-|$)|(?:row-|column-)?gap$)/.test(prop)) {
+        // Số không, auto và hệ số trong calc không tạo độ dài riêng.
+        if (/(?:^|[^\w-])-?(?:\d*\.)?\d+(?:e[+-]?\d+)?(?:[a-z]+|%)/i.test(value)) bad.push(decl.toString());
       }
-    }
+      if (prop === 'letter-spacing' && !validTracking(value)) bad.push(decl.toString());
+    });
+    return bad;
   }
-  assert.deepEqual(bad, [], 'làm tròn về bậc gần nhất của thang, đừng thêm giá trị mới');
+  assert.equal(violations('.a{margin-inline:-2px;gap:.5rem;padding:calc(var(--space-2) + 1%);letter-spacing:.04em;row-gap:var(--space-2, 8px)}').length, 5);
+  for (const file of [...PAGE_CSS, join(ROOT, 'license-issuer/styles.css')]) {
+    assert.deepEqual(violations(readFileSync(file, 'utf8')), [], relative(ROOT, file));
+  }
 });
 
 test('chỉ có một vòng focus dùng chung', () => {
@@ -702,7 +1454,7 @@ test('nút nguy hiểm giữ ngữ nghĩa danger khi tương tác', () => {
   );
   assert.match(
     appCss,
-    /\.btn\.danger:hover:not\(:disabled\)\{background:var\(--danger-text\);box-shadow:var\(--shadow-button-hover-danger\)/,
+    /\.btn\.danger:hover:not\(:disabled\)\{background:var\(--button-danger-hover-bg\);box-shadow:var\(--shadow-button-hover-danger\)/,
     'nút danger phải giữ nền và bóng danger khi hover',
   );
   assert.match(TOKEN['--shadow-button-hover-danger'], /var\(--danger-accent\)/,
@@ -732,22 +1484,50 @@ test('ghi chú OPSpecs chảy như một đoạn văn, không tách text node th
   );
 });
 
-/* ─────────────────── KHÔNG CÒN RATCHET NÀO ───────────────────
-   Các giá trị thô dưới đây đã được dọn hết. Cỡ chữ có phép kiểm riêng đọc
-   đầy đủ giá trị khai báo, kể cả hàm CSS. */
-test('CSS trang không còn giá trị thô nào', () => {
-  const found = {
-    'màu hex': [...pageSrc.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]),
-    'màu hàm': [...pageSrc.matchAll(/\b(?:rgba?|hsla?)\(/g)].map((m) => m[0]),
-    '`!important`': [...pageSrc.matchAll(/!important\b/g)].map((m) => m[0]),
-    // Dãn dòng tính bằng px được phép: đó là thủ thuật căn giữa theo chiều dọc
-    // trong control cao cố định, không phải nhịp chữ.
-    'dãn dòng': [...pageSrc.matchAll(/line-height:\s*[0-9.]+\s*[;}]/g)].map((m) => m[0]),
-    'bo góc': [...pageSrc.matchAll(/border-radius:\s*[0-9]+px/g)].map((m) => m[0]),
-  };
-  const bad = Object.entries(found).filter(([, v]) => v.length)
-    .map(([k, v]) => `${k}: ${v.length} chỗ — ${[...new Set(v)].slice(0, 6).join(', ')}`);
-  assert.deepEqual(bad, [], 'dùng token trong tokens.css, đừng viết thẳng giá trị');
+test('Khoảng cách, màu, bo góc và dãn dòng không mượn token khác vai trò', () => {
+  const bad = cssViolations(`.a {
+    padding:var(--text-sm); gap:calc(var(--toolbar-gap) + var(--weight-bold));
+    margin-inline-start:var(--radius-xs); color:var(--space-2);
+    border-radius:var(--space-0-5); line-height:var(--control-h-sm);
+    background:var( --teal-500 );
+  }`);
+  assert.deepEqual(bad.map(d => d.property), ['padding', 'gap', 'margin-inline-start', 'color', 'border-radius', 'line-height', 'background']);
+  assert.deepEqual(cssViolations(`.a { gap:var(--toolbar-gap); padding:0 var(--space-2);
+    border-radius:var(--radius-md) var(--radius-md) 0 0; line-height:var(--leading-body);
+    background:var(--surface); color:var(--text-primary); }`), []);
+});
+
+test('Màu tên, hàm màu hiện đại và màu dự phòng bị chặn cả trong nền, viền và bóng', () => {
+  for (const value of ['RED', 'rebeccapurple', 'oklch(70% .14 60)', 'lab(52% 30 10)', 'color(display-p3 1 0 0)',
+    'linear-gradient(var(--surface), blue)', 'var(--accent, hwb(10 0% 0%))', 'color-mix(in srgb, red, transparent)']) {
+    assert.equal(cssViolations('.a{background:' + value + '}').length, 1, value);
+  }
+  assert.equal(cssViolations('.a{border:1px solid red; box-shadow:0 0 0 1px oklab(60% 0 0)}').length, 2);
+  assert.deepEqual(cssViolations('.a{fill:url(#abc);color:currentColor;background:color-mix(in srgb,var(--accent),transparent)}'), []);
+});
+
+test('Đọc cả biến viết cách, biến sau chú thích và biến dự phòng lồng nhau', () => {
+  const names = references('var( --surface , var( /* lý do */ --missing-token )) var(\n --text-primary )');
+  assert.deepEqual(names, ['--surface', '--missing-token', '--text-primary']);
+  assert.deepEqual(names.filter(name => !(name in TOKEN)), ['--missing-token']);
+});
+
+test('PostCSS bắt bo góc, giãn dòng và độ ưu tiên với nhiều cách viết', () => {
+  const source = `@media (width > 900px) { .a { border-radius : .75rem; border-start-start-radius:20%;
+    border-bottom-left-radius:var(--radius-md, 3px); LINE-HEIGHT : 1.37;
+    line-height:calc(100% + 2px); display:block ! IMPORTANT; position:relative !important; } }`;
+  assert.equal(cssViolations(source).length, 7);
+  assert.deepEqual(cssViolations('/* color:red !important */ .a{border-radius:0;line-height:inherit}'), []);
+});
+
+test('CSS giao diện dùng token đúng vai trò và không tăng độ ưu tiên', () => {
+  for (const file of [...PAGE_CSS, join(ROOT, 'license-issuer/styles.css')]) {
+    assert.deepEqual(cssViolations(readFileSync(file, 'utf8'), file), [], relative(ROOT, file));
+  }
+  assert.equal(styleOf('.mz-key i')['border-radius'], 'var(--radius-marker)');
+  assert.equal(flat('--radius-marker'), '2px');
+  assert.equal(styleOf('.qc-sheet input.qc-inline-input')['line-height'], 'var(--leading-qc-input)');
+  assert.equal(flat('--leading-qc-input'), '28px');
 });
 
 // U11: biểu đồ vẽ canvas/SVG không đọc được biến CSS, nên màu teal của chúng
@@ -781,8 +1561,7 @@ test('bản in dùng đúng màu trạng thái của màn hình', () => {
 });
 
 // Mỗi màu biểu đồ ghi token nó trùng ngay trên dòng khai báo; giá trị phải
-// đúng bằng token. L-J/CUSUM và So sánh hoá chất không tự viết mã màu nào
-// ngoài màu trắng — trước 04/12/2026 màu đỏ "loại bỏ" có ba mã khác nhau.
+// đúng bằng token, kể cả màu nền và viền trắng của các điểm.
 test('màu biểu đồ trùng token, biểu đồ không tự viết mã màu', () => {
   const chartColors = readFileSync(join(ROOT, 'renderer', 'lib', 'chart-colors.ts'), 'utf8');
   const pairs = [...chartColors.matchAll(/\/\*\*\s*Trùng `(--[a-z0-9-]+)`[^*]*\*\/\s*export const (CHART_[A-Z_]+) = '(#[0-9a-f]{6})'/g)];
@@ -790,9 +1569,9 @@ test('màu biểu đồ trùng token, biểu đồ không tự viết mã màu',
   for (const [, token, name, value] of pairs) assert.equal(value, flat(token), `${name} phải trùng ${token}`);
   const constants = [...chartColors.matchAll(/export const (CHART_[A-Z_]+) = '#/g)].map((m) => m[1]);
   assert.deepEqual(constants.filter((name) => !pairs.some(([, , n]) => n === name)), [], 'mỗi màu biểu đồ phải ghi token nó trùng');
-  for (const name of ['QcChart.tsx', 'ReagentChart.tsx']) {
+  for (const name of ['QcChart.tsx', 'ReagentChart.tsx', 'SigmaCharts.tsx']) {
     const source = readFileSync(join(ROOT, 'renderer', 'components', name), 'utf8').replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, '');
-    const raw = [...source.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]).filter((hex) => !/^#f{3}(?:f{3})?$/i.test(hex));
+    const raw = [...source.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]);
     assert.deepEqual(raw, [], `${name} lấy màu từ lib/chart-colors.ts`);
   }
 });
@@ -842,42 +1621,7 @@ test('phân trang, thẻ số liệu và lề tiêu đề panel dùng chung', ()
   }
   assert.deepEqual(bad, []);
   assert.match(tokensSrc, /--panel-header-px:var\(--panel-padding\);/);
-  const HEADERS = {
-    'app.css': ['.panel>.panel-head:first-child'], 'pages/dashboard.css': ['.dash-test-toolbar'],
-    'pages/entry.css': ['.qc-sheet-heading', '.lj-toolbar', '.entry-secondary-summary'],
-    'pages/sigma.css': ['.sg-setup-heading', '.sg-data-head', '.sg-collapse-summary'],
-  };
-  for (const [file, selectors] of Object.entries(HEADERS)) {
-    const css = readFileSync(join(STYLE_DIR, file), 'utf8');
-    for (const selector of selectors) {
-      // Lấy khối khai báo của rule mở đầu dòng bằng selector đó.
-      const at = css.search(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\>]/g, '\\$&')}[,{]`));
-      assert.ok(at >= 0, `${file} có ${selector}`);
-      const block = css.slice(at, css.indexOf('}', at));
-      assert.match(block, /padding:var\(--space-[0-9-]+\) var\(--panel-header-px\);/, `${file} ${selector}`);
-    }
-  }
 });
-
-// U11: padding/margin/gap có giá trị đúng một bậc của thang `--space-*` phải
-// dùng token (trước đây ~530 chỗ viết thẳng px). Giá trị lẻ ngoài thang (1px,
-// 3px, 5px…) chưa ép: đó là căn chỉnh quang học, không phải nhịp khoảng cách.
-test('khoảng cách trùng thang --space-* viết bằng token', () => {
-  const SCALE = new Set([2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32]);
-  const PROP = /(?:^|[{;\s])((?:padding|margin|gap|row-gap|column-gap)(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?)\s*:\s*([^;{}]+)/g;
-  const found = [];
-  for (const file of PAGE_CSS) {
-    const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    for (const m of source.matchAll(PROP)) {
-      for (const px of m[2].matchAll(/(?:^|[\s(,])(\d+)px(?![\w-])/g)) {
-        if (SCALE.has(Number(px[1]))) found.push(`${relative(STYLE_DIR, file)}: ${m[1]}:${m[2].trim()}`);
-      }
-    }
-  }
-  assert.deepEqual(found, [], 'dùng var(--space-*) thay cho px');
-});
-
-
 
 // Thông báo trống từng có ít nhất bốn kiểu tự dựng (`.empty` có viền + nền
 // xám, `.analysis-empty-state`, `.wg-empty-message`, `.action-*-empty`), và gần
@@ -934,15 +1678,15 @@ test('thông báo trống chỉ dựng qua EmptyState, CSS trang không đè vi�
   assert.doesNotMatch(emptyStateSrc, /\bicon\?:|\bkicker\?:|\btone\?:/, 'EmptyState không có biến thể icon/kicker/tone');
 });
 
-// Chiều cao control và hàng bảng đi theo hai thang ba bậc. Trước 2026-09-24
+// Chiều cao control và hàng bảng có thang riêng. Trước 2026-09-24
 // không luật nào kiểm `height`, nên CSS trang tự đặt 22/26/38/46/48/50/52/54px
 // cho nút, hàng và đầu thẻ, và `tbody tr{min-height}` toàn cục không có tác
 // dụng (trình duyệt bỏ qua min-height trên <tr>) mà không ai biết.
 test('chiều cao control và hàng bảng nằm trên thang, không tự đặt số', () => {
-  assert.equal(flat('--table-row-h-compact'), '36px');
-  assert.equal(flat('--table-row-h'), '44px');
-  assert.equal(TOKEN['--table-row-h-input'], 'calc(var(--control-h) + var(--space-4))',
-    'hàng có ô nhập = control chuẩn + 8px đệm mỗi bên');
+  assert.equal(flat('--table-row-h'), '58px');
+  assert.equal(flat('--table-cell-py'), '8px');
+  assert.deepEqual(Object.keys(TOKEN).filter((key) => /^--table-row-h(?:eight)?(?:-|$)/.test(key)), ['--table-row-h'],
+    'mọi bảng dùng cùng một chiều cao tối thiểu cho hàng dữ liệu');
 
   const app = readFileSync(join(STYLE_DIR, 'app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(app, /(?:^|\})\s*tbody tr\{height:var\(--table-row-h\);/,
@@ -954,18 +1698,20 @@ test('chiều cao control và hàng bảng nằm trên thang, không tự đặt
     for (const m of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) rules.push({ file, selector: m[1].trim().replace(/\s+/g, ' '), body: m[2] });
   }
 
-  // Header gọn phải đi với hàng gọn, không ghép header 30px với hàng 44px.
-  const unpaired = [];
+  // Bảng HTML lấy chiều cao từ tbody tr. Các lưới dùng div phải đặt
+  // min-height để nội dung dài có thể làm hàng cao lên.
+  const gridRows = new Set(['.target-row', '.assay-rule-row', '.rc-pair-row', '.sg-level-row']);
   for (const { selector, body } of rules) {
-    if (!/height:var\(--table-header-h-sm\)/.test(body)) continue;
-    const table = selector.match(/^(.+?) th$/)?.[1];
-    if (table && !rules.some((r) => r.selector === `${table} tbody tr` && /height:var\(--table-row-h-compact\)/.test(r.body))) unpaired.push(table);
+    if (gridRows.has(selector) && /min-height:\s*var\(--table-row-h\)/.test(body)) gridRows.delete(selector);
+    if (!/(?:^|[\s>,])tr(?:[.:#\[][^\s,]*)?(?:,|$)/.test(selector)) continue;
+    for (const [, value] of body.matchAll(/(?:^|;)\s*height\s*:\s*([^;]+)/g)) {
+      assert.equal(value.trim(), 'var(--table-row-h)', selector);
+    }
   }
-  assert.deepEqual(unpaired, [], 'bảng dùng header gọn phải khai `tbody tr{height:var(--table-row-h-compact)}`');
+  assert.deepEqual([...gridRows], [], 'lưới dữ liệu phải dùng min-height theo token hàng bảng');
 
-  // Khoảng 20–56px là cỡ của control, hàng và đầu thẻ: phải dùng token. Ngoại
-  // lệ chỉ dành cho thứ không phải control — icon, logo, badge/pill — và phải
-  // ghi lý do tại đây.
+  // Kiểm cả bậc 58px của hàng bảng ngoài khoảng 20–56px của control.
+  // Các ngoại lệ phải ghi lý do tại đây.
   const EXEMPT = {
     '.confirm-modal-icon': 'icon cảnh báo của hộp xác nhận',
     '.auth-head .brand-mark': 'logo đơn vị ở màn đăng nhập',
@@ -975,10 +1721,11 @@ test('chiều cao control và hàng bảng nằm trên thang, không tự đặt
     if (EXEMPT[selector]) continue;
     for (const d of body.matchAll(/(?:^|;)\s*((?:min-|max-)?height)\s*:\s*(\d+)px/g)) {
       const px = Number(d[2]);
-      if (px >= 20 && px <= 56) raw.push(`${relative(ROOT, file)}: ${selector} ${d[1]}:${px}px`);
+      const isTableRow = /\b(?:tr|td)\b/.test(selector);
+      if (px >= 20 && px <= (isTableRow ? 58 : 56)) raw.push(`${relative(ROOT, file)}: ${selector} ${d[1]}:${px}px`);
     }
   }
-  assert.deepEqual(raw, [], 'dùng --control-h-sm/-compact/--control-h, --table-row-h-compact/--table-row-h/-input hoặc --panel-header-h');
+  assert.deepEqual(raw, [], 'dùng token --control-h, --table-row-h hoặc --panel-header-h theo vai trò');
 });
 
 // Khoảng cách nhãn → ô nhập từng đến từ ba nguồn cộng dồn tuỳ trang: margin
@@ -1120,7 +1867,9 @@ test('khoảng cách giữa các field: một token, do khối cha tạo', () =>
         const last = compounds.at(-1) || '';
         if (containers.some((c) => new RegExp(`\.${c}(?![\w-])`).test(last))) {
           for (const d of m[2].matchAll(/(?:^|;)\s*((?:row-|column-)?gap)\s*:\s*([^;]+)/g)) {
-            if (d[2].trim() !== 'var(--field-gap)') bad.push(`${relative(ROOT, file)}: ${part} ${d[1]}:${d[2].trim()}`);
+            const toolbar = ['.target-selector', '.eqa-scope-controls'].includes(part);
+            const gap = toolbar ? 'var(--toolbar-gap)' : 'var(--field-gap)';
+            if (d[2].trim() !== gap) bad.push(`${relative(ROOT, file)}: ${part} ${d[1]}:${d[2].trim()}`);
           }
         }
         // Nhãn của field không được tự thêm margin-top để giãn nhịp.
@@ -1133,7 +1882,7 @@ test('khoảng cách giữa các field: một token, do khối cha tạo', () =>
       }
     }
   }
-  assert.deepEqual(bad, [], 'khối chứa field dùng gap:var(--field-gap); nhãn field không có margin-top');
+  assert.deepEqual(bad, [], 'thanh lọc dùng --toolbar-gap, biểu mẫu dùng --field-gap và nhãn không có margin-top');
 });
 
 // Badge từng có 7 bản tự dựng (`.badge`, `.action-chip`, `.rc-crit-badge`,
@@ -1258,12 +2007,15 @@ test('z-index: thang theo vai trò, không số thô', () => {
 // 15px nằm cạnh nút sửa/xoá dùng chung 14px, sidebar 17px, icon minh hoạ
 // 23 và 27px. Luật: width/height của SVG đặt bằng var(--icon*); biểu đồ SVG
 // co theo khung nên được dùng %/auto.
-test('cỡ icon: năm bậc theo khung chứa, không số thô', () => {
-  assert.deepEqual(['xs', 'sm', '', 'md', 'lg'].map((k) => flat(`--icon${k ? `-${k}` : ''}`)),
-    ['10px', '14px', '16px', '20px', '24px']);
-  const appCss = readFileSync(join(STYLE_DIR, 'app.css'), 'utf8');
-  assert.match(appCss, /nav \.ic svg\{width:var\(--icon\);height:var\(--icon\);\}/,
-    'biểu tượng thanh điều hướng dùng cỡ chung 16 px');
+test('cỡ icon: sáu bậc theo khung chứa, không số thô', () => {
+  assert.deepEqual(['xs', 'sm', '', 'sidebar', 'md', 'lg'].map((k) => flat(`--icon${k ? `-${k}` : ''}`)),
+    ['10px', '14px', '16px', '18px', '20px', '24px']);
+  for (const selector of ['#primary-navigation .ic', '#primary-navigation .ic svg', '.nav-toggle svg', '.sidebar-runtime-icon svg', '.sidebar-license-compact svg']) {
+    const icon = styleOf(selector);
+    assert.equal(icon.width, 'var(--icon-sidebar)', selector);
+    assert.equal(icon.height, 'var(--icon-sidebar)', selector);
+    if (selector.endsWith(' svg')) assert.equal(icon['stroke-width'], '1.8', selector);
+  }
 
   // Lớp CSS gắn thẳng lên thẻ <svg> trong TSX (ví dụ `btn-ico`) cũng là icon.
   const RENDERER = join(ROOT, 'renderer');
@@ -1294,7 +2046,7 @@ test('cỡ icon: năm bậc theo khung chứa, không số thô', () => {
       }
     }
   }
-  assert.deepEqual(bad, [], 'đặt cỡ icon bằng var(--icon-xs|sm|md|lg) hoặc var(--icon)');
+  assert.deepEqual(bad, [], 'đặt cỡ icon bằng var(--icon-xs|sm|sidebar|md|lg) hoặc var(--icon)');
 });
 
 // Bóng đổ từng viết tay ở 10 chỗ (sidebar, logo, header trang, nút…) và
@@ -1344,6 +2096,8 @@ test('bộ đếm và số thứ tự bước: hai kiểu dùng chung, một kí
       const hit = lasts.find((l) => /\.(?:count|step-number)(?![\w-])/.test(l));
       if (hit) {
         for (const d of m[2].matchAll(/(?:^|;)\s*([a-z-]+)\s*:/g)) {
+          // Bộ đếm cần xem chỉ đổi hai màu chung đã được kiểm tra theo vai trò.
+          if (file.endsWith('app.css') && m[1].trim() === '.count.warn' && /^(?:background|color)$/.test(d[1])) continue;
           if (SHAPE.test(d[1]) || (/count/.test(hit) && /^(?:background|color)$/.test(d[1]))) bad.push(`${relative(ROOT, file)}: ${m[1].trim()} đổi ${d[1]}`);
         }
       }
@@ -1373,4 +2127,141 @@ test('không còn lớp bí danh: tên đồng nghĩa cũ không được địn
     .split(/\s+/).filter(Boolean).map((n) => `--${n}`);
   assert.deepEqual(RETIRED.filter((n) => n in TOKEN), [], 'dùng token vai trò đã có thay vì khai lại tên đồng nghĩa');
   assert.doesNotMatch(tokensSrc, /LỚP 4/, 'không dựng lại lớp bí danh');
+});
+
+test('kho · bốn thẻ lọc tách trạng thái chọn, rê chuột và lấy nét', () => {
+  const base = '.stock-summary>button';
+  assert.equal(styleOf(base + ':hover .stat-card').background, 'var(--filter-hover-bg)');
+  const selected = styleOf(base + '[aria-pressed=true] .stat-card');
+  assert.equal(selected.background, 'var(--filter-selected-bg)');
+  assert.equal(selected['box-shadow'], undefined, 'thẻ đã chọn giữ bóng mặc định của thẻ thống kê');
+  assert.equal(styleOf(base + '[aria-pressed=true]:focus-visible')['outline-offset'], 'var(--focus-ring-offset-selected)');
+  assert.notEqual(flat('--filter-hover-bg'), flat('--filter-selected-bg'));
+});
+
+test('quyền theo thẻ và quyền nghiệp vụ dùng ô chọn chuẩn, không có khung bao quanh', () => {
+  const label = styleOf('.user-check');
+  assert.equal(label.color, 'var(--text-primary)');
+  assert.equal(label.border, undefined);
+  assert.equal(label.background, undefined);
+  assert.ok(contrastRatio(flat('--text-primary'), flat('--surface')) >= 4.5);
+  const checkbox = styleOf('.user-check input');
+  assert.equal(checkbox.width, 'var(--choice-control-size)');
+  assert.equal(checkbox.height, 'var(--choice-control-size)');
+  assert.equal(checkbox['accent-color'], 'var(--accent)');
+});
+
+test('vòng lấy nét trong bảng QC và cảnh báo lỗi theo đúng token kích thước', () => {
+  for (const sel of ['.tree .tnode', '.qc-sheet th.qc-level-head']) {
+    assert.equal(styleOf(sel + ':focus-visible')['outline-offset'], 'var(--focus-ring-offset-inset)');
+  }
+  for (const sel of [':is(input[type="checkbox"],input[type="radio"])[aria-invalid="true"]:not(:disabled)',
+    ':is([role="group"],[role="radiogroup"])[aria-invalid="true"]']) {
+    assert.equal(styleOf(sel).outline, 'var(--invalid-ring-width) solid var(--danger-accent)');
+    assert.equal(styleOf(sel)['outline-offset'], 'var(--invalid-ring-offset)');
+  }
+  assert.equal(TOKEN['--invalid-ring-width'], 'var(--focus-ring-width)');
+  assert.equal(TOKEN['--invalid-ring-offset'], 'var(--focus-ring-offset)');
+});
+
+test('Bias từng vòng dùng chữ trung tính, cảnh báo nghiệp vụ vẫn có vùng riêng', () => {
+  const modal = readFileSync(join(ROOT, 'renderer/pages/sigma/BiasModal.tsx'), 'utf8');
+  assert.equal(styleOf('.sg-eqa-bias').color, 'var(--text-primary)');
+  assert.doesNotMatch(modal, /Math\.abs\(bias\)\s*>\s*10/);
+  assert.match(modal, /eqa\.mixedSigns/);
+  assert.match(modal, /reviewSamples\.length/);
+});
+
+test('EQA tách nền chọn khỏi di chuột và dùng viền theo vai trò cho ô Z, ngày và bộ lọc', () => {
+  const button = '.eqa-overview-summary button:enabled';
+  assert.equal(styleOf(button + ':hover').background, 'var(--filter-hover-bg)');
+  assert.equal(styleOf(button + '[aria-pressed=true]').background, 'var(--filter-selected-bg)');
+  for (const [selector, token] of [
+    [button + '[aria-pressed=true]', '--filter-selected-mark'],
+    ['.eqa-cal-day.is-selected', '--calendar-selected-mark'],
+    ['.eqa-cell-button:enabled:hover', '--cell-hover-mark'],
+    ['.eqa-cell-button:enabled[aria-pressed=true]', '--cell-selected-mark'],
+  ]) assert.equal(styleOf(selector)['box-shadow'], 'var(' + token + ')');
+});
+
+test('Chú giải y=x và giới hạn Bland–Altman cùng nét đứt 5/4 trên màn hình và bản in', () => {
+  const print = readFileSync(join(ROOT, 'renderer/print/reagent.css'), 'utf8');
+  const chart = readFileSync(join(ROOT, 'renderer/components/ReagentChart.tsx'), 'utf8');
+  assert.match(chart, /strokeDasharray="5 4"/);
+  assert.match(chart, /value === result.md \? undefined : '5 4'/);
+  const dash = 'repeating-linear-gradient(to right,currentColor 0 5px,transparent 5px 9px)';
+  assert.equal(styleOf('.rc-chart-legend :is(.ideal,.limit)').background, dash);
+  assert.ok(print.includes('.rc-chart-legend :is(.ideal,.limit){width:23px;background:' + dash));
+  for (const [kind, token] of [['ideal', '--text-tertiary'], ['limit', '--chart-point-reject']]) {
+    assert.equal(styleOf('.rc-chart-legend .' + kind).color, 'var(' + token + ')');
+    assert.ok(print.includes('.' + kind + '{color:var(--report-chart-' + kind + ')}'));
+  }
+  for (const kind of ['reg', 'bias']) assert.doesNotMatch(styleOf('.rc-chart-legend .' + kind).background, /gradient/);
+});
+
+test('MU chưa đủ thành phần chỉ cảnh báo, vượt ngưỡng mới dùng màu lỗi', () => {
+  assert.equal(styleOf('.sg-mu-incomplete').color, 'var(--warning-text)');
+  assert.equal(styleOf('.sg-mu-within').color, 'var(--success-text)');
+  assert.equal(styleOf('.sg-mu-over').color, 'var(--danger-text)');
+});
+
+test('Viền di chuột ô z có tương phản tối thiểu 3 trên cả nền cảnh báo và loại', () => {
+  assert.equal(flat('--cell-hover-mark'), 'inset 0 0 0 1px var(--accent)');
+  for (const bg of ['--warning-surface', '--danger-surface', '--table-row-hover-bg', '--table-row-selected-bg']) {
+    assert.ok(contrastRatio('--accent', bg) >= 3);
+  }
+});
+
+test('Ghi chú và chú thích hình trong PDF Westgard và Sigma lấy màu chữ phụ của bảng màu in', () => {
+  const westgard = readFileSync(join(ROOT, 'renderer/pages/WestgardPage.tsx'), 'utf8');
+  const sigma = readFileSync(join(ROOT, 'renderer/lib/sigma-print-report.ts'), 'utf8');
+  assert.match(westgard, /p\.note\{[^}]*color:var\(--report-muted-text\)/);
+  assert.match(westgard, /figure\.lj figcaption\{[^}]*color:var\(--report-muted-text\)/);
+  assert.match(sigma, /\.note\{[^}]*color:var\(--report-muted-text\)/);
+});
+
+test('NCE dùng cùng tín hiệu cho điều kiện còn thiếu ở hai nơi, cả khi rê chuột và lấy nét', () => {
+  for (const block of ['.nce-review-missing', '.nce-workflow-missing-list']) {
+    const button = block + ' button';
+    assert.equal(styleOf(button).color, 'var(--warning-text)');
+    assert.equal(styleOf(button).background, 'var(--warning-surface)');
+    assert.equal(styleOf(button + ':is(:hover,:focus-visible)').background, 'var(--warning-surface-hover)');
+    assert.equal(styleOf(button + ':hover').filter, undefined);
+  }
+});
+
+test('kho dùng cùng vai trò cho nhóm hạn và từng lô, tách thiếu hạn và hết tồn', async () => {
+  const { expiryBands, lotExpiry } = await import('../renderer/pages/inventory/lot-expiry.ts');
+  for (const [days, tag, role] of [[-1,'rej','danger'], [0,'warn','warning'], [30,'warn','warning'],
+    [31,'info','info'], [90,'info','info'], [91,'ok','success']]) {
+    const status = lotExpiry(1, true, days);
+    assert.equal(status.tone, tag);
+    if (status.key) assert.equal(expiryBands[status.key - 1].tone, role);
+    const style = styleOf('.tag.' + tag);
+    assert.equal(style.color, 'var(--' + role + '-text)');
+    assert.equal(style.background, 'var(--' + role + '-surface)');
+    assert.ok(contrastRatio('--' + role + '-text', '--' + role + '-surface') >= 4.5);
+  }
+  for (const tracked of [true, false]) assert.equal(lotExpiry(1, tracked, null).tone, 'none');
+  assert.equal(lotExpiry(0, true, 31).tone, 'none');
+});
+
+test('mẫu PDF chỉ dùng màu từ bảng màu in, tiêu đề và chữ phụ đạt tương phản', async () => {
+  const { REPORT_LAYOUT_COLOR: layout, REPORT_MUTED_TEXT: muted } = await import('../main/domain/report-palette.ts');
+  for (const file of ['lib/print-document.ts', 'lib/iqc-report.ts', 'lib/monthly-review-print.ts', 'lib/sigma-print-report.ts',
+    'pages/inventory/print.ts', 'print/reagent.css', 'print/eqa.css']) {
+    const source = readFileSync(join(ROOT, 'renderer', file), 'utf8');
+    assert.doesNotMatch(source, /(?:background|color|solid)[: ]+#[0-9a-f]{3,8}\b/i, file);
+    for (const [, variable] of source.matchAll(/var\((--report-[\w-]+)\)/g)) {
+      assert.ok((REPORT_PALETTE_CSS + REPORT_TYPOGRAPHY_CSS).includes(variable + ':'), file + ' thiếu ' + variable);
+    }
+    if (file === 'lib/monthly-review-print.ts') assert.match(source, /p\.meta\{color:var\(--report-muted-text\)/);
+  }
+  for (const text of [layout['body-text'], layout['heading-text'], muted]) {
+    for (const bg of ['paper','table-head','table-group','table-stripe','table-key']) {
+      assert.ok(contrastRatio(text, layout[bg]) >= 4.5, text + ' / ' + bg);
+    }
+  }
+  assert.equal(layout['eqa-section'], flat('--surface-section-header'));
+  assert.equal(layout['eqa-text'], flat('--text-primary'));
 });

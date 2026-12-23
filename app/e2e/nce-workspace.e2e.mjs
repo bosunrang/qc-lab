@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
-import { setTimeout as pause } from 'node:timers/promises';
 import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest, todayIn } from './helpers.mjs';
 
 test('NCE: lưu bước 3 tự mở bước 4 khi chưa đánh giá ảnh hưởng bệnh nhân', { timeout: 90_000 }, async () => {
@@ -40,7 +39,7 @@ test('NCE: lưu bước 3 tự mở bước 4 khi chưa đánh giá ảnh hưở
     await technical.locator('#techEvidence').fill('Đã thay lọ QC và kiểm tra lại thao tác hút mẫu.');
     await technical.locator('#techConclusion').fill('Chưa ghi nhận bằng chứng sai lệch hệ thống.');
     await technical.locator('#techMetricReason').fill('Sai số ngẫu nhiên, chưa đủ dữ liệu ước lượng Bias tin cậy.');
-    await technical.getByRole('button', { name: 'Ghi đánh giá kỹ thuật', exact: true }).click();
+    await technical.getByRole('button', { name: /Lưu và tiếp tục/ }).click();
     await navigation.getByRole('button', { name: /Ảnh hưởng bệnh nhân/, pressed: true }).waitFor();
     await page.getByRole('region', { name: 'Ảnh hưởng kết quả bệnh nhân' }).waitFor();
     assert.equal(await navigation.getByRole('button', { name: /Cho hoạt động trở lại/ }).getAttribute('aria-pressed'), 'false');
@@ -56,7 +55,7 @@ test('NCE: khung bước và nội dung thẳng hàng khi mở hoặc thu gọn 
     await bootstrapAndLogin(page);
     await page.evaluate(async (date) => {
       const user = await window.qcApi.currentUser();
-      const result = await window.qcApi.createNce({ data: { source: 'other', description: 'Kiểm tra căn hàng hai khung hồ sơ', correction: 'Đã kiểm soát sự cố ban đầu', holdResults: false, detectedAt: date, ownerUserId: user.id } });
+      const result = await window.qcApi.createNce({ data: { source: 'instrument', description: 'Kiểm tra căn hàng hai khung hồ sơ', correction: 'Đã kiểm soát sự cố ban đầu', holdResults: false, detectedAt: date, ownerUserId: user.id } });
       if (!result.ok) throw new Error(JSON.stringify(result.error));
     }, await todayIn(page));
     await openPage(page, 'Khắc phục sự cố');
@@ -83,7 +82,20 @@ test('NCE: khung bước và nội dung thẳng hàng khi mở hoặc thu gọn 
       }
     }
     // Ở màn hình hẹp, hai khung xếp dọc với đúng khoảng cách của lưới.
-    await page.setViewportSize({ width: 1000, height: 900 });
+    await page.setViewportSize({ width: 1050, height: 768 });
+    const picker = navigation.getByRole('combobox', { name: 'Chọn bước xử lý hồ sơ' });
+    assert.equal(await navigation.locator('.nce-steps').isVisible(), false);
+    assert.equal(await picker.locator('option').count(), 7);
+    assert.match(await picker.locator('option:checked').innerText(), /Bước 1\/7 · Ghi nhận sự cố/);
+    assert.match(await picker.locator('option[value="check"]').innerText(), /Kiểm tra nhanh · 0\/\d+ mục/);
+    assert.equal((await picker.boundingBox()).height, 36, 'Bộ chọn bước giữ chiều cao ô nhập');
+    assert.equal((await navigation.boundingBox()).height, 54, 'Một hàng có đệm 8 px và hai viền 1 px');
+    await picker.selectOption('check');
+    await page.getByRole('region', { name: 'Kiểm tra nhanh các yếu tố thường gặp' }).waitFor();
+    await navigation.getByRole('button', { name: 'Xem toàn bộ hồ sơ' }).click();
+    assert.equal(await picker.inputValue(), '');
+    await picker.selectOption('identity');
+    assert.equal(await page.locator('.nce-stage:visible').count(), 1);
     const stacked = await page.evaluate(() => {
       document.querySelector('main').scrollTop = 0;
       const nav = document.querySelector('.nce-workflow-nav').getBoundingClientRect();
@@ -92,11 +104,27 @@ test('NCE: khung bước và nội dung thẳng hàng khi mở hoặc thu gọn 
       return { navBottom: nav.bottom, panelTop: panel.top, gap: parseFloat(getComputedStyle(workspace).rowGap) };
     });
     assert.ok(Math.abs(stacked.panelTop - stacked.navBottom - stacked.gap) < 1, `khoảng cách hai khung xếp dọc: ${JSON.stringify(stacked)}`);
+    for (const width of [480, 800, 1050, 1366, 1680]) {
+      await page.setViewportSize({ width, height: 900 });
+      const box = await page.locator('.nce-dossier-summary').evaluate(el => {
+        const heading = el.querySelector('h2');
+        return { height: el.offsetHeight, lines: heading.offsetHeight / parseFloat(getComputedStyle(heading).lineHeight),
+          overflow: el.scrollWidth - el.clientWidth };
+      });
+      assert.ok(box.lines <= 1.1 && box.overflow <= 1, `Mã hồ sơ ở ${width}px: ${JSON.stringify(box)}`);
+      if (width >= 1050) assert.ok(box.height <= 150, 'Đầu hồ sơ ngắn có một hàng thông tin');
+    }
     await page.setViewportSize({ width: 1366, height: 768 });
-    await navigation.getByRole('button', { name: /Ghi nhận sự cố/ }).click();
+    assert.equal(await picker.isVisible(), false);
+    await navigation.getByRole('button', { name: /Ghi nhận sự cố/, pressed: true }).click();
     const identity = page.getByRole('region', { name: 'Ghi nhận và xử lý tức thời' });
     await identity.getByRole('button', { name: 'Sửa', exact: true }).click();
     await identity.locator('#idContainment').fill('Máy A, ca sáng; báo phụ trách lúc 08:15');
+    await page.setViewportSize({ width: 1050, height: 768 });
+    await picker.selectOption('check');
+    await picker.selectOption('identity');
+    assert.match(await identity.locator('#idContainment').inputValue(), /08:15/);
+    await page.setViewportSize({ width: 1366, height: 768 });
     assert.equal(await identity.locator('#idOccurred').count(), 0, 'đã bỏ ô nhập diễn biến bổ sung khỏi biểu mẫu');
     await navigation.getByRole('button', { name: /Kiểm tra nhanh/ }).click();
     await page.getByRole('region', { name: 'Kiểm tra nhanh các yếu tố thường gặp' }).waitFor();
@@ -113,6 +141,73 @@ test('NCE: khung bước và nội dung thẳng hàng khi mở hoặc thu gọn 
   }
 });
 
+test('NCE: rời hồ sơ có bản nháp ở bước ẩn phải xác nhận, lưu xong được rời ngay', { timeout: 90_000 }, async t => {
+  const { app, page, errors } = await launchApp();
+  t.after(() => app.close());
+  await bootstrapAndLogin(page);
+  await page.evaluate(async detectedAt => {
+    const user = await window.qcApi.currentUser();
+    const result = await window.qcApi.createNce({ data: { source: 'instrument', description: 'Theo dõi nhiệt độ tủ bảo quản',
+      correction: 'Đã chuyển mẫu sang tủ khác', holdResults: false, detectedAt, ownerUserId: user.id } });
+    if (!result.ok) throw new Error(result.error.message);
+  }, await todayIn(page));
+  await openPage(page, 'Khắc phục sự cố');
+  const open = page.getByRole('button', { name: 'Mở hồ sơ', exact: true });
+  const back = page.getByRole('button', { name: 'Về danh sách', exact: true });
+  const nav = page.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' });
+  const edit = async () => {
+    await nav.getByRole('button', { name: /Ghi nhận sự cố/ }).click();
+    await page.getByRole('button', { name: 'Sửa', exact: true }).click();
+  };
+  const field = page.locator('#idContainment');
+  const draft = 'Đã thông báo trưởng ca, khoanh vùng tủ số 2';
+  const dialog = page.getByRole('dialog');
+  await open.click();
+  await edit();
+  await field.fill(draft);
+  await page.getByRole('button', { name: /Bước sau/ }).click();
+  await back.click();
+  await dialog.getByRole('button', { name: 'Tiếp tục sửa' }).click();
+  await page.getByRole('button', { name: /Bước trước/ }).click();
+  assert.equal(await field.inputValue(), draft);
+  await page.getByRole('link', { name: 'Tổng quan', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Tiếp tục sửa' }).click();
+  assert.equal(await field.inputValue(), draft);
+  await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Tiếp tục sửa' }).click();
+  await page.evaluate(() => history.back());
+  await dialog.getByRole('button', { name: 'Tiếp tục sửa' }).click();
+  assert.equal(await field.inputValue(), draft);
+  await back.click();
+  await dialog.getByRole('button', { name: 'Bỏ thay đổi', exact: true }).click();
+  await open.click();
+  await edit();
+  assert.equal(await field.inputValue(), '');
+  await field.fill(draft);
+  await page.getByRole('button', { name: /Lưu và tiếp tục/ }).click();
+  await nav.getByRole('button', { name: /Kiểm tra nhanh/, pressed: true }).waitFor();
+  await back.click();
+  await open.click();
+  await edit();
+  assert.equal(await field.inputValue(), draft);
+  await back.click();
+  await open.waitFor();
+  // Giới hạn quyền ở phiên thử để kiểm tra cả phần giải thích lẫn nút quyết định.
+  await app.evaluate(({ ipcMain }) => {
+    const read = ipcMain._invokeHandlers.get('nce:get');
+    ipcMain.removeHandler('nce:get');
+    ipcMain.handle('nce:get', async (...args) => {
+      const view = await read(...args);
+      return { ...view, can: { ...view.can, release: false } };
+    });
+  });
+  await open.click();
+  await nav.getByRole('button', { name: /Cho hoạt động trở lại/ }).click();
+  await page.getByText('Bạn chưa được cấp quyền cho hoạt động trở lại', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Cho phép hoạt động trở lại', exact: true }).count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test('NCE: tìm không dấu, chuyển bước giữ bản nháp và chặn ghi đè nội dung/hành động', { timeout: 180_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
   try {
@@ -125,56 +220,36 @@ test('NCE: tìm không dấu, chuyển bước giữ bản nháp và chặn ghi 
       return result.data;
     }, today);
     await openPage(page, 'Khắc phục sự cố');
-    const summary = page.locator('.nce-summary[aria-label="Tình hình xử lý sự cố"]');
-    const cards = summary.locator('.nce-summary-card');
-    await summary.waitFor();
-    assert.equal(await cards.count(), 4);
-    const borderTokens = ['--info-accent', '--warning-accent', '--success-accent', '--danger-accent'];
-    for (const [index, token] of borderTokens.entries()) {
-      const card = cards.nth(index);
-      const expected = await card.evaluate((element, tokenName) => {
-        // Cho trình duyệt giải CSS var lồng nhau về màu thực, không so chuỗi
-        // token với rgb() hoặc tự sao chép mã màu của hệ thống thiết kế.
-        const probe = document.createElement('span');
-        element.append(probe);
-        probe.style.borderColor = `var(${tokenName})`;
-        const accent = getComputedStyle(probe).borderTopColor;
-        probe.style.borderColor = 'var(--surface-border)';
-        const neutral = getComputedStyle(probe).borderTopColor;
-        probe.remove();
-        return { accent, neutral };
-      }, token);
-      for (const hover of [false, true]) {
-        if (hover) await card.hover();
-        else await page.mouse.move(0, 0);
-        await pause(200);
-        const borders = await card.evaluate((element) => {
-          const style = getComputedStyle(element);
-          return {
-            colors: [style.borderTopColor, style.borderRightColor, style.borderBottomColor, style.borderLeftColor],
-            widths: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth],
-          };
-        });
-        assert.deepEqual(borders.colors, [expected.neutral, expected.neutral, expected.neutral, expected.accent], `thẻ ${index + 1} chỉ có viền trái ${token}, ba cạnh trung tính khi ${hover ? 'hover' : 'bình thường'}`);
-        assert.deepEqual(borders.widths, ['1px', '1px', '1px', '3px'], `thẻ ${index + 1} nhấn viền trái 3px khi ${hover ? 'hover' : 'bình thường'}`);
-      }
-      await page.mouse.move(0, 0);
-      await pause(200);
-    }
-    await summary.screenshot({ path: path.join(userDataDir, 'nce-summary-border-colors.png') });
-    console.log(`Ảnh màu viền tổng quan: ${path.join(userDataDir, 'nce-summary-border-colors.png')}`);
+    const tabs = page.getByRole('group', { name: 'Danh sách công việc' });
+    const dossiers = tabs.getByRole('button', { name: /Hồ sơ NCE/ });
+    const queue = tabs.getByRole('button', { name: /Lần chạy QC/ });
+    await dossiers.waitFor();
+    assert.equal(await queue.locator('.count').innerText(), '0 chưa lập');
+    assert.equal(await queue.locator('.nce-urgent').count(), 0);
+    assert.equal(await dossiers.getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.nce-overview .nce-summary').count(), 0);
     const records = page.getByRole('region', { name: 'Danh sách hồ sơ NCE' });
-    assert.equal(await records.locator('.nce-section-body > p.nce-note[role="status"]').count(), 0, 'không hiện lại dòng đếm hồ sơ thừa dưới bộ lọc');
-    const search = records.locator('.panel-head').getByRole('searchbox', { name: 'Tìm hồ sơ NCE' });
+    const search = records.getByRole('searchbox', { name: 'Tìm hồ sơ NCE' });
+    const source = records.getByRole('combobox', { name: 'Lọc hồ sơ theo nguồn' });
     await search.fill('van chuyen');
-    assert.equal(await records.getByText('Ưu tiên hồ sơ và hành động quá hạn', { exact: true }).count(), 0);
-    const headingBox = await records.getByRole('heading', { name: /Hồ sơ NCE/ }).boundingBox();
+    await source.selectOption('other');
+    await records.getByRole('button', { name: /Của tôi/ }).click();
+    await queue.click();
+    assert.equal(await records.count(), 0);
+    assert.equal(await queue.getAttribute('aria-pressed'), 'true');
+    await page.getByText('Không có lần chạy QC mới cần lập hồ sơ').waitFor();
+    await dossiers.click();
+    assert.equal(await search.inputValue(), 'van chuyen');
+    assert.equal(await source.inputValue(), 'other');
+    assert.equal(await records.getByRole('button', { name: /Của tôi/ }).getAttribute('aria-pressed'), 'true');
     const searchBox = await search.boundingBox();
-    assert.ok(searchBox.x > headingBox.x + headingBox.width, 'tìm kiếm ở bên phải tiêu đề');
-    assert.ok(Math.abs(searchBox.y + searchBox.height / 2 - headingBox.y - headingBox.height / 2) < 1, 'tìm kiếm cùng hàng với tiêu đề');
+    const sourceBox = await source.boundingBox();
+    assert.ok(searchBox.x < sourceBox.x && Math.abs(searchBox.y - sourceBox.y) < 1);
     const row = records.locator('tbody tr', { hasText: created.record.nce_id });
-    for (const width of [1366, 1647]) {
+    for (const width of [1050, 1366, 1647]) {
       await page.setViewportSize({ width, height: 900 });
+      assert.ok(await records.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      await page.screenshot({ path: path.join(userDataDir, 'nce-overview-' + width + '.png') });
       const alignment = await records.locator('.nce-record-table').evaluate((wrapper) => {
         const cells = [...wrapper.querySelectorAll('thead th, tbody td')].map((cell) => ({ column: cell.cellIndex, textAlign: getComputedStyle(cell).textAlign, verticalAlign: getComputedStyle(cell).verticalAlign }));
         const centered = [...wrapper.querySelectorAll('tbody .tag, tbody button')].map((element) => {
@@ -207,8 +282,9 @@ test('NCE: tìm không dấu, chuyển bước giữ bản nháp và chặn ghi 
       return result.data;
     }, { id: created.record.id, version: created.record.row_version });
     await identity.getByText('Hồ sơ đã được cập nhật ở nơi khác').waitFor();
-    await identity.getByRole('button', { name: 'Lưu', exact: true }).click();
+    await identity.getByRole('button', { name: /Lưu và tiếp tục/ }).click();
     await page.locator('.nce-dossier-error', { hasText: 'Hồ sơ vừa được người khác cập nhật' }).waitFor();
+    assert.equal(await identity.locator('#idDesc').inputValue(), 'Bản nháp A đang sửa mô tả sự kiện');
     let stored = await page.evaluate(id => window.qcApi.getNce(id), created.record.id);
     assert.equal(stored.record.correction, second.record.correction);
     assert.equal(stored.record.description, created.record.description);
@@ -241,7 +317,8 @@ test('NCE: tìm không dấu, chuyển bước giữ bản nháp và chặn ghi 
     await dialog.getByRole('button', { name: 'Lưu', exact: true }).click();
     stored = await page.evaluate(id => window.qcApi.getNce(id), created.record.id);
     assert.equal(stored.actions[0].description, 'Người B đã cập nhật hành động khắc phục');
-    await dialog.getByRole('button', { name: 'Bỏ qua', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Huỷ', exact: true }).click();
+    await page.locator('.confirm-modal').getByRole('button', { name: 'Bỏ thay đổi', exact: true }).click();
     await page.locator('.nce-dossier-error', { hasText: 'Hồ sơ vừa được người khác cập nhật' }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
@@ -284,7 +361,7 @@ test('NCE: modal hoàn thành và huỷ không xác nhận hành động đã đ
       const input = mode === 'complete' ? '#actEvidence' : '#actCancel';
       const draft = mode === 'complete' ? 'Bằng chứng đang nhập của người A' : 'Lý do đang nhập của người A để huỷ hành động';
       const confirm = mode === 'complete' ? 'Xác nhận hoàn thành' : 'Huỷ hành động';
-      const close = mode === 'complete' ? 'Bỏ qua' : 'Quay lại';
+      const close = mode === 'complete' ? 'Huỷ' : 'Quay lại';
       await dialog.locator(input).fill(draft);
 
       // Mô phỏng người B qua đúng IPC, để cả dữ liệu và thông báo thay đổi
@@ -307,6 +384,7 @@ test('NCE: modal hoàn thành và huỷ không xác nhận hành động đã đ
       assert.deepEqual(stored.actions.find((item) => item.id === action.id), changedAction, 'lệnh cũ không hoàn thành, huỷ hoặc ghi bằng chứng lên hành động mới');
       assert.equal(changedAction.status, 'open');
       await dialog.getByRole('button', { name: close, exact: true }).click();
+      await page.locator('.confirm-modal').getByRole('button', { name: 'Bỏ thay đổi', exact: true }).click();
 
       // Người dùng xem lại nội dung hiện hành, mở xác nhận mới thì vẫn có
       // thể hoàn thành/huỷ bình thường, không bị kẹt bởi xung đột trước đó.
@@ -321,6 +399,13 @@ test('NCE: modal hoàn thành và huỷ không xác nhận hành động đã đ
       assert.equal(finalAction.status, mode === 'complete' ? 'done' : 'cancelled');
       assert.equal(mode === 'complete' ? finalAction.evidence : finalAction.cancel_reason, finalEvidence);
       assert.equal(finalAction.description, changedAction.description);
+      if (mode === 'complete') {
+        const filters = actions.getByRole('group', { name: 'Lọc hành động' });
+        await filters.getByRole('button', { name: /Đang theo dõi/ }).click();
+        assert.equal(await actions.locator('tbody tr').count(), 1);
+        await filters.getByRole('button', { name: /Tất cả/ }).click();
+        assert.equal(await actions.locator('tbody tr').count(), 2);
+      }
     }
     assert.deepEqual(errors, []);
   } finally {
@@ -384,9 +469,18 @@ test('NCE: kiểm tra nhanh phủ đủ khung, lưu bằng chứng và không tr
     await checks.getByRole('button', { name: 'Sửa', exact: true }).click();
     const results = checks.locator('[role=group][aria-label^="Kết quả:"]');
     const evidence = checks.locator('textarea[aria-label^="Bằng chứng:"]');
+    const filters = checks.getByRole('group', { name: 'Lọc mục kiểm tra' });
+    await filters.getByRole('button', { name: /Chưa đánh giá/ }).click();
     assert.equal(await results.count(), 7);
     assert.equal(await evidence.count(), 0, 'ô bằng chứng chỉ hiện khi Bất thường / Không áp dụng');
     await results.nth(0).getByRole('button', { name: 'Bất thường', exact: true }).click();
+    assert.equal(await evidence.count(), 1, 'giữ ô bằng chứng khi đánh dấu bất thường trong danh sách chưa đánh giá');
+    await filters.getByRole('button', { name: /Bất thường/ }).click();
+    assert.equal(await results.count(), 1);
+    assert.equal(await checks.locator('.nce-checklist-all-ok').count(), 0);
+    await filters.getByRole('button', { name: /Chưa đánh giá/ }).click();
+    assert.equal(await results.count(), 6);
+    await filters.getByRole('button', { name: /Tất cả/ }).click();
     await results.nth(1).getByRole('button', { name: 'Không áp dụng', exact: true }).click();
     assert.equal(await evidence.count(), 2, 'chọn Bất thường / Không áp dụng thì hiện ô bằng chứng');
     // "Đánh dấu … là Đạt" chỉ chạm mục chưa đánh giá và không có lời nhắc từ

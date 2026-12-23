@@ -4,16 +4,23 @@
 // qua hai hàm `canEnterQcForLevel` và `listOperationalLevels`.
 import type { LotGroup, QcLot, QcPanel, Test, TestSummary } from '../../../shared/qc-api';
 
-export type TreeVerdict = 'ok' | 'warn' | 'rej' | 'none';
-
 export interface OperationalCatalog {
-  isOperationalTest: (summary: TestSummary) => boolean;
+  orderedSummaries: (summaries: TestSummary[]) => TestSummary[];
   machineKeyOf: (summary: TestSummary) => string;
   lotGroupOf: (summary: TestSummary) => { key: string; name: string };
 }
 
 export function createOperationalCatalog(tests: Test[], panels: QcPanel[], lots: QcLot[], lotGroups: LotGroup[]): OperationalCatalog {
   const testsById = new Map(tests.map((test) => [test.id, test]));
+  // Duyệt theo thứ tự Panel QC trong Cấu hình chung. Xét nghiệm thuộc nhiều
+  // panel chỉ nhận vị trí ở lần xuất hiện đầu tiên trong các panel đang dùng.
+  const positions = new Map<string, number>();
+  for (const panel of panels) {
+    if (panel.active === 0) continue;
+    for (const id of panel.testIds) {
+      if (!positions.has(id)) positions.set(id, positions.size);
+    }
+  }
   const machineKeyOf = (summary: TestSummary) => testsById.get(summary.testId)?.instrument_id || summary.instrumentName;
 
   /** Nhóm lô có đang hoạt động không: `active!==false && status!=='stopped' &&
@@ -37,21 +44,7 @@ export function createOperationalCatalog(tests: Test[], panels: QcPanel[], lots:
     return isOperationalGroup(group) ? group! : null;
   };
 
-  /** Xét nghiệm có sẵn sàng nhập không: còn hoạt động, nằm trong một Panel QC
-   * đang hoạt động và có ít nhất một mức
-   * gán lô thuộc nhóm đang hoạt động. Chỉ những xét nghiệm này mới xuất hiện
-   * trong cây điều hướng. Xét nghiệm chưa đủ điều kiện không hiển thị trong
-   * cây để tránh trộn với xét nghiệm hợp lệ. */
-  const isOperationalTest = (summary: TestSummary): boolean => {
-    const test = testsById.get(summary.testId);
-    if (!test || test.active === 0) return false;
-    if (!panels.some((p) => p.active !== 0 && p.testIds.includes(summary.testId))) return false;
-    return summary.levels.some((l) => !!operationalGroupOfLot(l.qcLotId));
-  };
-
-  /** Nhãn nhóm lô của một xét nghiệm: lấy nhóm lô đang hoạt động của mức QC
-   * đầu tiên có gán. Chỉ gọi cho
-   * xét nghiệm đã qua `isOperationalTest()` nên luôn tìm được 1 nhóm. */
+  /** Lấy nhóm lô đang hoạt động của mức QC đầu tiên có gán. */
   const lotGroupOf = (summary: TestSummary): { key: string; name: string } => {
     for (const level of summary.levels) {
       const group = operationalGroupOfLot(level.qcLotId);
@@ -64,16 +57,22 @@ export function createOperationalCatalog(tests: Test[], panels: QcPanel[], lots:
     return { key: 'none', name: 'Chưa gán nhóm lô' };
   };
 
-  return { isOperationalTest, machineKeyOf, lotGroupOf };
-}
-
-/** Verdict của điểm cuối trên mọi mức, không phải điểm xấu nhất từng có. */
-export function latestOf(summary: TestSummary): TreeVerdict {
-  let worst: TreeVerdict = 'none';
-  const rank = { none: -1, ok: 0, warn: 1, rej: 2 } as const;
-  for (const level of summary.levels) {
-    if (!level.latest) continue;
-    if (rank[level.latestVerdict] > rank[worst]) worst = level.latestVerdict;
+  function orderedSummaries(summaries: TestSummary[]) {
+    // Giữ thứ tự các nhánh máy và nhóm lô. Chỉ sắp các lá trong cùng nhánh,
+    // không thay đổi danh sách chung của Westgard và các màn hình khác.
+    const branches = new Map<string, TestSummary[]>();
+    for (const summary of summaries) {
+      const test = testsById.get(summary.testId);
+      if (!test || test.active === 0 || !positions.has(test.id)) continue;
+      const group = lotGroupOf(summary);
+      if (group.key === 'none') continue;
+      const branch = branches.get(group.key) ?? [];
+      branch.push(summary);
+      branches.set(group.key, branch);
+    }
+    return Array.from(branches.values()).flatMap(branch =>
+      branch.sort((a, b) => positions.get(a.testId)! - positions.get(b.testId)!));
   }
-  return worst;
+
+  return { orderedSummaries, machineKeyOf, lotGroupOf };
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
 import {mkdirSync} from 'node:fs';
+import { checkColors } from './ui-roles.mjs';
 import {bootstrapAndLogin,launchApp,openPage,showEqaCalendarMonth} from './helpers.mjs';
 
 test('lịch tháng: tô cả ô theo hạn nộp, giữ màu khi chọn và gỡ cảnh báo sau nộp', {timeout:120_000}, async()=>{
@@ -64,9 +65,10 @@ test('lịch tháng: tô cả ô theo hạn nộp, giữ màu khi chọn và g�
     await soon.click();
     assert.equal(await soon.evaluate(n=>getComputedStyle(n).backgroundColor),amber,'viền chọn ngày giữ nền vàng');
     const legend=main.locator('.eqa-calendar-key').first();
-    await legend.getByText('● Chạy mẫu',{exact:true}).waitFor();
-    await legend.getByText('● Hạn nộp',{exact:true}).waitFor();
-    assert.equal(await legend.getByText('Nhận mẫu',{exact:false}).count(),0);
+    assert.equal(await legend.getByText('Nhận mẫu').count(), 0);
+    for (const label of ['Chạy mẫu', 'Hạn nộp', 'Quá hạn', 'Đã hoàn thành']) {
+      await legend.getByText(`● ${label}`, { exact: true }).waitFor();
+    }
     await page.screenshot({path:path.join(shots,'calendar-warnings.png'),fullPage:true});
     await page.evaluate(async(ids)=>{
       for(const id of ids){const r=await window.qcApi.markEqaSubmitted({data:{id,submitted:true}});if(!r.ok)throw new Error(r.error.message);}
@@ -75,6 +77,13 @@ test('lịch tháng: tô cả ô theo hạn nộp, giữ màu khi chọn và g�
       const n=document.querySelector(`.eqa-cal-day[data-date="${date}"]`);
       return n&&!n.classList.contains('is-soon')&&!n.classList.contains('is-overdue');
     },data.today);
+    // Tháng có 31 ngày chắc chắn có ô ngoài tháng trong lưới đủ tuần.
+    await showEqaCalendarMonth(page, data.today.slice(0,4) + '-07-01');
+    const outside = '.eqa-cal-day.is-out:not(.is-soon,.is-overdue,.is-today)';
+    const button = main.locator(outside).first();
+    assert.ok(await button.isEnabled());
+    await button.hover();
+    await checkColors(page, outside + ':hover .eqa-cal-date>span', { color: '--text-tertiary' });
     assert.deepEqual(errors,[]);
   }catch(error){
     await page.screenshot({path:path.join(shots,'failure.png'),fullPage:true});

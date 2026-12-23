@@ -13,7 +13,7 @@
 // Không cố giữ qua các lần ghi như bộ nhớ đệm tóm tắt: nhóm lời gọi cần gộp
 // luôn nằm sát nhau, nên ngắn hạn là đủ và không phải liệt kê bảng nào ảnh
 // hưởng tới kết quả.
-import type { Db } from '../db/sqlite-like';
+import { dataVersion, type Db } from '../db/sqlite-like';
 import { listOperationalLevels, isTestInActivePanel, type OperationalLevel } from '../db/operational-levels';
 import { evaluateQcSetsWithRules, ruleResolver } from '../db/westgard-evaluation';
 import { inTransaction } from '../db/transaction';
@@ -29,6 +29,11 @@ export interface QcPointRow {
   voided: 0 | 1;
   void_reason: string;
 }
+interface StoredPoint extends QcPointRow {
+  lot: string; qc_mean: number | null; qc_sd: number | null; operator_id: string; operator_username: string;
+  value_decimals: number; entry_seq: number; void_kind: string; void_requires_rerun: number;
+  voided_at: string; voided_by: string; void_rejection_json: string;
+}
 export type ActivePoint = QcPointRow & { lot: string; qc_mean: number | null; qc_sd: number | null; runId: string; qcMean: number | null; qcSd: number | null };
 export type ActiveLevel = OperationalLevel & { pts: ActivePoint[] };
 export interface ActiveEvaluation {
@@ -39,8 +44,8 @@ export interface ActiveEvaluation {
   rules: ReturnType<typeof ruleResolver>;
 }
 
-/** Đủ dài cho một lượt nạp lại (vài chục tới vài trăm ms), đủ ngắn để không
- * phải lo các thay đổi mà `total_changes()` không thấy (kết nối khác). */
+/** Đủ dài cho một lượt nạp lại (vài chục tới vài trăm ms), đủ ngắn để tránh
+ * giữ lâu mảng điểm sau khi người dùng chuyển sang xét nghiệm khác. */
 const MAX_AGE_MS = 2000;
 /** Vài xét nghiệm gần nhất là đủ; `listTestSummaries` duyệt mọi xét nghiệm
  * nên không giữ hết để khỏi tốn bộ nhớ. */
@@ -53,21 +58,37 @@ function computeActiveEvaluation(db: Db, testId: string, cutoff?: string): Activ
   const levels: ActiveLevel[] = listOperationalLevels(db, testId).map((config) => {
     const rows = inActivePanel
       ? db.prepare(`SELECT * FROM qc_points WHERE test_id=? AND level=? AND voided=0 AND lot=?${cutoff ? ' AND date<=?' : ''}`)
-        .all(testId, config.level, config.lot_no, ...(cutoff ? [cutoff] : [])) as unknown as Omit<ActivePoint, 'runId' | 'qcMean' | 'qcSd'>[]
+        .all(testId, config.level, config.lot_no, ...(cutoff ? [cutoff] : [])) as StoredPoint[]
       : [];
-    const pts = rows.map((p) => ({ ...p, runId: p.run_id, qcMean: p.qc_mean, qcSd: p.qc_sd })).sort(compareQcPointOrder);
+    // Chuẩn hoá một lượt sang các đối tượng cùng cấu trúc để đọc nhiều lần
+    // và tránh sao chép hàng SQLite dạng từ điển trong từng phép phân tích.
+    const pts = rows.map(p => ({
+      id:p.id, test_id:p.test_id, level:p.level, date:p.date, run_id:p.run_id, val:p.val, lot:p.lot,
+      qc_mean:p.qc_mean, qc_sd:p.qc_sd, note:p.note, operator_name:p.operator_name, operator_code:p.operator_code,
+      operator_id:p.operator_id, operator_username:p.operator_username, value_decimals:p.value_decimals,
+      voided:p.voided, void_reason:p.void_reason, void_kind:p.void_kind, void_requires_rerun:p.void_requires_rerun,
+      voided_at:p.voided_at, voided_by:p.voided_by, entry_seq:p.entry_seq, void_rejection_json:p.void_rejection_json,
+      runId:p.run_id, qcMean:p.qc_mean, qcSd:p.qc_sd,
+    })).sort(compareQcPointOrder);
     return { ...config, pts };
   });
   const rules = ruleResolver(db, testId, levels.length);
   return { levels, byPoint: evaluateQcSetsWithRules(db, testId, levels, rules), rules };
 }
 
-interface Entry { value: ActiveEvaluation; changes: number; at: number }
+interface Entry { value: ActiveEvaluation; changes: number; version: number; at: number }
 interface DbCache { entries: Map<string, Entry> }
 const caches = new WeakMap<Db, DbCache>();
 
 function totalChanges(db: Db): number {
   return Number((db.prepare('SELECT total_changes() AS n').get() as { n: number }).n);
+}
+
+/** Một phép tổng hợp có thể tự kéo dài hơn thời hạn của bộ nhớ đệm.
+ * Chỉ nối tiếp lượt đọc của đúng kết quả vừa dùng. Các mốc ghi vẫn phải khớp. */
+export function finishSummary(db: Db, testId: string, value: ActiveEvaluation) {
+  const entry = caches.get(db)?.entries.get(testId);
+  if (entry && entry.value === value) entry.at = Date.now();
 }
 
 /** Kết quả dùng chung, KHÔNG được sửa: nơi gọi chỉ đọc hoặc chép ra đối tượng mới. */
@@ -81,13 +102,15 @@ export function activeEvaluationOf(db: Db, testId: string, cutoff?: string): Act
     cache = created;
   }
   const changes = totalChanges(db), now = Date.now();
+  const version = dataVersion(db);
   const hit = cache.entries.get(testId);
-  if (hit && hit.changes === changes && now - hit.at <= MAX_AGE_MS) return hit.value;
-  for (const [key, entry] of cache.entries) if (entry.changes !== changes || now - entry.at > MAX_AGE_MS) cache.entries.delete(key);
+  if (hit && hit.changes === changes && hit.version === version && now >= hit.at && now - hit.at <= MAX_AGE_MS) return hit.value;
+  for (const [key, entry] of cache.entries) if (entry.changes !== changes || entry.version !== version || now < entry.at || now - entry.at > MAX_AGE_MS) cache.entries.delete(key);
   const value = computeActiveEvaluation(db, testId);
-  if (inTransaction(db)) return value;
+  // Chỉ tính tuổi sau khi hoàn tất. Không giữ kết quả nếu kết nối khác vừa ghi trong khi tính.
+  if (inTransaction(db) || dataVersion(db) !== version) return value;
   cache.entries.delete(testId);
-  cache.entries.set(testId, { value, changes, at: now });
+  cache.entries.set(testId, { value, changes, version, at: Date.now() });
   while (cache.entries.size > MAX_ENTRIES) cache.entries.delete(cache.entries.keys().next().value!);
   return value;
 }

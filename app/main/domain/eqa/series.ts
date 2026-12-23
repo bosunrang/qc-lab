@@ -5,7 +5,7 @@
 // Tín hiệu là "cần xem xét", không tự gán kiểu sai số (H-04). Bộ tín hiệu thu
 // gọn để hạn chế báo động giả trên hàng chục chuỗi (H-05); không dùng RSZ/SSZ
 // làm tiêu chí vì RSZ có thể che hai z lớn trái dấu (RSC AMC TB16).
-import { eqaAssignedLevel, eqaClass, type EqaClass, type EqaConfig, type EqaPeer, type EqaPeerLevel, EQA_DEFAULT_CONFIG } from './evaluation';
+import { eqaAssignedLevel, eqaClass, eqaRoundZ, type EqaClass, type EqaConfig, type EqaPeer, type EqaPeerLevel, EQA_DEFAULT_CONFIG } from './evaluation';
 
 /** Giá trị tạm chờ SOP (EQA-REVIEW mục 6). */
 export interface EqaSeriesConfig { jLimit: number; minPoints: number }
@@ -55,12 +55,9 @@ export interface EqaSeriesResult {
   programs: { programId: string; rounds: number; enough: boolean }[];
 }
 
-/** z làm tròn 2 chữ số như báo cáo, để so ngưỡng không lệch vì phần ẩn. */
-const r2 = (z: number) => Math.round(z * 100) / 100;
-
 /** Điểm J của một kết quả: 0/2/4/8 theo |z| < 1 / < 2 / < 3 / ≥ 3, mang dấu z. */
 export function eqaJPoint(z: number): number {
-  const a = Math.abs(r2(z));
+  const a = Math.abs(eqaRoundZ(z));
   const p = a < 1 ? 0 : a < 2 ? 2 : a < 3 ? 4 : 8;
   return Math.sign(z) * p;
 }
@@ -91,7 +88,7 @@ function roundJPoint(points: readonly EqaSeriesInput[]): number {
 function programSeries(input: readonly EqaSeriesInput[], config: EqaConfig, series: EqaSeriesConfig): { points: EqaSeriesPoint[]; rounds: number } {
   const sorted = [...input].sort(seriesOrder);
   const points: EqaSeriesPoint[] = sorted.map((item) => {
-    const z = r2(item.z);
+    const z = eqaRoundZ(item.z);
     const cls = eqaClass(z, config);
     return { ...item, z, cls, j: 0, signals: cls === 'rej' ? ['reject'] : [], unsuccessful: false };
   });
@@ -147,7 +144,11 @@ function programSeries(input: readonly EqaSeriesInput[], config: EqaConfig, seri
 
 export function eqaSeries(input: readonly EqaSeriesInput[], config: EqaConfig = EQA_DEFAULT_CONFIG, series: EqaSeriesConfig = EQA_SERIES_DEFAULTS): EqaSeriesResult {
   const byProgram = new Map<string, EqaSeriesInput[]>();
-  for (const item of input) byProgram.set(item.programId ?? '', [...(byProgram.get(item.programId ?? '') ?? []), item]);
+  for (const item of input) {
+    const key = item.programId ?? '';
+    const list = byProgram.get(key);
+    if (list) list.push(item); else byProgram.set(key, [item]);
+  }
   const results = [...byProgram].map(([programId, items]) => ({ programId, ...programSeries(items, config, series) }));
   // Gộp lại theo thời gian để vẽ một biểu đồ; chương trình chỉ tách khi tính.
   const points = results.flatMap((r) => r.points)
@@ -171,11 +172,13 @@ export interface EqaAssignedUncertainty {
 /** Ước lượng u(x_pt) ≈ 1,25·SD/√N của nhóm làm giá trị ấn định (trung bình
  * bền vững, ISO 13528). `null` khi không xác định được nhóm hoặc thiếu N/SD. */
 export function eqaAssignedUncertainty(result: number, assigned: number, sigmaP: number, peer: EqaPeer): EqaAssignedUncertainty | null {
-  if (!(sigmaP > 0)) return null;
+  if (!(sigmaP > 0) || ![result, assigned, sigmaP].every(Number.isFinite)) return null;
   const level = eqaAssignedLevel(peer, assigned);
   const stats = level ? peer[level] : undefined;
-  if (!level || !stats?.n || !stats.sd || stats.n < 1 || stats.sd <= 0) return null;
+  if (!level || !stats?.n || !stats.sd || !Number.isSafeInteger(stats.n) || stats.n < 1 || stats.sd <= 0 || !Number.isFinite(stats.sd)) return null;
   const u = 1.25 * stats.sd / Math.sqrt(stats.n);
   const ratio = u / sigmaP;
-  return { level, n: stats.n, u, ratio, uncertain: ratio > 0.3, zPrime: (result - assigned) / Math.sqrt(sigmaP ** 2 + u ** 2) };
+  const zPrime = (result - assigned) / Math.hypot(sigmaP, u);
+  if (![u, ratio, zPrime].every(Number.isFinite)) return null;
+  return { level, n: stats.n, u, ratio, uncertain: ratio > 0.3 + Number.EPSILON, zPrime };
 }

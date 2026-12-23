@@ -93,6 +93,9 @@ test('NCE LAN: thử lại khi tải lỗi, giữ nháp khi mất phản hồi g
     await station.getByText('Không tải được hồ sơ', { exact: true }).waitFor();
     await station.getByText(/Lỗi đọc giả lập/).waitFor();
     assert.equal(await station.getByText('Đang tải hồ sơ…', { exact: true }).count(), 0);
+    await station.getByRole('button', { name: 'Về danh sách', exact: true }).click();
+    await station.getByRole('region', { name: 'Danh sách hồ sơ NCE' }).getByRole('button', { name: 'Mở hồ sơ' }).click();
+    await station.getByText('Không tải được hồ sơ', { exact: true }).waitFor();
     readMode = 'normal';
     await station.getByRole('button', { name: 'Thử lại', exact: true }).click();
     const stage = (name) => station.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' }).getByRole('button', { name }).click();
@@ -122,7 +125,9 @@ test('NCE LAN: thử lại khi tải lỗi, giữ nháp khi mất phản hồi g
     await station.getByRole('button', { name: 'Tải dữ liệu mới', exact: true }).click();
     await station.getByRole('dialog').getByRole('button', { name: 'Tải dữ liệu mới', exact: true }).click();
     await identity.getByRole('button', { name: 'Sửa', exact: true }).waitFor();
-    await identity.getByText(savedText, { exact: true }).waitFor();
+    const summary = station.locator('.nce-dossier-summary');
+    await summary.getByText(savedText, { exact: true }).waitFor();
+    assert.equal(await identity.getByText(savedText, { exact: true }).count(), 0, 'Mô tả chỉ xuất hiện ở đầu hồ sơ');
     assert.equal(await station.locator('.nce-dossier-error').count(), 0);
 
     // Thông báo từ hồ sơ khác kích hoạt đọc nền phiên bản hiện tại; giữ
@@ -138,11 +143,11 @@ test('NCE LAN: thử lại khi tải lỗi, giữ nháp khi mất phản hồi g
     const finalText = 'Mô tả mới không bị phản hồi đọc cũ ghi đè';
     await identity.locator('#idDesc').fill(finalText);
     await identity.getByRole('button', { name: 'Lưu', exact: true }).click();
-    await identity.getByText(finalText, { exact: true }).waitFor();
+    await summary.getByText(finalText, { exact: true }).waitFor();
     releaseOldRead();
     await served;
     await station.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await identity.getByText(finalText, { exact: true }).waitFor();
+    await summary.getByText(finalText, { exact: true }).waitFor();
     assert.equal(await station.locator('.nce-dossier-description').innerText(), finalText);
     assert.equal(writes, 2);
     assert.deepEqual(stationErrors, []);

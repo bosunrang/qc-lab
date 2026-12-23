@@ -28,7 +28,7 @@ export function NceConfigPanel() {
 
   return (
     <div className="panel">
-      <h2 className="panel-title settings-panel-title">Hồ sơ sự không phù hợp (NCE)</h2>
+      <h2 className="panel-title">Hồ sơ sự không phù hợp (NCE)</h2>
       <p className="settings-nce-note">Giá trị mặc định là tạm thời; hãy đặt theo SOP đã được phòng xét nghiệm phê duyệt.</p>
       <div className="settings-nce-fields">
         <div className="field"><label htmlFor="nceDueLow">Hạn xử lý nhanh (ngày)</label><input id="nceDueLow" type="number" min={1} max={365} value={config.dueDays.low} onChange={(e) => set({ dueDays: { ...config.dueDays, low: Number(e.target.value) } })} /></div>

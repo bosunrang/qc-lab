@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
-import { bootstrapAndLogin, enterValue, launchApp, openPage, seedOperationalTest, todayIn } from './helpers.mjs';
+import { bootstrapAndLogin, enterValue, launchApp, login, openPage, seedOperationalTest, todayIn } from './helpers.mjs';
 
 test('mọi trang ở thanh điều hướng mở được không lỗi', { timeout: 180_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
@@ -34,6 +34,18 @@ test('mọi trang ở thanh điều hướng mở được không lỗi', { time
     const nav = page.getByRole('navigation', { name: 'Điều hướng chính' });
     const labels = await nav.getByRole('link').allInnerTexts();
     assert.equal(labels.length, 13, `quản trị viên thấy đủ 13 trang: ${labels.join(', ')}`);
+    assert.equal(labels[0], 'Tổng quan');
+    assert.deepEqual(await nav.getByRole('group').evaluateAll(groups => groups.map(group => [
+      group.getAttribute('aria-label'), ...Array.from(group.querySelectorAll('a'), link => link.innerText),
+    ])), [
+      ['Nội kiểm', 'Nhập QC & Biểu đồ', 'Phân tích Westgard', 'Six Sigma & Sai số'],
+      ['Kho & hoá chất', 'Kho vật tư & hoá chất', 'So sánh hoá chất'],
+      ['Chất lượng', 'Phân tích ngoại kiểm', 'Khắc phục sự cố', 'Báo cáo & Biểu mẫu'],
+      ['Hệ thống', 'Cấu hình chung', 'Người dùng', 'Nhật ký hoạt động', 'Cài đặt & Kết nối'],
+    ]);
+    assert.equal(await page.evaluate(() => 'listMethodStudies' in window.qcApi || 'saveMethodStudy' in window.qcApi), false);
+    await page.evaluate(() => { location.hash = '#/method'; });
+    await page.waitForFunction(() => location.hash === '#/dashboard');
     for (const label of labels) {
       await openPage(page, label.trim());
       await page.locator('main .head').first().waitFor();
@@ -52,6 +64,16 @@ test('mọi trang ở thanh điều hướng mở được không lỗi', { time
       assert.ok(Math.abs(brand.y + brand.height - (header.y + header.height)) < 1, `viền dưới cụm logo và header trang "${label}" thẳng hàng`);
       const crashed = await page.getByText('Trang này gặp lỗi khi hiển thị').count();
       assert.equal(crashed, 0, `trang "${label}" rơi vào PageErrorBoundary`);
+      if (label.trim() === 'Kho vật tư & hoá chất') {
+        const tabs = page.getByRole('navigation', { name: 'Quản lý kho' }).getByRole('button');
+        await page.locator('.stock-overview').waitFor();
+        assert.deepEqual(await tabs.allInnerTexts(), ['Tổng quan', 'Nhập xuất', 'Tồn kho', 'Kiểm kê', 'Danh mục']);
+        assert.equal(await tabs.first().getAttribute('aria-pressed'), 'true');
+        await tabs.nth(1).click();
+        await page.locator('.stock-page .stock-journal').waitFor();
+        await tabs.nth(2).click();
+        await page.locator('.stock-page .stock-lots').waitFor();
+      }
       if (label.trim() === 'Phân tích Westgard') {
         // Bảng điểm dùng chung (`WestgardPointTable`) hiện đúng điểm vừa nhập.
         await page.locator('.wg-table tbody tr', { hasText: '5.10' }).first().waitFor();
@@ -63,6 +85,45 @@ test('mọi trang ở thanh điều hướng mở được không lỗi', { time
         await page.getByRole('heading', { name: 'Tình trạng' }).waitFor();
       }
     }
+    assert.deepEqual(errors, []);
+  } finally {
+    await app.close();
+  }
+});
+
+test('menu trái giữ lựa chọn thu gọn, tên liên kết và chỉ hiện nhóm có quyền', { timeout: 90_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    const wide = { width: 1440, height: 900 };
+    await page.setViewportSize(wide);
+    await bootstrapAndLogin(page);
+    const nav = page.getByRole('navigation', { name: 'Điều hướng chính' });
+    const eqa = nav.getByRole('link', { name: 'Phân tích ngoại kiểm', exact: true });
+    await eqa.click();
+    await page.getByRole('button', { name: 'Thu gọn thanh điều hướng' }).click();
+    await page.reload();
+    await page.getByRole('button', { name: 'Mở thanh điều hướng' }).waitFor();
+    assert.equal(await eqa.getAttribute('aria-current'), 'page');
+    assert.equal(await eqa.getAttribute('title'), 'Phân tích ngoại kiểm');
+    assert.equal(await nav.locator('.nav-label:visible').count(), 0);
+
+    await page.getByRole('button', { name: 'Mở thanh điều hướng' }).click();
+    await page.setViewportSize({ width: 1050, height: 768 });
+    await nav.locator('a[title="Phân tích ngoại kiểm"]').waitFor();
+    assert.equal(await eqa.getAttribute('aria-label'), 'Phân tích ngoại kiểm');
+    await page.setViewportSize(wide);
+    await eqa.locator('.nav-label').waitFor();
+    assert.equal(await eqa.getAttribute('title'), null, 'mở rộng cửa sổ khôi phục menu có chữ');
+
+    const account = { username: 'menu_ktv', password: 'mat-khau-menu-123' };
+    const result = await page.evaluate(user => window.qcApi.createUser({
+      data: { ...user, name: 'Kỹ thuật viên', role: 'technician', pagePerms: ['eqa', 'report'] },
+    }), account);
+    assert.ok(result.ok);
+    await page.getByRole('button', { name: 'Đăng xuất' }).first().click();
+    await login(page, account);
+    assert.deepEqual(await nav.locator('.nav-group').allTextContents(), ['Chất lượng']);
+    assert.deepEqual(await nav.getByRole('link').allInnerTexts(), ['Phân tích ngoại kiểm', 'Báo cáo & Biểu mẫu']);
     assert.deepEqual(errors, []);
   } finally {
     await app.close();

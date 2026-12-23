@@ -5,6 +5,18 @@
 // `EmptyState` trong panel, lỗi thì có nút "Thử lại".
 import { EmptyState } from './EmptyState';
 
+/** Lần tải lại ngầm bị lỗi khi trang đã có dữ liệu: báo bằng một dải phía trên,
+ * giữ nguyên nội dung để hộp thoại đang mở và phần nhập dở không mất. */
+export function RefreshNotice({ error, what, onRetry }: { error: string; what: string; onRetry: () => void }) {
+  if (!error) return null;
+  return (
+    <div className="alert rej" role="alert">
+      <span>Chưa cập nhật được {what}. Nội dung đang hiện có thể đã cũ. {error}</span>
+      <button type="button" className="btn ghost sm" onClick={onRetry}>Thử lại</button>
+    </div>
+  );
+}
+
 export function LoadNotice({ state, error, what, onRetry }: {
   state: 'loading' | 'error';
   error?: string;

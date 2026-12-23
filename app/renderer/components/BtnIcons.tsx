@@ -9,6 +9,35 @@ const COMMON = {
   'aria-hidden': true,
 };
 
+export function InfoIcon() {
+  return (
+    <svg {...COMMON} data-icon="info">
+      <circle cx="12" cy="12" r="9.5" />
+      <path d="M12 11v5M12 7.5v.25" strokeWidth="2.2" />
+    </svg>
+  );
+}
+
+export function ChevronDownIcon() {
+  return <svg {...COMMON} data-icon="chevron-down"><path d="m6 9 6 6 6-6" /></svg>;
+}
+
+export function SpreadsheetImportIcon() {
+  return (
+    <svg {...COMMON} data-icon="spreadsheet-import" strokeLinecap="butt" strokeLinejoin="miter">
+      <path d="M12 15V2m-5 5 5-5 5 5M4 16v4h16v-4" />
+    </svg>
+  );
+}
+
+export function SpreadsheetIcon() {
+  return (
+    <svg {...COMMON} data-icon="spreadsheet" strokeLinecap="butt" strokeLinejoin="miter">
+      <path d="M12 2v13m-5-5 5 5 5-5M4 16v4h16v-4" />
+    </svg>
+  );
+}
+
 export function DownloadIcon() {
   return (
     <svg {...COMMON}>
@@ -25,16 +54,6 @@ export function ImagePlusIcon() {
       <path d="M13 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-8" />
       <circle cx={9} cy={9} r={2} />
       <path d="m6 21 9-9a2 2 0 0 1 2.8 0l3.2 3.2M19 2v6M16 5h6" />
-    </svg>
-  );
-}
-
-export function PrintIcon() {
-  return (
-    <svg {...COMMON}>
-      <path d="M6 9V3h12v6" />
-      <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
-      <path d="M6 14h12v7H6z" />
     </svg>
   );
 }

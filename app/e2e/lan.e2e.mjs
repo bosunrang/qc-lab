@@ -66,42 +66,33 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     assert.equal(saved[0].val, 4.95);
     assert.equal(saved[0].operator_username, TECH.username);
 
-    // EP15 dùng đúng quyền ở máy trạm và chặn phiên ghi vào bản cũ.
-    await openPage(station, 'Thẩm định phương pháp');
-    await station.getByRole('button', { name: '+ Lập hồ sơ EP15', exact: true }).click();
-    const create = station.getByRole('dialog', { name: 'Lập hồ sơ xác minh EP15' });
-    await create.getByRole('combobox', { name: 'Xét nghiệm', exact: true }).fill('Sodium');
-    await create.getByRole('option', { name: 'Sodium (Na)', exact: true }).click();
-    await create.getByLabel('Máy xét nghiệm').selectOption(seeded.instrumentId);
-    await create.getByRole('button', { name: 'Lập hồ sơ', exact: true }).click();
-    await station.getByRole('heading', { name: 'Phương pháp và phạm vi' }).waitFor();
-    const ep15 = await station.evaluate(async () => {
-      const { studies } = await window.qcApi.listMethodStudies();
-      return window.qcApi.getMethodStudy(studies[0].id);
-    });
-    assert.equal(ep15.study.owner_name, TECH.name);
-    assert.equal(ep15.study.instrument_id, seeded.instrumentId);
-    assert.equal(ep15.study.test_id, '');
-    const planBase = { action: 'save-plan', id: ep15.study.id, rowVersion: ep15.study.row_version };
-    const [stationSave, desktopSave] = await Promise.all([
-      station.evaluate((input) => window.qcApi.saveMethodStudy(input), { ...planBase, plan: { ...ep15.plan, scope: 'KTV từ LAN' } }),
-      page.evaluate((input) => window.qcApi.saveMethodStudy(input), { ...planBase, plan: { ...ep15.plan, scope: 'Quản trị từ máy chính' } }),
-    ]);
-    assert.equal([stationSave, desktopSave].filter((result) => result.ok).length, 1);
-    assert.equal([stationSave, desktopSave].find((result) => !result.ok).error.code, 'stale');
-    // Quy định SOP chỉ đặt trên máy chính; nội dung kế hoạch gửi từ máy trạm không tắt được.
-    const policy = await page.evaluate(() => window.qcApi.saveMethodPolicy({ policy: { approvePlan: true, independentSigner: false } }));
-    assert.equal(policy.ok, true, JSON.stringify(policy));
-    const stationPolicy = await station.evaluate(async () => {
-      try { return await window.qcApi.saveMethodPolicy({ policy: { approvePlan: false, independentSigner: false } }); }
-      catch (error) { return { ok: false, thrown: String(error) }; }
-    });
-    assert.notEqual(stationPolicy.ok, true, JSON.stringify(stationPolicy));
-    const denyFreeze = await station.evaluate(async (studyId) => {
-      const current = await window.qcApi.getMethodStudy(studyId);
-      return window.qcApi.saveMethodStudy({ id: studyId, rowVersion: current.study.row_version, action: 'freeze', plan: { ...current.plan, approvePlan: false } });
-    }, ep15.study.id);
-    assert.equal(denyFreeze.error.code, 'forbidden');
+    // Máy trạm được lập phiếu thường, còn quản trị kho chỉ làm trên máy chính.
+    const stockItem = await page.evaluate(() => window.qcApi.saveInventoryAdmin({
+      revision:0,requestId:'lan-test-item',draft:{ kind:'item',id:'',name:'Vật tư LAN',code:'LAN01',unit:'Hộp',category:'Chung',
+        sourceCode:'',trackLot:true,trackExpiry:false,active:true,decimals:0 },
+    }));
+    assert.ok(stockItem.ok,JSON.stringify(stockItem));
+    await openPage(station,'Kho vật tư & hoá chất');
+    await station.locator('.stock-page').waitFor();
+    const receipts = await station.evaluate(async itemId => {
+      const api = window.qcApi;
+      const { data } = await api.getInventory();
+      const command = { revision:data.revision,requestId:'lan-test-receipt',
+        draft:{ kind:'in',day:data.today,number:'',note:'',recipient:'',lines:[{ itemId,lot:'0001',expiry:'',quantity:'3' }] } };
+      const denied = await api.saveInventory({ ...command, draft:{ ...command.draft,kind:'count',note:'Kiểm kê' } });
+      return [denied,await api.saveInventory(command),await api.saveInventory(command)];
+    }, stockItem.data);
+    assert.equal(receipts[0].ok,false);
+    assert.ok(receipts[1].ok,JSON.stringify(receipts));
+    assert.deepEqual(receipts[1],receipts[2]);
+    const warehouse = await page.evaluate(async () => (await window.qcApi.getInventory()).data);
+    assert.equal(warehouse.vouchers.length,1);
+    assert.equal(warehouse.vouchers[0].actor,TECH.name);
+    assert.equal(warehouse.lines[0].delta,3000);
+
+    // Đường dẫn đã bỏ phải chuyển về trang còn quyền trên cả máy trạm.
+    await station.evaluate(() => { location.hash = '#/method'; });
+    await station.waitForFunction(() => location.hash === '#/dashboard');
 
     // Cấu hình luật Westgard chung chỉ đổi trên máy chính: máy trạm thấy trạng
     // thái từng luật nhưng ô tick bị khoá, không có nút Khôi phục; máy chính

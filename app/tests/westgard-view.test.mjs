@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
+import { chartDocument } from './helpers/design-tokens.mjs';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import { qcRunKey, compareQcRunKey } from '../main/domain/sort-order.ts';
 import { createRequire } from 'node:module';
-import { displayedWestgardBlocks, statText, westgardExportRows, escapeHtml } from '../renderer/lib/westgard-view.ts';
+import { qcMeasurement, qcZText, displayedWestgardBlocks, statText, westgardExportRows, escapeHtml } from '../renderer/lib/westgard-view.ts';
 import { readWestgardPageSources } from './helpers/page-source.mjs';
+import * as colors from '../renderer/lib/chart-colors.ts';
 import * as qcMarker from '../renderer/lib/qc-marker.ts';
 // Công thức thống kê nằm ở main (observed-stats); trang Westgard lọc điểm `accepted` trước khi gọi.
 const { observedStats: statsOf } = createRequire(import.meta.url)('../../app-dist/main/domain/observed-stats.js');
@@ -69,6 +71,41 @@ test('WG09/13: errors clear stale analysis and rejected configuration writes sur
   await assert.rejects(store.getState().saveRuleSetting('1-3s', false), /Denied/);
 });
 
+test('Cấu hình luật theo số mức không bị ghi đè khi chuyển nhanh 2 → 6 → 2', async () => {
+  const pending = [];
+  const store = storeFor({ listRuleSettings: () => {
+    const result = deferred();
+    pending.push(result);
+    return result.promise;
+  } });
+  const load = count => store.getState().loadRuleSettings(count);
+  const first = load(2), second = load(6), last = load(2);
+  pending[2].resolve([{ id: '10x', on: true }]); await last;
+  pending[1].resolve([{ id: '12x', on: true }]); await second;
+  pending[0].reject(Error('Lỗi cũ')); await first;
+  assert.equal(store.getState().ruleLevelCount, 2);
+  assert.equal(store.getState().ruleSettings[0].id, '10x');
+  assert.equal(store.getState().rulesError, '');
+  const failed = load(6);
+  pending[3].reject(Error('Mất mạng')); await failed;
+  assert.equal(store.getState().ruleSettings.length, 0);
+  assert.equal(store.getState().rulesLoading, false);
+  assert.ok(store.getState().rulesError);
+});
+
+test('Đổi lô cùng xét nghiệm không ghép phân tích cũ với tên lô mới, kể cả khi đọc lỗi', async () => {
+  const next = deferred();
+  let attempts = 0;
+  const store = storeFor({ analyzeLevel: () => ++attempts === 1 ? { points: ['A'] } : next.promise });
+  await store.getState().loadAnalysis('Na', [1], 'A');
+  const pending = store.getState().loadAnalysis('Na', [1], 'B');
+  assert.equal(store.getState().analysisLoading, true);
+  assert.equal(store.getState().analysisByLevel[1], undefined);
+  next.reject(Error('Mất mạng')); await pending;
+  assert.equal(store.getState().analysisByLevel[1], undefined);
+  assert.ok(store.getState().analysisError);
+});
+
 test('WG11/12: chart and invalidation wiring use the shared run key and all evaluation inputs', () => {
   const chart = readFileSync(new URL('../renderer/components/QcChart.tsx', import.meta.url), 'utf8');
   assert.match(chart, /dateIndex\.get\(qcRunKey\(point\)\)/);
@@ -77,23 +114,64 @@ test('WG11/12: chart and invalidation wiring use the shared run key and all eval
   assert.match(chart, /lot: hit\.lot/);
   const page = readWestgardPageSources();
   const subscriptions = [...page.matchAll(/useStoreInvalidation\(\[([^\]]+)\]/g)];
-  assert.equal(subscriptions.length, 2);
-  for (const subscription of subscriptions) for (const table of ['nce_cuts', 'app_meta', 'qc_panels', 'qc_panel_tests', 'lot_transitions']) assert.ok(subscription[1].includes(`'${table}'`));
+  const evaluations = subscriptions.filter(match => match[1].includes("'qc_points'"));
+  assert.equal(evaluations.length, 2);
+  for (const subscription of evaluations) for (const table of ['nce_cuts', 'app_meta', 'qc_panels', 'qc_panel_tests', 'lot_transitions']) assert.ok(subscription[1].includes(`'${table}'`));
 });
 
-test('WG11: actual canvas drawing places same-day runs at distinct increasing X coordinates', () => {
+function loadMultiCharts() {
   const source = readFileSync(new URL('../renderer/components/QcChart.tsx', import.meta.url), 'utf8');
   const sections = [
+    source.match(/const CUSUM_COLORS = \{[^}]+\};/)[0],
     // `drawMulti` dùng chung helper này với `drawLJ` — nạp kèm, nếu không
     // sandbox ném ReferenceError thay vì kiểm được toạ độ.
     source.slice(source.indexOf('function isRunCollateral('), source.indexOf('export interface QcChartCusum')),
     source.slice(source.indexOf('function geometry('), source.indexOf('function ticksOf(')),
-    source.slice(source.indexOf('function drawMulti('), source.indexOf('function drawCusum(')),
+    source.slice(source.indexOf('function drawMulti('), source.indexOf('export interface QcMultiCusumSeries')),
     source.slice(source.indexOf('function drawMultiCusum(')),
   ].join('\n');
-  const context = vm.createContext({ qcRunKey, compareQcRunKey, vnDayMonth: date => date,
-    LJ: {}, BANDS: [], MULTI_COLORS: ['teal'], MULTI_CUSUM_COLORS: [['teal', 'blue']], CUSUM_COLORS: {}, ...qcMarker });
+  const context = vm.createContext({ ...chartDocument, qcRunKey, compareQcRunKey, vnDayMonth: date => date,
+    LJ: {}, BANDS: [], ...colors, ...qcMarker });
   vm.runInContext(stripTypeScriptTypes(sections), context);
+  return context;
+}
+
+test('CUSUM tổng hợp 4–6 mức tách nhánh, giữ màu từng mức và dành chỗ cho chú giải', () => {
+  const { drawMultiCusum } = loadMultiCharts();
+  for (const ids of [[1, 2, 3, 4], [1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6], [2, 4, 6]]) {
+    const series = ids.map(level => ({
+      level, points: ['a', 'b'].map(runId => ({ runId, date: '2026-09-01' })),
+      cusum: { cPos: [1, 2], cNeg: [-1, -2], flags: ['ok', 'ok'] },
+    }));
+    for (const width of [460, 1050]) {
+      const lines = [], labels = [];
+      let dash, path;
+      const ctx = new Proxy({
+        setLineDash(value) { dash = value.join(','); },
+        beginPath() { path = []; },
+        moveTo(x, y) { path.push([x, y]); }, lineTo(x, y) { path.push([x, y]); },
+        stroke() { if (path.length === 2) lines.push({ color: this.strokeStyle, dash }); },
+        measureText(text) { return { width: text.length * 8 }; },
+        fillText(text, x, y) { labels.push({ text, x, y }); },
+      }, { get: (target, key) => target[key] ?? (() => {}) });
+      drawMultiCusum(ctx, width, 300, series);
+      const limits = lines.filter(l => l.color === colors.CHART_LIMIT_LINE);
+      assert.deepEqual(limits.map(l => l.dash), ['4,3', '4,3']);
+      const strokes = ids.flatMap(level => ['', '5,3'].map(dash => ({ color: colors.chartLevelColor(level), dash })));
+      assert.deepEqual(lines.slice(3), [...strokes, ...strokes], 'các đường dữ liệu và nét chú giải khớp nhau');
+      const legend = labels.filter(l => /^M\d/.test(l.text));
+      assert.deepEqual(legend.map(l => l.text), ids.flatMap(level => ['M' + level + '+', 'M' + level + '−']));
+      const bottom = Math.max(...labels.filter(l => !legend.includes(l)).map(l => l.y));
+      for (const { text, x, y } of legend) {
+        assert.ok(x >= 21 && x + ctx.measureText(text).width <= width);
+        assert.ok(y > bottom + 18 && y <= 292, 'chú giải nằm dưới nhãn ngày và trong canvas');
+      }
+    }
+  }
+});
+
+test('WG11: actual canvas drawing places same-day runs at distinct increasing X coordinates', () => {
+  const context = loadMultiCharts();
   const circles = [];
   const canvas = new Proxy({}, { get: (_, key) => key === 'arc' ? (x, y) => circles.push({ x, y }) : key === 'measureText' ? () => ({ width: 20 }) : () => {}, set: () => true });
   const points = ['run1', 'run2', 'run10'].map(runId => ({ runId, date: '2026-09-01', val: 100, z: 0, verdict: 'ok' }));
@@ -142,4 +220,93 @@ test('nút sang Cấu hình chung và luật chung chỉ hiện với quản tr�
   assert.match(page, /action=\{admin && <button className="btn teal" onClick=\{\(\) => navigate\('\/manage'/);
   assert.doesNotMatch(page, /writable && <button className="btn teal" onClick=\{\(\) => navigate/);
   assert.match(page, /const ruleSettingsEditable = admin && !lanStation;/);
+});
+
+test('LJ tổng hợp xuống dòng tên lô dài và giữ đủ vòng màu ở cùng Z, CUSUM giữ cả nhánh trùng khác 0', () => {
+  const { drawMulti, drawMultiCusum, multiLegend } = loadMultiCharts();
+  for (const count of [4, 5, 6]) for (const length of [41, 80]) for (const width of [460, 1100]) {
+    const labels = [], rings = [];
+    const ctx = new Proxy({
+      measureText(text) { return { width: text.length * 8 }; },
+      fillText(text, x, y) { labels.push({ text, x, y }); },
+      arc(x, y, r) { if (r === 8) rings.push([x, y, this.strokeStyle]); },
+    }, { get: (target, key) => target[key] ?? (() => {}) });
+    const series = Array.from({ length: count }, (_, i) => ({
+      level: i + 1, label: 'Mức ' + (i + 1) + ' · ' + 'A'.repeat(length - 1) + i,
+      points: [{ date: '2026-01-01', runId: '1', z: 1, val: 12, verdict: 'ok', rules: [] }],
+      cusum: { cPos: [1], cNeg: [0], flags: ['ok'] },
+    }));
+    const layout = multiLegend(ctx, width, series);
+    drawMulti(ctx, width, 320, series);
+    assert.deepEqual(rings.map(r => r[2]), series.map(s => colors.chartLevelColor(s.level)));
+    assert.equal(new Set(rings.map(r => r.slice(0, 2).join())).size, 1);
+    const legend = labels.filter(l => l.y > 310);
+    assert.equal(legend.map(l => l.text).join(''), series.map(s => s.label).join(''));
+    for (const { text, x, y } of legend) {
+      assert.ok(x + ctx.measureText(text).width <= width - 16);
+      assert.ok(y + 10 <= 320 + layout.extra);
+    }
+    rings.length = 0;
+    drawMultiCusum(ctx, width, 320, series);
+    assert.equal(rings.length, count * 2);
+    assert.ok(labels.some(l => l.text.includes('các nhánh trùng')));
+  }
+});
+
+test('CUSUM từng mức và tổng hợp giữ trọn điểm vượt h ở cả hai biên, cùng thông báo khi trùng 0', () => {
+  const { drawCusum, drawMultiCusum } = loadMultiCharts();
+  const points = [1, 2, 3].map(i => ({ date: '2026-01-01', runId: String(i) }));
+  for (const count of [1, 2, 3, 4, 5, 6]) for (const peak of [8, 0]) {
+    const multi = count > 1;
+    const triangles = [], messages = [];
+    let vertices = [];
+    const ctx = new Proxy({
+      measureText(text) { return { width: text.length * 8 }; },
+      fillText(text) { messages.push(text); },
+      beginPath() { vertices = []; },
+      moveTo(_, y) { vertices.push(y); },
+      lineTo(_, y) { vertices.push(y); },
+      fill() {
+        assert.notEqual(this.fillStyle, colors.CHART_DANGER);
+        if (this.fillStyle === colors.CHART_WARNING && vertices.length === 3) {
+          triangles.push({ top: Math.min(...vertices), bottom: Math.max(...vertices) });
+        }
+      },
+    }, { get: (target, k) => target[k] ?? (() => {}) });
+    const cusum = { cPos: [0, peak, 0], cNeg: [0, 0, -peak], flags: ['ok', 'rej', 'rej'], h: 4 };
+    if (multi) drawMultiCusum(ctx, 1000, 300, Array.from({ length: count }, (_, i) => ({ points, level: i + 1, cusum })));
+    else drawCusum(ctx, 1000, 300, cusum);
+    assert.equal(messages.some(t => t.includes('đang trùng tại 0.00')), peak === 0);
+    assert.equal(triangles.length, peak ? count * 2 : 0);
+    for (const s of triangles) assert.ok(s.top >= 35 && s.bottom <= 300 - (multi ? 71 : 32) - 1);
+  }
+});
+
+test('Z hiển thị đúng phía của ngưỡng, kể cả số âm và số rất sát biên', () => {
+  for (const edge of [-3, -2, -1, 1, 2, 3]) {
+    assert.equal(qcZText(edge, 's'), (edge > 0 ? '+' : '') + edge.toFixed(2) + 's');
+    for (const diff of [-0.002, -0.00004, 0.00004, 0.002]) {
+      const z = edge + diff;
+      assert.equal(Number(qcZText(z)), Number(z.toFixed(5)));
+    }
+    for (const diff of [-1e-8, 1e-8]) {
+      const relation = diff < 0 ? '<' : '>';
+      assert.equal(qcZText(edge + diff, 's'), relation + qcZText(edge, 's'));
+    }
+  }
+  for (const invalid of [NaN, null, Infinity]) assert.equal(qcZText(invalid, 's'), '—');
+  assert.equal(qcZText(-5.002, 'SD'), '-5.002SD');
+  assert.equal(qcZText(5.001, 'SD'), '+5.001SD');
+  assert.equal(qcMeasurement(16.5, 2), '16.50');
+  assert.equal(qcMeasurement(16.501, 2), '16.501');
+  assert.equal(qcZText(1.238, 's'), '+1.24s');
+});
+
+test('Westgard giữ Z gốc cho Excel và định dạng riêng cho PDF', () => {
+  const values = [2, 2.002, 3, 3.002, -2.002, -3.002, 3.00000001, NaN];
+  const points = values.map(z => ({ z, val: 15 + 0.5 * z, date: '2026-01-01', rules: [], supportRules: [] }));
+  const blocks = [{ level: 2, lot: 'L2', analysis: { points } }];
+  assert.deepEqual(westgardExportRows(blocks).map(r => r[7]), [...values.slice(0, -1), '—']);
+  assert.deepEqual(westgardExportRows(blocks, 'pdf').map(r => r[7]),
+    ['2.00', '2.002', '3.00', '3.002', '-2.002', '-3.002', '>3.00', '—']);
 });

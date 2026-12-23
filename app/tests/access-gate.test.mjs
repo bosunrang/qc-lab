@@ -76,14 +76,22 @@ test('quyền theo trang được chặn ở main, không chỉ ẩn menu', () =
   db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(['entry', 'westgard']), 'ktv');
   const ktv = ctxOf(actorOf('ktv', 'technician'));
   assert.doesNotThrow(() => gate.guard('entry:addPoint', ktv));
+  assert.throws(() => gate.guard('entry:getMachineQcDay', ktv), AccessError);
   assert.doesNotThrow(() => gate.guard('config:listTests', ktv), 'danh mục dùng chung mọi trang');
-  for (const channel of ['sigma:listPeriods', 'reagent:saveRows', 'report:queryReport', 'report:getMonthlyReviewSignedCopy', 'nce:get', 'eqa:listRounds', 'eqa:listAssignees', 'method:list', 'method:save']) {
+  assert.throws(() => gate.guard('eqa:claimReminders', ktv), AccessError);
+  for (const channel of ['inventory:read', 'inventory:save', 'inventory:admin', 'inventory:preview', 'inventory:import', 'sigma:listPeriods', 'reagent:saveRows', 'report:queryReport', 'report:getMonthlyReviewSignedCopy', 'nce:get', 'eqa:listRounds', 'eqa:listAssignees']) {
     assert.throws(() => gate.guard(channel, ktv), (error) => error instanceof AccessError && error.code === 'forbidden', channel);
   }
   // Tóm tắt NCE vẫn đọc được: Tổng quan và Báo cáo dùng nó.
   assert.doesNotThrow(() => gate.guard('nce:list', ktv));
+  db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(['dash']), 'ktv');
+  assert.doesNotThrow(() => gate.guard('entry:getMachineQcDay', ktv));
+  assert.throws(() => gate.guard('entry:getWindow', ktv), AccessError);
+  assert.throws(() => gate.guard('entry:addPoint', ktv), AccessError);
   db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(['eqa']), 'ktv');
+  assert.throws(() => gate.guard('entry:getMachineQcDay', ktv), AccessError);
   assert.doesNotThrow(() => gate.guard('eqa:listAssignees', ktv), 'chọn người phụ trách chỉ cần quyền Ngoại kiểm');
+  assert.doesNotThrow(() => gate.guard('eqa:claimReminders', ktv));
   assert.throws(() => gate.guard('auth:listUsers', ktv), AccessError, 'không mở quyền quản trị người dùng');
   db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(['report']), 'ktv');
   assert.doesNotThrow(() => gate.guard('report:getMonthlyReviewSignedCopy', ktv), 'được đọc bản đã ký nếu có quyền xem Báo cáo');
@@ -92,11 +100,22 @@ test('quyền theo trang được chặn ở main, không chỉ ẩn menu', () =
   for (const channel of ['config:saveTest', 'audit:query', 'auth:listUsers', 'backup:export']) {
     assert.throws(() => gate.guard(channel, viewer), AccessError, channel);
   }
-  // Một kênh dùng ở hai trang: vào được một trong hai là đủ.
+  for (const [page, other] of [['westgard', 'reagent'], ['reagent', 'westgard']]) {
+    db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify([page]), 'ktv');
+    assert.doesNotThrow(() => gate.guard(page + ':printForm', ktv));
+    for (const channel of [other + ':printForm', 'report:getTemplateSettings', 'report:saveTemplateSettings', 'report:queryReport']) {
+      assert.throws(() => gate.guard(channel, ktv), AccessError, channel);
+    }
+  }
+  // Các trang dùng chung cấu hình biểu mẫu có thể đọc riêng kênh này.
   db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(['sigma']), 'ktv');
   assert.doesNotThrow(() => gate.guard('report:getTemplateSettings', ktv));
   db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(['eqa']), 'ktv');
   assert.doesNotThrow(() => gate.guard('report:getTemplateSettings', ktv));
+  db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(['inventory']), 'ktv');
+  assert.doesNotThrow(() => gate.guard('report:getTemplateSettings', ktv));
+  assert.throws(() => gate.guard('report:saveTemplateSettings', ktv), AccessError);
+  assert.throws(() => gate.guard('report:queryReport', ktv), AccessError);
 });
 
 test('bảng quy tắc khớp đúng kênh và trang đang có', () => {

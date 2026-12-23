@@ -87,8 +87,8 @@ export function todayIn(page) {
 /** Dựng một xét nghiệm hai mức sẵn sàng nhập QC qua đúng API công bố cho
  * renderer (preload → IPC → handler thật), cùng trình tự người quản trị làm ở
  * Cấu hình chung: máy, xét nghiệm, lô, nhóm lô, Mean/SD gắn lô, Panel QC. */
-export async function seedOperationalTest(page) {
-  return page.evaluate(async () => {
+export async function seedOperationalTest(page, panelName = 'Panel E2E') {
+  return page.evaluate(async name => {
     const api = window.qcApi;
     const must = (result, step) => {
       if (!result?.ok) throw new Error(`${step}: ${JSON.stringify(result?.error)}`);
@@ -103,8 +103,30 @@ export async function seedOperationalTest(page) {
     must(await api.saveLotGroup({ data: { name: 'Nhóm lô E2E', lotIds: lots.map((lot) => lot.id) } }), 'saveLotGroup');
     must(await api.saveTestLevel({ testId: test.id, data: { level: 1, mean: 5, sd: 0.2, qcLotId: lots[0].id } }), 'saveTestLevel 1');
     must(await api.saveTestLevel({ testId: test.id, data: { level: 2, mean: 15, sd: 0.5, qcLotId: lots[1].id } }), 'saveTestLevel 2');
-    must(await api.savePanel({ data: { name: 'Panel E2E', instrumentId: instrument.id, testIds: [test.id] } }), 'savePanel');
+    must(await api.savePanel({ data: { name, instrumentId: instrument.id, testIds: [test.id] } }), 'savePanel');
     return { instrumentId: instrument.id, testId: test.id, testName: test.name };
+  }, panelName);
+}
+
+// Đợi phông chữ, thanh điều hướng và bộ quan sát kích thước trước khi đo bố cục.
+export async function resizeAndWaitForLayout(page, width, height) {
+  await page.setViewportSize({ width, height });
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.allSettled(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished));
+    // Thanh điều hướng thu gọn hoặc mở rộng sau một lượt vẽ của React, nên chờ
+    // vị trí các khung đứng yên nhiều khung hình liên tiếp rồi mới đo.
+    const read = () => JSON.stringify(Array.from(document.querySelectorAll('nav, main, main .panel, main .field'), el => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return [x, y, width, height];
+    }));
+    let last = read(), still = 0;
+    for (let i = 0; i < 180 && still < 8; i++) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const now = read();
+      still = now === last ? still + 1 : 0;
+      last = now;
+    }
   });
 }
 

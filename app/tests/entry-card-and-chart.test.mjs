@@ -8,7 +8,10 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
+import { entryDaySummary, treeVerdict } from '../renderer/lib/entry-verdict.ts';
 import { readEntryPageSources } from './helpers/page-source.mjs';
+import { chartDocument } from './helpers/design-tokens.mjs';
+import { CHART_SURFACE } from '../renderer/lib/chart-colors.ts';
 import * as qcMarker from '../renderer/lib/qc-marker.ts';
 const require = createRequire(import.meta.url);
 
@@ -114,14 +117,14 @@ function drawLjCircles(points, mean, sd) {
   const source = readFileSync(new URL('../renderer/components/QcChart.tsx', import.meta.url), 'utf8');
   const section = [
     source.slice(source.indexOf('function isRunCollateral('), source.indexOf('export interface QcChartCusum')),
-    source.slice(source.indexOf('function geometry('), source.indexOf('const MULTI_COLORS')),
+    source.slice(source.indexOf('function geometry('), source.indexOf('export interface QcMultiLevelSeries')),
   ].join('\n');
   const LJ = { okBand: 'band', okMid: 'band', warnBand: 'band', rejectBand: 'band', grid: 'grid', mean: 'mean', line: 'line', okPoint: 'OK', warnPoint: 'WARN', rejectPoint: 'REJ' };
   const circles = [];
   // Mỗi điểm vẽ qua `traceMarker` (U6): ghi tâm và hình tại đó, còn ruột/viền
   // ghi đúng lúc `fill()`/`stroke()` vì `drawPoint` đặt màu ngay trước mỗi lệnh.
   const traceMarker = (ctx, shape, x, y) => circles.push({ x, y, shape, fill: null, stroke: null });
-  const context = vm.createContext({ vnDayMonth: (date) => date, LJ, BANDS: [], ...qcMarker, traceMarker });
+  const context = vm.createContext({ ...chartDocument, CHART_SURFACE, vnDayMonth: (date) => date, LJ, BANDS: [], ...qcMarker, traceMarker });
   vm.runInContext(stripTypeScriptTypes(section), context);
   const pen = { fillStyle: null, strokeStyle: null };
   const canvas = new Proxy({}, {
@@ -160,7 +163,7 @@ test('EN06: tooltip và Z của bảng đọc Mean/SD đã chốt, không phải
   // bắt hover trôi khỏi chấm đang hiện.
   assert.match(chart, /const valueOf = \(p: QcChartPoint\) => plotValue\(p, hasTarget, mean, sd\);/, 'drawLJ đặt điểm qua plotValue');
   assert.match(chart, /const value = plotValue\(point, hasTarget, targetMean, targetSd\);/, 'hit-test dùng CHUNG plotValue với hàm vẽ');
-  assert.match(chart, /point\.val\.toFixed\(decimals\)/, 'tooltip theo số thập phân của xét nghiệm');
+  assert.match(chart, /qcMeasurement\(point\.val, decimals\)/, 'tooltip theo số thập phân của xét nghiệm');
   const page = readEntryPageSources();
   assert.match(page, /point\.qc_mean != null && point\.qc_sd != null && point\.qc_sd > 0/);
 });
@@ -171,23 +174,23 @@ test('EN07: điểm đạt nhưng cả lần chạy bị loại được vẽ V�
   const base = { date: '2026-09-01', runId: 'r1', val: 100, z: 0, verdict: 'ok', rules: [] };
   const counted = drawLjCircles([{ ...base, accepted: true }], 100, 2).circles[0];
   assert.equal(counted.fill, 'OK', 'điểm vào thống kê: chấm đặc màu Đạt');
-  assert.equal(counted.stroke, '#fff');
+  assert.equal(counted.stroke, CHART_SURFACE);
 
   const collateral = drawLjCircles([{ ...base, accepted: false, runRejectedBy: [2] }], 100, 2).circles[0];
-  assert.equal(collateral.fill, '#fff', 'điểm bị loại theo lần chạy: ruột rỗng');
+  assert.equal(collateral.fill, CHART_SURFACE, 'điểm bị loại theo lần chạy: ruột rỗng');
   assert.equal(collateral.stroke, 'OK', 'viền vẫn mang màu kết luận thật của điểm');
 
   // Điểm TỰ vi phạm không đổi hình — nó là biến cố, không phải hệ quả.
   const rejected = drawLjCircles([{ ...base, verdict: 'rej', rules: ['1-3s'], accepted: false, runRejectedBy: [1] }], 100, 2).circles[0];
   assert.equal(rejected.fill, 'REJ');
-  assert.equal(rejected.stroke, '#fff');
+  assert.equal(rejected.stroke, CHART_SURFACE);
   // U6: hình theo kết luận, kể cả điểm rỗng giữ hình của chính nó.
   assert.equal(counted.shape, 'circle');
   assert.equal(collateral.shape, 'circle');
   assert.equal(rejected.shape, 'square');
   const warnCollateral = drawLjCircles([{ ...base, verdict: 'warn', z: 2.5, rules: ['1-2s'], accepted: false, runRejectedBy: [2] }], 100, 2).circles[0];
   assert.equal(warnCollateral.shape, 'triangle');
-  assert.equal(warnCollateral.fill, '#fff');
+  assert.equal(warnCollateral.fill, CHART_SURFACE);
   assert.equal(warnCollateral.stroke, 'WARN');
 });
 
@@ -230,21 +233,26 @@ test('EN08: queryPoints trả kèm accepted + mức nào làm hỏng lần chạ
   assert.deepEqual(broken.runRejectedBy, [1]);
 });
 
-/** Đúng phép chọn đại diện NGÀY mà `EntryPage` dùng cho cột "Chấp nhận":
- * mỗi mức lấy lần chạy cuối cùng ĐƯỢC CHẤP NHẬN; mức có điểm nhưng chưa lần
- * chạy nào được chấp nhận thì ngày chưa khép lại. Mức chưa nhập gì bị bỏ qua
- * (vệt cam "còn thiếu" của `rowClass()` lo việc đó). */
 function dayVerdict(entry, testId, levels, date) {
-  const reps = levels.flatMap((level) => {
-    const runs = entry.queryPoints(testId, level).filter((p) => p.date === date);
-    if (!runs.length) return [];
-    const settled = [...runs].reverse().find((p) => p.accepted !== false);
-    return [{ level, point: settled || runs[runs.length - 1], settled: !!settled }];
-  });
-  if (!reps.length) return null;
-  if (reps.some((item) => !item.settled)) return 'rej';
-  return reps.some((item) => item.point.verdict === 'warn') ? 'warn' : 'ok';
+  return entryDaySummary(levels.map(level => entry.queryPoints(testId, level).filter(p => p.date === date))).verdict;
 }
+
+test('Bảng nhập không lấy lần đạt trước che lần bị loại sau, phân biệt thiếu dải với bị loại', () => {
+  const ok = { level: 1, accepted: true, verdict: 'ok', rules: [] };
+  const rejected = { ...ok, accepted: false, verdict: 'rej', rules: ['1-2s','2-2s'], rejectRules: ['2-2s'] };
+  const excluded = { ...ok, level: 2, accepted: false, runRejectedBy: [1] };
+  const day = entryDaySummary([[ok, rejected], [excluded]]);
+  assert.equal(day.verdict, 'rej');
+  assert.deepEqual(day.rejRules, ['2-2s']);
+  assert.deepEqual(day.warnRules, ['1-2s']);
+  assert.equal(entryDaySummary([[ok, rejected, ok], [excluded]]).verdict, 'rej');
+  assert.equal(entryDaySummary([[ok, rejected, ok], [excluded, { ...ok, level: 2 }]]).verdict, 'ok');
+  assert.equal(entryDaySummary([[{ ...ok, chartVerdict: 'none', accepted: false }]]).verdict, 'none');
+  assert.equal(entryDaySummary([[], []]).verdict, null);
+  const missing = { latest: {}, mean: null, sd: null, latestVerdict: 'ok' };
+  assert.equal(treeVerdict([{ levels: [missing] }]), 'unevaluated');
+  assert.equal(treeVerdict([{ levels: [missing, { ...missing, mean: 10, sd: 1, latestVerdict: 'warn' }] }]), 'warn');
+});
 
 test('EN09: chạy lại MỘT mức không đủ để đóng ngày khi mức kia còn kẹt trong lần chạy hỏng', () => {
   const { db, test: subject, entry } = twoOperationalLevels();
@@ -309,6 +317,17 @@ test('EN11: thống kê tích luỹ bỏ điểm thuộc lần chạy bị loạ
 
   const page = readEntryPageSources();
   assert.match(page, /Tổng ghi nhận \{cumulative\?\.recorded/);
+});
+
+test('Nhập QC từ chối khoảng đảo ngày và vẫn cho phép bỏ trống từng đầu', () => {
+  const { test: subject, entry } = twoOperationalLevels();
+  const load = (chartFrom, chartTo) => entry.getEntryWindow(subject.id, {
+    worksheetFrom: '2026-10-01', worksheetTo: '2026-10-31', chartFrom, chartTo, previousLots: {},
+  });
+  assert.throws(() => load('2026-10-02', '2026-10-01'), /Khoảng ngày/);
+  for (const [from, to] of [['', '2026-10-01'], ['2026-10-01', ''], ['', '']]) {
+    assert.equal(load(from, to).current[1].cumulative.recorded, 0);
+  }
 });
 
 test('khoảng Nhập QC giữ bằng chứng Westgard từ trước ngày bắt đầu và tách các khoảng rời nhau', () => {

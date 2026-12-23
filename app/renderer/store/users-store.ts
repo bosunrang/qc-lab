@@ -1,48 +1,40 @@
 import { create } from 'zustand';
-import type { PublicUser, IpcResult } from '../../shared/qc-api';
-
-interface CreateUserInput { username: string; name: string; initials: string; role: string; password: string; pagePerms: string[] }
-/** `initials`/`pagePerms` bỏ trống = giữ nguyên (xem qc-api.d.ts) — nhờ vậy
- * nút Khoá/Mở khoá chỉ gửi đúng `active` mà không cần biết quyền hiện tại. */
-interface UpdateUserInput { name: string; role: string; active: boolean; initials?: string; pagePerms?: string[] }
+import type { PublicUser, IpcResult, QcApi } from '../../shared/qc-api';
 
 interface UsersState {
   users: PublicUser[];
+  loadState: 'loading' | 'ready' | 'error';
+  loadError: string;
   load: () => Promise<void>;
-  create: (input: CreateUserInput) => Promise<IpcResult<PublicUser>>;
-  update: (id: string, input: UpdateUserInput) => Promise<IpcResult<PublicUser>>;
+  create: (input: Parameters<QcApi['createUser']>[0]['data']) => Promise<IpcResult<PublicUser>>;
+  update: (id: string, input: Parameters<QcApi['updateUser']>[0]['data']) => Promise<IpcResult<PublicUser>>;
   remove: (id: string) => Promise<IpcResult<{ id: string }>>;
   resetPassword: (id: string, newPassword: string) => Promise<IpcResult<{ id: string }>>;
-  /** Cấp/thu quyền nghiệp vụ NCE (`nce.release`, `nce.approve`). */
-  setNceCapabilities: (id: string, capabilities: string[]) => Promise<IpcResult<PublicUser>>;
 }
 
-export const useUsersStore = create<UsersState>((set) => ({
-  users: [],
+let requestId = 0;
+export const useUsersStore = create<UsersState>((set, get) => ({
+  users: [], loadState: 'loading', loadError: '',
 
   load: async () => {
-    const result = await window.qcApi.listUsers();
-    if (result.ok) set({ users: result.data });
+    const request = ++requestId;
+    try {
+      const result = await window.qcApi.listUsers();
+      if (request !== requestId) return;
+      // Máy chủ từ chối (vd vừa bị thu quyền) thì không giữ danh sách cũ.
+      if (!result.ok) { set({ users: [], loadState: 'error', loadError: result.error.message }); return; }
+      set({ users: result.data, loadState: 'ready', loadError: '' });
+    } catch (error) {
+      if (request !== requestId) return;
+      // Mất kết nối khi đã có danh sách: chỉ báo lỗi, giữ biểu mẫu đang nhập.
+      set({ loadState: get().loadState === 'ready' ? 'ready' : 'error', loadError: error instanceof Error ? error.message : 'Không thể kết nối tới máy chủ.' });
+    }
   },
-  // Không tự nạp lại sau khi ghi (kế hoạch kiến trúc D.1): main báo `users`
-  // sau commit và trang Người dùng nạp lại qua `useStoreInvalidation` — tự nạp ở đây làm
-  // danh sách nạp HAI lần. Không chỗ gọi nào đọc danh sách ngay sau `await`.
-  create: async (input) => {
-    const result = await window.qcApi.createUser({ data: input });
-    return result;
-  },
-  update: async (id, input) => {
-    const result = await window.qcApi.updateUser({ id, data: input });
-    return result;
-  },
-  remove: async (id) => {
-    const result = await window.qcApi.deleteUser({ id });
-    return result;
-  },
-  resetPassword: async (id, newPassword) => {
-    return window.qcApi.resetUserPassword({ id, data: { newPassword } });
-  },
-  setNceCapabilities: (id, capabilities) => window.qcApi.setUserNceCapabilities({ id, capabilities }),
+  // Trang Người dùng nạp lại danh sách qua useStoreInvalidation sau khi ghi thành công.
+  create: data => window.qcApi.createUser({ data }),
+  update: (id, data) => window.qcApi.updateUser({ id, data }),
+  remove: id => window.qcApi.deleteUser({ id }),
+  resetPassword: (id, newPassword) => window.qcApi.resetUserPassword({ id, data: { newPassword } }),
 }));
 
 

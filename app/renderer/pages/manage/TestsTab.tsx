@@ -5,20 +5,22 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useManageStore } from '../../store/manage-store';
 import { Modal } from '../../components/Modal';
+import { Dropdown } from '../../components/Dropdown';
 import { SearchClearButton } from '../../components/SearchSelect';
 import { RowActionButton } from '../../components/RowActionButton';
 import { reportFormError, confirmDialog, errorDialog, reauthDialog } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
 import { teaSuggestions, findTeaSuggestion, normalizeName, type TeaSuggestion } from '../../../main/domain/tea-suggest';
 import { operationalTeaText, sigmaOperationalTeaSource, TEA_SOURCES } from '../../lib/sigma-tea';
-import { EmptyState, WESTGARD_RULES, parseRuleConfig } from './shared';
+import { TableTitle } from '../../components/TableTitle';
+import { EmptyState, useConfigList, RequiredMark, WESTGARD_RULES, parseRuleConfig } from './shared';
 import { defaultRuleAction } from '../../../main/domain/westgard-rules';
 import type { Test } from '../../../shared/qc-api';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { formError, formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
 
-function testCatalogKey(test: Test): string {
+export function testCatalogKey(test: Test): string {
   // `analyte_id` là mã kỹ thuật từ các lần tạo/cập nhật trước. Một số bản ghi
   // cũ của cùng xét nghiệm trên hai máy có thể mang mã khác nhau, nên dùng nó
   // để dựng bảng sẽ tách sai một danh mục thành nhiều dòng. Danh mục hiển thị
@@ -68,6 +70,7 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
     const targetLabel = removeWholeCatalog ? `xét nghiệm ${test.name}` : `${test.name} khỏi máy ${instrument?.name || 'đã chọn'}`;
     const ok = await confirmDialog(`Xoá ${targetLabel}? Chỉ cấu hình chưa phát sinh dữ liệu QC hoặc lịch sử mới có thể xoá.`, {
       title: removeWholeCatalog ? 'Xoá xét nghiệm' : 'Gỡ máy khỏi xét nghiệm',
+      intent: removeWholeCatalog ? 'delete' : undefined,
       confirmLabel: removeWholeCatalog ? 'Xoá xét nghiệm' : 'Gỡ khỏi máy', cancelLabel: 'Huỷ', danger: true,
     });
     if (!ok) return;
@@ -84,7 +87,6 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
   const [err, setErr] = useState<FormError | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const errorId = useInvalidField(formRef, err);
-  const [query, setQuery] = useState('');
   const [nameQuery, setNameQuery] = useState('');
   // Khoá analyte đang chọn trong form, để ô TEa vận hành đổi theo tên ngay
   // khi chọn gợi ý, trước khi lưu.
@@ -289,7 +291,6 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
     }
     return [...groups.entries()].map(([key, assignments]) => ({ key, assignments, test: assignments[0] }));
   }, [tests]);
-  const normalizedQuery = normalizeName(query);
   const editingTest = editing && editing !== 'new' ? editing : null;
   const formTea = operationalTeaText({
     name: nameQuery, tea_ref_key: formTeaRefKey, unit: formUnit, tea: editingTest?.tea || 0,
@@ -297,39 +298,43 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
     tea_source: editingTest?.tea_source || '', eflm_tea: editingTest?.eflm_tea ?? null,
     eflm_analyte: editingTest?.eflm_analyte || '', eflm_ref: editingTest?.eflm_ref || '', eflm_lookup_date: editingTest?.eflm_lookup_date || '',
   }, teaRefs);
-  const visible = catalogGroups.filter(group => !normalizedQuery || group.assignments.some(test => {
-    const instrument = instruments.find(item => item.id === test.instrument_id);
-    return normalizeName(`${test.name} ${test.unit} ${test.method} ${test.reagent} ${operationalTeaText(test, teaRefs).text} ${instrument?.name || ''} ${instrument?.section || test.section}`).includes(normalizedQuery);
-  }));
+  const machines = new Map(instruments.map(item => [item.id, item]));
+  function assignmentText(test: Test) {
+    const instrument = machines.get(test.instrument_id);
+    return `${test.name} ${test.unit} ${test.method} ${test.reagent} ${operationalTeaText(test, teaRefs).text} ${instrument?.name || ''} ${instrument?.section || test.section}`;
+  }
+  const list = useConfigList(catalogGroups, 'xét nghiệm', 'Phân trang danh mục xét nghiệm', group =>
+    group.assignments.map(assignmentText).join(' · '));
 
   return (
     <>
-        <div className="rcfg-toolbar">
-          <div><h2>Danh mục xét nghiệm</h2><p>Quản lý xét nghiệm, máy, đơn vị, phương pháp và TEa.</p></div>
-          <div className="rcfg-tools">
-            <input className="search-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Tìm theo tên xét nghiệm, máy, đơn vị, phương pháp, hoá chất, TEa..." aria-label="Tìm xét nghiệm" />
-            <button className="btn teal" onClick={openNew}>＋ Thêm xét nghiệm</button>
-          </div>
+      <div className="rcfg-toolbar">
+        <TableTitle>Danh mục xét nghiệm</TableTitle>
+        <input className="search-input" value={list.search.value} onChange={event => { list.search.onChange(event); setSelectedAssignmentIds({}); }}
+          placeholder="Tìm xét nghiệm, máy, đơn vị, TEa…" title="Tìm theo tên xét nghiệm, máy, đơn vị, phương pháp, hoá chất hoặc TEa" aria-label="Tìm xét nghiệm" />
+        <button className="btn teal" onClick={openNew}>＋ Thêm xét nghiệm</button>
       </div>
-      <div className="panel rcfg-list">
+      <div ref={list.scrollRef} className="panel rcfg-list">
         {!tests.length ? <EmptyState title="Chưa có xét nghiệm">{instruments.length ? 'Thêm xét nghiệm đầu tiên để tiếp tục cấu hình Panel QC, lô QC và Mean/SD.' : 'Thêm máy xét nghiệm trước, sau đó tạo danh mục xét nghiệm.'}</EmptyState>
-          : !visible.length ? <EmptyState title="Không tìm thấy xét nghiệm">Thử đổi từ khoá tìm kiếm hoặc xoá bộ lọc hiện tại.</EmptyState>
+          : !list.rows.length ? <EmptyState title="Không tìm thấy xét nghiệm">Thử đổi từ khoá tìm kiếm hoặc xoá bộ lọc hiện tại.</EmptyState>
           : <table className="assay-table">
-            <thead><tr><th className="num">STT</th><th>Tên xét nghiệm</th><th>Máy xét nghiệm</th><th>Hoá chất</th><th>TEa</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+            <thead><tr><th scope="col" className="num">STT</th><th>Tên xét nghiệm</th><th>Máy xét nghiệm</th><th>Hoá chất</th><th>TEa</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
             <tbody>
-            {visible.map(({ key, test: t, assignments }, i) => {
-              const selected = assignments.find(item => item.id === selectedAssignmentIds[key]) || assignments[0];
-              const selectedInstrument = instruments.find(item => item.id === selected.instrument_id);
+            {list.rows.map(({ key, test: t, assignments }, i) => {
+              // Nút sửa và xoá phải trỏ tới máy khớp từ khoá cho đến khi người dùng chọn máy khác.
+              const selected = assignments.find(item => item.id === selectedAssignmentIds[key])
+                || (list.search.value && assignments.find(item => list.matchesText(assignmentText(item)))) || assignments[0];
+              const selectedInstrument = machines.get(selected.instrument_id);
               const instrumentOptionLabel = (assignment: Test) => {
-                const instrument = instruments.find(item => item.id === assignment.instrument_id);
+                const instrument = machines.get(assignment.instrument_id);
                 const section = instrument?.section || assignment.section;
                 const name = instrument?.name || 'Máy không còn tồn tại';
                 return section ? `${name} · ${section}` : name;
               };
               return <tr key={key}>
-                <td className="num">{i + 1}</td>
+                <td className="num">{i + list.from}</td>
                 <td><b>{selected.name}</b><div className="hint">{selected.method || 'Chưa nhập phương pháp'}{selected.unit ? ' · ' + selected.unit : ''}</div></td>
-                <td><select className="assay-machine-select" value={selected.id} aria-label={`Chọn máy cho ${selected.name}`}
+                <td><select className="assay-machine-select" value={selected.id} title={instrumentOptionLabel(selected)} aria-label={`Chọn máy cho ${selected.name}`}
                   onChange={(event) => setSelectedAssignmentIds(current => ({ ...current, [key]: event.target.value }))}>
                   {assignments.map(assignment => {
                     return <option key={assignment.id} value={assignment.id}>{instrumentOptionLabel(assignment)}</option>;
@@ -361,9 +366,9 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
                   <div className="assay-card-body">
                     <div className="assay-main-grid">
                     <div className="field">
-                      <label htmlFor="test-name">Tên xét nghiệm <span className="req">*</span></label>
+                      <label htmlFor="test-name">Tên xét nghiệm<RequiredMark /></label>
                       <div className="search-select">
-                        <input ref={nameInputRef} id="test-name" name="name" autoComplete="off"
+                        <input ref={nameInputRef} id="test-name" aria-required="true" name="name" autoComplete="off"
                           role="combobox" aria-autocomplete="list" aria-expanded={namePickerOpen}
                           aria-controls="assayTeaSuggestions"
                           placeholder="Gõ để tìm tên, viết tắt hoặc bí danh…"
@@ -384,16 +389,17 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
                         {nameQuery.length > 0 && <SearchClearButton onClear={clearTestName} ariaLabel="Xoá tên xét nghiệm" title="Xoá tên để nhập lại"
                           onEscape={namePickerOpen ? () => { setNamePickerOpen(false); nameInputRef.current?.focus(); } : undefined} />}
                         {namePickerOpen && (
-                          <div id="assayTeaSuggestions" className="search-select-menu" role="listbox">
+                          <Dropdown anchor={nameInputRef} id="assayTeaSuggestions" label="Gợi ý tên xét nghiệm">
                             {matchingSuggestions.length ? matchingSuggestions.map((item) => (
                               <button type="button" role="option" key={item.teaRefKey} className="search-select-option"
+                                aria-selected={!!formTeaRefKey && item.teaRefKey === formTeaRefKey}
                                 onMouseDown={(event) => event.preventDefault()}
                                 onClick={() => chooseTeaSuggestion(item)}>
-                                <span>{item.displayName}</span>
+                                <span title={item.displayName}>{item.displayName}</span>
                                 <small>{item.hint || 'Chưa phân nhóm'}</small>
                               </button>
                             )) : <p className="search-select-empty">Không tìm thấy xét nghiệm phù hợp.</p>}
-                          </div>
+                          </Dropdown>
                         )}
                       </div>
                       <input type="hidden" name="teaRefKey" value={formTeaRefKey} />
@@ -426,7 +432,7 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
                 </section>
                 <section className="assay-config-card assay-machine-section" aria-labelledby="assay-machine-title">
                   <div className="assay-card-head">
-                    <span><b id="assay-machine-title">{assigningMachines ? 'Chọn máy mới' : editingSingleAssignment ? 'Máy đang cấu hình' : 'Máy áp dụng'} <span className="req">*</span></b><small>{assigningMachines ? 'Máy mới dùng thông số đang hiển thị bên trái' : editingSingleAssignment ? 'Thông số bên trái chỉ áp dụng cho máy này' : 'Chọn máy thực hiện xét nghiệm'}</small></span>
+                    <span><b id="assay-machine-title">{assigningMachines ? 'Chọn máy mới' : editingSingleAssignment ? 'Máy đang cấu hình' : 'Máy áp dụng'}{(!editingSingleAssignment || assigningMachines) && <RequiredMark />}</b><small>{assigningMachines ? 'Máy mới dùng thông số đang hiển thị bên trái' : editingSingleAssignment ? 'Thông số bên trái chỉ áp dụng cho máy này' : 'Chọn máy thực hiện xét nghiệm'}</small></span>
                     <div className="assay-machine-head-actions">
                       {editingSingleAssignment && (assigningMachines || editingAssignments.length < instruments.length) && <button type="button" className="assay-add-machine" onClick={() => { setErr(null); setAssigningMachines(value => !value); }}>{assigningMachines ? 'Huỷ gán thêm' : '＋ Gán thêm máy'}</button>}
                     </div>
@@ -453,7 +459,7 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
               </div>
               <details className="assay-advanced" open={editing !== 'new' && (Object.keys(parseRuleConfig(editing.rule_actions_json)).length > 0 || Object.keys(parseRuleConfig(editing.rule_scopes_json)).length > 0)}>
                 <summary><span><b>Cấu hình Westgard nâng cao</b><small>Mặc định dùng cấu hình chung của hệ thống</small></span><span aria-hidden="true">+</span></summary>
-                <div className="assay-advanced-body">
+                <div className="assay-rule-table">
                   {/* Hành động và phạm vi đều lưu theo từng xét nghiệm. Engine
                       dùng cùng cấu hình này ở Nhập QC và Phân tích Westgard. */}
                   <div className="assay-rule-head" aria-hidden="true"><span>Luật</span><span>Hành động</span><span>Phạm vi áp dụng</span></div>
@@ -487,6 +493,7 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
         )}
 
       </div>
+      {list.footer}
     </>
   );
 }

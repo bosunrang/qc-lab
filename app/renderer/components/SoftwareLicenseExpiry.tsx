@@ -8,7 +8,10 @@ export function SoftwareLicenseFooter({ compact }: { compact: boolean }) {
   const expiry = presentLicenseExpiry(license);
   if (!expiry) return null;
   if (compact) return <span className="sidebar-license-compact" role="img" aria-label={expiry.label} title={`${expiry.label}. ${expiry.detail}`}>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="16" rx="2" /><path d="M8 3v4M16 3v4M4 10h16" /></svg>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="4" y="5" width="16" height="16" rx="2" />
+      <path d="M8 3v4M16 3v4M4 10h16" />
+    </svg>
   </span>;
   return <div className="sidebar-license-expiry" title={expiry.detail}>{expiry.label}</div>;
 }

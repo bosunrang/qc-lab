@@ -5,7 +5,168 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
-import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest } from './helpers.mjs';
+import { bootstrapAndLogin, launchApp, openPage, resizeAndWaitForLayout, seedOperationalTest } from './helpers.mjs';
+import { checkDropdownColors } from './dropdown-colors.mjs';
+
+async function checkMenu(menu, anchor) {
+  const box = await menu.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    const css = getComputedStyle(el);
+    return {
+      visible: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth
+        && [r.top + 2, r.bottom - 2].every(y => el.contains(document.elementFromPoint(r.left + r.width / 2, y))),
+      left: r.left, width: r.width, top: r.top, bottom: r.bottom,
+      shadow: css.boxShadow, border: css.borderBottomWidth, background: css.backgroundColor,
+    };
+  });
+  const field = await anchor.boundingBox();
+  assert.ok(box.visible, 'Hai mép danh sách đều nhìn thấy và nhận được thao tác ' + JSON.stringify(box));
+  assert.deepEqual([box.shadow, box.border, box.background], ['none', '1px', 'rgb(255, 255, 255)']);
+  assert.ok(Math.abs(box.left - field.x) < 1 && Math.abs(box.width - field.width) < 1, 'Danh sách thẳng với ô mở');
+  assert.ok(box.bottom <= field.y || box.top >= field.y + field.height, 'Danh sách không che ô nhập');
+}
+
+test('Westgard, Six Sigma và báo cáo ngày lọc theo máy, phân biệt xét nghiệm trùng tên và giữ lựa chọn khi bỏ lọc', { timeout: 90_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const seeded = await seedOperationalTest(page);
+    await page.evaluate(async ({ testId, testName }) => {
+      const api = window.qcApi;
+      const must = result => {
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+        return result.data;
+      };
+      const { today } = await api.getBusinessClock();
+      must(await api.addPoint({ data: { testId, level: 1, date: today, val: 5 } }));
+      const machine = must(await api.saveInstrument({ data: { name: 'AU480' } }));
+      for (const [name, unit] of [[testName, 'mg/dL'], ['Sodium', 'mmol/L']]) {
+        must(await api.saveTest({ data: { name, instrumentId: machine.id, unit } }));
+      }
+      must(await api.saveSigmaPeriod({
+        testId, period: today.slice(0, 7), teaSource: 'lab',
+        levels: [1, 2].map(level => ({ level, cv: 1, biasEqa: 0 })),
+      }));
+    }, seeded);
+
+    await openPage(page, 'Phân tích Westgard');
+    const machine = page.getByLabel('Máy xét nghiệm', { exact: true });
+    const input = page.locator('#wgTestSelect');
+    const count = page.locator('#wgTestCount');
+    assert.equal(await machine.inputValue(), '');
+    assert.equal(await count.innerText(), '(3)');
+    await machine.selectOption({ label: 'Máy E2E' });
+    assert.equal(await count.innerText(), '(1)');
+    assert.match(await input.inputValue(), /Glucose E2E.*Máy E2E/);
+    await page.locator('.wg-table').first().waitFor();
+    await page.locator('.wg-export-actions button:enabled').first().waitFor();
+    await input.fill('Sodium');
+    await page.locator('.search-select-empty').waitFor();
+    await input.press('Escape');
+
+    await machine.selectOption({ label: 'AU480' });
+    assert.equal(await count.innerText(), '(2)');
+    assert.match(await input.inputValue(), /AU480/);
+    await page.getByText('Chưa có mức QC đang vận hành').waitFor();
+    assert.equal(await page.locator('.wg-table').count(), 0);
+    assert.equal(await page.locator('.wg-export-actions button:disabled').count(), 2);
+    await input.fill('Sodium');
+    await page.getByRole('listbox').getByRole('option').click();
+    await machine.selectOption({ label: 'Tất cả máy' });
+    assert.equal(await count.innerText(), '(3)');
+    assert.match(await input.inputValue(), /Sodium.*AU480/);
+
+    await openPage(page, 'Six Sigma & Sai số');
+    const sigma = page.locator('#sgTestSelect');
+    const noLevel = page.locator('#sgTestSelectNoLevel');
+    const sigmaCount = page.locator('#sgTestCount');
+    const period = page.locator('.sg-period-workbench');
+    await period.waitFor();
+    for (const width of [600, 1024, 1366, 1920]) {
+      await resizeAndWaitForLayout(page, width, 900);
+      const setupWidth = await page.locator('.sg-top-grid > .panel').first().evaluate(panel => panel.clientWidth);
+      const [machineBox, testBox, unitBox, sourceBox, valueBox] = await Promise.all(
+        [machine, sigma, page.locator('#sg-unit'), page.locator('#sg-tea-source'), page.locator('#sg-tea-value')]
+          .map(field => field.boundingBox()),
+      );
+      assert.ok(Math.abs(sourceBox.x - machineBox.x) < 1
+        && Math.abs(sourceBox.x + sourceBox.width - testBox.x - testBox.width) < 1,
+        `Sigma ${width}px: nguồn TEa rộng bằng hai ô máy và xét nghiệm`);
+      assert.ok(Math.abs(valueBox.x - unitBox.x) < 1 && Math.abs(valueBox.width - unitBox.width) < 1,
+        `Sigma ${width}px: tiêu chí TEa thẳng cột với đơn vị`);
+      if (setupWidth <= 500) {
+        assert.ok(unitBox.y > testBox.y && sourceBox.y > unitBox.y && valueBox.y > sourceBox.y,
+          `Sigma ${width}px: đơn vị, nguồn và tiêu chí TEa lần lượt xuống hàng khi khung hẹp`);
+      } else {
+        assert.ok(Math.abs(unitBox.y - testBox.y) < 1 && Math.abs(sourceBox.y - valueBox.y) < 1,
+          `Sigma ${width}px: bộ lọc và TEa thẳng hàng trong khung rộng`);
+      }
+    }
+    assert.equal(await machine.inputValue(), '');
+    assert.equal(await sigmaCount.innerText(), '(3)');
+    await machine.selectOption({ label: 'Máy E2E' });
+    assert.equal(await sigmaCount.innerText(), '(1)');
+    assert.match(await sigma.inputValue(), /Glucose E2E.*Máy E2E/);
+    await sigma.fill('Sodium');
+    await page.locator('.search-select-empty').waitFor();
+    await sigma.press('Escape');
+
+    await machine.selectOption({ label: 'AU480' });
+    await noLevel.waitFor();
+    assert.equal(await sigmaCount.innerText(), '(2)');
+    assert.match(await noLevel.inputValue(), /Glucose E2E.*AU480/);
+    assert.equal(await page.locator('#sg-unit').inputValue(), 'mg/dL');
+    assert.equal(await period.count(), 0, 'không hiện kỳ của xét nghiệm cùng tên trên máy khác');
+    await noLevel.fill('Sodium');
+    await page.getByRole('listbox').getByRole('option').click();
+    await machine.selectOption({ label: 'Tất cả máy' });
+    assert.equal(await sigmaCount.innerText(), '(3)');
+    assert.match(await noLevel.inputValue(), /Sodium.*AU480/);
+    await machine.selectOption({ label: 'Máy E2E' });
+    await period.waitFor();
+    assert.equal(await page.locator('#sg-unit').inputValue(), 'mmol/L');
+    assert.match(await sigma.inputValue(), /Glucose E2E.*Máy E2E/);
+
+    await openPage(page, 'Báo cáo & Biểu mẫu');
+    const report = page.locator('.report-filter-grid');
+    const reportMachine = report.getByLabel('Máy xét nghiệm', { exact: true });
+    const reportTest = report.locator('#rTest');
+    const reportCount = report.locator('#reportTestCount');
+    const reportGroup = report.locator('#rLotGroup');
+    const dateRange = () => report.locator('.date-text').evaluateAll(fields => fields.map(field => field.value));
+    assert.equal(await reportMachine.inputValue(), '');
+    assert.equal(await reportCount.innerText(), '(3)');
+    const dates = await dateRange();
+    assert.equal(dates.length, 2);
+    await page.locator('#reportNceAppendix').uncheck();
+    await reportMachine.selectOption({ label: 'Máy E2E' });
+    assert.equal(await reportCount.innerText(), '(1)');
+    assert.equal(await reportTest.inputValue(), 'Tất cả xét nghiệm');
+    await reportGroup.locator('option').filter({ hasText: 'E2E-1A' }).waitFor({ state: 'attached' });
+    await reportGroup.selectOption('all');
+    await reportTest.fill('Sodium');
+    await page.locator('.search-select-empty').waitFor();
+    await reportTest.press('Escape');
+    await reportMachine.selectOption({ label: 'AU480' });
+    assert.equal(await reportCount.innerText(), '(2)');
+    assert.equal(await reportTest.inputValue(), 'Tất cả xét nghiệm');
+    await reportGroup.locator('option[value="all"]').waitFor({ state: 'attached' });
+    assert.doesNotMatch(await reportGroup.textContent(), /E2E-1A/);
+    await reportTest.fill('Sodium');
+    await page.getByRole('listbox').getByRole('option').click();
+    await reportMachine.selectOption({ label: 'Tất cả máy' });
+    assert.equal(await reportCount.innerText(), '(3)');
+    assert.equal(await reportTest.inputValue(), 'Sodium');
+    await reportTest.fill('Glucose AU480');
+    assert.deepEqual(await page.getByRole('listbox').getByRole('option').allTextContents(), ['Glucose E2E']);
+    await reportTest.press('Escape');
+    assert.deepEqual(await dateRange(), dates);
+    assert.equal(await page.locator('#reportNceAppendix').isChecked(), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await app.close();
+  }
+});
 
 test('ô tìm/chọn xét nghiệm toàn app: chọn chữ, xoá nhanh và giữ đúng lựa chọn hoặc tên nháp', { timeout: 120_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
@@ -19,17 +180,21 @@ test('ô tìm/chọn xét nghiệm toàn app: chọn chữ, xoá nhanh và giữ
     for (const [label, inputId, countId] of [
       ['Phân tích Westgard', '#wgTestSelect', '#wgTestCount'],
       ['Báo cáo & Biểu mẫu', '#rTest', '#reportTestCount'],
-      ['Six Sigma & Sai số', '#sgTestSelect, #sgTestSelectNoLevel', null],
+      ['Six Sigma & Sai số', '#sgTestSelect, #sgTestSelectNoLevel', '#sgTestCount'],
     ]) {
       await openPage(page, label);
       const input = page.locator(inputId);
       await input.waitFor();
-      if (countId) assert.equal(await page.locator(countId).innerText(), '(2)', `${label}: đủ hai xét nghiệm`);
+      assert.equal(await page.locator(countId).innerText(), '(2)', `${label}: đủ hai xét nghiệm`);
       assert.notEqual(await input.inputValue(), '', `${label}: mở trang đã có xét nghiệm được chọn sẵn`);
       if (label === 'Phân tích Westgard') {
         for (const width of [900, 1366]) {
-          await page.setViewportSize({ width, height: 900 });
+          // Chờ thanh điều hướng thu gọn hoặc mở rộng trước khi so vị trí hai ô.
+          await resizeAndWaitForLayout(page, width, 900);
           const inputBox = await input.boundingBox();
+          const machineBox = await page.locator('#wgMachineSelect').boundingBox();
+          assert.ok(machineBox.x + machineBox.width < inputBox.x && Math.abs(machineBox.y - inputBox.y) < 1,
+            `Westgard ${width}px: ô máy nằm bên trái và thẳng hàng với ô xét nghiệm`);
           for (const button of await page.locator('.wg-export-actions .btn').all()) {
             const box = await button.boundingBox();
             assert.ok(Math.abs(box.y - inputBox.y) < 1, `Westgard ${width}px: nút xuất thẳng hàng ô chọn`);
@@ -43,6 +208,15 @@ test('ô tìm/chọn xét nghiệm toàn app: chọn chữ, xoá nhanh và giữ
       assert.equal(await page.getByRole('listbox').count(), 0, `${label}: focus không tự mở danh sách`);
       await input.click();
       {
+        await checkMenu(page.getByRole('listbox'), input);
+        const selected = page.getByRole('listbox').getByRole('option',{selected:true});
+        const other = page.getByRole('listbox').getByRole('option',{selected:false}).first();
+        await selected.hover();
+        await checkDropdownColors(selected, '--accent', '--on-accent');
+        await checkDropdownColors(other, '--surface', '--text-primary');
+        await other.hover();
+        await checkDropdownColors(other, '--surface-subtle', '--accent');
+        await checkDropdownColors(selected, '--accent', '--on-accent');
         const current = await input.inputValue();
         assert.equal(await input.evaluate(el => el.selectionStart === 0 && el.selectionEnd === el.value.length), true, `${label}: bấm chọn toàn bộ tên hiện tại`);
         await input.press('d');
@@ -53,7 +227,9 @@ test('ô tìm/chọn xét nghiệm toàn app: chọn chữ, xoá nhanh và giữ
         await clear.click();
         assert.equal(await input.inputValue(), '');
         assert.equal(await input.evaluate(el => document.activeElement === el), true);
-        assert.equal(await page.getByRole('listbox').getByRole('option').count(), 2, 'xoá nội dung hiển thị lại toàn bộ danh sách');
+        const choices = page.getByRole('listbox').getByRole('option');
+        assert.equal(await choices.count(), inputId === '#rTest' ? 3 : 2, 'xoá nội dung hiển thị lại toàn bộ danh sách');
+        if (inputId === '#rTest') assert.equal(await choices.first().innerText(), 'Tất cả xét nghiệm');
         if (label === 'Phân tích Westgard') await page.locator('.wg-setup-panel').screenshot({ path: path.join(userDataDir, 'westgard-picker-cleared.png') });
         await input.press('Escape');
         assert.equal(await input.inputValue(), current, 'Escape khôi phục xét nghiệm đang xem');
@@ -109,6 +285,27 @@ test('ô tìm/chọn xét nghiệm toàn app: chọn chữ, xoá nhanh và giữ
     await page.getByRole('button', { name: /Danh mục xét nghiệm/ }).click();
     await page.getByRole('button', { name: /Thêm xét nghiệm/ }).click();
     const name = page.locator('#test-name');
+    const menu = page.locator('#assayTeaSuggestions');
+    await name.click();
+    await menu.waitFor();
+    for (const [width, height] of [[1920, 1017], [1024, 680], [1366, 768]]) {
+      await page.setViewportSize({ width, height });
+      await checkMenu(menu, name);
+      const inside = await menu.evaluate(el => {
+        const card = el.closest('.assay-settings-column').getBoundingClientRect();
+        const bounds = el.getBoundingClientRect();
+        const rows = Array.from(el.children, item => item.getBoundingClientRect());
+        return bounds.bottom < card.bottom && bounds.top > card.top && bounds.left > card.left && bounds.right < card.right
+          && rows[5].bottom === bounds.bottom - 1 && el.scrollHeight > el.clientHeight;
+      });
+      assert.ok(inside, 'Sáu dòng nằm gọn trong khung Thiết lập xét nghiệm ở chiều rộng ' + width);
+      await page.screenshot({ path: path.join(userDataDir, 'assay-menu-' + width + '.png') });
+    }
+    const last = menu.getByRole('option').last();
+    await menu.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    assert.ok(await last.evaluate(el => el.getBoundingClientRect().bottom <= el.parentElement.getBoundingClientRect().bottom));
+    await last.click({ timeout: 3000 });
+    assert.notEqual(await name.inputValue(), '', 'Chọn được mục cuối của danh sách dài');
     await name.fill('glucose');
     const suggestion = page.locator('#assayTeaSuggestions [role="option"]').first();
     await suggestion.waitFor();
@@ -121,6 +318,11 @@ test('ô tìm/chọn xét nghiệm toàn app: chọn chữ, xoá nhanh và giữ
     await suggestion.click();
     assert.match(await name.inputValue(), /Glucose/i);
     assert.notEqual(await page.locator('input[name="teaRefKey"]').inputValue(), '', 'chọn gợi ý đã gắn liên kết TEa');
+    await name.click();
+    const selectedTea = page.locator('#assayTeaSuggestions').getByRole('option',{selected:true}).first();
+    await selectedTea.hover();
+    await checkDropdownColors(selectedTea, '--accent', '--on-accent');
+    await name.press('Escape');
     const draftUnit = await page.locator('#test-unit').inputValue();
     await page.getByRole('button', { name: 'Xoá tên xét nghiệm', exact: true }).click();
     assert.equal(await name.inputValue(), '', 'nút xoá trong form làm trống tên nháp');
@@ -136,6 +338,17 @@ test('ô tìm/chọn xét nghiệm toàn app: chọn chữ, xoá nhanh và giữ
     await name.press('Escape');
     await page.locator('#test-unit').click();
     assert.equal(await name.inputValue(), 'Tên xét nghiệm nhập lại');
+    const advanced = page.locator('.assay-advanced').first();
+    await advanced.locator('summary').click();
+    const header = advanced.locator('.assay-rule-head');
+    await advanced.locator('summary').evaluate(el => el.scrollIntoView({ block: 'start' }));
+    const summary = await advanced.locator('summary').boundingBox();
+    const head = await header.boundingBox();
+    assert.equal(head.y - summary.y - summary.height, 1, 'Chỉ có đường viền giữa tiêu đề Westgard và đầu bảng');
+    const columns = await advanced.evaluate(el => ['.assay-rule-head', '.assay-rule-row'].map(selector =>
+      Array.from(el.querySelector(selector).children, cell => cell.getBoundingClientRect().left)));
+    assert.deepEqual(columns[0], columns[1], 'Các tiêu đề thẳng hàng với nội dung ba cột');
+    await page.screenshot({ path: path.join(userDataDir, 'assay-rule-head.png') });
     console.log(`Ảnh kiểm tra: ${userDataDir}`);
     assert.deepEqual(errors, []);
   } finally {

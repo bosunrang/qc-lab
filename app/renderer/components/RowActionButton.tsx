@@ -1,6 +1,11 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 
 const ICON_PATHS = {
+  previous: <path d="m15 18-6-6 6-6" />,
+  next: <path d="m9 6 6 6-6 6" />,
+  pause: <><rect x="3" y="3" width="18" height="18" rx="5" /><path d="M9.5 9v6m5-6v6" /></>,
+  play: <><circle cx="12" cy="12" r="9" /><path d="m10 8 6 4-6 4Z" /></>,
+  detail: <path d="M3 5h7m4 0h7M14 3v4M3 12h5m4 0h9M8 10v4M3 19h9m4 0h5M16 17v4" />,
   edit: <><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></>,
   delete: <><path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" /><path d="M10 11v5M14 11v5" /></>,
   // KeyRound của Lucide, cùng mẫu với trang Người dùng của app Hợp đồng.
@@ -17,19 +22,25 @@ type RowActionButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'child
   label: string;
 };
 
+export function RowActionIcon({ kind }: { kind: keyof typeof ICON_PATHS }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {ICON_PATHS[kind]}
+    </svg>
+  );
+}
+
 /** Nút có biểu tượng trong hàng dữ liệu, dùng nhãn chung cho chú giải và trình đọc màn hình. */
 export function RowActionButton({ kind, label, className = '', title, type = 'button', ...props }: RowActionButtonProps) {
   return (
     <button
       {...props}
       type={type}
-      className={`row-action${kind === 'delete' ? ' is-danger' : ''}${className ? ` ${className}` : ''}`}
+      className={`row-action${kind === 'delete' ? ' is-danger' : kind === 'detail' ? ' is-detail' : ''}${className ? ` ${className}` : ''}`}
       title={title || label}
       aria-label={props['aria-label'] || label}
     >
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        {ICON_PATHS[kind]}
-      </svg>
+      <RowActionIcon kind={kind} />
     </button>
   );
 }

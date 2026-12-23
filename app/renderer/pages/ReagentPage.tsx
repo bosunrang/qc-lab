@@ -17,13 +17,15 @@ import { useAuthStore } from '../store/auth-store';
 import { canWrite, isAdmin } from '../lib/permissions';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
-import { LoadNotice } from '../components/LoadNotice';
+import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
 import { DateField } from '../components/DateField';
 import { Modal } from '../components/Modal';
+import { useAsyncAction } from '../components/AsyncButton';
 import { RowActionButton } from '../components/RowActionButton';
 import { StatsPanel, CriteriaPanel, ReagentCharts } from '../components/ReagentResults';
 import { fmtFixed, MIN_PAIRS } from '../lib/reagent-format';
 import { ReagentToolIcon } from '../components/ReagentToolIcon';
+import { PrintIcon } from '../components/PrintIcon';
 import { QuickValuePicker } from '../components/QuickValuePicker';
 import { confirmDialog, errorDialog } from '../state/dialog-store';
 import { printHtmlToPdf } from '../lib/export';
@@ -67,21 +69,21 @@ function CreateComparisonModal({ onClose, onCreate }: { onClose: () => void; onC
     }, {});
   }, [needle, teaRefs]);
 
-  async function create(name: string, unit = '') {
-    await onCreate(name, unit);
-  }
+  // Khoá chung cho Enter, nút tạo và danh mục: bấm đúp chỉ tạo một phép so sánh.
+  const { busy, run: create } = useAsyncAction(onCreate);
+  const createTyped = () => { void create(query.trim() || 'Hoá chất mới', ''); };
 
   return (
-    <Modal title="Thêm hoá chất" onClose={onClose} guardUnsaved={false} footer={<button className="btn ghost" onClick={onClose}>Đóng</button>}>
-      <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); create(query.trim() || 'Hoá chất mới'); } }} placeholder="Tìm xét nghiệm hoặc gõ tên hoá chất mới..." aria-label="Tìm xét nghiệm hoặc nhập tên hoá chất mới" autoFocus />
+    <Modal title="Thêm hoá chất" onClose={onClose} guardUnsaved={false} busy={busy} footer={<button className="btn ghost" disabled={busy} onClick={onClose}>Đóng</button>}>
+      <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); createTyped(); } }} placeholder="Tìm xét nghiệm hoặc gõ tên hoá chất mới..." aria-label="Tìm xét nghiệm hoặc nhập tên hoá chất mới" autoFocus />
       <div className="flow-control">
-        <button className="refrow rc-create-typed" onClick={() => create(query.trim() || 'Hoá chất mới')}>+ Tạo {query.trim() ? `"${query.trim()}"` : 'hoá chất trống'}</button>
+        <button className="refrow rc-create-typed" disabled={busy} onClick={createTyped}>+ Tạo {query.trim() ? `"${query.trim()}"` : 'hoá chất trống'}</button>
       </div>
       <div className="refcat">Danh mục TEa tham chiếu</div>
       {Object.keys(groups).length ? Object.entries(groups).map(([section, items]) => (
         <div className="rc-tea-category" key={section}>
           <div className="refcat">{section}</div>
-          {items.map((item) => <button className="refrow" key={item.key} onClick={() => create(item.name, item.unit)}>{item.name}<span className="meta">{item.unit || 'Chưa có đơn vị'}</span></button>)}
+          {items.map((item) => <button className="refrow" key={item.key} disabled={busy} onClick={() => { void create(item.name, item.unit); }}>{item.name}<span className="meta">{item.unit || 'Chưa có đơn vị'}</span></button>)}
         </div>
       )) : <EmptyState size="compact">Không tìm thấy trong danh mục TEa.</EmptyState>}
     </Modal>
@@ -93,7 +95,7 @@ function CreateComparisonModal({ onClose, onCreate }: { onClose: () => void; onC
 let comparisonsLoadedOnce = false;
 
 export function ReagentPage() {
-  const store = useReagentStore(useShallow((s) => ({ comparisons: s.comparisons, create: s.create, load: s.load, remove: s.remove, saveMetadata: s.saveMetadata, saveRows: s.saveRows })));
+  const store = useReagentStore(useShallow((s) => ({ comparisons: s.comparisons, create: s.create, remove: s.remove, saveMetadata: s.saveMetadata, saveRows: s.saveRows })));
   const role = useAuthStore((s) => s.user)?.role;
   const writable = canWrite(role);
   const admin = isAdmin(role);
@@ -108,13 +110,14 @@ export function ReagentPage() {
       return saved;
     }, (error) => {
       pendingWrites.current.delete(pending);
-      throw error;
+      return { ok: false as const, error: { code: 'write-failed', message: error instanceof Error ? error.message : 'Không lưu được phép so sánh.' } };
     });
     pendingWrites.current.add(pending);
     return pending;
   }
   const [quickType, setQuickType] = useState<'operator' | 'sampleType' | null>(null);
-  const [rowsDraft, setRowsDraft] = useState<[string, string][]>([]);
+  type Rows = ReagentComparisonView['rows'];
+  const [drafts, setDrafts] = useState<Record<string, { rows: Rows; error?: string }>>({});
 
   // Lần nạp đầu có trạng thái riêng: store khởi tạo mảng rỗng nên nếu không,
   // trang báo "Chưa có phép so sánh nào" cả khi dữ liệu chưa về hay nạp lỗi.
@@ -127,17 +130,16 @@ export function ReagentPage() {
       comparisonsLoadedOnce = true;
       setListState({ state: 'ready', error: '' });
     } catch (e) {
-      setListState({ state: 'error', error: e instanceof Error ? e.message : String(e) });
+      setListState({ state: comparisonsLoadedOnce ? 'ready' : 'error', error: e instanceof Error ? e.message : String(e) });
     }
   }, []);
   useEffect(() => { void loadList(); }, [loadList]);
-  useStoreInvalidation(['reagent_tests'], undefined, store.load);
+  useStoreInvalidation(['reagent_tests'], undefined, loadList);
 
   const current = useMemo(
     () => store.comparisons.find((c) => c.id === currentId) ?? store.comparisons[0] ?? null,
     [store.comparisons, currentId],
   );
-  useEffect(() => { if (current) setRowsDraft(current.rows); }, [current?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (listState.state !== 'ready') {
     return (
@@ -157,24 +159,50 @@ export function ReagentPage() {
     );
   }
 
+  const comparisonId = current.id;
+  const draft = drafts[comparisonId];
+  const rowsDraft = draft?.rows ?? current.rows;
   const result = current.result;
   const meta = async (data: Record<string, unknown>) => {
     const saved = await trackWrite(store.saveMetadata(current.id, data));
     if (!saved.ok) await errorDialog(saved.error.message, { title: 'Chưa lưu được thông tin' });
+    return saved;
   };
+  /** Ô bắt buộc có giá trị: để trống thì main giữ giá trị cũ, nhập sai thì main
+   * từ chối. Cả hai trường hợp đều đưa giá trị đang lưu trở lại ô, để số trên
+   * màn hình luôn là số dùng tính kết quả và in PDF. */
+  async function commitRequired(input: HTMLInputElement, field: 'reagent' | 'biasTarget' | 'alpha') {
+    const { id } = current;
+    const typed = input.value;
+    const saved = await meta({ [field]: field === 'reagent' || typed === '' ? typed : Number(typed) });
+    const stored = saved.ok ? saved.data : useReagentStore.getState().comparisons.find((item) => item.id === id);
+    if (!stored || input.value !== typed) return;
+    input.value = String(field === 'reagent' ? stored.reagent : field === 'biasTarget' ? stored.bias_target ?? 6 : stored.alpha ?? 0.05);
+  }
   const wp = { disabled: !writable };
 
   function updateCell(rowIndex: number, col: 0 | 1, value: string) {
-    setRowsDraft((prev) => {
-      const next = prev.map((r) => [...r] as [string, string]);
-      next[rowIndex][col] = value;
+    const rows = rowsDraft.slice();
+    rows[rowIndex] = [...rows[rowIndex]];
+    rows[rowIndex][col] = value;
+    setDrafts(prev => ({ ...prev, [comparisonId]: { rows, error: draft?.error } }));
+  }
+  async function commitRows(rows: Rows) {
+    const id = comparisonId;
+    setDrafts(prev => ({ ...prev, [id]: { rows } }));
+    const saved = await trackWrite(store.saveRows(id, rows));
+    // Một lượt lưu về chậm không được xoá phần đang nhập ở ô kế tiếp.
+    setDrafts(prev => {
+      if (prev[id]?.rows !== rows) return prev;
+      if (!saved.ok) return { ...prev, [id]: { rows, error: saved.error.message } };
+      const next = { ...prev };
+      delete next[id];
       return next;
     });
   }
-  const commitRows = (rows: [string, string][]) => { setRowsDraft(rows); trackWrite(store.saveRows(current.id, rows)); };
 
   async function removeCurrent() {
-    if (!(await confirmDialog(`Xoá phép so sánh "${current.reagent}"? Dữ liệu đã nhập sẽ mất.`, { title: 'Xoá phép so sánh', danger: true, confirmLabel: 'Xoá' }))) return;
+    if (!(await confirmDialog(`Xoá phép so sánh "${current.reagent}"? Dữ liệu đã nhập sẽ mất.`, { title: 'Xoá phép so sánh', intent: 'delete', danger: true, confirmLabel: 'Xoá phép so sánh' }))) return;
     const r = await store.remove(current.id);
     if (!r.ok) await errorDialog(r.error.message);
     else setCurrentId('');
@@ -193,7 +221,7 @@ export function ReagentPage() {
 
   /** Chờ các ô vừa rời focus lưu xong rồi lấy lại đúng phép so sánh đang chọn. */
   async function printComparison() {
-    if (printing) return;
+    if (printing || draft?.error) return;
     setPrinting(true);
     try {
       const writes = await Promise.all([...pendingWrites.current]);
@@ -201,13 +229,19 @@ export function ReagentPage() {
       const comparisons = await window.qcApi.listReagentComparisons();
       const selected = comparisons.find((item) => item.id === current.id);
       if (!selected) throw new Error('Phép so sánh đang chọn không còn tồn tại. Vui lòng tải lại trang.');
+      if (JSON.stringify(selected.rows) !== JSON.stringify(rowsDraft)) {
+        await loadList();
+        throw new Error('Dữ liệu đo đã thay đổi. Kiểm tra lại bảng trước khi in.');
+      }
       const identity = await loadPrintIdentity('reagent');
       const { buildReagentReport } = await import('../lib/reagent-report');
       const html = buildReagentReport(selected, identity);
       const error = await printHtmlToPdf(html, 'so-sanh-' + selected.reagent + '.pdf', { pageNumbers: true });
       if (error) await errorDialog(error);
     } catch (error) {
-      await errorDialog(error instanceof Error ? error.message : String(error), { title: 'Chưa xuất được PDF' });
+      const message = error instanceof Error && !error.message.includes('Error invoking remote method') ? error.message
+        : 'Không thể tạo báo cáo so sánh hoá chất. Hãy kiểm tra kết nối và quyền in rồi thử lại.';
+      await errorDialog(message, { title: 'Chưa xuất được PDF' });
     } finally {
       setPrinting(false);
     }
@@ -216,6 +250,7 @@ export function ReagentPage() {
   return (
     <div>
       <PageHeader title="So sánh hoá chất" subtitle="Sàng lọc định lượng · hồi quy mô tả · Bland-Altman · phê duyệt theo SOP" />
+      <RefreshNotice error={listState.error} what="danh sách phép so sánh" onRetry={() => { void loadList(); }} />
 
       <div className="panel rc-toolbar-panel">
         <h2 className="panel-title">Thiết lập so sánh</h2>
@@ -229,7 +264,7 @@ export function ReagentPage() {
           <div className="rc-toolbar-primary"><div>
             {writable && <button className="btn teal rc-add-btn" onClick={() => setCreating(true)}>+ Thêm</button>}
             {admin && <button className="btn danger rc-delete-btn" onClick={removeCurrent} disabled={store.comparisons.length <= 1} title={store.comparisons.length <= 1 ? 'Cần giữ lại ít nhất một phép so sánh' : undefined}><ReagentToolIcon type="trash" /> Xoá</button>}
-            <button className="btn teal rc-report-btn" onClick={printComparison} disabled={printing}><ReagentToolIcon type="print" /> {printing ? 'Đang xuất…' : 'In PDF'}</button>
+            <button className="btn teal rc-report-btn" onClick={printComparison} disabled={printing || !!draft?.error}><PrintIcon />{printing ? 'Đang xuất…' : 'In PDF'}</button>
           </div></div>
         </div>
       </div>
@@ -238,7 +273,7 @@ export function ReagentPage() {
         <div className="panel rc-info-panel">
           <h2 className="panel-title">Thông tin đánh giá</h2>
           <div className="rc-info-grid">
-            <div className="field rc-field"><label htmlFor="rc-reagent">Tên hoá chất</label><input {...wp} id="rc-reagent" defaultValue={current.reagent} placeholder="Tên hoá chất / xét nghiệm" onBlur={(e) => meta({ reagent: e.target.value })} /></div>
+            <div className="field rc-field"><label htmlFor="rc-reagent">Tên hoá chất</label><input {...wp} id="rc-reagent" defaultValue={current.reagent} placeholder="Tên hoá chất / xét nghiệm" onBlur={(e) => commitRequired(e.target, 'reagent')} /></div>
             <div className="field rc-field"><label htmlFor="rc-unit">Đơn vị</label><input {...wp} id="rc-unit" defaultValue={current.unit} placeholder="mmol/L..." onBlur={(e) => meta({ unit: e.target.value })} /></div>
             <div className="field rc-field"><label htmlFor="rc-lot-old">Số lô cũ</label><input {...wp} id="rc-lot-old" aria-label="Số lô cũ" defaultValue={current.lot_old} onBlur={(e) => meta({ lotOld: e.target.value })} /></div>
             <div className="field rc-field"><label htmlFor="rc-lot-new">Số lô mới</label><input {...wp} id="rc-lot-new" aria-label="Số lô mới" defaultValue={current.lot_new} onBlur={(e) => meta({ lotNew: e.target.value })} /></div>
@@ -263,8 +298,8 @@ export function ReagentPage() {
                 <button type="button" className="rc-icon-btn" disabled={!writable} onClick={() => setQuickType('sampleType')} title="Chọn nhanh loại mẫu" aria-label="Chọn nhanh loại mẫu"><ReagentToolIcon type="sample" /></button>
               </div>
             </div>
-            <div className="field rc-field"><label htmlFor="rc-bias-target">Bias mong muốn (%)</label><input {...wp} id="rc-bias-target" aria-label="Bias mong muốn (%)" type="number" step="any" defaultValue={current.bias_target ?? 6} onBlur={(e) => meta({ biasTarget: Number(e.target.value) })} /></div>
-            <div className="field rc-field"><label htmlFor="rc-alpha">Mức ý nghĩa (α, alpha)</label><input {...wp} id="rc-alpha" aria-label="Mức ý nghĩa (alpha)" type="number" step="any" defaultValue={current.alpha ?? 0.05} onBlur={(e) => meta({ alpha: Number(e.target.value) })} /></div>
+            <div className="field rc-field"><label htmlFor="rc-bias-target">Bias mong muốn (%)</label><input {...wp} id="rc-bias-target" aria-label="Bias mong muốn (%)" type="number" step="any" defaultValue={current.bias_target ?? 6} onBlur={(e) => commitRequired(e.target, 'biasTarget')} /></div>
+            <div className="field rc-field"><label htmlFor="rc-alpha">Mức ý nghĩa (α, alpha)</label><input {...wp} id="rc-alpha" aria-label="Mức ý nghĩa (alpha)" type="number" step="any" defaultValue={current.alpha ?? 0.05} onBlur={(e) => commitRequired(e.target, 'alpha')} /></div>
             <div className="field rc-field rc-coverage-cell">
               <label className="rc-coverage-check">
                 <input {...wp} type="checkbox" defaultChecked={!!current.coverage_confirmed} onChange={(e) => meta({ coverageConfirmed: e.target.checked })} />
@@ -275,7 +310,10 @@ export function ReagentPage() {
         </div>
 
         <div className="panel rc-pair-panel">
-          <h2 className="panel-title">Dữ liệu đo bắt cặp</h2>
+          <h2 className="panel-title table-title">Dữ liệu đo bắt cặp</h2>
+          {draft?.error && <div className="alert rej" role="alert">Chưa lưu dữ liệu đo. {draft.error}{' '}
+            <button className="btn ghost sm" onClick={() => commitRows(rowsDraft)}>Thử lưu lại</button>
+          </div>}
           <div className="rc-pair-wrap">
             <div className="rc-pair-head">
               <div>Mẫu</div>
@@ -293,10 +331,10 @@ export function ReagentPage() {
               return (
                 <div className="rc-pair-row" data-rc-row={i} key={`${rowsDraft.length}-${i}`}>
                   <div className="rc-idx">{i + 1}</div>
-                  <input {...wp} type="number" step="any" placeholder="–" aria-label={`Mẫu ${i + 1} – lô cũ`} value={row[0]} onChange={(e) => updateCell(i, 0, e.target.value)} onBlur={() => trackWrite(store.saveRows(current.id, rowsDraft))} />
-                  <input {...wp} type="number" step="any" placeholder="–" aria-label={`Mẫu ${i + 1} – lô mới`} value={row[1]} onChange={(e) => updateCell(i, 1, e.target.value)} onBlur={() => trackWrite(store.saveRows(current.id, rowsDraft))} />
-                  <div className="rc-calc">{both ? fmtFixed((o + nv) / 2) : '–'}</div>
-                  <div className={`rc-calc dif${dif != null && dif < 0 ? ' neg' : ''}`}>{dif != null ? fmtFixed(dif) : '–'}</div>
+                  <input {...wp} type="number" step="any" placeholder="–" aria-label={`Mẫu ${i + 1} – lô cũ`} value={row[0]} onChange={(e) => updateCell(i, 0, e.target.value)} onBlur={() => { if (draft) void commitRows(rowsDraft); }} />
+                  <input {...wp} type="number" step="any" placeholder="–" aria-label={`Mẫu ${i + 1} – lô mới`} value={row[1]} onChange={(e) => updateCell(i, 1, e.target.value)} onBlur={() => { if (draft) void commitRows(rowsDraft); }} />
+                  <div className={both ? 'rc-calc' : 'rc-calc is-empty'}>{both ? fmtFixed((o + nv) / 2) : '–'}</div>
+                  <div className={dif == null ? 'rc-calc is-empty' : 'rc-calc dif'}>{dif != null ? fmtFixed(dif) : '–'}</div>
                   {writable
                     ? <RowActionButton kind="delete" label={`Xoá dòng mẫu ${i + 1}`} onClick={() => commitRows(rowsDraft.filter((_, j) => j !== i))} />
                     : <span></span>}
@@ -307,7 +345,7 @@ export function ReagentPage() {
           {writable && (
             <div className="rc-pair-actions">
               <button className="btn ghost sm" onClick={() => commitRows([...rowsDraft, ['', '']])}>+ Thêm mẫu</button>{' '}
-              <button className="btn ghost sm" onClick={async () => { if (await confirmDialog('Xoá toàn bộ dữ liệu đã nhập của phép so sánh này?', { danger: true, confirmLabel: 'Xoá' })) commitRows([['', ''], ['', ''], ['', ''], ['', ''], ['', '']]); }}>Xoá dữ liệu</button>
+              <button className="btn ghost sm" onClick={async () => { if (await confirmDialog('Xoá toàn bộ dữ liệu đã nhập của phép so sánh này?', { title: 'Xoá dữ liệu', intent: 'delete', danger: true, confirmLabel: 'Xoá dữ liệu' })) commitRows([['', ''], ['', ''], ['', ''], ['', ''], ['', '']]); }}>Xoá dữ liệu</button>
             </div>
           )}
           <div className="hint rc-pair-hint">
@@ -316,10 +354,12 @@ export function ReagentPage() {
         </div>
       </div>
 
+      {!draft?.error && <>
       <StatsPanel result={result} />
       <CriteriaPanel result={result} />
 
       <ReagentCharts comparison={current} />
+      </>}
 
       {creating && <CreateComparisonModal onClose={() => setCreating(false)} onCreate={createFromTea} />}
       {quickType && (

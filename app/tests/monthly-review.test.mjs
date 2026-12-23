@@ -9,7 +9,7 @@ import { must } from './helpers/nce-flow.mjs';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
 
 const require = createRequire(import.meta.url);
-const { summarizeReviewGroup, validateReviewSignature } = require('../../app-dist/main/domain/monthly-review.js');
+const { reviewSnapshotKey, summarizeReviewGroup, validateReviewSignature } = require('../../app-dist/main/domain/monthly-review.js');
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handlers.js');
 const { createReportHandlers } = require('../../app-dist/main/ipc/report-handlers.js');
@@ -35,6 +35,85 @@ test('kiểm tra khi ký: tháng chưa tới, kết luận, nhận xét bắt bu
   assert.equal(validateReviewSignature({ ym: '2026-10', conclusion: 'x' }, '2026-11-03').code, 'invalid-conclusion');
   assert.equal(validateReviewSignature({ ym: '2026-10', conclusion: 'monitor', note: 'ngắn' }, '2026-11-03').code, 'note-required');
   assert.equal(validateReviewSignature({ ym: '2026-10', conclusion: 'ok' }, '2026-11-03').ok, true);
+});
+
+test('ký, khoá và mở khoá không nhận tháng giả hoặc âm thầm cắt kỳ sai', () => {
+  const { validateLockPeriod, validateUnlockPeriod } = require('../../app-dist/main/domain/period-lock-validation.js');
+  for (const ym of ['2026-00', '2025-13', '2026-01-02', '2026-01x', ['2026-01'], null]) {
+    const input = { ym, conclusion: 'ok', note: 'Lý do hợp lệ' };
+    for (const validate of [validateReviewSignature, validateLockPeriod, validateUnlockPeriod]) {
+      assert.equal(validate(input, '2026-12-20').code, 'invalid-period');
+    }
+  }
+});
+
+test('biên bản đổi sau khi xem không được ký nhầm, kể cả khi chỉ thay đổi NCE', () => {
+  const { db, report } = scenario();
+  const ym = '2026-10';
+  const expectedReview = reviewSnapshotKey(report.getQcMonthlyReview(ym));
+  db.prepare("UPDATE nce_records SET status='closed' WHERE id='n1'").run();
+  const stale = report.signQcMonthlyReview({ data: { ym, conclusion: 'ok', expectedReview } }, admin);
+  assert.equal(stale.error.code, 'review-changed');
+  const latest = report.getQcMonthlyReview(ym);
+  assert.deepEqual(latest.signatures, []);
+  must(report.signQcMonthlyReview({ data: { ym, conclusion: 'ok', expectedReview: reviewSnapshotKey(latest) } }, admin), 'ký sau khi tải lại');
+  db.close();
+});
+
+test('phụ lục khớp biên bản theo lần chạy, bỏ lần chạy lại và giữ hồ sơ chỉ có ngày phát hiện', () => {
+  const { db, report, testId } = scenario();
+  db.prepare("UPDATE nce_records SET detected_at='2026-11-01'").run();
+  db.prepare("INSERT INTO nce_runs(id,nce_record_id,test_id,date,run_id,role,snapshot_json) VALUES ('rr','n1',?,'2026-11-01','2','rerun','{}')").run(testId);
+  db.prepare("INSERT INTO nce_records(id,nce_id,source,test_id,detected_at,status) VALUES ('n2','NCE-02','instrument',?,'2026-11-01','cancelled')").run(testId);
+  const query = (date, withNce = true) => report.queryIqcReport({ testId, from: date, to: date, withNce });
+  for (const [day, id] of [['2026-10-03', 'NCE-01'], ['2026-11-01', 'NCE-02']]) {
+    assert.deepEqual(query(day).nce.map(row => row.nce_id), [id]);
+    assert.deepEqual(report.getQcMonthlyReview(day.slice(0, 7)).nce.map(row => row.nce_id), [id]);
+  }
+  assert.equal(query('2026-10-03', false).nce, null);
+  assert.throws(() => query('2026-02-31'), /khoảng ngày/);
+  db.close();
+});
+
+test('nội kiểm theo ngày tách lô song song, lô lưu trữ và NCE cùng mã lần chạy', () => {
+  const { db, report, testId } = scenario();
+  const current = db.prepare('SELECT qc_lot_id AS id FROM test_levels WHERE test_id=? AND level=1').get(testId);
+  const panel = db.prepare('SELECT panel_id FROM qc_panel_tests WHERE test_id=?').get(testId);
+  db.exec(`INSERT INTO lot_groups(id,name,active,archived_lot_ids_json) VALUES ('archive','Nhóm trước',0,'["old","shared"]');
+    INSERT INTO qc_lots(id,lot_no,level,group_id) VALUES ('old','A',1,'archive'),('next','C',1,NULL)`);
+  db.prepare("INSERT INTO qc_lots(id,lot_no,level,group_id) SELECT 'shared','B',2,group_id FROM qc_lots WHERE id=?").run(current.id);
+  db.prepare("INSERT INTO test_levels(id,test_id,level,qc_lot_id,mean,sd) VALUES ('level2',?,2,'shared',5,.2)").run(testId);
+  db.prepare(`INSERT INTO lot_transitions(id,panel_id,from_lot_id,to_lot_id,status,criteria_json)
+    VALUES ('transition',?,?,'next','active',?)`).run(panel.panel_id, current.id, JSON.stringify([{ testId, level: 1, mean: 5, sd: .2 }]));
+  const add = db.prepare(`INSERT INTO qc_points(id,test_id,level,date,run_id,val,lot,qc_mean,qc_sd)
+    VALUES (?,?,?,'2026-10-03',?,5,?,5,.2)`);
+  add.run('archived-1', testId, 1, 'old-run', 'A');
+  add.run('archived-2', testId, 2, 'old-run', 'B');
+  add.run('current-2', testId, 2, '2026-10-03-1', 'B');
+  add.run('parallel-1', testId, 1, '2026-10-03-1', 'C');
+  db.prepare("UPDATE nce_runs SET snapshot_json=? WHERE id='r1'").run(JSON.stringify({ points: [{ pointId: 'c' }] }));
+  db.prepare("INSERT INTO nce_records(id,nce_id,source,test_id,detected_at,status) VALUES ('n2','NCE-02','instrument',?,'2026-10-03','open')").run(testId);
+  const options = report.listIqcReportLotGroups(testId);
+  assert.deepEqual(options.map(group => group.kind), ['current', 'parallel', 'history', 'all']);
+  assert.match(options[2].label, /A \/ B.*Đã lưu trữ/);
+  const query = lotGroupId => report.queryIqcReport({ testId, from: '2026-10-03', to: '2026-10-04', withNce: true, lotGroupId });
+  const [active, parallel, old, all] = options.map(group => query(group.id));
+  assert.deepEqual(active.points.map(p => p.id).sort(), ['c', 'current-2', 'd']);
+  assert.ok(active.points.find(p => p.id === 'd').voided);
+  assert.deepEqual(parallel.points.map(p => p.id), ['parallel-1']);
+  assert.deepEqual(old.points.map(p => p.id).sort(), ['archived-1', 'archived-2']);
+  assert.deepEqual(active.nce.map(r => r.nce_id), ['NCE-01']);
+  assert.deepEqual(parallel.nce, []);
+  assert.deepEqual(old.nce, []);
+  assert.equal(all.nce.length, 2);
+  assert.equal(all.points.length, 6);
+  assert.deepEqual(all, query(undefined));
+  db.prepare("UPDATE nce_runs SET snapshot_json='{}' WHERE id='r1'").run();
+  assert.deepEqual(query(options[0].id).nce, []);
+  assert.deepEqual(query(options[1].id).nce, []);
+  assert.equal(query('all').nce.length, 2);
+  assert.throws(() => query('stale'), /Nhóm lô QC/);
+  db.close();
 });
 
 function scenario() {

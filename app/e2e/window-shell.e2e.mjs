@@ -80,6 +80,15 @@ test('trang lỗi khi hiển thị chỉ thay vùng nội dung; lỗi không đ�
     await alert.waitFor();
     assert.match(await alert.innerText(), /Dữ liệu đã lưu không bị ảnh hưởng/);
     assert.equal(await page.getByRole('navigation', { name: 'Điều hướng chính' }).count(), 1, 'thanh bên còn nguyên');
+    const mainBox = await page.locator('main').boundingBox();
+    const card = await alert.boundingBox();
+    assert.ok(Math.abs(card.x + card.width / 2 - mainBox.x - mainBox.width / 2) < 2, 'căn giữa theo chiều ngang bên cạnh thanh điều hướng');
+    assert.ok(Math.abs(card.y + card.height / 2 - mainBox.y - mainBox.height / 2) < 2, 'lề trên và dưới cân đối');
+    const details = alert.getByText('Chi tiết lỗi', { exact: true });
+    assert.equal(await alert.locator('pre').isVisible(), false);
+    await details.click();
+    assert.equal(await alert.locator('pre').isVisible(), true);
+    await details.click();
 
     await app.evaluate(({ ipcMain }) => { ipcMain._invokeHandlers.set('nce:list', globalThis.__nceList); });
     await openPage(page, 'Tổng quan');

@@ -232,13 +232,17 @@ export function createSigmaHandlers(db: Db) {
    * `test_levels` (nhóm lô đã dừng thì thiết kế QC vẫn là ngần ấy mức) → số
    * mức có trong chính kỳ đó (bậc cuối chỉ để kỳ lịch sử của một xét nghiệm
    * đã bị xoá sạch cấu hình vẫn đọc được). */
-  function designLevelCount(testId: string, stored: readonly StoredLevel[]): number {
+  function configuredLevelCount(testId: string): number {
+    const active = countOperationalLevels(db, testId);
+    if (active) return active;
     const declared = db.prepare('SELECT COUNT(*) AS n FROM test_levels WHERE test_id=?').get(testId) as { n: number } | undefined;
-    return countOperationalLevels(db, testId) || (declared?.n ?? 0) || new Set(stored.map(level => level.level)).size;
+    return declared?.n ?? 0;
   }
 
   function listPeriods(testId: string, teaMode: SigmaTeaMode = 'stored'): SigmaPeriodView[] {
     const rows = db.prepare('SELECT * FROM sigma_data WHERE test_id=? ORDER BY period ASC').all(testId) as SigmaPeriodRow[];
+    if (!rows.length) return [];
+    const configuredCount = configuredLevelCount(testId);
     const teaResolver = makeLevelTeaResolver(testId);
     const operational = teaMode === 'operational';
     const operatingSource = teaResolver.currentSource || 'lab';
@@ -251,7 +255,7 @@ export function createSigmaHandlers(db: Db) {
         && typeof s.cohortFingerprint === 'string' && s.cohortFingerprint.startsWith(cohortFingerprintPrefix));
       const cohort = hasWestgardReview ? (cohortSource ??= readCohortSource(testId))(r.period) : undefined;
       const chain = teaChain(teaResolver, r.tea_source);
-      const levelCount = designLevelCount(testId, stored);
+      const levelCount = configuredCount || new Set(stored.map(level => level.level)).size;
       return { id: r.id, testId: r.test_id, period: r.period, revision: periodRevision(r),
         tea: operational ? null : r.tea, teaSource: operational ? operatingSource : r.tea_source,
         ...(operational ? { savedTea: { tea: r.tea, source: r.tea_source } } : {}), levels: stored.map(s => {

@@ -7,24 +7,27 @@ import { SIGMA_NO_DATA, sigmaGrade } from '../../lib/sigma-scale';
 export { TEA_SOURCES } from '../../lib/sigma-tea';
 export { cohortStatusLabel } from '../../lib/sigma-workflow';
 
-/** Dải năm cho bộ lọc và hộp thêm kỳ: năm nay ± 5. */
-export const PERIOD_YEARS = Array.from({ length: 11 }, (_, i) => new Date().getFullYear() - 5 + i);
-
 export function isKnownTeaSource(value: string): value is SigmaTeaSource {
   return TEA_SOURCES.some((source) => source.value === value);
+}
+
+/** Nhóm nghìn bằng khoảng trắng không ngắt, dấu chấm là dấu thập phân như ô
+ * nhập và các trang khác. "484,447" bị đọc nhầm thành 484 phẩy 447. */
+export function groupedNumber(value: number, minDigits = 0, maxDigits = minDigits): string {
+  return value.toLocaleString('en-US', { minimumFractionDigits: minDigits, maximumFractionDigits: maxDigits }).replaceAll(',', '\u00a0');
 }
 
 /** DPMO dưới 10 giữ 2 chữ số; dưới 1000 làm tròn; các số lớn phân nhóm nghìn. */
 export function formatDpmo(value: unknown): string {
   const dpmo = Number(value);
   if (!Number.isFinite(dpmo)) return '—';
-  return dpmo < 10 ? dpmo.toFixed(2) : dpmo < 1000 ? dpmo.toFixed(0) : Math.round(dpmo).toLocaleString('en-US');
+  return dpmo < 10 ? dpmo.toFixed(2) : dpmo < 1000 ? dpmo.toFixed(0) : groupedNumber(dpmo);
 }
 
-/** Định dạng kỳ ISO thành nhãn tiếng Việt, ví dụ `2026-09` → `Kỳ 09/2026`. */
+/** Định dạng kỳ ISO thành nhãn tiếng Việt, ví dụ `2026-09` → `09/2026`. */
 export function vnPeriod(period: string): string {
   const m = /^(\d{4})-(\d{2})$/.exec(period || '');
-  return m ? `Kỳ ${m[2]}/${m[1]}` : (period || '?');
+  return m ? `${m[2]}/${m[1]}` : (period || '?');
 }
 
 export const vnDate = (date: string) => formatVnDate(date, '—');
@@ -32,13 +35,6 @@ export const vnDate = (date: string) => formatVnDate(date, '—');
  * nguyên độ chính xác. Dùng chung cả lúc khôi phục sau khi lưu lỗi để ô không
  * bất ngờ hiện lại một dãy thập phân dài. */
 export function editablePercent(value: number | null | undefined): string { return value != null ? value.toFixed(2) : ''; }
-/** Tháng hiện hành theo múi giờ máy. Không dùng `toISOString()` trực tiếp vì
- * rạng sáng ở Việt Nam có thể rơi về
- * tháng trước theo UTC. */
-export function currentPeriod(): string {
-  const now = new Date();
-  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 7);
-}
 /** Sigma = (TEa − |Bias|) / CV cần ĐỦ BA đầu vào. Thiếu cái nào thì phải nói
  * đích danh cái đó: thông báo cũ ("Chưa nhập CV hoặc Bias được chọn" /
  * "Chưa đủ dữ liệu") không hề nhắc TEa, nên khi CV và Bias đã nhập đủ mà TEa

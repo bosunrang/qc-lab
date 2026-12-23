@@ -2,44 +2,71 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { bootstrapAndLogin, enterValue, launchApp, openPage, seedOperationalTest, todayIn } from './helpers.mjs';
+import { bootstrapAndLogin, enterValue, launchApp, openPage, resizeAndWaitForLayout, seedOperationalTest, todayIn } from './helpers.mjs';
+import { checkColors, checkPanelSpacing } from './ui-roles.mjs';
+
+async function checkDashboardPanels(page) {
+  const [work, trend] = await page.locator('.dash-main > .panel').evaluateAll(panels => panels.map(panel => {
+    const { top, bottom } = panel.getBoundingClientRect();
+    const header = panel.querySelector('.panel-head').getBoundingClientRect();
+    return { top, bottom, divider: header.bottom };
+  }));
+  assert.deepEqual(work, trend, 'Hai khung Tổng quan phải thẳng hàng ở mép trên, vạch dưới tiêu đề và mép dưới');
+}
 
 test('Tổng quan tách trạng thái chưa cấu hình, chưa đánh giá và đạt Westgard', { timeout: 90_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
   try {
     await bootstrapAndLogin(page);
     await openPage(page, 'Tổng quan');
-    const hero = (name) => page.getByRole('heading', { level: 2, name, exact: true });
-    await hero('Chưa cấu hình').waitFor();
+    const summary = page.locator('.dash-monitor-title [role="status"]');
+    await page.getByText('Chưa có xét nghiệm đang vận hành', { exact: true }).waitFor();
+    assert.equal(await page.locator('.mz-panel').count(), 0);
+    const message = page.locator('.dash-work .dash-work-message');
+    await message.waitFor();
+    await page.locator('.dash-main[data-empty="true"]').waitFor();
+    await page.locator('.dash-bell').getByText('0').waitFor();
+    await checkColors(page, '.dash-work-message', { color: '--text-high-contrast' });
+    assert.equal(await page.locator('.dash-work .alert').count(), 0);
 
+    const oldList = page.getByRole('heading', { name: 'Danh sách xét nghiệm', exact: true });
+    assert.equal(await oldList.count(), 0);
+    await page.getByRole('link', { name: 'Cấu hình Mean/SD' }).waitFor();
     const seeded = await seedOperationalTest(page);
-    await hero('Chưa đánh giá').waitFor();
-    const row = page.getByRole('row').filter({ has: page.getByText(seeded.testName, { exact: true }) });
-    await row.getByRole('cell', { name: 'Chưa đánh giá', exact: true }).waitFor();
-
-    const passFilter = page.getByRole('button', { name: /^Đạt\s*\d+$/ });
-    assert.equal(await passFilter.count(), 0);
-    await page.getByRole('button', { name: /^Chưa QC\s*1$/ }).click();
-    await row.getByRole('cell', { name: 'Chưa QC', exact: true }).waitFor();
-    await page.getByRole('button', { name: /^Tất cả\s*1$/ }).click();
-    await row.waitFor();
-
-    const list = page.locator('.panel').filter({ has: page.getByRole('heading', { name: 'Danh sách xét nghiệm', exact: true }) });
-    const search = list.getByRole('searchbox', { name: 'Tìm xét nghiệm', exact: true });
-    const empty = list.getByRole('status').filter({ hasText: 'Không tìm thấy xét nghiệm phù hợp' });
-    await search.fill('mã không có trong danh sách');
-    await empty.getByText('Không tìm thấy xét nghiệm phù hợp', { exact: true }).waitFor();
-    await list.getByRole('table').waitFor({ state: 'hidden' });
-    assert.equal(await empty.locator('.empty-notice-compact').count(), 1, 'dùng trạng thái trống thu gọn chung');
-    assert.equal(await empty.locator('svg').count(), 0, 'không có biểu tượng riêng cho trạng thái trống');
-    assert.equal(await empty.evaluate((element) => {
-      const filterBar = element.closest('.panel')?.querySelector('.dash-test-filterbar');
-      return !!filterBar && !!(filterBar.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING);
-    }), true, 'thông báo nằm dưới bộ lọc trong cùng panel');
-    await search.fill('');
-    await list.getByRole('table').waitFor();
-    await row.waitFor();
-    await empty.waitFor({ state: 'hidden' });
+    await summary.filter({ hasText: '0/1 máy đã chạy · 0/1 XN đủ mức' }).waitFor();
+    const device = page.locator('.dash-device').filter({ hasText: 'Máy E2E' });
+    await device.getByText('Chưa chạy', { exact: true }).waitFor();
+    await message.waitFor();
+    for (const width of [1660, 1366, 1050, 921, 920]) {
+      await resizeAndWaitForLayout(page, width, 1000);
+      const offset = await message.evaluate(el => {
+        const panel = el.closest('.dash-work');
+        const box = panel.getBoundingClientRect();
+        const top = panel.querySelector('.panel-head').getBoundingClientRect().bottom;
+        const text = el.getBoundingClientRect();
+        return { x: (text.left + text.right - box.left - box.right) / 2,
+          y: (text.top + text.bottom - top - box.bottom + panel.clientTop) / 2 };
+      });
+      assert.ok(Math.abs(offset.x) <= 1 && Math.abs(offset.y) <= 1, JSON.stringify({ width, offset }));
+      if (width > 920) await checkDashboardPanels(page);
+      else {
+        const work = await page.locator('.dash-work').boundingBox();
+        const trend = await page.locator('.dash-trend').boundingBox();
+        assert.ok(work.y + work.height < trend.y && work.height < trend.height, 'Khung trống gọn khi xếp dọc');
+      }
+      await page.locator('.dash-main').screenshot({ path: path.join(userDataDir, 'empty-work-' + width + '.png') });
+    }
+    assert.equal(await device.locator('.dash-progress>span').count(), 0);
+    assert.equal(await page.locator('.dash-rate .dash-progress').count(), 0);
+    assert.equal(await oldList.count(), 0);
+    assert.equal(await page.getByRole('searchbox', { name: 'Tìm xét nghiệm' }).count(), 0);
+    assert.equal(await device.getByRole('link').count(), 0);
+    await device.getByRole('button', { name: 'Xem xét nghiệm trên Máy E2E' }).click();
+    const testsDrawer = page.getByRole('dialog', { name: 'Xét nghiệm · Máy E2E' });
+    await testsDrawer.getByRole('link', { name: /Glucose E2E.*Chưa nhập hôm nay/ }).waitFor();
+    await page.keyboard.press('Escape');
+    await testsDrawer.waitFor({ state: 'hidden' });
+    assert.equal(await device.getByRole('link').count(), 0);
 
     const today = await todayIn(page);
     const nextWeek = new Date(`${today}T00:00:00Z`);
@@ -63,24 +90,63 @@ test('Tổng quan tách trạng thái chưa cấu hình, chưa đánh giá và �
     for (const [level, value] of [[1, 5.1], [2, 15.2]]) {
       await enterValue(page, today, level, value);
       await page.locator('[data-toast-kind="ok"]', { hasText: `Mức ${level}` }).waitFor();
+      if (level === 1) {
+        await openPage(page, 'Tổng quan');
+        await device.getByText('Chưa đủ mức', { exact: true }).waitFor();
+        await checkColors(page, '.dash-device', { 'border-left-color': '--neutral-accent' });
+        await openPage(page, 'Nhập QC & Biểu đồ');
+        await page.locator('.qc-sheet-title strong', { hasText: seeded.testName }).waitFor();
+      }
     }
 
     await openPage(page, 'Tổng quan');
-    await hero('Đang trong kiểm soát').waitFor();
-    const kpi = (label) => page.locator('.dash-kpis .stat-card')
-      .filter({ has: page.getByText(label, { exact: true }) }).locator('.stat-value');
-    assert.equal(await kpi('Mức QC đã nhập hôm nay').innerText(), '2');
-    assert.equal(await kpi('Xét nghiệm bị loại').innerText(), '0');
+    await summary.filter({ hasText: '1/1 máy đã chạy · 1/1 XN đủ mức' }).waitFor();
+    assert.equal(await page.locator('.dash-kpis,.dash-shift,.dash-status').count(), 0);
+    await page.locator('.dash-rate').getByText('100%', { exact: true }).waitFor();
+    assert.deepEqual(await page.locator('.dash-counts b').allTextContents(), ['2', '0', '0']);
+    assert.equal(await device.locator('.dash-progress>[data-status="ok"]').count(), 1);
 
-    const lotPanel = page.locator('.panel').filter({ has: page.getByRole('heading', { name: 'Lô & hạn dùng', exact: true }) });
+    const lotPanel = page.getByRole('region', { name: 'Cần xử lý / Theo dõi' });
     const lotRow = (name) => lotPanel.locator('.shift-item').filter({ has: page.getByText(name, { exact: true }) });
     await lotRow('Lô E2E-1A · M1').getByText('Đến hạn hôm nay', { exact: true }).waitFor();
+    await checkPanelSpacing(page, ['.dash-list']);
     await lotRow('Lô E2E-2A · M2').getByText('Còn 7 ngày', { exact: true }).waitFor();
-    await lotRow('Lô E2E-2A · M2').getByText('Sắp hết', { exact: true }).waitFor();
+    await lotRow('Lô E2E-2A · M2').getByRole('link', { name: 'Xem lô' }).waitFor();
 
-    await row.getByRole('cell', { name: 'Đủ hôm nay', exact: true }).waitFor();
-    await page.getByRole('button', { name: /^Đạt\s*1$/ }).click();
-    await row.getByRole('cell', { name: 'Đạt', exact: true }).waitFor();
+    await device.getByText('Đạt', { exact: true }).waitFor();
+    await checkColors(page, '.dash-device', { 'border-left-color': '--success-accent' });
+    await device.getByText('1/1', { exact: true }).waitFor();
+    const panel = page.locator('.mz-panel');
+    await panel.locator('.mz-slot i').nth(1).waitFor();
+    await page.locator('[data-toast-kind="ok"]').first().waitFor({ state: 'hidden' });
+    for (const width of [1660, 1050]) {
+      await resizeAndWaitForLayout(page, width, 1000);
+      await checkDashboardPanels(page);
+      // Đo cùng một khung hình trong khi thanh điều hướng đang thu gọn.
+      assert.ok(await page.evaluate(() => {
+        const box = document.querySelector('.mz-panel').getBoundingClientRect();
+        const card = document.querySelector('.dash-device').getBoundingClientRect();
+        const work = document.querySelector('.dash-work').getBoundingClientRect();
+        return work.top < card.top && (box.left >= card.right || box.top >= card.bottom);
+      }));
+      assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      await page.screenshot({ path: path.join(userDataDir, 'single-' + width + '.png') });
+    }
+    console.log('Ảnh Tổng quan một máy:', userDataDir);
+    await page.locator('.dash-bell').getByText('2', { exact: true }).waitFor();
+    await lotPanel.getByRole('button', { name: 'Xem tất cả' }).click();
+    const drawer = page.getByRole('dialog', { name: 'Công việc trong ca' });
+    await drawer.waitFor();
+    assert.equal(await drawer.locator('.shift-item').count(), 2);
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'hidden' });
+    await page.locator('.dash-bell').click();
+    await drawer.locator('.shift-item').filter({ hasText: 'E2E-2A' }).getByRole('link', { name: 'Xem lô' }).click();
+    await page.locator('.lot-table tbody tr').filter({ hasText: 'E2E-2A' }).waitFor();
+    assert.equal(await page.locator('.lot-table tbody tr').count(), 1);
+    await openPage(page, 'Tổng quan');
+    await device.waitFor();
+    assert.equal(await oldList.count(), 0);
 
     // Dữ liệu cũ có thể đã lưu điểm nhưng thiếu Mean/SD ở mức vẫn gắn lô.
     // API không tạo trạng thái này, nên chỉ dựng lại trong CSDL tạm.
@@ -99,15 +165,20 @@ test('Tổng quan tách trạng thái chưa cấu hình, chưa đánh giá và �
     }, seeded.testId);
     assert.equal(saved.ok, true, JSON.stringify(saved));
 
-    await hero('Chưa đánh giá').waitFor();
-    await row.getByRole('cell', { name: 'Chưa đánh giá', exact: true }).waitFor();
+    await device.getByText('Thiếu Mean/SD', { exact: true }).waitFor();
+    await checkColors(page, '.dash-device', { 'border-left-color': '--warning-accent' });
+    assert.equal(await device.locator('.dash-progress>[data-status="unevaluated"]').count(), 1);
+    await page.getByRole('button', { name: 'Thiếu Mean/SD, 1 máy' }).click();
+    await device.getByText('Thiếu Mean/SD', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Đạt, 0 máy' }).click();
+    assert.equal(await device.count(), 0);
+    await page.getByRole('button', { name: 'Tất cả, 1 máy' }).click();
     await page.getByRole('region', { name: 'Cần xử lý / Theo dõi' })
       .getByText('Chưa có Mean/SD hợp lệ — điểm QC mức này không được đánh giá Westgard', { exact: true }).waitFor();
-    assert.equal(await hero('Đang trong kiểm soát').count(), 0);
-    assert.equal(await row.getByRole('cell', { name: 'Đạt', exact: true }).count(), 0);
-    assert.equal(await passFilter.count(), 0);
-    await row.getByRole('cell', { name: 'Đủ hôm nay', exact: true }).waitFor();
-    await row.getByRole('cell', { name: '2', exact: true }).waitFor();
+    assert.equal(await device.getByText('Đạt', { exact: true }).count(), 0);
+    await device.getByText('1/1', { exact: true }).waitFor();
+    assert.equal(await summary.innerText(), '1/1 máy đã chạy · 1/1 XN đủ mức');
+    assert.equal(await oldList.count(), 0);
     assert.deepEqual(errors, []);
   } finally {
     await app.close();

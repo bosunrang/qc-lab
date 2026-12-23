@@ -17,8 +17,8 @@ export const PLAIN_HTTP_PAGE = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>QC Lab — kết nối bảo mật</title>
 <style>
-  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #5b6475; --accent: #0b63ce; --border: #d9dde5; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #14171c; --card: #1d2129; --text: #e6e9ef; --muted: #9aa3b2; --accent: #6aa8ff; --border: #323845; } }
+  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #5b6475; --accent: #0b7c83; --on-accent: #ffffff; --border: #d9dde5; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #14171c; --card: #1d2129; --text: #e6e9ef; --muted: #9aa3b2; --accent: #97c8c6; --on-accent: #14242e; --border: #323845; } }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 "Segoe UI", system-ui, sans-serif; }
   main { max-width: 640px; margin: 40px auto; padding: 0 16px; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 24px; }
@@ -27,7 +27,8 @@ export const PLAIN_HTTP_PAGE = `<!doctype html>
   .muted { color: var(--muted); }
   ol { padding-left: 20px; }
   li { margin: 6px 0; }
-  a.button { display: inline-block; background: var(--accent); color: #fff; text-decoration: none; padding: 8px 16px; border-radius: 6px; font-weight: 600; }
+  a { color: var(--accent); }
+  a.button { display: inline-block; background: var(--accent); color: var(--on-accent); text-decoration: none; padding: 8px 16px; border-radius: 6px; font-weight: 600; }
   code { font-family: Consolas, monospace; }
   [hidden] { display: none !important; }
 </style>

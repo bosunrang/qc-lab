@@ -43,6 +43,30 @@ test('đọc báo cáo thật: thông tin đợt, 16 thông số, nhóm so sánh
   assert.equal(report.rows.find((r) => r.code === 'AST (GOT)').peer.all.n, 8577);
 });
 
+test('VEQAS: cảnh báo bên phải cùng hàng với giá trị ấn định và σp không làm mất CHOL', () => {
+  const doc = clone();
+  const page = doc.pages.find((items) => items.some((item) => item.str.includes('(CHOL)')));
+  // Vị trí hai dòng cảnh báo trên mẫu BC05A_25, lệch dưới 3 điểm so với hai hàng số liệu.
+  page.push(
+    { str: 'Lưu ý cảnh báo: 9 kết quả z-score liên', x: 352.2, y: 622.5 },
+    { str: 'tiếp nằm cùng bên', x: 352.2, y: 608.8 },
+  );
+  const report = parseEqaPdfReport(doc);
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(report.rows, parseEqaPdfReport(FIXTURE).rows);
+});
+
+test('VEQAS: số trong cảnh báo không được thay thế σp bị thiếu hoặc che sai lệch với trang tổng hợp', () => {
+  const doc = clone();
+  const page = doc.pages.find((items) => items.some((item) => item.str.includes('(CHOL)')));
+  const sigma = page.find((item) => item.str === '0.240' && item.y === 606.2);
+  page.push({ str: 'Lưu ý cảnh báo: 0.240', x: 352.2, y: sigma.y });
+  sigma.str = '0.250';
+  assert.match(parseEqaPdfReport(doc).errors.join('\n'), /CHOL — số liệu trang 8 khác trang tổng hợp/);
+  sigma.str = '';
+  assert.match(parseEqaPdfReport(doc).errors.join('\n'), /trang 8 \(CHOL\): không đọc được/);
+});
+
 test('số liệu trang chi tiết khác trang tổng hợp là lỗi chặn; file không phải báo cáo bị từ chối', () => {
   const doc = clone();
   const page = doc.pages[1];
@@ -103,3 +127,39 @@ test('dòng RIQAS đi qua cổng kiểm của main và SDI khớp z tính lại'
   assert.ok(check.rows.every((row) => row.providerCheck === 'match'));
   assert.ok(check.rows.every((row) => row.cls === 'ok'));
 });
+
+for (const [name, fixture, instrument] of [
+  ['VEQAS BC20C', FIXTURE, 'DxC700'],
+  ['RIQAS MC', RIQAS_FIXTURE, 'EasyLyte Plus'],
+]) {
+  test(`${name}: chặn ánh xạ sai máy, đã ngừng dùng hoặc trùng xét nghiệm ngay trên các dòng đọc từ PDF`, () => {
+    const report = parseEqaPdfReport(fixture);
+    assert.deepEqual(report.errors, []);
+    const rows = report.rows.map(row => ({ ...row, instrument, instrumentId: 'machine' }));
+    const tests = rows.map((row, i) => ({
+      id: `test-${i}`, name: row.code, display_name: '', standard_name: '', abbreviation: '', aliases: [],
+      instrument_id: 'machine', instrument_name: instrument, instrument_model: '', active: true,
+    }));
+    const mapping = new Map(rows.map((row, i) => [eqaPairKey(row.code, instrument), tests[i].id]));
+    // Cùng tên với xét nghiệm đúng để kiểm tra cả danh sách gợi ý tự động.
+    tests.push({ ...tests[0], id: 'other', instrument_id: 'second', instrument_name: 'Máy khác' },
+      { ...tests[0], id: 'inactive', active: false });
+    const check = id => checkEqaImport({ round: report.round, rows }, {
+      tests, mapping: new Map(mapping).set(eqaPairKey(rows[0].code, instrument), id),
+    });
+    for (const id of ['other', 'inactive']) {
+      const invalid = check(id);
+      assert.equal(invalid.blocking, 1);
+      assert.equal(invalid.pairs[0].mappingIssue, 'invalid');
+      assert.equal(invalid.rows[0].testId, null);
+      assert.deepEqual(invalid.pairs[0].suggestions, [tests[0].id]);
+    }
+    const duplicate = check(tests[1].id);
+    assert.equal(duplicate.blocking, 2);
+    assert.deepEqual(duplicate.pairs.slice(0, 2).map(p => p.mappingIssue), ['duplicate', 'duplicate']);
+    const corrected = check(tests[0].id);
+    assert.equal(corrected.blocking, 0);
+    assert.deepEqual(corrected.rows.map(r => r.testId), [...mapping.values()]);
+    assert.deepEqual(corrected.rows.map(r => r.result), report.rows.map(r => r.result));
+  });
+}

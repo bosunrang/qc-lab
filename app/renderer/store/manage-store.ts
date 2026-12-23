@@ -13,10 +13,6 @@ type ApiInputData<K extends keyof QcApi> = QcApi[K] extends (...args: infer Args
   ? Args[0] extends { data: infer Data } ? Data : never
   : never;
 
-/** Tham số thô của một hàm `QcApi` (khác `ApiInputData`: dùng cho hàm KHÔNG
- * bọc dữ liệu trong `{ data }`). */
-type ApiInputArg<K extends keyof QcApi> = QcApi[K] extends (...args: infer Args) => unknown ? Args[0] : never;
-
 interface ManageState {
   instruments: Instrument[];
   tests: Test[];
@@ -31,7 +27,6 @@ interface ManageState {
    * `levelsByTestId` (đó là cấu hình ĐANG CHẠY). */
   plannedTargets: PlannedTarget[];
   loadPlannedTargets: () => Promise<void>;
-  savePlannedTargets: (input: ApiInputArg<'savePlannedTargets'>) => Promise<IpcResult<{ saved: number; removed: number }>>;
   loadInstruments: () => Promise<void>;
   loadTests: () => Promise<void>;
   loadLevels: (testId: string) => Promise<void>;
@@ -47,7 +42,7 @@ interface ManageState {
   saveInstrument: (id: string | undefined, data: ApiInputData<'saveInstrument'>) => Promise<IpcResult<Instrument>>;
   removeInstrument: (id: string) => Promise<IpcResult<{ id: string }>>;
   saveTest: (id: string | undefined, data: ApiInputData<'saveTest'>) => Promise<IpcResult<Test>>;
-  saveTestLevel: (testId: string, data: ApiInputData<'saveTestLevel'>) => Promise<IpcResult<TestLevel>>;
+  saveTargetMatrix: QcApi['saveTargetMatrix'];
   saveLot: (id: string | undefined, data: ApiInputData<'saveLot'>) => Promise<IpcResult<QcLot>>;
   saveLotGroup: (id: string | undefined, data: ApiInputData<'saveLotGroup'>) => Promise<IpcResult<LotGroup>>;
   setTeaRefValue: (input: { analyteId: string; field: 'clia' | 'ricos'; value: string; name?: string; unit?: string; section?: string }) => Promise<IpcResult<{ analyteId: string }>>;
@@ -69,42 +64,50 @@ interface ManageState {
   saveRuleScope: (testId: string, ruleId: string, scope: 'within' | 'across' | 'both' | '') => Promise<IpcResult<{ ruleId: string; scope: string }>>;
 }
 
+// Lượt tải sau khi lưu có thể về trước lượt mở trang. Xét nghiệm khác vẫn tải độc lập.
+const pendingReads = new Map<string, symbol>();
+async function readLatest<T>(key: string, read: () => Promise<T>, apply: (data: T) => void) {
+  const request = Symbol();
+  pendingReads.set(key, request);
+  try {
+    const data = await read();
+    if (pendingReads.get(key) === request) apply(data);
+    return data;
+  } finally {
+    if (pendingReads.get(key) === request) pendingReads.delete(key);
+  }
+}
+
 export const useManageStore = create<ManageState>((set, get) => ({
   instruments: [], tests: [], levelsByTestId: {},
   lots: [], lotGroups: [], panels: [], lotTransitions: [], teaRefs: [], ruleScopesByTestId: {}, plannedTargets: [],
 
-  loadPlannedTargets: async () => set({ plannedTargets: await window.qcApi.listPlannedTargets() }),
-  savePlannedTargets: async (input) => {
-    const result = await window.qcApi.savePlannedTargets(input);
-    if (result.ok) await get().loadPlannedTargets();
-    return result;
-  },
+  loadPlannedTargets: async () => { await readLatest('plannedTargets', () => window.qcApi.listPlannedTargets(), data => set({ plannedTargets: data })); },
 
-  loadInstruments: async () => set({ instruments: await window.qcApi.listInstruments() }),
-  loadTests: async () => set({ tests: await window.qcApi.listTests() }),
+  loadInstruments: async () => { await readLatest('instruments', () => window.qcApi.listInstruments(), data => set({ instruments: data })); },
+  loadTests: async () => { await readLatest('tests', () => window.qcApi.listTests(), data => set({ tests: data })); },
   loadLevels: async (testId) => {
-    const levels = await window.qcApi.listTestLevels(testId);
-    set((s) => ({ levelsByTestId: { ...s.levelsByTestId, [testId]: levels } }));
+    await readLatest('levels:' + testId, () => window.qcApi.listTestLevels(testId), levels =>
+      set(s => ({ levelsByTestId: { ...s.levelsByTestId, [testId]: levels } })));
   },
-  loadLots: async () => set({ lots: await window.qcApi.listLots() }),
-  loadLotGroups: async () => set({ lotGroups: await window.qcApi.listLotGroups() }),
-  loadPanels: async () => set({ panels: await window.qcApi.listPanels() }),
-  loadLotTransitions: async () => set({ lotTransitions: await window.qcApi.listLotTransitions() }),
+  loadLots: async () => { await readLatest('lots', () => window.qcApi.listLots(), data => set({ lots: data })); },
+  loadLotGroups: async () => { await readLatest('lotGroups', () => window.qcApi.listLotGroups(), data => set({ lotGroups: data })); },
+  loadPanels: async () => { await readLatest('panels', () => window.qcApi.listPanels(), data => set({ panels: data })); },
+  loadLotTransitions: async () => { await readLatest('lotTransitions', () => window.qcApi.listLotTransitions(), data => set({ lotTransitions: data })); },
   /** Mọi điểm QC chưa huỷ của một xét nghiệm — tab "Lịch sử dữ liệu" dùng,
    * và CỐ Ý khác `entry:queryPoints` (chỉ trả điểm của lô đang vận hành):
    * ở đây phải thấy cả điểm của lô đã chuyển tiếp. Để trong store để điểm
    * nhập ở trang Nhập QC làm tab này tự cập nhật. */
   historyPointsByTestId: {},
   loadHistoryPoints: async (testId: string) => {
-    const points = await window.qcApi.listEntryHistoryPoints(testId);
-    set((state) => ({ historyPointsByTestId: { ...state.historyPointsByTestId, [testId]: points } }));
-    return points;
+    return readLatest('history:' + testId, () => window.qcApi.listEntryHistoryPoints(testId), points =>
+      set(s => ({ historyPointsByTestId: { ...s.historyPointsByTestId, [testId]: points } })));
   },
 
-  loadTeaRefs: async () => set({ teaRefs: await window.qcApi.listTeaRefs() }),
+  loadTeaRefs: async () => { await readLatest('teaRefs', () => window.qcApi.listTeaRefs(), data => set({ teaRefs: data })); },
   loadRuleScopes: async (testId) => {
-    const scopes = await window.qcApi.listRuleScopes(testId);
-    set((s) => ({ ruleScopesByTestId: { ...s.ruleScopesByTestId, [testId]: scopes } }));
+    await readLatest('scopes:' + testId, () => window.qcApi.listRuleScopes(testId), scopes =>
+      set(s => ({ ruleScopesByTestId: { ...s.ruleScopesByTestId, [testId]: scopes } })));
   },
 
   saveInstrument: async (id, data) => {
@@ -122,9 +125,12 @@ export const useManageStore = create<ManageState>((set, get) => ({
     if (result.ok) await get().loadTests();
     return result;
   },
-  saveTestLevel: async (testId, data) => {
-    const result = await window.qcApi.saveTestLevel({ testId, data });
-    if (result.ok) await get().loadLevels(testId);
+  saveTargetMatrix: async input => {
+    const result = await window.qcApi.saveTargetMatrix(input);
+    if (result.ok) {
+      const { loadLevels, loadPlannedTargets } = get();
+      await Promise.all([loadPlannedTargets(), ...input.items.filter(item => !item.planned).map(item => loadLevels(item.testId))]);
+    }
     return result;
   },
   saveLot: async (id, data) => {

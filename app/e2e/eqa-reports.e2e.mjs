@@ -1,4 +1,5 @@
 // Luồng chỉnh sửa và xem trước trên Electron thật, dữ liệu nằm trong profile tạm.
+import { checkPanelSpacing, checkRoles } from './ui-roles.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
@@ -101,6 +102,7 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
       if (width > 1500) assert(b.x + b.width <= h.x + 1, 'lịch sử nằm bên phải bản xem trước');
       else assert(Math.abs(h.y - (b.y + b.height) - 16) <= 1, 'lịch sử cách bản xem trước 16 px khi xếp dọc');
       assert.equal(await reports.evaluate(el => el.scrollWidth > el.clientWidth), false, `không tràn ngang ở ${width}px`);
+      await checkPanelSpacing(page, ['.eqa-report-editor-body']);
       const body = editor.locator('.eqa-report-editor-body');
       const footer = editor.locator('.eqa-editor-footer');
       const before = await footer.boundingBox();
@@ -132,6 +134,7 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
     await editor.getByRole('button', { name: 'Ký xem xét', exact: true }).click();
     await paper.locator('.eqa-paper-sign').first().getByText(/Quản trị E2E/).waitFor();
     await history.getByRole('button', { name: 'Xem xét sơ khởi', exact: true }).waitFor();
+    await checkRoles(page, 'eqaReview');
     assert.equal(await history.getByRole('row').count(), 2);
     await history.getByRole('button', { name: 'Xem xét sơ khởi', exact: true }).click();
     await preview.getByRole('status').getByText('Phiếu đã lưu', { exact: true }).waitFor();
@@ -168,17 +171,21 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
         const draft = input.defaultFileName.includes('ban-nhap');
         globalThis.__eqaPdfPath = files[draft ? 'draft-pdf' : 'pdf'];
         fs.writeFileSync(files[draft ? 'draft-html' : 'html'], input.html, 'utf8');
-        globalThis.__eqaPdf = await original(event, input);
-        return globalThis.__eqaPdf;
+        const result = await original(event, input);
+        globalThis.__finishEqaPdf(result);
+        return result;
       });
     }, paths);
     async function exportPdf(draft) {
       const file = paths[draft ? 'draft-pdf' : 'pdf'];
       if (existsSync(file)) unlinkSync(file);
+      // Tệp có thể xuất hiện trước khi handler trả kết quả. Chờ đúng lượt xuất đang kiểm tra.
+      await app.evaluate(() => {
+        globalThis.__eqaPdf = new Promise(resolve => { globalThis.__finishEqaPdf = resolve; });
+      });
       await preview.getByRole('button', { name: 'In / PDF', exact: true }).click();
-      for (let i = 0; i < 200 && !existsSync(file); i++) await page.waitForTimeout(100);
-      assert(existsSync(file) && statSync(file).size > 5000);
       assert.equal((await app.evaluate(() => globalThis.__eqaPdf)).ok, true);
+      assert(existsSync(file) && statSync(file).size > 5000);
       assert.match(readFileSync(file).toString('latin1'), /\/Type\s*\/Pages\s*\/Count\s+1\b/);
     }
     async function exportWord(draft) {
@@ -192,6 +199,17 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
       const zip = await JSZip.loadAsync(readFileSync(paths[draft ? 'draft-docx' : 'docx']));
       return zip.file('word/document.xml').async('string');
     }
+    await reports.getByRole('button', { name: 'Tổng kết năm' }).click();
+    const annual = page.getByRole('dialog', { name: /Tổng kết ngoại kiểm năm/ });
+    await annual.getByText(/2 đợt · 36 kết quả · 34 chấp nhận/).waitFor();
+    assert.equal(await annual.getByRole('table', { name: 'Kết quả theo đợt' }).locator('tbody tr').count(), 2);
+    assert.equal(await annual.locator('.eqa-table-wrap').evaluateAll(tables => tables.every(t => t.scrollWidth <= t.clientWidth + 1)), true);
+    await app.evaluate(() => { globalThis.__eqaPdf = new Promise(resolve => { globalThis.__finishEqaPdf = resolve; }); });
+    await annual.getByRole('button', { name: 'In / PDF' }).click();
+    assert.equal((await app.evaluate(() => globalThis.__eqaPdf)).ok, true);
+    assert.match(readFileSync(paths.html, 'utf8'), /Tổng kết ngoại kiểm năm/);
+    assert.doesNotMatch(readFileSync(paths.html, 'utf8'), /Creatinine máy hai/);
+    await annual.getByRole('button', { name: 'Đóng', exact: true }).last().click();
     await exportPdf(true);
     assert.match(readFileSync(paths['draft-html'], 'utf8'), /BẢN NHÁP/);
     assert.match(readFileSync(paths['draft-html'], 'utf8'), /18 kết quả: 17 chấp nhận, 1 cảnh báo, 0 không chấp nhận/);
@@ -216,6 +234,20 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
     await page.setViewportSize({ width: 1680, height: 1000 });
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(userDataDir, 'eqa-report-review-history.png'), fullPage: true });
+    // Một máy khác vừa ký lại trên cùng bộ số liệu sau lúc mở bản xem trước.
+    await app.evaluate(({ ipcMain }) => {
+      const handlers = ipcMain._invokeHandlers;
+      const read = handlers.get('eqa:getReport');
+      handlers.set('eqa:getReport', async (...args) => {
+        handlers.set('eqa:getReport', read);
+        const report = await read(...args);
+        return { ...report, reviews: report.reviews.map(r => ({ ...r, conclusion: 'Kết luận mới từ máy khác' })) };
+      });
+    });
+    await preview.getByRole('button', { name: 'Xuất Word', exact: true }).click();
+    const changed = page.getByRole('alertdialog');
+    await changed.getByText('Phiếu xem xét đã thay đổi. Kiểm tra lại bản xem trước khi xuất.', { exact: true }).waitFor({ timeout: 8000 });
+    await changed.getByRole('button', { name: 'Đã hiểu' }).click();
     await exportPdf(false);
     const xml = await exportWord(false);
     assert.doesNotMatch(xml, /BẢN NHÁP|landscape|Thông số 18/);
@@ -291,6 +323,21 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
     assert.equal(await historyEditor.locator('[name=nextReviewDate]').inputValue(), '2099-01-01');
     assert(await historyEditor.locator('[name=nextReviewDate]').isDisabled());
     await preview.getByRole('button', { name: 'Trở về bản đang sửa', exact: true }).click();
+    // Huỷ đợt đã chọn ở máy khác không được mở nhầm phiếu của đợt còn lại.
+    await page.selectOption('#eqa-report-round', seed.other.id);
+    await paper.getByText(/ĐỢT 02/).first().waitFor();
+    await page.evaluate(async id => {
+      const { round } = await window.qcApi.getEqaRound(id);
+      const result = await window.qcApi.cancelEqaRound({ data: {
+        id, expectedVersion: round.row_version, reason: 'Kiểm tra chọn đúng phiếu sau khi huỷ đợt',
+      } });
+      if (!result.ok) throw new Error(result.error.message);
+    }, seed.other.id);
+    await reports.getByText('Đợt báo cáo không còn trong phạm vi', { exact: true }).waitFor();
+    assert.equal(await preview.count(), 0);
+    assert.equal(await editor.count(), 0);
+    await page.selectOption('#eqa-report-round', seed.round.id);
+    await paper.getByText(/ĐỢT 01/).first().waitFor();
     assert.deepEqual(errors, []);
     assert.equal(await reports.getByRole('button', { name: /^(Dữ liệu gốc|Tệp nguồn)$/ }).count(), 0);
     console.log(`Ảnh và báo cáo kiểm tra: ${userDataDir}`);

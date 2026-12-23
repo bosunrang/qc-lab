@@ -1,13 +1,9 @@
 import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
-import { readFileSync } from 'node:fs';
+import pkg from './package.json' with { type: 'json' };
 
-// Số phiên bản hiển thị (chân thanh điều hướng, trang đăng nhập) lấy THẲNG từ
-// `package.json` — cùng con số mà electron-builder đặt tên tệp cài. Trước đây
-// ba chỗ đó viết cứng "1.0.1", nên bump phiên bản rồi build ra
-// `QC-Lab-Setup-1.0.2.exe` mà giao diện vẫn khoe 1.0.1: người dùng không có
-// cách nào biết mình đang chạy bản nào, và đó là thông tin bắt buộc khi báo lỗi.
-const APP_VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
+// Import tĩnh để Vite theo dõi package.json và nạp lại phiên bản khi đang chạy dev.
+const APP_VERSION = pkg.version;
 
 // Thay module chỉ-chạy-được-ở-Node bằng bản trình duyệt khi build renderer.
 //
@@ -78,6 +74,12 @@ export default defineConfig({
   root: 'app/renderer',
   base: './',
   plugins: [swapNodeOnlyModulesForBrowser, relaxCspForDevServer],
+  resolve: {
+    alias: [{
+      find: /^exceljs$/,
+      replacement: fileURLToPath(new URL('./app/renderer/lib/exceljs-browser.ts', import.meta.url)),
+    }],
+  },
   // Dùng namespace `import.meta.env` của Vite để cùng được thay trong dev và
   // production. Biến global tự đặt tên chỉ được Rollup thay khi build, khiến
   // preview đang chạy có thể giữ nhãn phiên bản cũ sau khi bump manifest.

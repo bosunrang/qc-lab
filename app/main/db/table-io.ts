@@ -129,6 +129,15 @@ const PROTECTED_RECORD_TABLES: readonly { table: string; label: string; version?
   { table: 'eqa_results', label: 'kết quả ngoại kiểm' },
   { table: 'eqa_decisions', label: 'quyết định ngoại kiểm' },
   { table: 'method_studies', label: 'hồ sơ xác minh phương pháp', version: 'row_version' },
+  { table: 'inventory_items', label: 'mặt hàng', version: 'row_version' },
+  { table: 'inventory_aliases', label: 'tên đối chiếu' },
+  { table: 'inventory_lots', label: 'lô kho' },
+  { table: 'inventory_vouchers', label: 'phiếu kho', version: 'row_version' },
+  { table: 'inventory_lines', label: 'dòng phiếu' },
+  { table: 'inventory_usages', label: 'sổ sử dụng', version: 'row_version' },
+  { table: 'inventory_commands', label: 'lịch sử kho' },
+  { table: 'inventory_batches', label: 'đợt nhập kho' },
+  { table: 'inventory_counts', label: 'phiếu kiểm kê', version: 'row_version' },
   { table: 'method_study_events', label: 'lịch sử và tệp nhập hồ sơ xác minh phương pháp' },
 ];
 

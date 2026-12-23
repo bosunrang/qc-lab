@@ -25,9 +25,9 @@ import { createEntryHandlers } from '../../main/ipc/entry-handlers';
 import { createWestgardHandlers } from '../../main/ipc/westgard-handlers';
 import { createSigmaHandlers } from '../../main/ipc/sigma-handlers';
 import { createNceHandlers } from '../../main/ipc/nce-handlers';
+import { createInventoryHandlers } from '../../main/ipc/inventory-handlers';
 import { createReagentHandlers } from '../../main/ipc/reagent-handlers';
 import { createEqaHandlers } from '../../main/ipc/eqa-handlers';
-import { createMethodHandlers } from '../../main/ipc/method-handlers';
 import { createAuthHandlers, type PublicUser } from '../../main/ipc/auth-handlers';
 import { createAuditHandlers } from '../../main/ipc/audit-handlers';
 import { createSettingsHandlers } from '../../main/ipc/settings-handlers';
@@ -55,7 +55,8 @@ function notAvailable(): IpcResult<never> {
 }
 
 export async function createRealBrowserApi(): Promise<QcApi> {
-  const preview = await openPreviewDatabase();
+  const demo = import.meta.env.DEV && new URLSearchParams(location.search).get('demo') === 'qc';
+  const preview = await openPreviewDatabase(demo);
   const db = preview.db;
   setBrowserDbSizeSource(() => db.export().length);
 
@@ -81,12 +82,12 @@ export async function createRealBrowserApi(): Promise<QcApi> {
   const westgard = createWestgardHandlers(db);
   const sigma = createSigmaHandlers(db);
   const nce = createNceHandlers(db);
+  const inventory = createInventoryHandlers(db);
   const reagent = createReagentHandlers(db);
   const eqa = createEqaHandlers(db);
-  const method = createMethodHandlers(db);
   const auth = createAuthHandlers(db);
   const audit = createAuditHandlers(db);
-  const settings = createSettingsHandlers(db, PREVIEW_DB_PATH);
+  const settings = createSettingsHandlers(db, demo ? 'Dữ liệu mẫu tạm thời trong bộ nhớ' : PREVIEW_DB_PATH);
   const report = createReportHandlers(db);
   // `lis-handlers.ts` không phụ thuộc `node:*` (đã kiểm) nên cấu hình LIS
   // chạy THẬT được ở đây; chỉ 3 hàm gọi HTTP ra ngoài là không, vì CSP
@@ -107,6 +108,7 @@ export async function createRealBrowserApi(): Promise<QcApi> {
   let sessionActor: Actor | null = null;
 
   function rememberSession(): void {
+    if (demo) return;
     try {
       if (sessionActor) sessionStorage.setItem(SESSION_KEY, sessionActor.userId);
       else sessionStorage.removeItem(SESSION_KEY);
@@ -122,7 +124,7 @@ export async function createRealBrowserApi(): Promise<QcApi> {
     };
   }
   const business = bindOperations(
-    createBusinessOperations({ auth, config, audit, entry, westgard, sigma, nce, reagent, eqa, method, settings, report, lis }),
+    createBusinessOperations({ auth, config, audit, entry, westgard, sigma, nce, inventory, reagent, eqa, settings, report, lis }),
     sessionContext(() => sessionActor),
     // Cùng cổng quyền với Electron (GV5): khoá tài khoản, quyền theo trang và
     // cờ phải đổi mật khẩu có hiệu lực cả ở bản xem trước.
@@ -132,7 +134,7 @@ export async function createRealBrowserApi(): Promise<QcApi> {
   // Khôi phục phiên sau F5 — đọc lại từ DB (không tin dữ liệu trong
   // sessionStorage ngoài mỗi id), và bỏ qua nếu tài khoản đã bị khoá/xoá.
   try {
-    const savedId = sessionStorage.getItem(SESSION_KEY);
+    const savedId = demo ? null : sessionStorage.getItem(SESSION_KEY);
     if (savedId) {
       const user = auth.getUser(savedId);
       if (user && user.active) sessionActor = toActor(user);
@@ -222,6 +224,19 @@ export async function createRealBrowserApi(): Promise<QcApi> {
     // chỉ so tên hàm.
   } satisfies QcApi;
 
+  if (import.meta.env.DEV && demo) {
+    document.title = 'QC Lab · Dữ liệu mẫu';
+    const root = document.getElementById('root');
+    try {
+      const { seedQcDemo } = await import('./qc-demo');
+      await seedQcDemo(api, name => {
+        if (root) root.textContent = 'Đang tạo dữ liệu QC mẫu · ' + name;
+      });
+    } catch (error) {
+      if (root) root.textContent = 'Không tạo được dữ liệu QC mẫu. ' + (error instanceof Error ? error.message : '');
+      throw error;
+    }
+  }
   return api;
 }
 

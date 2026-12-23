@@ -6,11 +6,12 @@ import { ResizeHandle, useStoredWidth } from '../../components/ResizeHandle';
 import { handleTreeKeyDown } from '../../lib/entry-tree-navigation';
 import { normalizeSearch } from '../../lib/useTestSelection';
 import { useEntryStore } from '../../store/entry-store';
-import { latestOf, type OperationalCatalog, type TreeVerdict } from './operational';
+import type { OperationalCatalog } from './operational';
+import { treeVerdict, type TreeVerdict } from '../../lib/entry-verdict';
 import type { Instrument, TestSummary } from '../../../shared/qc-api';
 
 /** Nhãn ngắn dùng riêng cho cây điều hướng ('Loại', không phải 'Loại bỏ'). */
-const TREE_STATE: Record<string, string> = { rej: 'Loại', warn: 'Cảnh báo', ok: 'Đạt', none: 'Chưa có' };
+const TREE_STATE: Record<TreeVerdict, string> = { unevaluated: 'Chưa đánh giá', rej: 'Loại', warn: 'Cảnh báo', ok: 'Đạt', none: 'Chưa có' };
 
 /** Khoảng kéo được, cùng giới hạn với danh sách ở Phân tích ngoại kiểm. */
 const TREE_MIN_WIDTH = 280;
@@ -107,24 +108,23 @@ export const EntryTree = memo(function EntryTree({ summaries, instruments, catal
               </div>
               {machineOpen && Array.from(machine.groups, ([groupKey, group]) => {
                 const open = openGroups.has(groupKey);
-                const rank = { none: -1, ok: 0, warn: 1, rej: 2 } as const;
-                const groupWorst = group.tests.reduce<TreeVerdict>((acc, s) => rank[latestOf(s)] > rank[acc] ? latestOf(s) : acc, 'none');
+                const groupWorst = treeVerdict(group.tests);
                 return (
                   <div key={groupKey}>
                     <div className={`tnode tn-test${open ? ' open' : ''}`} role="treeitem" aria-expanded={open}
                       tabIndex={0} onKeyDown={handleTreeKeyDown}
                       onClick={() => toggleGroup(groupKey)}>
                       <span className="caret" aria-hidden="true"><TreeNodeToggleIcon open={open} /></span>{group.name}
-                      <span className={`tag ${groupWorst}`}>{TREE_STATE[groupWorst]}</span>
+                      <span className={`tag ${groupWorst === 'unevaluated' ? 'none' : groupWorst}`}>{TREE_STATE[groupWorst]}</span>
                     </div>
                     {open && group.tests.map((s) => {
-                      const state = latestOf(s);
+                      const state = treeVerdict([s]);
                       return (
                         <div key={s.testId} className={`tnode tn-config${testId === s.testId ? ' on' : ''}`} role="treeitem"
                           tabIndex={0} onKeyDown={handleTreeKeyDown}
                           aria-current={testId === s.testId ? 'true' : 'false'} onClick={() => onSelect(s)}>
                           <span className="config-name">{s.testName}</span>
-                          <span className={`tag ${state}`}>{TREE_STATE[state]}</span>
+                          <span className={`tag ${state === 'unevaluated' ? 'none' : state}`}>{TREE_STATE[state]}</span>
                         </div>
                       );
                     })}

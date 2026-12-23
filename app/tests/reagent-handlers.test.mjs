@@ -67,6 +67,12 @@ assert.notEqual(rowsSaved.data.result, null);
 assert.equal(rowsSaved.data.result.N, 20);
 assert.equal(rowsSaved.data.result.passScreen, true, 'bias 1% + coverage confirmed + du 20 cap phai dat sang loc');
 
+for (const invalid of [undefined, {}, [['12']], [['1', 'NaN']], [['Infinity', '2']]]) {
+  const rejected = reagent.saveRows({ id: created.data.id, rows: invalid }, actor);
+  assert.equal(rejected.error.code, 'invalid-rows');
+  assert.deepEqual(reagent.listComparisons().find(item => item.id === created.data.id).rows, rows);
+}
+
 const removedFirst = reagent.removeComparison({ id: firstId }, actor);
 assert.equal(removedFirst.ok, true);
 assert.equal(reagent.listComparisons().length, 1);

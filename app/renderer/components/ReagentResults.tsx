@@ -44,7 +44,7 @@ export function StatsPanel({ result }: { result: ReagentComparisonResult | null 
         <div className="rc-stats-content">
           <div className="rc-stat-kpis">
             <StatCard label="Hệ số tương quan (Pearson r)" value={fmt(result.r, 4)} sub={<>R² = {fmt(result.fit.r2, 4)}</>} tone="accent" />
-            <StatCard label="%Bias" value={<>{fmt(result.bias, 3)}%</>} sub={<>Mong muốn &lt; {fmt(result.biasT, 3)}%</>} tone={result.passBias ? 'accent' : 'danger'} />
+            <StatCard label="%Bias" value={<>{fmt(result.bias, 3)}%</>} sub={<>Mong muốn &lt; {fmt(result.biasT, 3)}%</>} tone={result.passBias ? 'emphasis' : 'danger'} />
             <StatCard label="P (hai phía / two-tail)" value={fmt(result.p2, 4)} sub={<>α = {fmt(result.alpha, 4)}</>} tone="accent" />
           </div>
           <div className="rc-stat-section">

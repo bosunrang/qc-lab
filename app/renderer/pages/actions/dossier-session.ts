@@ -23,6 +23,7 @@ interface DossierSession {
   invalidate: () => void;
   run: (write: DossierWrite, options?: DossierWriteOptions) => Promise<boolean>;
   clearError: () => void;
+  versionFor: (draft: number) => number;
 }
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : typeof error === 'string' ? error : 'Không nhận được phản hồi hợp lệ.';
@@ -36,11 +37,17 @@ export function createDossierSession(
   let generation = 0;
   let lifecycle = 0;
   let pendingReload = false;
+  // Chỉ nối các phiên bản liên tiếp do đúng phiên này ghi thành công.
+  // Một lần đọc thấy thay đổi bên ngoài sẽ ngắt chuỗi, giữ khoá lạc quan của bản nháp cũ.
+  let localStart = -1, localEnd = -1;
   const timeoutMs = options.timeoutMs ?? 30_000;
   const report = (error: unknown) => { try { options.reportError?.(error); } catch { /* Bước ghi log không được làm hỏng phục hồi lỗi. */ } };
 
   return createStore<DossierSession>((set, state) => ({
     dossier: undefined, error: null, busy: false, loading: false,
+    versionFor(draft) {
+      return draft >= localStart && draft < localEnd && state().dossier?.record.row_version === localEnd ? localEnd : draft;
+    },
     activate() {
       active = true;
       lifecycle++;
@@ -48,6 +55,7 @@ export function createDossierSession(
     },
     dispose() {
       active = false;
+      localStart = localEnd = -1;
       generation++;
       lifecycle++;
       pendingReload = false;
@@ -91,7 +99,14 @@ export function createDossierSession(
       try {
         const result = await withDeadline(() => write({ id, expectedVersion: current.dossier!.record.row_version }), timeoutMs);
         if (!active || startedIn !== lifecycle) return false;
-        if (result.ok) { assertDossier(result.data, id); set({ dossier: result.data, error: null }); return true; }
+        if (result.ok) {
+          assertDossier(result.data, id);
+          const before = current.dossier.record.row_version;
+          if (localEnd !== before) localStart = before;
+          localEnd = result.data.record.row_version;
+          set({ dossier: result.data, error: null });
+          return true;
+        }
         if (result.error.code === 'internal-error') throw new Error(result.error.message);
         // Lệnh đã bị từ chối rõ ràng: cho biểu mẫu đặt lỗi ngay cạnh ô nhập.
         // Xung đột phiên bản luôn giữ ở mức hồ sơ để người dùng đối chiếu.

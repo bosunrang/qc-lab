@@ -33,9 +33,9 @@ export const PAGE_DEFS: readonly PageDef[] = [
   { id: 'entry', path: '/entry', label: 'Nhập QC & Biểu đồ', roles: ALL },
   { id: 'westgard', path: '/westgard', label: 'Phân tích Westgard', roles: ALL },
   { id: 'sigma', path: '/sigma', label: 'Six Sigma & Sai số', roles: ALL },
+  { id: 'inventory', path: '/inventory', label: 'Kho vật tư & hoá chất', roles: ALL },
   { id: 'reagent', path: '/reagent', label: 'So sánh hoá chất', roles: ALL },
   { id: 'eqa', path: '/eqa', label: 'Phân tích ngoại kiểm', roles: ALL },
-  { id: 'method', path: '/method', label: 'Thẩm định phương pháp', roles: ALL },
   { id: 'actions', path: '/actions', label: 'Khắc phục sự cố', roles: STAFF },
   { id: 'report', path: '/report', label: 'Báo cáo & Biểu mẫu', roles: ALL },
   { id: 'manage', path: '/manage', label: 'Cấu hình chung', roles: ADMIN_ONLY },
@@ -84,6 +84,8 @@ export function userPageIds(user: { role?: string | null; pagePerms?: unknown } 
   if (!user) return rolePageIds('viewer');
   const base = rolePageIds(user.role);
   if (!Array.isArray(user.pagePerms)) return base;
+  // Không tự cấp Tổng quan khi tất cả thẻ đã được gỡ khỏi ứng dụng.
+  if (!user.pagePerms.some((id) => pageById(id))) return [];
   const picked = selectUserPermissions(user.pagePerms, base);
   return picked.length ? picked : base.slice(0, 1);
 }
@@ -102,10 +104,10 @@ export function canUserAccessPage(id: string, user: { role?: string | null; page
 }
 
 
-export function firstAccessPath(user: { role?: string | null; pagePerms?: unknown } | null | undefined): string {
+export function firstAccessPath(user: { role?: string | null; pagePerms?: unknown } | null | undefined): string | null {
   const allowed = new Set(userPageIds(user));
   const page = PAGE_DEFS.find((def) => allowed.has(def.id));
-  return page ? page.path : '/dashboard';
+  return page?.path ?? null;
 }
 
 export function roleLabel(role: string | null | undefined): string {

@@ -5,10 +5,10 @@
 //
 // Không tự đặt ngưỡng đạt/không đạt cho CV hay độ dịch Mean: tiêu chí đó do
 // PXN quy định trong SOP; biên bản đưa đủ số liệu để người xem xét kết luận.
+import type { QcMonthlyReviewData } from '../../shared/qc-api';
 import { cleanText } from './text-utils';
 import { observedStats } from './observed-stats';
-
-const YM_RE = /^\d{4}-\d{2}$/;
+import { isValidYm } from './period-lock-validation';
 
 export type ReviewPointStatus = 'accepted' | 'rejected' | 'unevaluated';
 export interface ReviewPoint { date: string; val: number; qcMean: number | null; qcSd: number | null; status: ReviewPointStatus }
@@ -55,6 +55,12 @@ export function summarizeReviewGroup(points: readonly ReviewPoint[]): ReviewGrou
   };
 }
 
+/** Khi ký phải khớp cả hồ sơ NCE đang xem. Sau khi ký, cổng khoá kỳ
+ * kiểm tra riêng số liệu QC và các việc còn tồn. */
+export function reviewSnapshotKey(data: QcMonthlyReviewData, latestId?: string): string {
+  return JSON.stringify([data.ym, data.rows, data.totals, data.nce, data.open_items, latestId]);
+}
+
 /** Các trường của một dòng biên bản mà chữ ký xác nhận. */
 interface FingerprintRow {
   test_id?: unknown; level?: unknown; lot?: unknown; n?: unknown; accepted?: unknown; rejected?: unknown; unevaluated?: unknown;
@@ -88,8 +94,8 @@ export type ValidationResult<T> = { ok: true; data: T } | { ok: false; code: str
 
 /** Kết luận "Cần theo dõi"/"Cần hành động" phải nói rõ theo dõi gì, làm gì. */
 export function validateReviewSignature(input: { ym?: unknown; conclusion?: unknown; note?: unknown }, today: string): ValidationResult<{ ym: string; conclusion: ReviewConclusion; note: string }> {
-  const ym = cleanText(input.ym, 7).trim();
-  if (!YM_RE.test(ym)) return { ok: false, code: 'invalid-period', message: 'Kỳ phải có định dạng YYYY-MM.' };
+  const ym = input.ym;
+  if (!isValidYm(ym)) return { ok: false, code: 'invalid-period', message: 'Kỳ phải có định dạng YYYY-MM.' };
   if (ym > today.slice(0, 7)) return { ok: false, code: 'future-period', message: 'Không ký xem xét cho tháng chưa tới.' };
   const conclusion = String(input.conclusion || '') as ReviewConclusion;
   if (!REVIEW_CONCLUSIONS.includes(conclusion)) return { ok: false, code: 'invalid-conclusion', message: 'Chọn kết luận xem xét.' };

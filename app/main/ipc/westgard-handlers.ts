@@ -1,4 +1,4 @@
-import type { Db } from '../db/sqlite-like';
+import { dataVersion, type Db } from '../db/sqlite-like';
 import { readGlobalRules, writeGlobalRules } from '../db/rule-settings';
 import { createHistoricalWestgard } from '../db/historical-westgard';
 import { qcCuts } from '../db/westgard-evaluation';
@@ -8,16 +8,18 @@ import { parseRuleActions, parseRuleScopes, serializeRuleActions, isRuleAction, 
 import { GLOBAL_RULE_SCOPE, recordRuleConfigChange } from '../db/rule-config-history';
 import { WG_RULE_REGISTRY, errorTypeDetail, ERROR_CLASS_LABEL } from '../domain/westgard-rules';
 import { qcRunKey } from '../domain/sort-order';
-import { isoLocalDate } from '../domain/local-date';
+import { isoLocalDate, isoLocalDateAfter } from '../domain/local-date';
 import { observedStats } from '../domain/observed-stats';
+import { TEA_CATALOG } from '../domain/tea-catalog';
 import { type IpcResult, addChangeListener } from './shared';
 import { writeCommand } from './write-command';
 import { TestSummaryCache } from './summary-cache';
 import { previousLotsOf } from './previous-lot-cache';
 import { listPreviousLotMetadata } from '../db/lot-lineage';
-import { activeEvaluationOf } from './active-evaluation';
+import { activeEvaluationOf, finishSummary } from './active-evaluation';
 
 const VERDICT_RANK: Record<RuleVerdict, number> = { ok: 0, warn: 1, rej: 2 };
+const catalogAbbreviations = new Map(TEA_CATALOG.map(item => [item.id, item.abbr]));
 
 /** Chọn từ cùng kết luận của bảng, loại toàn bộ run mất kiểm soát. */
 function acceptedIdsOf<T extends QcPointLike & { id: string }>(
@@ -116,32 +118,49 @@ export function createWestgardHandlers(db: Db) {
   const summaryCache = new TestSummaryCache<TestSummary['levels']>();
   addChangeListener((payload) => summaryCache.onChanged(payload));
 
+  let version: number | undefined;
   function listTestSummaries(): TestSummary[] {
+    const current = dataVersion(db);
+    if (version !== current) {
+      summaryCache.retain([]);
+      version = current;
+    }
     // ORDER BY t.rowid (không phải t.name) — cùng quy ước "xét nghiệm thêm
     // trước nằm đầu" đã chốt cho `listTests()` (config-handlers.ts). Trước
     // đây hàm này tự sắp lại theo TÊN, làm cây điều hướng trang Nhập QC (đọc
     // trực tiếp mảng `summaries` này, không tự sắp lại) hiện SAI thứ tự so
     // với "Danh mục xét nghiệm" ở Cấu hình chung.
     const tests = db.prepare(`
-      SELECT t.id as test_id, t.name as test_name, t.unit, t.decimal_places, t.cusum_on, t.cusum_k, t.cusum_h, i.name as instrument_name
+      SELECT t.id as test_id, t.name as test_name, t.abbreviation, t.tea_ref_key, t.unit, t.decimal_places, t.cusum_on, t.cusum_k, t.cusum_h,
+             i.id as instrument_id, i.name as instrument_name, i.section as instrument_section
       FROM tests t LEFT JOIN instruments i ON i.id = t.instrument_id
       ORDER BY t.rowid
-    `).all() as { test_id: string; test_name: string; unit: string; decimal_places: number; cusum_on: number; cusum_k: number; cusum_h: number; instrument_name: string }[];
+    `).all() as { test_id: string; test_name: string; abbreviation: string; tea_ref_key: string; unit: string; decimal_places: number; cusum_on: number; cusum_k: number; cusum_h: number; instrument_id: string | null; instrument_name: string | null; instrument_section: string | null }[];
+
+    // Đọc mã của PXN một lần cho cả danh mục. Không đoán mã từ tên hoặc đơn vị.
+    const refs = db.prepare("SELECT analyte_id, abbreviation FROM tea_refs WHERE analyte_id <> '' AND abbreviation <> ''")
+      .all() as { analyte_id: string; abbreviation: string }[];
+    const localAbbreviations = new Map(refs.map(ref => [ref.analyte_id, ref.abbreviation.trim()]));
 
     // Một mốc `hôm nay` cho cả lượt: theo GIỜ ĐỊA PHƯƠNG (xem local-date.ts)
     // và tính MỘT lần, không dựng lại Date cho từng xét nghiệm.
-    const today = isoLocalDate();
+    const now = new Date(), today = isoLocalDate(now), from = isoLocalDateAfter(-29, now);
     summaryCache.retain(tests.map(t => t.test_id));
     // Tên, đơn vị, máy luôn đọc mới từ câu SQL trên; chỉ phần tính Westgard
     // theo mức là lấy từ bộ nhớ đệm.
     return tests.map(t => ({
       testId: t.test_id, testName: t.test_name, instrumentName: t.instrument_name || '', unit: t.unit || '', decimalPlaces: t.decimal_places ?? 2,
-      levels: summaryCache.get(t.test_id, today, () => summarizeLevels(t, today)),
+      testAbbreviation: t.abbreviation.trim() || localAbbreviations.get(t.tea_ref_key) || catalogAbbreviations.get(t.tea_ref_key) || '',
+      instrumentId: t.instrument_id || '', instrumentSection: t.instrument_section || '',
+      levels: summaryCache.get(t.test_id, today, () => summarizeLevels(t, today, from)),
     }));
   }
 
-  function summarizeLevels(t: { test_id: string; cusum_on: number; cusum_k: number; cusum_h: number }, today: string): TestSummary['levels'] {
-    const { levels: activeLevels, byPoint } = activeEvaluationOf(db, t.test_id);
+  function summarizeLevels(t: { test_id: string; cusum_on: number; cusum_k: number; cusum_h: number }, today: string, from: string): TestSummary['levels'] {
+    const evaluation = activeEvaluationOf(db, t.test_id);
+    const { levels: activeLevels, byPoint } = evaluation;
+    // Xét loại cả lần chạy một lần cho tất cả các mức và dùng lại cho CUSUM, CV.
+    const accepted = acceptedRunPoints(byPoint);
     const levels = activeLevels.map(lv => {
       const points = lv.pts;
       let worstVerdict: RuleVerdict = 'ok';
@@ -153,37 +172,54 @@ export function createWestgardHandlers(db: Db) {
       // Phân tích Westgard vẫn dùng `worstVerdict` như trước.
       let latestVerdict: RuleVerdict = 'ok';
       let latestRules: string[] = [];
-      if (lv.mean != null && lv.sd != null && points.length) {
-        const result = points.map((point) => byPoint.get(point)!);
-        for (const flag of result) if (VERDICT_RANK[flag.level] > VERDICT_RANK[worstVerdict]) worstVerdict = flag.level;
-        const lastFlag = result.at(-1);
+      const daily = new Map<string, { date: string; evaluated: number; passed: number; rejected: number }>();
+      if (lv.mean != null && Number.isFinite(lv.mean) && lv.sd != null && Number.isFinite(lv.sd) && lv.sd > 0 && points.length) {
+        let scan: CusumResult | undefined;
+        const lastFlag = byPoint.get(points[points.length - 1]);
         if (lastFlag) { latestVerdict = lastFlag.level; latestRules = lastFlag.rules.slice(); }
         // CUSUM là cảnh báo xu hướng: vào danh sách cần xử lý/NCE, nhưng
         // không tự biến điểm QC thành reject và không làm bẩn accepted set.
         if (t.cusum_on) {
           // CUSUM dùng cùng tập run được chấp nhận và cùng mốc khắc phục.
-          const acceptedIds = acceptedIdsOf(points, byPoint);
+          const acceptedIds = new Set(points.filter(point => accepted.has(point)).map(point => point.id));
           const cs = cusumForLevel(t.test_id, points, acceptedIds, lv.mean, lv.sd, t.cusum_k, t.cusum_h, 0);
-          for (let i = 0; i < points.length; i++) if (cusumSignalAt(cs, i) && worstVerdict === 'ok') worstVerdict = 'warn';
+          scan = cs;
           const signal = cusumSignalAt(cs, points.length - 1);
           if (signal) {
             if (latestVerdict === 'ok') latestVerdict = 'warn';
             latestRules = [...new Set([...latestRules, signal])];
           }
         }
+        // Tận dụng lượt đánh giá đang có. Điểm đi kèm lần chạy bị loại
+        // vẫn thuộc mẫu số, nhưng không được cộng vào số điểm đạt.
+        for (const [index, point] of points.entries()) {
+          const flag = byPoint.get(point)!;
+          const signal = scan && cusumSignalAt(scan, index);
+          if (VERDICT_RANK[flag.level] > VERDICT_RANK[worstVerdict]) worstVerdict = flag.level;
+          if (signal && worstVerdict === 'ok') worstVerdict = 'warn';
+          if (point.date < from || point.date > today) continue;
+          // Điểm không tính được Z cũng vắng trong tập chấp nhận, nhưng không phải là điểm bị loại.
+          if (!Number.isFinite(flag.z)) continue;
+          const entry = daily.get(point.date) ?? { date: point.date, evaluated: 0, passed: 0, rejected: 0 };
+          entry.evaluated++;
+          // Phân loại cả lần chạy trước để một điểm cảnh báo đi kèm không bị đếm hai lần.
+          if (!accepted.has(point)) entry.rejected++;
+          else if (flag.level === 'ok' && !signal) entry.passed++;
+          daily.set(point.date, entry);
+        }
       }
       const last = points.at(-1);
       // CV mẫu của các run được chấp nhận; n < 2 chưa đủ tính SD mẫu.
-      const accepted = acceptedIdsOf(points, byPoint);
-      const observed = observedStats(points.filter(p => accepted.has(p.id)));
+      const observed = observedStats(points.filter(p => accepted.has(p)));
       return {
         level: lv.level, mean: lv.mean, sd: lv.sd, qcLotId: lv.qc_lot_id, lot: lv.lot_no, exp: lv.exp,
-        worstVerdict, latestVerdict, latestRules,
+        worstVerdict, latestVerdict, latestRules, daily: [...daily.values()],
         pointCount: points.length, todayPointCount: points.filter(p => p.date === today).length,
         cv: observed.cv,
         latest: last ? { id: last.id, date: last.date, runId: last.run_id, val: last.val } : null,
       };
     });
+    finishSummary(db, t.test_id, evaluation);
     return levels;
   }
 
@@ -225,7 +261,7 @@ export function createWestgardHandlers(db: Db) {
     const test = db.prepare('SELECT cusum_on, cusum_k, cusum_h FROM tests WHERE id=?').get(testId) as { cusum_on: number; cusum_k: number; cusum_h: number } | undefined;
     const { levels: activeLevels, byPoint } = activeEvaluationOf(db, testId);
     const levelRow = activeLevels.find((item) => item.level === level), rows = levelRow?.pts || [];
-    const hasTarget = !!(levelRow && levelRow.mean != null && levelRow.sd != null);
+    const hasTarget = !!levelRow && Number.isFinite(levelRow.mean) && levelRow.sd != null && Number.isFinite(levelRow.sd) && levelRow.sd > 0;
     // CUSUM chỉ tính khi xét nghiệm đã bật và mức có Mean/SD hợp lệ; dùng đúng
     // ngưỡng cấu hình của xét nghiệm.
     const cusumOn = !!test?.cusum_on;
@@ -236,7 +272,7 @@ export function createWestgardHandlers(db: Db) {
     // Thống kê và CUSUM dùng đúng kết luận của bảng, loại toàn bộ run bị loại.
     const acceptedIds = hasTarget
       ? acceptedIdsOf(rows, byPoint)
-      : new Set(rows.map(r => r.id));
+      : new Set<string>();
     // MA(5) chỉ để quan sát xu hướng, không tham gia kết luận Westgard/CUSUM.
     // Phải tính SAU `acceptedIds`: CUSUM chạy trên chuỗi được chấp nhận.
     const cs = hasTarget && cusumOn

@@ -1,39 +1,40 @@
 /* Bản in A4 độc lập với CSS màn hình; lặp tiêu đề bảng và giữ biểu đồ nguyên khối. */
 @page{size:A4;margin:12mm 12mm 16mm}
 *{box-sizing:border-box}
-body{color:#183843;margin:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
-h2{color:#215968;border-bottom:1px solid #9ebdc3;padding:5px 0;margin:14px 0 8px;break-after:avoid}
-h4{background:#e9f1f2;padding:6px;margin:10px 0 0;break-after:avoid}
+body{color:var(--report-body-text);margin:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+h2{color:var(--report-heading-text);border-bottom:1px solid var(--report-heading-border);padding:5px 0;margin:14px 0 8px;break-after:avoid}
+h4{background:var(--report-table-head);padding:6px;margin:10px 0 0;break-after:avoid}
 p{margin:6px 0}
 .rc-print-info{display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;margin:0 0 12px}
 .rc-print-info>div{break-inside:avoid;min-width:0;overflow-wrap:anywhere}
-dt{font-size:var(--report-size-note);color:#526975}dd{margin:1px 0 0;font-weight:bold;white-space:pre-wrap}
+dt{font-size:var(--report-size-note);color:var(--report-muted-text)}dd{margin:1px 0 0;font-weight:bold;white-space:pre-wrap}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
-th,td{border:1px solid #c9d9d6;padding:4px 6px;text-align:center;overflow-wrap:anywhere}
-th{background:#e9f1f2}thead{display:table-header-group}tr{break-inside:avoid}
+th,td{border:1px solid var(--report-table-border);padding:4px 6px;text-align:center;overflow-wrap:anywhere}
+th{background:var(--report-table-head)}thead{display:table-header-group}tr{break-inside:avoid}
 .rc-print-pairs{table-layout:fixed}.rc-print-pairs th:first-child{width:8%}
 /* Giữ bảng 20 cặp và ghi chú cùng trang khi đầu biểu mẫu có tên/địa chỉ dài. */
 .rc-print-pairs th,.rc-print-pairs td{padding-block:3px}
-.rc-print-note,.empty-notice-text{color:#526975;font-size:var(--report-size-note)}
+.rc-print-note,.empty-notice-text{color:var(--report-muted-text);font-size:var(--report-size-note)}
 .has-result .rc-stats-panel,.has-result .rc-chart-panel{break-before:page}
 .rc-stat-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;break-inside:avoid}
-.stat-card{border:1px solid #c9d9d6;padding:8px}.stat-label,.stat-sub{font-size:var(--report-size-note);color:#526975}
-.stat-value{font-size:var(--report-size-kpi);font-weight:bold;color:#215968}.stat-value.danger{color:var(--report-rej-text)}
+.stat-card{border:1px solid var(--report-table-border);padding:8px}.stat-label,.stat-sub{font-size:var(--report-size-note);color:var(--report-muted-text)}
+.stat-value{font-size:var(--report-size-kpi);font-weight:bold;color:var(--report-heading-text)}.stat-value.emphasis{color:var(--report-emphasis-text)}.stat-value.danger{color:var(--report-rej-text)}
 .rc-stat-columns{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.rc-stat-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;border-bottom:1px solid #dde6e7;padding:5px 0;break-inside:avoid}
+.rc-stat-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;border-bottom:1px solid var(--report-divider);padding:5px 0;break-inside:avoid}
 .rc-stat-row b{white-space:nowrap;font-variant-numeric:tabular-nums}
-.rc-crit-item{display:grid;grid-template-columns:90px minmax(0,1fr);gap:10px;border-bottom:1px solid #dde6e7;padding:6px 0;break-inside:avoid}
-.rc-crit-status{align-self:start;text-align:center;padding:2px 4px;font-size:var(--report-size-note);font-weight:bold;border:1px solid #c9d9d6}
+.rc-crit-item{display:grid;grid-template-columns:90px minmax(0,1fr);gap:10px;border-bottom:1px solid var(--report-divider);padding:6px 0;break-inside:avoid}
+.rc-crit-status{align-self:start;text-align:center;padding:2px 4px;font-size:var(--report-size-note);font-weight:bold;border:1px solid var(--report-table-border)}
 /* Màu trạng thái và chú giải biểu đồ lấy từ main/domain/report-palette.ts (trùng token màn hình). */
 .rc-crit-status.ok{color:var(--report-ok-text);background:var(--report-ok-surface)}.rc-crit-status.rej{color:var(--report-rej-text);background:var(--report-rej-surface)}.rc-crit-status.warn{color:var(--report-warn-text);background:var(--report-warn-surface)}
-.rc-crit-text{font-weight:bold}.rc-crit-text>div{font-size:var(--report-size-note);font-weight:normal;color:#526975;margin-top:2px}
-.rc-verdict{margin-top:10px;padding:9px;border:1px solid #9ebdc3;break-inside:avoid}
+.rc-crit-text{font-weight:bold}.rc-crit-text>div{font-size:var(--report-size-note);font-weight:normal;color:var(--report-muted-text);margin-top:2px}
+.rc-verdict{margin-top:10px;padding:9px;border:1px solid var(--report-heading-border);break-inside:avoid}
 .rc-verdict-icon{display:none}.rc-verdict-title{font-weight:bold}.rc-verdict-desc{margin-top:4px}
-.rc-chart-box{border:1px solid #c9d9d6;margin-top:12px;padding:10px;break-inside:avoid}
-.rc-chart-box h3{color:#215968;margin:0 0 3px}.rc-chart-box p{font-size:var(--report-size-note);color:#526975}
+.rc-chart-box{border:1px solid var(--report-table-border);margin-top:12px;padding:10px;break-inside:avoid}
+.rc-chart-box h3{color:var(--report-heading-text);margin:0 0 3px}.rc-chart-box p{font-size:var(--report-size-note);color:var(--report-muted-text)}
 .rc-chart-svg{display:block;width:100%;height:auto;font-family:var(--report-font-family)}
 .rc-chart-tick{font-size:var(--report-size-table);font-weight:400}.rc-chart-axis-label{font-size:var(--report-size-body);font-weight:bold}
 .rc-chart-legend{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:var(--report-size-note);margin-top:4px}
 .rc-chart-legend i{display:inline-block;width:16px;height:3px;margin-right:4px;vertical-align:middle}
-.reg{background:var(--report-chart-reg)}.ideal{background:var(--report-chart-ideal)}.bias{background:var(--report-chart-bias)}.limit{background:var(--report-chart-limit)}
+.reg{background:var(--report-chart-reg)}.ideal{color:var(--report-chart-ideal)}.bias{background:var(--report-chart-bias)}.limit{color:var(--report-chart-limit)}
+.rc-chart-legend :is(.ideal,.limit){width:23px;background:repeating-linear-gradient(to right,currentColor 0 5px,transparent 5px 9px);print-color-adjust:exact}
 .empty-notice{padding:5px 0 10px}.empty-notice-title{font-weight:bold}

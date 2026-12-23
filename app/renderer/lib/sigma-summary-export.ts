@@ -1,9 +1,13 @@
+import { XLSX_COLOR } from '../../main/domain/report-palette';
 // Báo cáo Six Sigma dạng bảng: một kỳ để lưu hồ sơ, hoặc nhiều kỳ để so sánh
 // cùng một xét nghiệm. Dùng ExcelJS ở renderer để chạy được cả Electron và
 // bản xem trước trên localhost.
 import type { SigmaLevelResult, SigmaPeriodView, Test } from '../../shared/qc-api';
+import { CHART_INK, CHART_MUTED_TEXT, CHART_SURFACE, SIGMA_CHART_COLORS, chartLevelColor } from './chart-colors';
+import { levelDash } from './qc-marker';
+import { mdcAxis, mdcBounds, mdcMarkers, mdcSectors } from './mdc-layout';
 import { mdcRatios } from './sigma-workflow';
-import { SIGMA_BOUND_LINES, SIGMA_NO_DATA, sigmaGrade, sigmaLineColor } from './sigma-scale';
+import { SIGMA_BOUND_LINES, SIGMA_NO_DATA, formatSigma, sigmaPresentation, sigmaGrade, sigmaLineColor } from './sigma-scale';
 import { safeSheetName } from '../../main/domain/xlsx-sheet-name';
 
 export interface SigmaReportInput {
@@ -38,7 +42,9 @@ export function sigmaOf(level: SigmaLevelResult | undefined): number | null { re
 function periodLabel(period: string): string { return /^\d{4}-\d{2}$/.test(period) ? `${period.slice(5, 7)}/${period.slice(0, 4)}` : period; }
 
 export function teaText(period: SigmaPeriodView): string | number {
-  const values = Array.from(new Set(period.levels.map((level) => level.tea).filter((tea): tea is number => Number.isFinite(tea))));
+  const available = period.levels.map(level => level.tea).filter((tea): tea is number => Number.isFinite(tea));
+  if (available.length && available.length < period.levels.length) return 'Thiếu theo mức';
+  const values = Array.from(new Set(available));
   return values.length === 1 ? values[0] : values.length > 1 ? 'Theo mức QC' : '—';
 }
 
@@ -53,107 +59,243 @@ export const SIGMA_GRADE_LEGEND: ReadonlyArray<{ sample: number; range: string }
   { sample: 3, range: '3 ≤ Sigma < 4' }, { sample: 2, range: 'Sigma < 3' },
 ];
 
-const LEVEL_COLORS = ['#0E4D4A', '#7A4F9A', '#C47D12', '#247C57'];
-const REPORT_TEAL = 'FF215968';
-// Hàng tiêu đề bảng và bảng chú thích theo màu xanh lam trong mẫu báo cáo.
-const SECTION_TEAL = 'FF31869B';
+/** Dùng cùng thang Sigma và thứ tự mức cho mọi nhóm kỳ trên cả hai bản xuất.
+ * Đo chữ trước khi chia nhóm để cột và nhãn đều nằm trọn trong phần của mình. */
+export function drawPeriodCharts(periods: SigmaPeriodView[], levels: number[]) {
+  const charts: { png: string; width: number; height: number; range: string }[] = [];
+  if (typeof document === 'undefined' || !periods.length || !levels.length) return charts;
 
-/** Bề ngang biểu đồ Sigma theo số kỳ: mỗi kỳ khoảng 160px, từ 560 đến 1600px.
- * Trước 06/11/2026 tối thiểu 960px nên một kỳ chỉ còn hai cột nhỏ giữa khung
- * trống. Ảnh Excel và PDF cùng đọc con số này. */
-function periodChartWidth(periodCount: number): number {
-  return Math.max(560, Math.min(1600, 160 * periodCount + 300));
+  const rows = periods.map(period => ({
+    label: periodLabel(period.period),
+    values: levels.map(level => sigmaOf(levelAt(period, level))),
+  }));
+  const values = rows.flatMap(row => row.values).filter((n): n is number => n !== null);
+  if (!values.length) return charts;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return charts;
+
+  const valueFont = 'bold 13px Arial', axisFont = '12px Arial';
+  const labelOf = (value: number) => formatSigma(value, true);
+  const height = 380, top = 46, bottom = height - 40, right = 20, renderScale = 4;
+  const min = Math.min(0, Math.min(...values));
+  const max = Math.max(8, Math.max(...values));
+  const step = Math.max(1, Math.ceil((max - min) / 8));
+  // Làm tròn ra ngoài theo bước chia để giá trị âm nhỏ vẫn có một khoảng dưới mốc 0.
+  const low = Math.floor(min / step) * step;
+  const high = Math.ceil(max / step) * step;
+  // Giữ chỗ cho nhãn ở hai đầu. Nửa âm nằm trên hàng tháng, không tràn xuống dưới.
+  const plotBottom = bottom - (low < 0 ? 24 : 0);
+  const y = (n: number) => plotBottom - (n - low) / (high - low) * (plotBottom - top - 24);
+  const zero = y(0);
+  const ticks = Array.from({ length: (high - low) / step + 1 }, (_, i) => low + i * step);
+
+  ctx.font = axisFont;
+  const left = Math.max(46, ...ticks.map(tick => Math.ceil(ctx.measureText(String(tick)).width) + 18));
+  ctx.font = valueFont;
+  const pitch = Math.max(32, ...values.map(n => Math.ceil(ctx.measureText(labelOf(n)).width) + 10));
+  const groupWidth = pitch * levels.length;
+  const slot = Math.max(96, groupWidth + 20);
+  const capacity = Math.max(1, Math.floor((1080 - left - right) / slot));
+  const parts = Math.ceil(rows.length / capacity);
+  const barWidth = Math.min(36, pitch - 10);
+  const { bands, axis, trendGrid } = SIGMA_CHART_COLORS;
+
+  for (let part = 0; part < parts; part++) {
+    const group = rows.slice(Math.floor(part * rows.length / parts), Math.floor((part + 1) * rows.length / parts));
+    const width = Math.max(620, left + right + slot * group.length);
+    const plotWidth = width - left - right;
+    canvas.width = width * renderScale;
+    canvas.height = height * renderScale;
+    ctx.scale(renderScale, renderScale);
+    ctx.fillStyle = CHART_SURFACE;
+    ctx.fillRect(0, 0, width, height);
+
+    const band = (from: number, to: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(left, from, plotWidth, to - from);
+    };
+    band(top, y(6), bands.high);
+    band(y(6), y(4), bands.good);
+    band(y(4), y(3), bands.borderline);
+    band(y(3), bottom, bands.low);
+
+    const line = (at: number, color: string) => {
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(left, at);
+      ctx.lineTo(width - right, at);
+      ctx.stroke();
+    };
+    ctx.font = axisFont;
+    ctx.fillStyle = CHART_MUTED_TEXT;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for (const tick of ticks) {
+      if (tick !== 0) line(y(tick), trendGrid);
+      ctx.fillText(String(tick), left - 8, y(tick));
+    }
+    ctx.setLineDash([5, 4]);
+    for (const threshold of [3, 6]) line(y(threshold), sigmaLineColor(threshold));
+    ctx.setLineDash([]);
+    ctx.strokeStyle = axis;
+    ctx.beginPath();
+    ctx.moveTo(left, top);
+    ctx.lineTo(left, bottom);
+    ctx.stroke();
+    line(zero, axis);
+
+    ctx.textAlign = 'center';
+    group.forEach((row, i) => {
+      const center = left + (i + .5) * plotWidth / group.length;
+      ctx.font = valueFont;
+      row.values.forEach((value, j) => {
+        if (value == null) return;
+        const x = center - groupWidth / 2 + (j + .5) * pitch;
+        const end = y(value);
+        ctx.fillStyle = chartLevelColor(levels[j]);
+        ctx.fillRect(x - barWidth / 2, Math.min(zero, end), barWidth, Math.abs(end - zero));
+        // Viền trắng tách nhãn khỏi đường lưới và các ngưỡng 3σ, 6σ.
+        const label = labelOf(value), labelY = end + (value < 0 ? 12 : -12);
+        ctx.strokeStyle = CHART_SURFACE;
+        ctx.lineWidth = 3;
+        ctx.lineJoin = 'round';
+        ctx.strokeText(label, x, labelY);
+        ctx.fillStyle = CHART_INK;
+        ctx.fillText(label, x, labelY);
+      });
+      ctx.font = axisFont;
+      ctx.fillStyle = CHART_MUTED_TEXT;
+      ctx.fillText(row.label, center, bottom + 20);
+    });
+    let legendX = left;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = valueFont;
+    for (const level of levels) {
+      const label = `Mức ${level}`;
+      ctx.fillStyle = chartLevelColor(level);
+      ctx.fillRect(legendX, 14, 12, 12);
+      ctx.fillStyle = CHART_INK;
+      ctx.fillText(label, legendX + 18, 25);
+      legendX += 18 + ctx.measureText(label).width + 22;
+    }
+    const range = parts === 1 ? '' : group.length === 1 ? group[0].label : `${group[0].label} – ${group[group.length - 1].label}`;
+    const png = canvas.toDataURL('image/png').split(',')[1];
+    if (png) charts.push({ png, width, height, range });
+  }
+  return charts;
 }
 
-/** Vẽ MỘT biểu đồ nhóm cho toàn bộ mức QC. Canvas được raster hoá 4× để ảnh
- * nhúng trong Excel vẫn rõ khi xem và in ở kích thước báo cáo. */
-export function drawPeriodChart(periods: SigmaPeriodView[], levels: number[]): string | null {
-  if (typeof document === 'undefined' || !periods.length) return null;
-  const values = periods.flatMap((period) => levels.map((level) => sigmaOf(levelAt(period, level))).filter((value): value is number => value != null));
-  if (!values.length) return null;
-  const width = periodChartWidth(periods.length);
-  const height = 420, left = 60, right = 28, top = 42, bottom = 62, renderScale = 4;
-  const chartWidth = width - left - right, chartHeight = height - top - bottom;
-  const maxSigma = Math.max(8, Math.ceil(Math.max(...values) * 1.08));
-  const canvas = document.createElement('canvas'); canvas.width = width * renderScale; canvas.height = height * renderScale;
-  const context = canvas.getContext('2d'); if (!context) return null;
-  context.scale(renderScale, renderScale); context.fillStyle = '#ffffff'; context.fillRect(0, 0, width, height);
-  const y = (value: number) => top + chartHeight - value / maxSigma * chartHeight;
-  [[0, 3, '#f6d9d3'], [3, 4, '#faedc9'], [4, 6, '#e5f0e7'], [6, maxSigma, '#d7eadb']].forEach(([from, to, color]) => {
-    context.fillStyle = String(color); context.fillRect(left, y(Number(to)), chartWidth, y(Number(from)) - y(Number(to)));
-  });
-  context.strokeStyle = '#d5dfdb'; context.lineWidth = 1; context.fillStyle = '#425750'; context.font = '11px Arial'; context.textAlign = 'right';
-  for (let tick = 0; tick <= maxSigma; tick += 2) { const py = y(tick); context.beginPath(); context.moveTo(left, py); context.lineTo(width - right, py); context.stroke(); context.fillText(String(tick), left - 8, py + 4); }
-  [3, 6].forEach((threshold) => { context.strokeStyle = sigmaLineColor(threshold); context.setLineDash([5, 4]); context.beginPath(); context.moveTo(left, y(threshold)); context.lineTo(width - right, y(threshold)); context.stroke(); context.setLineDash([]); });
-  const slot = chartWidth / periods.length;
-  const groupWidth = Math.min(slot * .76, Math.max(58, levels.length * 46));
-  const gap = Math.min(9, Math.max(4, groupWidth * .08));
-  const barWidth = Math.max(12, (groupWidth - gap * Math.max(0, levels.length - 1)) / levels.length);
-  periods.forEach((period, index) => {
-    const groupLeft = left + slot * index + (slot - groupWidth) / 2;
-    levels.forEach((level, levelIndex) => {
-      const sigma = sigmaOf(levelAt(period, level)); if (sigma == null) return;
-      const x = groupLeft + levelIndex * (barWidth + gap), barTop = y(sigma), color = LEVEL_COLORS[levelIndex % LEVEL_COLORS.length];
-      context.fillStyle = color; context.fillRect(x, barTop, barWidth, y(0) - barTop);
-      context.fillStyle = '#173c25'; context.font = 'bold 11px Arial'; context.textAlign = 'center'; context.fillText(sigma.toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), x + barWidth / 2, barTop - 7);
-    });
-    context.fillStyle = '#425750'; context.font = '10px Arial'; context.fillText(periodLabel(period.period), left + slot * index + slot / 2, height - bottom + 18);
-  });
-  context.strokeStyle = '#425750'; context.lineWidth = 1.2; context.beginPath(); context.moveTo(left, top); context.lineTo(left, height - bottom); context.lineTo(width - right, height - bottom); context.stroke();
-  let legendX = left;
-  levels.forEach((level, index) => {
-    const label = `Mức ${level}`;
-    context.fillStyle = LEVEL_COLORS[index % LEVEL_COLORS.length]; context.fillRect(legendX, 14, 12, 12);
-    context.fillStyle = '#425750'; context.font = 'bold 11px Arial'; context.textAlign = 'left'; context.fillText(label, legendX + 18, 24);
-    legendX += 18 + context.measureText(label).width + 24;
-  });
-  return canvas.toDataURL('image/png').split(',')[1] || null;
+function mdcPoints(periods: SigmaPeriodView[], levels: number[]) {
+  return levels.flatMap(level => periods.flatMap((period, periodIndex) => {
+    const levelData = levelAt(period, level);
+    const ratios = levelData ? mdcRatios(levelData) : null;
+    return ratios ? [{ ...ratios, level, periodIndex }] : [];
+  }));
+}
+
+function mdcLayout(periods: SigmaPeriodView[], levels: number[]) {
+  const points = mdcPoints(periods, levels);
+  const width = 760, height = 380, left = 58, right = 18, top = 42, bottom = 50, renderScale = 4;
+  const plotWidth = width - left - right, plotHeight = height - top - bottom;
+  const xAxis = mdcAxis(Math.max(0, ...points.map(point => point.cvRatio)), 60);
+  const yAxis = mdcAxis(Math.max(0, ...points.map(point => point.biasRatio)), 100);
+  const px = (value: number) => left + value / xAxis.max * plotWidth;
+  const py = (value: number) => height - bottom - value / yAxis.max * plotHeight;
+  const groups = mdcMarkers(points, periods.length, px, py);
+  return { points, groups, width, height, left, right, top, bottom, renderScale, plotWidth, plotHeight, xAxis, yAxis, px, py };
+}
+
+export function mdcNotes(periods: SigmaPeriodView[], levels: number[]) {
+  const percent = (value: number) => value.toLocaleString('vi-VN', { maximumFractionDigits: 6 }) + '%';
+  const { groups } = mdcLayout(periods, levels);
+  const notes = groups.filter(group => group.levels.length > 1)
+    .map(group => `Điểm trùng · Mức ${group.levels.join(', ')} · CV/TEa ${percent(group.cvRatio)} · |Bias|/TEa ${percent(group.biasRatio)} · ${group.members.length} kết quả`);
+  const near = new Set(groups.filter(g => g.nearby).map(g => g.nearbyLevels.join(', ')));
+  for (const ids of near) notes.push(`Điểm gần nhau · Mức ${ids} · Đối chiếu từng kỳ trong bảng kết quả.`);
+  return notes;
 }
 
 /** Dùng cùng tỷ lệ CV/TEa và |Bias|/TEa với biểu đồ MDC trong ứng dụng. */
 export function drawMdcChart(periods: SigmaPeriodView[], levels: number[]): string | null {
   if (typeof document === 'undefined') return null;
-  const points = levels.flatMap((level, levelIndex) => periods.flatMap((period, periodIndex) => {
-    const levelData = levelAt(period, level), ratios = levelData ? mdcRatios(levelData) : null;
-    return ratios ? [{ ...ratios, level, levelIndex, periodIndex }] : [];
-  }));
+  const { points, groups, width, height, left, right, top, bottom, renderScale, plotWidth, plotHeight, xAxis, yAxis, px, py } = mdcLayout(periods, levels);
   if (!points.length) return null;
-  const width = 760, height = 380, left = 58, right = 18, top = 42, bottom = 50, renderScale = 4;
-  const plotWidth = width - left - right, plotHeight = height - top - bottom;
-  const axis = (observed: number, floor: number) => {
-    const target = Math.max(floor, observed), raw = target / 6;
-    const pow = Math.pow(10, Math.floor(Math.log10(raw || 1)));
-    const step = [1, 2, 2.5, 5, 10].map((multiplier) => multiplier * pow).find((candidate) => candidate >= raw) ?? 10 * pow;
-    return { max: Math.ceil(target / step) * step, step };
-  };
-  const xAxis = axis(Math.max(0, ...points.map((point) => point.cvRatio)), 60);
-  const yAxis = axis(Math.max(0, ...points.map((point) => point.biasRatio)), 100);
-  const ticks = ({ max, step }: { max: number; step: number }) => Array.from({ length: Math.round(max / step) + 1 }, (_, index) => Number((index * step).toFixed(4)));
-  const px = (value: number) => left + value / xAxis.max * plotWidth;
-  const py = (value: number) => height - bottom - value / yAxis.max * plotHeight;
   const canvas = document.createElement('canvas'); canvas.width = width * renderScale; canvas.height = height * renderScale;
   const context = canvas.getContext('2d'); if (!context) return null;
-  context.scale(renderScale, renderScale); context.fillStyle = '#ffffff'; context.fillRect(0, 0, width, height);
-  context.fillStyle = '#ffffff'; context.strokeStyle = '#dce3e9'; context.strokeRect(left, top, plotWidth, plotHeight);
-  context.strokeStyle = '#e5ecef'; context.lineWidth = .7; context.fillStyle = '#70818d'; context.font = '10px Arial'; context.textAlign = 'right';
-  ticks(yAxis).forEach((value) => { const y = py(value); context.beginPath(); context.moveTo(left, y); context.lineTo(width - right, y); context.stroke(); context.fillText(value.toLocaleString('vi-VN'), left - 7, y + 3); });
-  context.textAlign = 'center'; ticks(xAxis).forEach((value) => context.fillText(value.toLocaleString('vi-VN'), px(value), height - bottom + 15));
-  context.save(); context.beginPath(); context.rect(left, top, plotWidth, plotHeight); context.clip();
-  SIGMA_BOUND_LINES.forEach(([sigma, color]) => {
-    const endX = Math.min(xAxis.max, 100 / sigma), endY = 100 - sigma * endX;
-    context.strokeStyle = color; context.lineWidth = 1; context.beginPath(); context.moveTo(px(0), py(100)); context.lineTo(px(endX), py(endY)); context.stroke();
-  });
-  levels.forEach((level, levelIndex) => {
-    const series = points.filter((point) => point.level === level).sort((a, b) => a.periodIndex - b.periodIndex);
-    if (series.length > 1) { context.strokeStyle = LEVEL_COLORS[levelIndex % LEVEL_COLORS.length]; context.globalAlpha = .35; context.setLineDash([3, 3]); context.beginPath(); series.forEach((point, index) => index ? context.lineTo(px(point.cvRatio), py(point.biasRatio)) : context.moveTo(px(point.cvRatio), py(point.biasRatio))); context.stroke(); context.setLineDash([]); context.globalAlpha = 1; }
-    series.forEach((point, index) => { context.fillStyle = LEVEL_COLORS[levelIndex % LEVEL_COLORS.length]; context.beginPath(); context.arc(px(point.cvRatio), py(point.biasRatio), index === series.length - 1 ? 5 : 3.5, 0, Math.PI * 2); context.fill(); context.strokeStyle = '#ffffff'; context.lineWidth = 1.2; context.stroke(); });
-  });
+  context.scale(renderScale, renderScale); context.fillStyle = CHART_SURFACE; context.fillRect(0, 0, width, height);
+  context.fillStyle = CHART_SURFACE; context.strokeStyle = SIGMA_CHART_COLORS.frame; context.strokeRect(left, top, plotWidth, plotHeight);
+  context.strokeStyle = SIGMA_CHART_COLORS.mdcGrid; context.lineWidth = .7; context.fillStyle = CHART_MUTED_TEXT; context.font = '10px Arial'; context.textAlign = 'right';
+  yAxis.ticks.forEach((value) => { const y = py(value); context.beginPath(); context.moveTo(left, y); context.lineTo(width - right, y); context.stroke(); context.fillText(value.toLocaleString('vi-VN'), left - 7, y + 3); });
+  context.textAlign = 'center'; xAxis.ticks.forEach((value) => context.fillText(value.toLocaleString('vi-VN'), px(value), height - bottom + 15));
+
+  context.font = 'bold 10px Arial';
+  const bounds = mdcBounds(SIGMA_BOUND_LINES, px, py, 10, groups, text => context.measureText(text).width);
+  context.save();
+  context.beginPath(); context.rect(left, top, plotWidth, plotHeight); context.clip();
+  for (const { color, endX, endY } of bounds) {
+    context.strokeStyle = color; context.lineWidth = 1;
+    context.beginPath(); context.moveTo(px(0), py(100)); context.lineTo(endX, endY); context.stroke();
+  }
+  for (const level of levels) {
+    const series = points.filter(point => point.level === level);
+    if (series.length < 2) continue;
+    context.strokeStyle = chartLevelColor(level);
+    context.lineWidth = 1.4;
+    context.setLineDash(levelDash(level - 1));
+    context.beginPath();
+    series.forEach((point, index) => index ? context.lineTo(px(point.cvRatio), py(point.biasRatio)) : context.moveTo(px(point.cvRatio), py(point.biasRatio)));
+    context.stroke();
+  }
   context.restore();
-  SIGMA_BOUND_LINES.forEach(([sigma, color]) => { const endX = Math.min(xAxis.max, 100 / sigma), endY = 100 - sigma * endX; context.fillStyle = color; context.font = 'bold 10px Arial'; context.textAlign = 'left'; context.fillText(`${sigma}σ`, px(endX) + 4, py(endY) - 5); });
-  context.strokeStyle = '#42515b'; context.lineWidth = .9; context.beginPath(); context.moveTo(left, height - bottom); context.lineTo(width - right, height - bottom); context.moveTo(left, top); context.lineTo(left, height - bottom); context.stroke();
+  context.textAlign = 'center';
+  context.lineJoin = 'round';
+  context.strokeStyle = CHART_SURFACE;
+  context.lineWidth = 3;
+  for (const { label, x, y, color } of bounds) {
+    context.strokeText(label, x, y);
+    context.fillStyle = color;
+    context.fillText(label, x, y);
+  }
+  context.strokeStyle = SIGMA_CHART_COLORS.axis; context.lineWidth = .9;
+  context.beginPath(); context.moveTo(left, top); context.lineTo(left, height - bottom); context.lineTo(width - right, height - bottom); context.stroke();
+
+  // Vẽ điểm sau khi bỏ vùng cắt và vẽ trục để giữ trọn cả điểm ở góc.
+  for (const { x, y, levels: ids, radius } of groups) {
+    for (const { level, start, end } of mdcSectors(ids)) {
+      context.fillStyle = chartLevelColor(level);
+      context.beginPath();
+      if (ids.length > 1) context.moveTo(x, y);
+      context.arc(x, y, radius, start, end);
+      context.fill();
+    }
+    context.beginPath(); context.arc(x, y, radius, 0, 2 * Math.PI);
+    context.strokeStyle = CHART_SURFACE; context.lineWidth = 1.2; context.stroke();
+  }
+  // Vòng chia màu cho biết có điểm kề bên. Tâm điểm vẫn nằm đúng số đo.
+  for (const g of groups) {
+    if (!g.nearby || g.nearbyLevels.length < 2) continue;
+    context.lineWidth = 2;
+    for (const { level, start, end } of mdcSectors(g.nearbyLevels)) {
+      context.strokeStyle = chartLevelColor(level);
+      context.beginPath(); context.arc(g.x, g.y, g.radius + 1.5, start, end); context.stroke();
+    }
+  }
+  context.textAlign = 'left';
   let legendX = left;
-  levels.forEach((level, index) => { const label = `Mức ${level}`; context.fillStyle = LEVEL_COLORS[index % LEVEL_COLORS.length]; context.fillRect(legendX, 14, 11, 11); context.fillStyle = '#425750'; context.font = 'bold 10px Arial'; context.fillText(label, legendX + 16, 24); legendX += 16 + context.measureText(label).width + 18; });
-  context.fillStyle = '#40515c'; context.font = 'bold 10px Arial'; context.textAlign = 'center'; context.fillText('CV / TEA (%)', left + plotWidth / 2, height - 7);
+  for (const level of levels) {
+    const label = `Mức ${level}`;
+    context.strokeStyle = chartLevelColor(level);
+    context.lineWidth = 2.5;
+    context.setLineDash(levelDash(level - 1));
+    context.beginPath(); context.moveTo(legendX, 20); context.lineTo(legendX + 28, 20); context.stroke();
+    context.fillStyle = CHART_INK;
+    context.fillText(label, legendX + 34, 24);
+    legendX += 34 + context.measureText(label).width + 18;
+  }
+  context.setLineDash([]);
+  context.fillStyle = SIGMA_CHART_COLORS.axisText; context.font = 'bold 10px Arial'; context.textAlign = 'center'; context.fillText('CV / TEA (%)', left + plotWidth / 2, height - 7);
   context.save(); context.translate(14, top + plotHeight / 2); context.rotate(-Math.PI / 2); context.fillText('|BIAS| / TEA (%)', 0, 0); context.restore();
   return canvas.toDataURL('image/png').split(',')[1] || null;
 }
@@ -180,19 +322,25 @@ export async function exportSigmaReportXlsx(input: SigmaReportInput): Promise<st
     const sheet = workbook.addWorksheet(safeSheetName(sheetName), { views: [{ state: 'frozen', ySplit: 3, activeCell: 'A4', showGridLines: false }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: .25, right: .25, top: .35, bottom: .35, header: .2, footer: .2 } } });
     const title = onePeriod ? `BÁO CÁO THEO DÕI SIX SIGMA – KỲ ${displayedPeriod}` : 'BÁO CÁO TỔNG HỢP THEO DÕI SIX SIGMA – SO SÁNH CÁC KỲ';
     sheet.mergeCells(`A1:${lastName}1`); sheet.getCell('A1').value = title;
-    sheet.getCell('A1').font = { name: 'Arial', size: 13, bold: true, color: { argb: 'FFFFFFFF' } }; sheet.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: REPORT_TEAL } }; sheet.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' }; sheet.getRow(1).height = 28;
+    sheet.getCell('A1').font = { name: 'Arial', size: 13, bold: true, color: { argb: XLSX_COLOR.paper } }; sheet.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XLSX_COLOR.sigmaHead } }; sheet.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' }; sheet.getRow(1).height = 28;
     sheet.mergeCells(`A2:${lastName}2`); sheet.getCell('A2').value = `Xét nghiệm: ${input.test.name}${input.test.unit ? ` (${input.test.unit})` : ''}${input.instrumentName ? ` · Máy: ${input.instrumentName}` : ''} · Xuất ngày ${currentDate()} · ${periods.length} kỳ`;
-    sheet.getCell('A2').font = { name: 'Arial', size: 9, color: { argb: 'FF40515C' }, italic: true }; sheet.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' }; sheet.getRow(2).height = 17;
+    sheet.getCell('A2').font = { name: 'Arial', size: 9, color: { argb: XLSX_COLOR.sigmaSubtitle }, italic: true }; sheet.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' }; sheet.getRow(2).height = 17;
     const headers = ['Xét nghiệm', onePeriod ? 'Kỳ' : 'Kỳ đánh giá', 'TEa (%)'];
     levels.forEach((level) => headers.push(`Mức ${level}\nSigma`, `Mức ${level}\nXếp loại`, `Mức ${level}\nCV (%)`, `Mức ${level}\nBias (%)`, `Mức ${level}\nDPMO (quy đổi, dịch 1,5σ)`, `Mức ${level}\nYield (%)`, `Mức ${level}\nThiết kế QC`));
     const header = sheet.getRow(3); header.values = headers; header.height = 40;
-    header.eachCell({ includeEmpty: true }, (cell) => { cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: SECTION_TEAL } }; cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; cell.border = { top: { style: 'thin', color: { argb: 'FFB8D1C0' } }, bottom: { style: 'thin', color: { argb: 'FFB8D1C0' } }, left: { style: 'thin', color: { argb: 'FFB8D1C0' } }, right: { style: 'thin', color: { argb: 'FFB8D1C0' } } }; });
+    header.eachCell({ includeEmpty: true }, (cell) => { cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: XLSX_COLOR.paper } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XLSX_COLOR.sigmaHead } }; cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; cell.border = { top: { style: 'thin', color: { argb: XLSX_COLOR.sigmaHeadBorder } }, bottom: { style: 'thin', color: { argb: XLSX_COLOR.sigmaHeadBorder } }, left: { style: 'thin', color: { argb: XLSX_COLOR.sigmaHeadBorder } }, right: { style: 'thin', color: { argb: XLSX_COLOR.sigmaHeadBorder } } }; });
     periods.forEach((period, index) => {
       const row = sheet.getRow(index + 4); const values: (string | number)[] = [onePeriod || index === 0 ? input.test.name : '', periodLabel(period.period), teaText(period)];
       levels.forEach((level) => { const item = levelAt(period, level), sigma = sigmaOf(item), grade = zone(sigma); values.push(numberOrBlank(sigma), sigma == null ? 'Chưa đủ dữ liệu' : grade.label, numberOrBlank(item?.cv), numberOrBlank(item?.biasEqa), numberOrBlank(item?.sigma?.dpmo), numberOrBlank(item?.sigma?.yieldPercent), qcDesign(item)); });
       row.values = values; row.height = 24;
-      row.eachCell({ includeEmpty: true }, (cell) => { cell.font = { name: 'Arial', size: 9, color: { argb: 'FF233640' } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: index % 2 ? 'FFFFFFFF' : 'FFF2F7F4' } }; cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; cell.border = { bottom: { style: 'thin', color: { argb: 'FFD0DED5' } }, left: { style: 'thin', color: { argb: 'FFD0DED5' } }, right: { style: 'thin', color: { argb: 'FFD0DED5' } } }; });
-      row.getCell(1).font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF173C25' } }; row.getCell(1).alignment = { horizontal: 'left', vertical: 'middle' };
+      // Giữ bố cục báo cáo và cho phép đối chiếu TEa thực dùng của từng mức.
+      if (typeof values[2] === 'string' && period.levels.length) {
+        row.getCell(3).note = period.levels.map(level =>
+          'Mức ' + level.level + ': ' + (level.tea == null ? 'Chưa có TEa' : level.tea.toFixed(2) + '%')
+        ).join('\n');
+      }
+      row.eachCell({ includeEmpty: true }, (cell) => { cell.font = { name: 'Arial', size: 9, color: { argb: XLSX_COLOR.sigmaText } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: index % 2 ? XLSX_COLOR.paper : XLSX_COLOR.sigmaStripe } }; cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; cell.border = { bottom: { style: 'thin', color: { argb: XLSX_COLOR.sigmaBorder } }, left: { style: 'thin', color: { argb: XLSX_COLOR.sigmaBorder } }, right: { style: 'thin', color: { argb: XLSX_COLOR.sigmaBorder } } }; });
+      row.getCell(1).font = { name: 'Arial', size: 9, bold: true, color: { argb: XLSX_COLOR.sigmaAssay } }; row.getCell(1).alignment = { horizontal: 'left', vertical: 'middle' };
       levels.forEach((level, levelIndex) => { const sigmaColumn = baseColumns + levelIndex * columnsPerLevel + 1, gradeColumn = sigmaColumn + 1, grade = zone(sigmaOf(levelAt(period, level))); [sigmaColumn, gradeColumn].forEach((column) => { row.getCell(column).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: grade.fill } }; row.getCell(column).font = { name: 'Arial', size: 9, bold: true, color: { argb: grade.ink } }; }); });
     });
     if (!onePeriod && periods.length > 1) {
@@ -201,13 +349,23 @@ export async function exportSigmaReportXlsx(input: SigmaReportInput): Promise<st
       assayCell.alignment = { horizontal: 'left', vertical: 'middle' };
       assayCell.fill = { type: 'pattern', pattern: 'none' };
     }
-    const widths = [26, 13, 10]; levels.forEach(() => widths.push(10, 20, 10, 13, 12, 11, 15)); widths.forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
-    for (let row = 4; row <= periods.length + 3; row++) { levels.forEach((_, index) => { const start = baseColumns + index * columnsPerLevel + 1; [start, start + 2, start + 3, start + 5].forEach((column) => { sheet.getCell(row, column).numFmt = '0.00'; }); sheet.getCell(row, start + 4).numFmt = '#,##0'; }); if (typeof sheet.getCell(row, 3).value === 'number') sheet.getCell(row, 3).numFmt = '0.00'; }
+    const widths = [26, 13, 15]; levels.forEach(() => widths.push(10, 20, 10, 13, 12, 11, 15)); widths.forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
+    for (let row = 4; row <= periods.length + 3; row++) {
+      levels.forEach((_, index) => {
+        const start = baseColumns + index * columnsPerLevel + 1;
+        const cell = sheet.getCell(row, start);
+        if (typeof cell.value === 'number') cell.numFmt = sigmaPresentation(cell.value).numFmt;
+        for (const offset of [2, 3, 5]) sheet.getCell(row, start + offset).numFmt = '0.00';
+        const dpmo = sheet.getCell(row, start + 4);
+        dpmo.numFmt = typeof dpmo.value === 'number' && dpmo.value < 10 ? '0.00' : '#,##0';
+      });
+      if (typeof sheet.getCell(row, 3).value === 'number') sheet.getCell(row, 3).numFmt = '0.00';
+    }
     const legendStart = periods.length + 5;
     sheet.mergeCells(`A${legendStart}:C${legendStart}`);
     sheet.getCell(`A${legendStart}`).value = 'GIẢI THÍCH BẬC SIGMA';
-    sheet.getCell(`A${legendStart}`).font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
-    sheet.getCell(`A${legendStart}`).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: SECTION_TEAL } };
+    sheet.getCell(`A${legendStart}`).font = { name: 'Arial', size: 10, bold: true, color: { argb: XLSX_COLOR.paper } };
+    sheet.getCell(`A${legendStart}`).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XLSX_COLOR.sigmaHead } };
     sheet.getCell(`A${legendStart}`).alignment = { horizontal: 'center', vertical: 'middle' };
     sheet.getRow(legendStart).height = 22;
     const legend = SIGMA_GRADE_LEGEND;
@@ -221,39 +379,45 @@ export async function exportSigmaReportXlsx(input: SigmaReportInput): Promise<st
       for (let column = 1; column <= 3; column++) {
         const cell = sheet.getCell(row, column);
         cell.border = {
-          top: { style: 'thin', color: { argb: 'FFD6E2DA' } }, bottom: { style: 'thin', color: { argb: 'FFD6E2DA' } },
-          left: { style: 'thin', color: { argb: 'FFD6E2DA' } }, right: { style: 'thin', color: { argb: 'FFD6E2DA' } },
+          top: { style: 'thin', color: { argb: XLSX_COLOR.sigmaLegendBorder } }, bottom: { style: 'thin', color: { argb: XLSX_COLOR.sigmaLegendBorder } },
+          left: { style: 'thin', color: { argb: XLSX_COLOR.sigmaLegendBorder } }, right: { style: 'thin', color: { argb: XLSX_COLOR.sigmaLegendBorder } },
         };
       }
       const labelCell = sheet.getCell(row, 1), explanationCell = sheet.getCell(row, 2);
       labelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: grade.fill } };
       labelCell.font = { name: 'Arial', size: 10, bold: true, color: { argb: grade.ink } };
       labelCell.alignment = { horizontal: 'center', vertical: 'middle' };
-      explanationCell.font = { name: 'Arial', size: 10, color: { argb: 'FF40515C' } };
+      explanationCell.font = { name: 'Arial', size: 10, color: { argb: XLSX_COLOR.sigmaSubtitle } };
       explanationCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
     });
     let chartRow = legendStart + legend.length + 3;
-    const sigmaChart = drawPeriodChart(periods, levels);
-    if (sigmaChart) {
+    for (const { png, width, height, range } of drawPeriodCharts(periods, levels)) {
       sheet.mergeCells(chartRow, 1, chartRow, lastColumn);
-      sheet.getCell(chartRow, 1).value = 'BIỂU ĐỒ SIGMA – SO SÁNH CÁC MỨC QC';
-      sheet.getCell(chartRow, 1).font = { name: 'Arial', size: 10, bold: true, color: { argb: REPORT_TEAL } };
-      const image = workbook.addImage({ base64: sigmaChart, extension: 'png' });
-      sheet.addImage(image, { tl: { col: 0, row: chartRow }, ext: { width: periodChartWidth(periods.length), height: 420 } });
-      chartRow += 23;
+      sheet.getCell(chartRow, 1).value = 'BIỂU ĐỒ SIGMA – SO SÁNH CÁC MỨC QC' + (range ? ' · ' + range : '');
+      sheet.getCell(chartRow, 1).font = { name: 'Arial', size: 10, bold: true, color: { argb: XLSX_COLOR.sigmaHead } };
+      const image = workbook.addImage({ base64: png, extension: 'png' });
+      sheet.addImage(image, { tl: { col: 0, row: chartRow }, ext: { width, height } });
+      // Excel tính chiều cao hàng bằng point, kích thước ảnh bằng pixel ở 96 dpi.
+      chartRow += Math.ceil(height * 72 / 96 / sheet.properties.defaultRowHeight) + 2;
     }
     const mdcChart = drawMdcChart(periods, levels);
     if (mdcChart) {
       sheet.mergeCells(chartRow, 1, chartRow, lastColumn);
       sheet.getCell(chartRow, 1).value = 'BIỂU ĐỒ QUYẾT ĐỊNH PHƯƠNG PHÁP (MDC)';
-      sheet.getCell(chartRow, 1).font = { name: 'Arial', size: 10, bold: true, color: { argb: REPORT_TEAL } };
+      sheet.getCell(chartRow, 1).font = { name: 'Arial', size: 10, bold: true, color: { argb: XLSX_COLOR.sigmaHead } };
       const image = workbook.addImage({ base64: mdcChart, extension: 'png' });
       sheet.addImage(image, { tl: { col: 0, row: chartRow }, ext: { width: 760, height: 380 } });
+      chartRow += Math.ceil(380 * 72 / 96 / sheet.properties.defaultRowHeight) + 2;
+      for (const note of mdcNotes(periods, levels)) {
+        sheet.mergeCells(chartRow, 1, chartRow, lastColumn);
+        const cell = sheet.getCell(chartRow, 1);
+        cell.value = note;
+        cell.font = { name: 'Arial', size: 10, color: { argb: XLSX_COLOR.sigmaHead } };
+        chartRow++;
+      }
     }
     const bytes = await workbook.xlsx.writeBuffer();
     download(bytes, onePeriod ? `Báo cáo Six Sigma - Kỳ ${displayedPeriod.replace('/', '-')}.xlsx` : `Báo cáo tổng hợp Six Sigma - ${input.test.name}.xlsx`);
     return null;
   } catch (error) { return error instanceof Error ? error.message : 'Không tạo được báo cáo Six Sigma.'; }
 }
-
-

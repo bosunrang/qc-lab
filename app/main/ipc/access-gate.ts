@@ -34,14 +34,14 @@ const CHANNEL_PAGES: Readonly<Record<string, readonly string[]>> = {
   'auth:listUsers': ['users'], 'auth:createUser': ['users'], 'auth:updateUser': ['users'], 'auth:deleteUser': ['users'],
   'auth:resetPassword': ['users'], 'auth:setNceCapabilities': ['users'],
   'entry:addPoint': ['entry'], 'entry:voidPoint': ['entry'], 'entry:setDayNote': ['entry'],
-  'entry:voidPointAssessment': ['entry'], 'entry:getWindow': ['entry'],
+  'entry:voidPointAssessment': ['entry'], 'entry:getWindow': ['entry'], 'entry:getMachineQcDay': ['dash'],
   'entry:applyLabRange': ['entry'], 'entry:revertManufacturerRange': ['entry'], 'entry:rangeCandidate': ['entry'],
   'westgard:saveRuleAction': ['manage'], 'westgard:saveRuleSetting': ['westgard'], 'westgard:resetRuleSettings': ['westgard'],
-  'westgard:listPreviousLotLevels': ['westgard'],
+  'westgard:listPreviousLotLevels': ['westgard'], 'westgard:printForm': ['westgard'],
   // Tổng quan và Báo cáo đọc tóm tắt NCE; Cài đặt sửa cấu hình NCE.
   'nce:list': [], 'nce:getConfig': ['settings'], 'nce:saveConfig': ['settings'],
-  // Six Sigma và Ngoại kiểm in báo cáo theo biểu mẫu dùng chung.
-  'report:getTemplateSettings': ['report', 'sigma', 'eqa'],
+  // Các trang xuất báo cáo được đọc biểu mẫu chung, quyền sửa vẫn thuộc quản trị viên.
+  'report:getTemplateSettings': ['report', 'sigma', 'eqa', 'inventory'],
   // Tổng quan nhắc hạn nộp ngoại kiểm.
   'eqa:listSchedule': ['eqa', 'dash'],
   'settings:saveLabProfile': ['settings'], 'settings:enableOperationMode': ['settings'],
@@ -55,8 +55,7 @@ const CHANNEL_PAGES: Readonly<Record<string, readonly string[]>> = {
 /** Cả nhóm kênh thuộc một trang. `config:list*` đọc danh mục cho mọi trang
  * nên không thuộc nhóm; các thao tác `config:` khác là việc của Cấu hình chung. */
 const PREFIX_PAGES: readonly (readonly [string, readonly string[]])[] = [
-  ['audit:', ['audit']], ['sigma:', ['sigma']], ['reagent:', ['reagent']], ['eqa:', ['eqa']],
-  ['method:', ['method']],
+  ['audit:', ['audit']], ['sigma:', ['sigma']], ['inventory:', ['inventory']], ['reagent:', ['reagent']], ['eqa:', ['eqa']],
   ['nce:', ['actions']], ['report:', ['report']],
 ];
 

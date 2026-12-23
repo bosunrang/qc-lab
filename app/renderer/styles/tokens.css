@@ -6,7 +6,7 @@
    File này có 3 lớp, đọc từ trên xuống:
      1. Primitive  — dải màu, thang chữ, lưới khoảng cách. Màu thô KHÔNG dùng ở
                      CSS trang; các thang (--text-*, --weight-*, --leading-*,
-                     --space-*, --radius-*) thì dùng trực tiếp.
+                     --space-*, --tracking-*, --radius-*) thì dùng trực tiếp.
      2. Vai trò    — surface/border/text/accent/trạng thái. ĐÂY là màu được dùng.
      3. Component  — kích thước dùng chung của control/panel/bảng/modal.
    Lớp 4 "bí danh tạm" (91 tên, 820 chỗ dùng) đã xoá ngày 2026-09-25; không
@@ -14,7 +14,7 @@
 
    Ba quy tắc không thương lượng:
      · Không viết hex trực tiếp ngoài Lớp 1.
-     · Không dùng độ đậm ngoài 400/500/600/700 (chỉ 4 weight font được nạp).
+     · Dùng token độ đậm theo vai trò. Chỉ thang gốc và @font-face ghi số.
      · Không dùng khoảng cách lẻ ngoài thang --space-*.
    Cả ba đều được khoá bằng app/tests/design-system.test.mjs. */
 
@@ -35,11 +35,13 @@
      Mọi mã nằm tập trung tại đây; CSS trang chỉ được dùng token vai trò.
      ═══════════════════════════════════════════════════════════════════ */
   --white:#ffffff;
+  --black:#000000;
   --gray-25:#fbfcfd;
   --gray-50:#f5f8fa;
   --gray-100:#edf2f4;
   --gray-200:#dce5e9;
   --gray-300:#c5d1d7;
+  --gray-500:#6f818a;
   --gray-600:#536a76;
   --gray-900:#172b35;
   --navy-950:#14242e;
@@ -57,6 +59,7 @@
   --teal-600:#086871;
   --teal-700:#07545c;
 
+  --green-600:#138056;
   --blue-100:#e9f2f8;
   --blue-300:#aacadd;
   --blue-500:#3b759b;
@@ -78,7 +81,6 @@
   --ink-body:#344b55;
   --ink-button:#263f49;
   --ink-accent:#0b5f66;
-  --ink-disabled:#6f818a;
   --ink-readonly:#4a626e;
   --ink-archived:#8a5550;
   --ink-filter:#36535f;
@@ -86,12 +88,12 @@
   --ink-filter-count:#4f6874;
 
   /* Bề mặt tối của sidebar là hệ màu độc lập với vùng nội dung. */
+  --naviva-navy:#161e4d;
   --dark-text:#d3dee4;
   --dark-text-muted:#9fb2bc;
   --dark-text-link:#c9d7de;
   --dark-accent:#6ccfc2;
   --dark-accent-bar:#2fb3a6;   /* thanh dọc của mục đang mở — KHÁC màu icon */
-  --dark-surface-active:#1c2e38;
   --dark-tooltip:#183641;
   --dark-line:#294b58;
   --dark-on-light:#dde8ec;
@@ -103,7 +105,6 @@
   --scrollbar-thumb-base:#a4b3bb;
   --auth-overlay-to:#183a46;
   --shadow-ink-faint:rgba(23,43,53,.055);
-  --shadow-ink-soft:rgba(23,43,53,.09);
   --shadow-ink-medium:rgba(23,43,53,.16);
 
   /* Biểu đồ Levey–Jennings/CUSUM: dải nền và điểm loại bỏ đậm hơn nền trạng
@@ -112,7 +113,13 @@
   --chart-green-100:#e8f6ef;
   --chart-yellow-100:#fff3cf;
   --chart-red-150:#f9d6d5;
+  --chart-red-400:#bd5550;
   --chart-red-600:#c5221f;
+  --chart-purple-600:#7a4f9a;
+  --chart-amber-600:#a86005;
+  --chart-green-600:#39752f;
+  --chart-blue-600:#3658a7;
+  --chart-rose-600:#a34268;
 
   /* Thang đọc: nội dung 14px, bảng/nhãn 13.5px, chữ phụ 13px — chữ đọc không
      xuống dưới 13px. Bí danh cũ --text-2xs đã xoá ngày 04/12/2026. */
@@ -141,11 +148,24 @@
   --space-0:0;
   --space-0-5:2px;  --space-1:4px;    --space-1-5:6px;  --space-2:8px;
   --space-2-5:10px; --space-3:12px;   --space-3-5:14px; --space-4:16px;
-  --space-5:20px;   --space-6:24px;   --space-8:32px;
+  --space-5:20px;   --space-6:24px;   --space-7:28px; --space-8:32px;
+  /* Chừa chỗ cho nút cây, nút đóng và lề cuối trang. */
+  --space-10:40px;  --space-14:56px;  --space-16:64px;
+
+  /* Giãn chữ theo cỡ hiển thị. Tiêu đề bảng và nhãn in hoa có vai trò riêng. */
+  --tracking-display:-.03em;
+  --tracking-tight:-.02em;
+  --tracking-heading:-.01em;
+  --tracking-label:.01em;
 
   /* Bo góc: một bậc thống nhất 8px; pill giữ nguyên vì là hình dạng, không
      phải một biến thể của góc bo. */
-  --radius-xs:8px; --radius-sm:8px; --radius-md:8px; --radius-lg:8px; --radius-full:999px;
+  --radius-marker:2px;
+  --radius-md:8px;
+  --radius-xs:var(--radius-md);
+  --radius-sm:var(--radius-md);
+  --radius-lg:var(--radius-md);
+  --radius-full:999px;
 
   --font-sans:"Manrope",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
 
@@ -156,11 +176,16 @@
   --surface-page:var(--canvas);
   --surface:var(--white);
   --surface-subtle:var(--gray-25);
-  --surface-section-header:var(--gray-50);
+  --surface-muted:var(--gray-50);
+  --surface-page-header:var(--white);
+  --surface-section-header:var(--surface-subtle);
   --surface-sunken:var(--gray-100);
   --surface-inverse:var(--gray-900);
   --surface-inverse-soft:var(--dark-tooltip);
   --surface-overlay:color-mix(in srgb,var(--navy-950) 55%,transparent);
+  --surface-drawer-overlay:color-mix(in srgb,var(--surface-overlay) 58%,transparent);
+  /* Khung phân tích vẫn cho thao tác trên bảng z bên cạnh. */
+  --surface-interactive-overlay:color-mix(in srgb,var(--surface-inverse) 8%,transparent);
   --surface-auth:var(--auth-overlay-to);
 
   --border-subtle:var(--gray-200);
@@ -169,31 +194,30 @@
   /* Bề mặt có ranh giới dùng viền 1px rõ; đường chia nội bộ nhẹ hơn. */
   --surface-border:var(--border);
   --surface-divider:var(--border-subtle);
-  --shadow-panel:0 1px 2px var(--shadow-ink-faint),0 10px 28px var(--shadow-ink-faint);
+  --status-stripe-width:3px;
+  /* Khung trang phân cách bằng viền. Chỉ các lớp nổi cần bóng rộng. */
+  --shadow-panel:0 1px 2px color-mix(in srgb,var(--gray-900) 3%,transparent);
   --shadow-floating:0 18px 54px var(--shadow-ink-medium);
-  --shadow-dialog:0 28px 80px color-mix(in srgb,var(--gray-900) 32%,transparent),0 2px 8px color-mix(in srgb,var(--gray-900) 8%,transparent);
+  --shadow-dialog:0 14px 38px -7px color-mix(in srgb,var(--gray-900) 16%,transparent),0 3px 9px -3px color-mix(in srgb,var(--gray-900) 12%,transparent);
   --shadow-popover:0 18px 42px color-mix(in srgb,var(--gray-900) 22%,transparent);
-  --shadow-menu:0 14px 32px color-mix(in srgb,var(--gray-900) 20%,transparent);
   --shadow-tooltip:0 12px 28px color-mix(in srgb,var(--gray-900) 22%,transparent);
   --shadow-tooltip-compact:0 8px 22px color-mix(in srgb,var(--gray-900) 22%,transparent);
   --shadow-control-hover:0 2px 8px color-mix(in srgb,var(--accent) 8%,transparent);
-  /* Bóng của control, nút và khung chrome. Trước 2026-09-25 các giá trị này
-     viết tay ngay trong app.css; ba bóng "0 1px 2px" (ô nhập .055, thẻ người
-     dùng .05, thanh tab Cấu hình .035) gộp thành một --shadow-control. */
   --shadow-control:0 1px 2px var(--shadow-ink-faint);
-  --shadow-button:0 1px 2px var(--shadow-ink-soft);
+  --shadow-button:none;
   --shadow-button-hover:0 4px 12px color-mix(in srgb,var(--accent) 22%,transparent);
   --shadow-button-hover-neutral:0 3px 10px var(--shadow-ink-faint);
   --shadow-button-hover-danger:0 4px 12px color-mix(in srgb,var(--danger-accent) 22%,transparent);
-  --shadow-sidebar:6px 0 24px var(--shadow-ink-faint);
-  --shadow-page-head:0 4px 18px var(--shadow-ink-faint);
-  --shadow-brand:0 8px 20px color-mix(in srgb,var(--accent) 24%,transparent);
+  --shadow-sidebar:none;
+  --shadow-page-head:none;
+  --shadow-brand:0 6px 18px color-mix(in srgb,var(--gray-900) 16%,transparent);
   --control-inset-highlight:inset 0 1px 0 color-mix(in srgb,var(--white) 92%,transparent);
 
   --text-primary:var(--gray-900);
+  --text-high-contrast:var(--black);
   --text-secondary:var(--ink-body);
   --text-tertiary:var(--gray-600);
-  --text-disabled:var(--ink-disabled);
+  --text-disabled:var(--gray-500);
 
   --accent:var(--teal-500);
   --accent-hover:var(--teal-600);
@@ -219,10 +243,14 @@
   --info-text:var(--blue-600);       --info-surface:var(--blue-100);
   --info-border:var(--blue-300);     --info-accent:var(--blue-500);
   --warning-text:var(--amber-600);   --warning-surface:var(--amber-100);
+  --warning-surface-hover:color-mix(in srgb,var(--warning-accent) 12%,var(--warning-surface));
   --warning-border:var(--amber-300); --warning-accent:var(--amber-500);
   --danger-text:var(--red-600);      --danger-surface:var(--red-100);
   --danger-border:var(--red-300);    --danger-accent:var(--red-500);
   --danger-border-soft:var(--red-200);
+  --button-danger-bg:var(--red-600);
+  --button-danger-hover-bg:var(--button-danger-bg);
+  --button-danger-active-bg:var(--button-danger-bg);
   --neutral-text:var(--gray-600);    --neutral-surface:var(--gray-100);
   --neutral-border:var(--gray-200);  --neutral-accent:var(--gray-600);
 
@@ -232,21 +260,37 @@
   --chart-band-warn:var(--chart-yellow-100);  /* 2–3SD */
   --chart-band-reject:var(--chart-red-150);   /* ngoài 3SD */
   --chart-point-reject:var(--chart-red-600);  /* điểm/nhãn loại bỏ */
+  --chart-point-neutral:var(--gray-500);      /* điểm chưa đánh giá */
+  --chart-limit-line:var(--chart-red-400);    /* giới hạn ±h của CUSUM và ±3 SD */
+  --chart-zero-line:var(--gray-600);
+  --chart-warning-line:var(--warning-accent);
+  --chart-column-hover-bg:var(--accent-surface-tint);
+  --chart-level-1:var(--teal-500);
+  --chart-level-2:var(--chart-purple-600);
+  --chart-level-3:var(--chart-amber-600);
+  --chart-level-4:var(--chart-green-600);
+  --chart-level-5:var(--chart-blue-600);
+  --chart-level-6:var(--chart-rose-600);
+  --chart-pass-rate:var(--teal-500); /* tỷ lệ đạt theo ngày của các lô đang dùng */
 
   /* Nền dự phòng cùng tông ảnh Naviva; chữ/icon đủ sáng trên cả vùng hoạ tiết. */
-  --sidebar-bg:var(--navy-950);
+  --sidebar-bg:var(--naviva-navy);
   --sidebar-border:var(--dark-line);
   --sidebar-text:var(--dark-text);
   --sidebar-text-muted:var(--dark-text-muted);
   --sidebar-icon:var(--dark-text-muted);
-  --sidebar-active-bg:var(--dark-surface-active);
+  --sidebar-hover-bg:color-mix(in srgb,var(--white) 6%,transparent);
+  --sidebar-active-bg:color-mix(in srgb,var(--white) 12%,transparent);
   --sidebar-active-bar:var(--dark-accent-bar);
   --sidebar-active-ink:var(--white);
   --sidebar-active-accent:var(--dark-accent);
   --sidebar-toggle-surface-hover:color-mix(in srgb,var(--dark-accent-bar) 24%,transparent);
   --sidebar-status-surface:color-mix(in srgb,var(--white) 3.5%,transparent);
+  --sidebar-scrollbar-thumb:color-mix(in srgb,var(--white) 42%,transparent);
   --sidebar-group-divider:linear-gradient(90deg,color-mix(in srgb,var(--dark-divider) 26%,transparent),transparent);
-  --sidebar-expanded-width:clamp(208px,17vw,258px);
+  /* Đủ chỗ cho icon 18px và nhãn dài trên một hàng khi có thanh cuộn. */
+  --sidebar-min-width:232px;
+  --sidebar-expanded-width:clamp(var(--sidebar-min-width),17vw,258px);
   --sidebar-collapsed-width:78px;
   --sidebar-logo-size:40px;
   --sidebar-item-h:44px;
@@ -268,6 +312,9 @@
   /* Âm đúng bằng độ dày vòng: vòng nằm trọn trong control, đè lên viền — cho ô
      nhập liệu (không tạo hai viền) và nơi khung cha cắt phần tràn. */
   --focus-ring-offset-inset:-2px;
+  --invalid-ring-width:var(--focus-ring-width);
+  --invalid-ring-offset:var(--focus-ring-offset);
+  --focus-ring-offset-selected:calc(-1 * var(--space-1-5)); /* chừa khoảng trống sau viền chọn */
 
   /* Màu chữ theo vai trò hẹp — trước 2026-09-25 nằm ở lớp bí danh tạm. */
   --text-strong:var(--ink-strong);
@@ -293,6 +340,7 @@
      Trước 2026-09-24 có 11 tên (row 30, table 34 và bảy tên cùng bằng 36)
      nên không ai biết nên chọn tên nào. Không đặt số mới tại trang. */
   --control-h-sm:28px;
+  --leading-qc-input:var(--control-h-sm);
   --control-h-compact:32px;
   --control-h:36px;
   /* Chiều cao tối thiểu của badge `.tag`/`.pill`. Trước đây badge ăn theo
@@ -306,18 +354,51 @@
      21/23/27px, cùng vai trò mà nơi 14 nơi 15 (nút xoá hàng 32px).
        xs 10  mũi tên mở rộng trong ô vuông 16px của cây;
        sm 14  nút vuông 32px trong hàng bảng, nút cụm tài khoản;
-       (chuẩn) 16  icon cạnh chữ trong nút, sidebar, ô chọn ngày;
-       md 20  icon đứng cạnh tiêu đề panel 16px;
+       (chuẩn) 16  icon cạnh chữ trong nút, ô chọn ngày;
+       sidebar 18  biểu tượng của thanh điều hướng mở rộng và thu gọn;
+       md 20  biểu tượng tệp trong ô chọn tệp;
        lg 24  icon minh hoạ trong vòng tròn của trạng thái trống/chờ. */
   --icon-xs:10px;
   --icon-sm:14px;
   --icon:16px;
+  --icon-sidebar:18px;
   --icon-md:20px;
   --icon-lg:24px;
   --choice-control-size:17px;
   --control-padding-x:var(--space-3);
+  /* Bề rộng riêng cho mũi tên và khe ngăn với nhãn của ô chọn. */
+  --select-indicator-space:calc(var(--icon) + var(--space-1-5));
   --control-radius:var(--radius-sm);
   --control-border:var(--surface-border);
+  --input-border:var(--gray-500);
+  --control-hover-border:var(--accent);
+  --control-disabled-border:var(--border-subtle);
+  --filter-hover-bg:var(--accent-surface-tint);
+  --filter-selected-bg:var(--accent-surface);
+  --filter-selected-mark:inset 0 0 0 2px var(--accent);
+  --calendar-selected-mark:inset 0 0 0 1px var(--accent);
+  --cell-hover-mark:inset 0 0 0 1px var(--accent);
+  --cell-selected-mark:var(--filter-selected-mark);
+  --row-action-hover-bg:var(--accent-surface);
+  --row-detail-ink:var(--accent);
+  /* Nhắc hạn nộp độc lập với màu dải cảnh báo trên biểu đồ. */
+  --due-soon-bg:var(--warning-surface);
+  --due-today-bg:color-mix(in srgb,var(--warning-accent) 24%,var(--surface));
+  /* Danh sách chọn, gợi ý và menu thao tác dùng chung màu theo trạng thái. */
+  --dropdown-available-height:calc(100% - 2 * var(--space-1));
+  --dropdown-bg:var(--surface);
+  --dropdown-ink:var(--text-primary);
+  --dropdown-hover-bg:var(--surface-subtle);
+  --dropdown-hover-ink:var(--accent);
+  --dropdown-selected-bg:var(--accent);
+  --dropdown-selected-ink:var(--on-accent);
+  --dropdown-disabled-ink:var(--text-disabled);
+  /* Đủ chỗ cho tên panel hoặc tên xét nghiệm kèm máy, có thể co khi hẹp. */
+  --config-selector-width:380px;
+  /* Chiều rộng các ô trên thanh lọc hồ sơ NCE. */
+  --nce-search-min:260px;
+  --nce-search-max:350px;
+  --nce-source-width:172px;
   --button-padding-x:var(--space-3-5);
   --button-font-size:var(--text-base);
   --button-font-weight:var(--weight-semibold);
@@ -326,11 +407,16 @@
   --panel-content-gap:var(--space-4);
   /* Khoảng cách dọc giữa các khung nội dung cùng cấp trên trang. */
   --panel-stack-gap:var(--space-4);
+  /* Dải tiêu đề dùng chiều cao tối thiểu để bộ lọc và nhãn dài có thể xuống dòng.
+     Thanh công cụ tính cả đường viền dưới. */
   --panel-header-h:48px;
-  /* Lề ngang của dải tiêu đề panel, bằng lề nội dung panel. Trước 02/11/2026
-     các trang dùng lẫn 14/16/20px. */
+  --panel-header-py:var(--space-2);
   --panel-header-px:var(--panel-padding);
+  --toolbar-h:calc(var(--control-h) + 2 * var(--panel-header-py) + 1px);
   --subpanel-header-h:44px;
+  --subpanel-header-px:var(--space-4);
+  --standalone-heading-px:var(--space-0);
+  --split-header-px:var(--space-3);
   --panel-shadow:var(--shadow-panel);
   /* Cụm logo và header trang dùng chung mốc chiều cao để thẳng viền dưới.
      Các khung bám khi cuộn cũng lấy mốc này. */
@@ -346,6 +432,8 @@
                                        nhưng khác vai trò, giữ có chủ đích */
   --title-panel:var(--text-md);     /* header panel, modal, hộp thoại */
   --title-panel-weight:var(--weight-semibold);
+  --title-expanded:var(--text-lg);   /* khung phân tích được phóng to */
+  --title-expanded-weight:var(--weight-bold);
   --title-sub:var(--text-base);     /* header khối con trong panel */
   --title-sub-weight:var(--weight-semibold);
   --title-card:var(--text-sm);      /* header thẻ nhỏ / nhóm trường */
@@ -354,41 +442,66 @@
   --title-overline-weight:var(--weight-semibold);
   --title-overline-tracking:.06em;
 
-  /* Hàng bảng — BA BẬC, tính theo control nằm trong hàng:
-       compact 36  bảng gọn trong panel, đi với header gọn 30;
-       (chuẩn) 44  bảng danh sách, đi với header 40;
-       input   52  hàng có ô nhập chuẩn: control 36 + 8px đệm mỗi bên
-                   (bảng Nhập QC, bảng EQA của Sigma, hàng nhập So sánh hoá chất).
-     `height` trên hàng/ô bảng là chiều cao TỐI THIỂU; nội dung nhiều dòng
-     vẫn tự giãn. */
+  /* Các mục chọn trong biểu mẫu và lịch giữ kích thước riêng. */
+  --list-item-h:44px;
+  --list-item-h-lg:calc(var(--control-h) + var(--space-4));
+
+  /* Hàng dữ liệu giữ chiều cao tối thiểu và lề trong chung. Nội dung dài
+     tự giãn hàng. Mỗi bảng được chọn cách căn dọc phù hợp với nội dung. */
   --table-header-h:40px;
-  --table-row-h-compact:36px;
-  --table-row-h:44px;
-  --table-row-h-input:calc(var(--control-h) + var(--space-4));
+  --table-index-width:60px; /* Cột số thứ tự của các bảng danh sách. */
+  --table-row-h:58px;
   --table-radius:var(--radius-md);
   --table-cell-px:var(--space-3);
-  --table-cell-py:var(--space-2-5);
-  --table-cell-px-compact:var(--space-2);
-  --table-cell-py-compact:var(--space-1-5);
+  --table-cell-py:var(--space-2);
   --table-head-size:var(--text-sm);
   --table-head-weight:var(--weight-semibold);
   --table-head-tracking:.02em;
+  /* Chữ trong ô phụ thuộc vai trò dữ liệu, độc lập với cách căn lề. */
   --table-body-size:var(--text-sm);
-  /* BẢNG GỌN nằm trong panel (Sigma, hướng dẫn Westgard, ma trận lô) chỉ khác
-     nhịp cao/đệm; typography giữ cùng chuẩn bảng để không có hệ chữ thứ hai. */
-  --table-header-h-sm:30px;
+  --table-body-weight:var(--weight-normal);
+  --table-emphasis-weight:var(--weight-bold);
+  --table-note-size:var(--text-xs);
+  --table-note-weight:var(--weight-medium);
+  /* Bảng gọn dùng cùng chiều cao và lề tên cột với bảng chính. */
   --table-head-size-sm:var(--table-head-size);
   --table-head-tracking-sm:var(--table-head-tracking);
+  /* Tên bảng và thanh công cụ cùng cấp với tiêu đề khung. Hàng tên cột đậm hơn. */
+  --table-title-bg:var(--surface-section-header);
   --table-head-bg:var(--gray-100);
   --table-head-ink:var(--text-tertiary);
   --table-head-border:var(--thead-line);
+  /* Màu tương tác cho hàng dữ liệu trong bảng, lưới và danh sách. */
+  /* Màu theo vai trò trong bảng nhập QC. Lô song song không phải cảnh báo. */
+  --qc-today-bg:var(--accent-surface-tint);
+  --qc-today-border:var(--accent-border-soft);
+  --qc-parallel-bg:var(--info-surface);
+  --qc-parallel-border:var(--info-border);
+  --qc-parallel-text:var(--info-text);
+  --qc-excluded-border:var(--border-strong);
+  --table-row-bg:var(--surface);
+  --table-row-hover-bg:var(--accent-surface-tint);
+  --table-row-selected-bg:var(--accent-surface);
 
+  --modal-footer-bg:var(--surface);
+  --drawer-header-bg:var(--surface-section-header);
   --modal-padding:var(--space-5);
+  --modal-header-py:var(--space-4);
+  --modal-header-h:calc(var(--control-h-compact) + 2 * var(--modal-header-py) + 1px);
+  /* Hộp thông báo dùng khung gọn, không có thanh tiêu đề riêng. */
+  --dialog-success:var(--green-600);
+  --dialog-width:466px;
+  --dialog-symbol:44px;
+  --dialog-text-padding:calc(var(--dialog-symbol) + var(--space-3-5));
+  --radius-dialog:15px;
+  --title-dialog:18px;
+  --title-dialog-weight:var(--weight-bold);
   /* Bốn cỡ modal; độ rộng thực = min(cỡ, cửa sổ − 32px). */
   --modal-w-sm:440px;
   --modal-w-md:600px;
   --modal-w-lg:800px;
   --modal-w-xl:1120px;
+  /* Biểu mẫu xét nghiệm và lịch ngoại kiểm dùng chung bề rộng trung gian. */
   --modal-w-assay:940px;
   /* Khoảng cách nhãn → ô nhập. Là NGUỒN DUY NHẤT: chỉ `margin-bottom` của
      nhãn mang giá trị này; khối `.field` bao quanh không dùng `gap` chen
@@ -400,7 +513,10 @@
      2026-09-24 lẫn 8/10/12/14/16/20px và cộng dồn margin-top 8px của nhãn. */
   --field-gap:var(--space-4);
   --toolbar-gap:var(--space-2);
+  --toolbar-group-gap:var(--space-6);
   --page-header-gap:var(--space-4);
+  /* Khoảng ngang co theo cửa sổ giữa tiêu đề và tài khoản. */
+  --page-header-content-gap:clamp(var(--space-3),1.4vw,var(--space-5));
   --page-gutter:clamp(var(--space-5),2.4vw,var(--space-6));
 
   --scrollbar-track:var(--gray-100);
@@ -440,6 +556,17 @@
 }
 
 *,*::before,*::after{box-sizing:border-box;}
+/* Bảng nhiều cột chuyển sang mật độ gọn sớm hơn. Chiều cao hàng,
+   cỡ chữ và vùng bấm vẫn giữ nguyên khi cột thu hẹp. */
+@container qc-wide-table (max-width:1260px){
+  table{--table-cell-px:var(--space-1-5);}
+}
+@container qc-table (max-width:1060px){
+  table{--table-cell-px:var(--space-1-5);}
+}
+@container qc-table (max-width:860px){
+  table{--table-cell-px:var(--space-1);--table-index-width:44px;}
+}
 /* Giảm chuyển động: mọi transition/animation đọc thời lượng từ token nên chỉ
    cần hạ token ở đây. Đặt SAU khối :root chính để bộ đọc token của test
    không lấy nhầm giá trị 0. */
@@ -458,4 +585,5 @@ h1,h2,h3,h4,p{margin:0;}
 /* Chỉ đặt font-family. `color:inherit` cũng bị bỏ để checkbox/radio không
    vô tình thừa hưởng màu chữ phụ của khối cha. */
 button,input,select,textarea{font-family:var(--font-sans);}
-table{border-collapse:collapse;width:100%;}
+/* Vite có thể nạp tệp chung sau app.css. Chế độ gộp viền do kiểu bảng quyết định. */
+table{width:100%;}

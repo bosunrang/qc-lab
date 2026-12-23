@@ -99,7 +99,45 @@ test('định dạng giờ nhật ký dùng bộ định dạng dựng sẵn cho
   assert.equal(formatAuditDateTimeVN('không phải ngày'), '');
 });
 
+test('lọc đúng tài khoản qua nhiều trang, kể cả khi đổi tên hoặc trùng tên', () => {
+  const db = seed(165);
+  try {
+    db.exec("UPDATE activity SET user = 'Lê Xem' WHERE seq = 165");
+    const audit = createAuditHandlers(db);
+    const input = { actorKey: 'id:u-ktv1', pageSize: 50, page: 2, includeActors: true };
+    const page = audit.query(input, admin).data;
+    assert.equal(page.total, 165);
+    assert.equal(page.filteredCount, 55);
+    assert.equal(page.actors.length, 3);
+    assert.equal(page.actors.find(a => a.actor_key === input.actorKey).user, 'Lê Xem');
+    assert.deepEqual(page.rows.map(r => r.seq), [15, 12, 9, 6, 3]);
+    const filtered = audit.query({ ...input, from: '2026-01-02', to: '2026-01-02', query: 'nguyen van anh' }, admin).data;
+    assert.deepEqual(filtered.rows.map(r => r.seq), [3]);
+    assert.equal(filtered.page, 1);
+    assert.deepEqual(filtered.actors, page.actors);
+    assert.equal(audit.query({ actorKey: 'id:khong-ton-tai' }, admin).data.filteredCount, 0);
+    db.exec("UPDATE activity SET user_id = '' WHERE seq = 3");
+    assert.deepEqual(audit.query({ actorKey: 'login:ktv1' }, admin).data.rows.map(r => r.seq), [3]);
+  } finally { db.close(); }
+});
+
+test('tìm theo nhãn kho và số phiếu khi thiếu dữ liệu kho, giữ nguyên dòng nhật ký gốc', () => {
+  const db = seed(3);
+  try {
+    db.exec(`UPDATE activity SET type='inventory.item', target='ma-thu', detail='Lưu mặt hàng · Điện cực' WHERE seq=1;
+      UPDATE activity SET type='inventory.out', target='ma-phieu', detail='Xuất kho · XK-000123' WHERE seq=2;`);
+    const audit = createAuditHandlers(db);
+    const { rows, targetLabels } = audit.query({ query: 'cap nhat mat hang' }, admin).data;
+    assert.deepEqual(targetLabels, { a1: 'Điện cực' });
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0], rowToAuditEntry(db.prepare('SELECT * FROM activity WHERE seq=1').get()));
+    assert.deepEqual(audit.query({ query: 'inventory.out' }, admin).data.targetLabels, { a2: 'XK-000123' });
+    assert.deepEqual(audit.query({ query: 'XK-000123' }, admin).data.rows.map(r => r.seq), [2]);
+  } finally { db.close(); }
+});
+
 test('không phải admin thì không đọc được nhật ký', () => {
   const audit = createAuditHandlers(seed(3));
   assert.equal(audit.query({}, { ...admin, role: 'technician' }).ok, false);
+  assert.equal(audit.query({ includeActors: true }, { ...admin, role: 'technician' }).ok, false);
 });

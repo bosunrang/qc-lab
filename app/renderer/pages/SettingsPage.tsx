@@ -1,5 +1,5 @@
 // Cài đặt: hồ sơ đơn vị, sao lưu/phục hồi, LIS Gateway và đồng bộ Firebase.
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useSettingsStore } from '../store/settings-store';
 import { useAuthStore } from '../store/auth-store';
@@ -8,6 +8,7 @@ import { choiceDialog, confirmDialog, infoDialog, errorDialog, reauthDialog } fr
 import { showToast } from '../state/toast-store';
 import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/PageHeader';
+import { LoadNotice } from '../components/LoadNotice';
 import { EmptyState } from '../components/EmptyState';
 import { BrandIdentity } from '../components/BrandIdentity';
 import { ImagePlusIcon } from '../components/BtnIcons';
@@ -32,34 +33,14 @@ function formatMb(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function CloudSyncIcon() {
-  return (
-    <svg className="settings-panel-icon" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M7.5 18.5h9a4.5 4.5 0 0 0 .5-9 5.8 5.8 0 0 0-11-1.4A4.4 4.4 0 0 0 7.5 18.5Z" />
-      <path d="m10 13 2-2 2 2M12 11v5" />
-    </svg>
-  );
-}
-
-function DataAdminIcon() {
-  return (
-    <svg className="settings-panel-icon" viewBox="0 0 24 24" aria-hidden="true">
-      <ellipse cx="10" cy="5" rx="6.5" ry="2.5" />
-      <path d="M3.5 5v5c0 1.4 2.9 2.5 6.5 2.5.7 0 1.4 0 2-.1M3.5 10v5c0 1.4 2.9 2.5 6.5 2.5h1.2" />
-      <path d="M16.7 12.4a4.2 4.2 0 1 1-1.8 7.9 4.2 4.2 0 0 1 1.8-7.9Z" />
-      <path d="m15.1 16.6 1.1 1.1 2.2-2.3" />
-    </svg>
-  );
-}
-
 export function SettingsPage() {
   const {
-    profile, backup: backupInfo, lis, lisQueue, firebase,
+    profile, backup: backupInfo, lis, lisQueue, lisError, firebase,
     loadAll, loadStorage, save,
     exportBackup, chooseBackupFile, importBackup, resetOperationalData, enableOperationMode,
     saveLis, pullLisQueue, importLisResult, rejectLisResult,
     connectFirebase: connectFirebaseApi, syncFirebase, disconnectFirebase: disconnectFirebaseApi,
-  } = useSettingsStore(useShallow((s) => ({ profile: s.profile, backup: s.backup, lis: s.lis, lisQueue: s.lisQueue, firebase: s.firebase, loadAll: s.loadAll, loadStorage: s.loadStorage, save: s.save, exportBackup: s.exportBackup, chooseBackupFile: s.chooseBackupFile, importBackup: s.importBackup, resetOperationalData: s.resetOperationalData, enableOperationMode: s.enableOperationMode, saveLis: s.saveLis, pullLisQueue: s.pullLisQueue, importLisResult: s.importLisResult, rejectLisResult: s.rejectLisResult, connectFirebase: s.connectFirebase, syncFirebase: s.syncFirebase, disconnectFirebase: s.disconnectFirebase })));
+  } = useSettingsStore(useShallow((s) => ({ profile: s.profile, backup: s.backup, lis: s.lis, lisQueue: s.lisQueue, lisError: s.lisError, firebase: s.firebase, loadAll: s.loadAll, loadStorage: s.loadStorage, save: s.save, exportBackup: s.exportBackup, chooseBackupFile: s.chooseBackupFile, importBackup: s.importBackup, resetOperationalData: s.resetOperationalData, enableOperationMode: s.enableOperationMode, saveLis: s.saveLis, pullLisQueue: s.pullLisQueue, importLisResult: s.importLisResult, rejectLisResult: s.rejectLisResult, connectFirebase: s.connectFirebase, syncFirebase: s.syncFirebase, disconnectFirebase: s.disconnectFirebase })));
   const [name, setName] = useState('');
   const [dept, setDept] = useState('');
   const [address, setAddress] = useState('');
@@ -69,12 +50,10 @@ export function SettingsPage() {
   const [pendingLogo, setPendingLogo] = useState<string | null>(null);
   const [logoText, setLogoText] = useState('');
   const [logoFileName, setLogoFileName] = useState('');
-  const [lisStatus, setLisStatus] = useState<{ kind: 'off' | 'idle' | 'ok' | 'error'; detail: string }>({ kind: 'off', detail: '' });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [lisEnabled, setLisEnabled] = useState(false);
   const [lisUrl, setLisUrl] = useState('');
   const [lisToken, setLisToken] = useState('');
-  const [lisErr, setLisErr] = useState<string | null>(null);
   const [lisUrlErr, setLisUrlErr] = useState<string | null>(null);
   const [lisQueueOpen, setLisQueueOpen] = useState(false);
   const [fbCode, setFbCode] = useState('khoaXN');
@@ -84,27 +63,41 @@ export function SettingsPage() {
   const [fbAction, setFbAction] = useState<'connect' | 'resolve' | 'disconnect' | null>(null);
   const fbBusy = fbAction !== null;
 
-  useEffect(() => { loadAll(); }, [loadAll]);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const loadVersion = useRef(0);
+  const refresh = useCallback(async () => {
+    const version = ++loadVersion.current;
+    try {
+      await loadAll();
+      if (version !== loadVersion.current) return;
+      setLoaded(true);
+      setLoadError('');
+    } catch {
+      if (version === loadVersion.current) setLoadError('Không tải đủ thông tin cài đặt. Kiểm tra kết nối và thử lại.');
+    }
+  }, [loadAll]);
+  useEffect(() => { void refresh(); }, [refresh]);
 
   // Trang này đọc hồ sơ đơn vị (`lab`) và các mốc trong `app_meta` (sao lưu
   // gần nhất, cấu hình LIS/Firebase) — đổi ở nơi khác thì phải tự cập nhật,
   // đúng như các trang còn lại. Trước 2026-09-10 trang gọi thẳng
   // `window.qcApi` nên invalidation không có đường nào chạm tới.
-  useStoreInvalidation(['lab', 'app_meta'], undefined, () => { loadAll(); });
+  useStoreInvalidation(['lab', 'app_meta'], undefined, refresh);
 
   // Ô nhập LIS/Firebase là NHÁP của người dùng: chỉ seed MỘT LẦN từ giá trị
   // đã lưu, sau đó form thuộc về người gõ — cùng cờ `seeded` mà hồ sơ đơn vị
   // đang dùng.
   const [lisSeeded, setLisSeeded] = useState(false);
   useEffect(() => {
-    if (lisSeeded || !lis) return;
+    if (!loaded || lisSeeded || !lis) return;
     setLisEnabled(lis.enabled); setLisUrl(lis.url); setLisToken(lis.token); setLisSeeded(true);
-  }, [lis, lisSeeded]);
+  }, [loaded, lis, lisSeeded]);
   const [fbSeeded, setFbSeeded] = useState(false);
   useEffect(() => {
-    if (fbSeeded || !firebase) return;
+    if (!loaded || fbSeeded || !firebase) return;
     setFbCode(firebase.labCode || 'khoaXN'); setFbEmail(firebase.email); setFbConfig(firebase.config); setFbSeeded(true);
-  }, [firebase, fbSeeded]);
+  }, [loaded, firebase, fbSeeded]);
 
   // Bật LIS = TỰ ĐỘNG kiểm tra hàng chờ mỗi 5 phút, đúng như nhãn trên trang
   // hứa (`LIS_POLL_MS`). Trước đây app chỉ lấy hàng chờ khi bấm nút, nên
@@ -112,32 +105,32 @@ export function SettingsPage() {
   // Chạy theo cấu hình ĐÃ LƯU (`lis.enabled`), không theo ô tick đang sửa:
   // tick mà chưa lưu thì main vẫn coi Gateway là tắt, và trước 2026-09-26 vòng
   // hỏi chạy ngay rồi báo lỗi "LIS Gateway chưa được bật" (kế hoạch D.10).
-  const lisSavedEnabled = !!lis?.enabled;
+  const lisSavedEnabled = loaded && !!lis?.enabled;
+  const lisStatus = !lisSavedEnabled ? { kind: 'off', detail: 'Chưa bật' }
+    : lisError ? { kind: 'error', detail: lisError }
+    : lisQueue ? { kind: 'ok', detail: `${lisQueue.pending.length} chờ nhận · ${lisQueue.unresolved.length} chưa khớp` }
+    : { kind: 'idle', detail: '' };
   useEffect(() => {
-    if (!lisSavedEnabled) { setLisStatus({ kind: 'off', detail: 'Chưa bật' }); return; }
-    let alive = true;
-    const tick = async () => {
-      const result = await pullLisQueue();
-      if (!alive) return;
-      if (!result.ok) { setLisStatus({ kind: 'error', detail: result.error.message }); return; }
-      setLisStatus({ kind: 'ok', detail: `${result.data.pending.length} chờ nhận · ${result.data.unresolved.length} chưa khớp` });
-    };
+    setLisQueueOpen(false);
+    if (!lisSavedEnabled) return;
+    const tick = () => { void pullLisQueue(); };
     tick();
     const timer = setInterval(tick, LIS_POLL_MS);
-    return () => { alive = false; clearInterval(timer); };
-  }, [lisSavedEnabled, pullLisQueue]);
+    return () => clearInterval(timer);
+  }, [lisSavedEnabled, lis, pullLisQueue]);
+  useEffect(() => { if (lisError) setLisQueueOpen(false); }, [lisError]);
 
   // Nạp giá trị đã lưu vào form đúng 1 lần khi profile về — sau đó form là
   // của người dùng gõ, không bị ghi đè lại mỗi khi store re-render.
   useEffect(() => {
-    if (profile && !seeded) {
+    if (loaded && profile && !seeded) {
       setName(profile.name); setDept(profile.dept); setAddress(profile.address);
       setBrandTitle(profile.brand_title); setBrandSub(profile.brand_sub); setLogoText(profile.logo_text);
       setSeeded(true);
     }
-  }, [profile, seeded]);
+  }, [loaded, profile, seeded]);
 
-  if (!profile) return <div className="panel"><EmptyState>Đang tải…</EmptyState></div>;
+  if (!profile || !loaded) return <LoadNotice state={loadError ? 'error' : 'loading'} what="cài đặt" error={loadError} onRetry={refresh} />;
 
   const showError = (message: string) => errorDialog(message);
 
@@ -173,7 +166,7 @@ export function SettingsPage() {
   }
 
   async function clearLogo() {
-    if (!(await confirmDialog('Xoá logo hiện tại?', { danger: true }))) return;
+    if (!(await confirmDialog('Logo hiện tại sẽ bị gỡ khỏi cấu hình của đơn vị.', { title: 'Xoá logo hiện tại?', intent: 'delete', confirmLabel: 'Xoá logo', danger: true }))) return;
     const result = await save({ name, dept, address, brandTitle, brandSub, logoText, clearLogo: true });
     if (!result.ok) { await showError(result.error.message); return; }
     setPendingLogo(null);
@@ -232,13 +225,14 @@ export function SettingsPage() {
 
   // Lưu cấu hình LIS Gateway (xem main/ipc/lis-handlers.ts).
   async function saveLisSettings() {
-    setLisErr(null); setLisUrlErr(null);
+    setLisUrlErr(null);
     const result = await saveLis({ enabled: lisEnabled, url: lisUrl, token: lisToken });
     if (!result.ok) {
       if (result.error.code === 'invalid-url') setLisUrlErr(result.error.message);
       else await errorDialog(result.error.message, { title: 'Chưa lưu được cấu hình LIS' });
       return;
     }
+    setLisUrl(result.data.url); setLisToken(result.data.token);
     showToast('Đã lưu cấu hình LIS Gateway.');
   }
 
@@ -291,7 +285,7 @@ export function SettingsPage() {
   async function disconnectFirebase() {
     setFbAction('disconnect');
     try {
-      if (!(await confirmDialog('Ngắt Firebase? Dữ liệu vẫn được giữ nguyên trên máy.', { title: 'Ngắt đồng bộ đám mây', danger: false }))) return;
+      if (!(await confirmDialog('Ngắt Firebase? Dữ liệu vẫn được giữ nguyên trên máy.', { title: 'Ngắt đồng bộ đám mây', confirmLabel: 'Ngắt đồng bộ', danger: false }))) return;
       const result = await disconnectFirebaseApi();
       if (!result.ok) { await showError(result.error.message); return; }
       showToast('Đã ngắt Firebase.');
@@ -300,16 +294,12 @@ export function SettingsPage() {
 
 
   async function openLisQueue() {
-    if (!lisEnabled) { await infoDialog('Bật LIS Gateway và lưu cấu hình trước khi xem hàng chờ.', { title: 'LIS Gateway đang tắt' }); return; }
-    setLisErr(null);
+    if (!lisSavedEnabled || !lisEnabled || lisUrl.trim() !== lis?.url || lisToken.trim() !== lis?.token) {
+      await infoDialog('Hãy bật và lưu cấu hình LIS Gateway trước khi xem hàng chờ.', { title: 'Kiểm tra cấu hình LIS', type: 'warn' });
+      return;
+    }
     const result = await pullLisQueue();
-    if (!result.ok) { setLisErr(result.error.message); return; }
-    setLisQueueOpen(true);
-  }
-
-  async function refreshLisQueue() {
-    const result = await pullLisQueue();
-    if (!result.ok) setLisErr(result.error.message);
+    if (result.ok) setLisQueueOpen(true);
   }
 
   async function importLisRecord(record: LisQueueRecord) {
@@ -321,7 +311,7 @@ export function SettingsPage() {
   }
 
   async function rejectLisRecord(messageId: string) {
-    if (!(await confirmDialog('Bỏ kết quả QC này khỏi hàng chờ LIS?', { title: 'Hàng chờ LIS', danger: true }))) return;
+    if (!(await confirmDialog('Bỏ kết quả QC này khỏi hàng chờ LIS?', { title: 'Hàng chờ LIS', confirmLabel: 'Bỏ khỏi hàng chờ', danger: true }))) return;
     const result = await rejectLisResult(messageId);
     if (!result.ok) await errorDialog(result.error.message);
   }
@@ -341,7 +331,7 @@ export function SettingsPage() {
   async function resetAll() {
     if (!(await confirmDialog(
       'Toàn bộ máy xét nghiệm, xét nghiệm, mức QC, điểm QC, hồ sơ NCE, so sánh hoá chất, kỳ Sigma, khoá kỳ báo cáo và bảng TEa sẽ bị xoá. Tài khoản người dùng và nhật ký hoạt động được giữ lại. Một bản sao lưu an toàn sẽ được tạo tự động trước khi xoá. Tiếp tục?',
-      { title: 'Xoá sạch dữ liệu thử', danger: true, confirmLabel: 'Xoá sạch' },
+      { title: 'Xoá sạch dữ liệu thử', intent: 'delete', danger: true, confirmLabel: 'Xoá sạch' },
     ))) return;
     if (!(await reauthDialog({ title: 'Xác thực trước khi xoá', message: 'Xoá sạch dữ liệu là thao tác không thể huỷ ngang — xác thực lại mật khẩu.' }))) return;
     const result = await resetOperationalData();
@@ -367,6 +357,7 @@ export function SettingsPage() {
   return (
     <>
       <PageHeader title="Cài đặt & Kết nối" subtitle="Thông tin đơn vị, sao lưu và kết nối Firebase" />
+      {loadError && <div className="alert rej" role="alert">{loadError} <button className="btn ghost sm" onClick={refresh}>Thử lại</button></div>}
       <div className="settings-profile-grid">
         <div className="panel">
           <h2 className="panel-title">Thông tin đơn vị</h2>
@@ -420,7 +411,7 @@ export function SettingsPage() {
       </div>
 
       <div className="panel settings-admin-panel">
-        <h2 className="panel-title settings-panel-title"><DataAdminIcon />Quản trị dữ liệu</h2>
+        <h2 className="panel-title">Quản trị dữ liệu</h2>
         {auditWarning && <div className="alert warn" role="status">{auditWarning} Mở trang Nhật ký hoạt động để lưu trữ.</div>}
         <div className="admin-tools">
           <div className="admin-tool">
@@ -467,7 +458,7 @@ export function SettingsPage() {
 
       <div className="settings-cloud-grid">
         <div className="panel firebase-sync-panel">
-          <h2 className="panel-title settings-panel-title"><CloudSyncIcon />Đồng bộ đám mây (Firebase Realtime Database)</h2>
+          <h2 className="panel-title">Đồng bộ đám mây (Firebase Realtime Database)</h2>
           <div className="firebase-body">
             <div className="firebase-auth-grid">
               <div className="field"><label htmlFor="fbCode">Mã phòng</label><input id="fbCode" value={fbCode} onChange={(e) => setFbCode(e.target.value)} /></div>
@@ -502,7 +493,7 @@ export function SettingsPage() {
               <label className="lis-gateway-toggle"><input id="lisGatewayEnabled" type="checkbox" checked={lisEnabled} onChange={(e) => setLisEnabled(e.target.checked)} /><span>Tự động kiểm tra hàng chờ mỗi 5 phút</span></label>
             </div>
             <div id="lisGatewayStatus" role="status" className={`lis-gateway-status${lisStatus.kind === 'ok' ? ' ok' : lisStatus.kind === 'error' ? ' rej' : ''}`}>
-              {LIS_STATUS_LABEL[lisStatus.kind]}{lisErr ? ` · ${lisErr}` : lisStatus.detail ? ` · ${lisStatus.detail}` : ''}
+              {LIS_STATUS_LABEL[lisStatus.kind]}{lisStatus.detail ? ` · ${lisStatus.detail}` : ''}
             </div>
             <div className="hint">Nhận kết quả nội kiểm từ Gateway cục bộ tại localhost:8787. Mỗi kết quả chỉ thành điểm QC sau khi bạn xác nhận trong hàng chờ. Bộ kết nối theo từng LIS được triển khai riêng; chỉ tiếp nhận kết quả QC.</div>
           </div>
@@ -520,7 +511,7 @@ export function SettingsPage() {
           title="Hàng chờ QC từ LIS Gateway"
           onClose={() => setLisQueueOpen(false)}
           footer={<>
-            <button className="btn ghost sm" onClick={refreshLisQueue}>Làm mới</button>
+            <button className="btn ghost sm" onClick={() => void pullLisQueue()}>Làm mới</button>
             <button className="btn ghost sm" onClick={() => setLisQueueOpen(false)}>Đóng</button>
           </>}
         >
@@ -533,7 +524,7 @@ export function SettingsPage() {
                 <tbody>
                   {lisQueue.pending.map((r) => (
                     <tr key={r.id}>
-                      <td>{r.resolved.displayName}</td><td>{r.resolved.level}</td><td>{r.resolved.lot}</td><td>{r.message.value}</td>
+                      <td className="table-emphasis">{r.resolved.displayName}</td><td>{r.resolved.level}</td><td>{r.resolved.lot}</td><td className="table-emphasis">{r.message.value}</td>
                       <td style={{ display: 'flex', gap: 'var(--space-1-5)' }}>
                         <button className="btn teal sm" onClick={() => importLisRecord(r)}>Nhận</button>
                         <button className="btn ghost sm" onClick={() => rejectLisRecord(r.message.messageId)}>Bỏ</button>
@@ -552,7 +543,7 @@ export function SettingsPage() {
                 <tbody>
                   {lisQueue.unresolved.map((r) => (
                     <tr key={r.id}>
-                      <td>{r.message.analyzerId}/{r.message.testCode}</td><td>{r.resolved?.reason}</td>
+                      <td className="table-emphasis">{r.message.analyzerId}/{r.message.testCode}</td><td>{r.resolved?.reason}</td>
                       <td><button className="btn ghost sm" onClick={() => rejectLisRecord(r.message.messageId)}>Bỏ</button></td>
                     </tr>
                   ))}

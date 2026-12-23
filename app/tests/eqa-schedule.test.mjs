@@ -49,6 +49,35 @@ function fixture() {
 }
 const plan = (over = {}) => ({ data: { programName: 'CHƯƠNG TRÌNH SINH HÓA', provider: 'TTKCXN TP. HCM', year: 2026, round: 'ĐỢT 01', dueDate: isoLocalDateAfter(3), ...over } });
 
+test('nhắc hạn theo mã tài khoản, ngày máy chủ và trạng thái nộp', () => {
+  const { db, eqa } = fixture();
+  try {
+    const add = db.prepare('INSERT INTO users(id,username,name,role,pass_hash,active) VALUES (?,?,?,?,?,?)');
+    add.run(tech.userId, tech.username, 'Nguyễn An', 'technician', 'hash', 1);
+    add.run('user-b', 'ktv_b', 'Nguyễn An', 'viewer', 'hash', 1);
+    add.run('user-c', 'ktv_c', 'KTV C', 'technician', 'hash', 0);
+    const claim = user => must(eqa.claimEqaReminders(user), 'nhận nhắc hạn').map(row => row.days_left);
+    assert.deepEqual(claim(tech), [], 'không có lịch thì chưa tính là đã nhắc');
+    assert.equal(eqa.saveEqaSchedule(plan({assigneeId:'user-c'}), tech).error?.code, 'invalid-assignee');
+    for (const [i, days] of [-3, 0, 1, 2, 3, 4, 7].entries()) {
+      const row = must(eqa.saveEqaSchedule(plan({ round: String(i+1), dueDate: isoLocalDateAfter(days),
+        assigneeId: tech.userId, assignee: 'Tên gửi sai' }), tech), 'tạo lịch');
+      assert.equal(row.assignee, 'Nguyễn An');
+      assert.equal(row.assignee_id, tech.userId);
+      if (days === 1) must(eqa.markEqaSubmitted({data:{id:row.id, submitted:true}}, tech), 'nộp sớm');
+    }
+    must(eqa.saveEqaSchedule(plan({round:'08', dueDate:isoLocalDateAfter(-1)}), tech), 'chưa phân công');
+    db.prepare('UPDATE users SET name=? WHERE id=?').run('Tên mới', tech.userId);
+    assert.deepEqual(claim({...viewer,userId:'user-b',name:'Nguyễn An'}), [], 'không nhắc nhầm người cùng tên');
+    assert.deepEqual(claim({...tech,name:'Tên mới'}), [-3,0,2,3]);
+    assert.deepEqual(claim({...tech,clientId:'lan-2'}), [], 'đổi máy không nhắc lại trong ngày');
+    assert.deepEqual(claim(admin), [-3,-1,0,2,3], 'quản trị nhận cả lịch chưa phân công');
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM activity WHERE type='Nhắc hạn nộp ngoại kiểm'").get().n, 2);
+    db.prepare('UPDATE app_meta SET value=? WHERE key=?').run(isoLocalDateAfter(-1), 'eqaReminderDay:' + tech.userId);
+    assert.deepEqual(claim(tech), [-3,0,2,3], 'sang ngày mới nhắc lại lịch còn thiếu');
+  } finally { db.close(); }
+});
+
 test('người phụ trách ngoại kiểm: chỉ trả danh tính tài khoản đang hoạt động', () => {
   const { db, eqa } = fixture();
   try {

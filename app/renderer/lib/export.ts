@@ -3,6 +3,8 @@
 // nhanh 1 bảng); Excel do main dựng và trả base64 (`exportTableXlsx`).
 // PDF: gọi thẳng IPC, main tự lo cửa sổ ẩn + hộp thoại lưu file native (khác
 // Excel có chủ đích — xem export-handlers.ts).
+import type { ExportTableInput } from '../../shared/qc-api';
+
 export function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -25,8 +27,8 @@ export function downloadCsv(csv: string, filename: string): void {
   downloadBlob(new Blob([CSV_BOM, csv], { type: 'text/csv;charset=utf-8' }), filename);
 }
 
-export async function exportTableXlsx(sheetName: string, headers: string[], rows: (string | number | null)[][], filename: string): Promise<string | null> {
-  const result = await window.qcApi.exportTableXlsx({ sheetName, headers, rows });
+export async function exportTableXlsx(sheetName: string, headers: string[], rows: (string | number | null)[][], filename: string, options: Pick<ExportTableInput, 'heading' | 'appendix'> = {}): Promise<string | null> {
+  const result = await window.qcApi.exportTableXlsx({ sheetName, headers, rows, ...options });
   if (!result.ok) return result.error.message;
   const bytes = atob(result.data);
   const buffer = new Uint8Array(bytes.length);

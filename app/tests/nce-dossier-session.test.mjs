@@ -306,3 +306,21 @@ test('hồ sơ: hết hạn ghi là chưa rõ kết quả, không tự gửi l�
   assert.deepEqual(session.getState().dossier, view(1));
   assert.equal(session.getState().error.kind, 'uncertain');
 });
+
+test('hồ sơ: chỉ cập nhật phiên bản nháp theo chuỗi ghi thành công của chính phiên', async t => {
+  let remote = 1;
+  const session = await start(t, async () => view(remote));
+  const { versionFor, run, reload } = session.getState();
+  await run(async () => ok(++remote));
+  await reload();
+  await run(async () => ok(++remote));
+  assert.equal(versionFor(1), 3);
+  remote++;
+  await reload();
+  assert.equal(versionFor(1), 1, 'thay đổi từ máy khác phải ngắt chuỗi');
+  await run(async () => ok(++remote));
+  assert.equal(versionFor(3), 3, 'không bỏ qua lần ghi bên ngoài dù sau đó đã lưu cục bộ');
+  assert.equal(versionFor(4), 5);
+  await run(async () => failure('stale'));
+  assert.equal(versionFor(3), 3);
+});

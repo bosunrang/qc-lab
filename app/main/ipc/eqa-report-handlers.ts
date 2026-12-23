@@ -7,6 +7,7 @@ import { cleanId, uid } from '../domain/text-utils';
 import { sha256Hex } from '../domain/sha256';
 import { eqaCounts } from '../domain/eqa/evaluation';
 import { EQA_PAPER_LIMITS } from '../domain/eqa/report-form';
+import { EQA_SOURCE_TYPES, eqaReportSource, readEqaSource, slotKey, type sourceIndex } from '../domain/eqa/report-source';
 import { nowIso, requireWrite, type IpcResult } from './shared';
 import { writeCommand } from './write-command';
 
@@ -14,13 +15,10 @@ const object = (v: unknown): Record<string, unknown> => v && typeof v === 'objec
 const validDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v;
 const fail = (code: string, message: string): IpcResult<EqaReportView> => ({ ok: false, error: { code, message } });
 const kinds: readonly EqaReviewKind[] = ['preliminary_review', 'analysis_review', 'system_review'];
-const SOURCE_TYPES = ['import', 'append', 'reimport'];
-type SourcePayload = { instrumentIds?: string[]; reportCode?: string; reportDate?: string; sourceName?: string };
-const sourcePayload = (d: { payload_json: string }): SourcePayload => { try { return JSON.parse(d.payload_json) as SourcePayload; } catch { return {}; } };
 /** Lần nhập có chạm tới máy này không. Lần nhập cũ chưa ghi danh sách máy được
  * coi là có, để không bỏ sót nguồn của hồ sơ trước khi sửa (17/11/2026). */
 const touches = (d: { payload_json: string }, instrumentId: string) => {
-  const ids = sourcePayload(d).instrumentIds;
+  const ids = readEqaSource(d.payload_json).instrumentIds;
   return !Array.isArray(ids) || ids.includes(instrumentId);
 };
 type ReviewDecision = { id: string; type: EqaReviewKind; payload_json: string; actor_name: string; decided_at: string };
@@ -34,7 +32,56 @@ function reviewView(d: ReviewDecision, p: ReviewPayload, fingerprint: string): E
     assessment: p.draft.assessment || 'pending', car_decision: p.draft.carDecision || 'pending', car_reference: p.draft.carReference || '', communication_date: p.draft.communicationDate || '' };
 }
 
-export function createEqaReportHandlers(db: Db, list: () => EqaRoundRow[], get: (id: unknown) => EqaRoundView | null) {
+function forMachine(view: EqaRoundView, instrumentId: string): EqaRoundView {
+  const decisions = view.decisions.filter((d) => !EQA_SOURCE_TYPES.includes(d.type) || touches(d, instrumentId));
+  const results = view.results.filter((r) => r.instrument_id === instrumentId);
+  const count = eqaCounts(results.map((r) => r.class));
+  const instruments = view.instruments.filter((i) => i.instrument_id === instrumentId);
+  return { ...view, results, instruments, decisions, round: { ...view.round,
+    ...eqaReportSource(view, instrumentId),
+    total: count.total, ok: count.ok, warn: count.warn, rej: count.rej, accept_pct: count.acceptPct,
+    instruments: instruments.map((i) => i.instrument_name), by_instrument: instruments,
+    missing_instruments: view.round.missing_instruments.filter((i) => i.instrument_id === instrumentId) } };
+}
+
+function reportFingerprint(scope: EqaReportScope, rounds: EqaRoundView[], coverage?: EqaReportView['coverage']) {
+  // Ngày tra cứu tự chuyển sang hôm sau không làm mất hiệu lực chữ ký.
+  // Bao phủ chỉ là căn cứ của xem xét hệ thống, không phải xem xét một đợt.
+  // Bỏ các trường dẫn xuất không thuộc số liệu của đợt: `trend.enough` đổi khi
+  // chương trình đủ số đợt tối thiểu, TEa đổi theo cấu hình danh mục (N-05 chỉ
+  // là thông tin nội bộ). Giữ tín hiệu chuỗi vì nó quyết định việc điều tra.
+  // Mã dòng và số phiên bản đợt đổi mỗi lần bổ sung máy khác dù số liệu của
+  // phạm vi đã ký không đổi, nên cũng không đưa vào dấu vân tay.
+  const stable = (r: EqaReportView['rounds'][number]['results'][number]) => ({ ...r, id: undefined, tea_pct: undefined, within_tea: undefined,
+    trend: r.trend ? { signals: r.trend.signals, unsuccessful: r.trend.unsuccessful, j: r.trend.j } : null });
+  const snapshot = { scope, rounds: rounds.map(({ round, results, config, decisions }) => ({ round: { ...round, version: undefined, row_version: undefined, updated_at: undefined, missing_instruments: undefined }, results: results.map(stable), config,
+    sources: decisions.filter((d) => EQA_SOURCE_TYPES.includes(d.type)).map((d) => d.payload_json) })), coverage: scope.roundId ? undefined : { missing: coverage!.missing } };
+  return sha256Hex(JSON.stringify(snapshot));
+}
+
+/** Đợt được bao phủ bởi phiếu đúng máy hoặc phiếu tất cả máy còn hiệu lực. */
+export function roundReviewState(view: EqaRoundView, instrumentId: string) {
+  const { program_id: programId, year, id: roundId } = view.round;
+  const fingerprints = new Map<string, string>();
+  let preliminary = false;
+  for (const d of view.decisions) {
+    if (d.type !== 'preliminary_review' && d.type !== 'analysis_review') continue;
+    let saved: ReviewPayload;
+    try { saved = JSON.parse(d.payload_json) as ReviewPayload; } catch { continue; }
+    const machine = saved?.scope?.instrumentId || '';
+    if (!saved?.scope || (machine && machine !== instrumentId)) continue;
+    const scope = { programId, year, roundId, ...(machine ? { instrumentId: machine } : {}) };
+    if (!sameScope(saved.scope, scope)) continue;
+    if (!fingerprints.has(machine)) fingerprints.set(machine, reportFingerprint(scope, [machine ? forMachine(view, machine) : view]));
+    if (saved.fingerprint !== fingerprints.get(machine)) continue;
+    if (d.type === 'analysis_review') return 'analysis';
+    preliminary = true;
+  }
+  return preliminary ? 'preliminary' : 'pending';
+}
+
+export function createEqaReportHandlers(db: Db, list: () => EqaRoundRow[], get: (id: unknown) => EqaRoundView | null,
+  reportDatesByRound: () => Map<string, ReturnType<typeof sourceIndex>>) {
   function scopeOf(raw: unknown): EqaReportScope {
     const input = object(raw);
     if (typeof input.programId !== 'string' || !Number.isInteger(input.year) || Number(input.year) < 2000 || Number(input.year) > 2100
@@ -75,20 +122,8 @@ export function createEqaReportHandlers(db: Db, list: () => EqaRoundRow[], get: 
     // Lọc tại main để bản xem trước, hồ sơ ký và tệp xuất cùng một phạm vi máy.
     // Phiếu một máy lấy mã/ngày báo cáo và tệp nguồn của chính máy đó: nhập máy
     // khác sau không đổi phiếu đã ký của máy này.
-    if (scope.instrumentId) rounds = rounds.map((view) => {
-      const instrumentId = scope.instrumentId!;
-      const decisions = view.decisions.filter((d) => !SOURCE_TYPES.includes(d.type) || touches(d, instrumentId));
-      const own = view.decisions.find((d) => SOURCE_TYPES.includes(d.type) && Array.isArray(sourcePayload(d).instrumentIds) && sourcePayload(d).instrumentIds!.includes(instrumentId));
-      const source = own ? sourcePayload(own) : null;
-      const results = view.results.filter((r) => r.instrument_id === scope.instrumentId);
-      const count = eqaCounts(results.map((r) => r.class));
-      const instruments = view.instruments.filter((i) => i.instrument_id === scope.instrumentId);
-      return { ...view, results, instruments, decisions, round: { ...view.round,
-        ...(source ? { report_code: source.reportCode ?? view.round.report_code, report_date: source.reportDate ?? view.round.report_date, source_name: source.sourceName ?? view.round.source_name } : {}),
-        total: count.total, ok: count.ok, warn: count.warn, rej: count.rej, accept_pct: count.acceptPct,
-        instruments: instruments.map((i) => i.instrument_name), by_instrument: instruments,
-        missing_instruments: view.round.missing_instruments.filter((i) => i.instrument_id === scope.instrumentId) } };
-    }).filter((r) => !!scope.roundId || r.results.length > 0);
+    if (scope.instrumentId) rounds = rounds.map(view => forMachine(view, scope.instrumentId!))
+      .filter(r => !!scope.roundId || r.results.length > 0);
     const rows = rounds.flatMap((r) => r.results);
     const counts = eqaCounts(rows.map((r) => r.class));
     const tests = new Map<string, EqaReportView['tests'][number]>();
@@ -101,26 +136,25 @@ export function createEqaReportHandlers(db: Db, list: () => EqaRoundRow[], get: 
     const end = `${scope.year}-12-31` < today ? `${scope.year}-12-31` : today;
     const from = new Date(`${end}T00:00:00Z`);
     from.setUTCFullYear(from.getUTCFullYear() - 1);
-    from.setUTCDate(from.getUTCDate() + 1);
+    // Ngày 29/02 đã tự chuyển sang 01/03 khi lùi về năm thường.
+    if (!end.endsWith('-02-29')) from.setUTCDate(from.getUTCDate() + 1);
     const start = from.toISOString().slice(0, 10);
     const missing = db.prepare(`SELECT t.id AS test_id, COALESCE(NULLIF(t.display_name,''),t.name) AS test_name, i.name AS instrument_name
-      FROM tests t JOIN instruments i ON i.id=t.instrument_id WHERE t.active<>0 AND i.active<>0 AND (?='' OR i.id=?) AND NOT EXISTS (
-        SELECT 1 FROM eqa_results e JOIN eqa_rounds r ON r.id=e.round_id AND r.version=e.version
-        WHERE e.test_id=t.id AND r.status='open' AND COALESCE(NULLIF(r.report_date,''),substr(r.created_at,1,10)) BETWEEN ? AND ?)
-      ORDER BY i.name,t.name,t.id`).all(scope.instrumentId || '', scope.instrumentId || '', start, end) as EqaReportView['coverage']['missing'];
-    const coverage = { start_date: start, end_date: end, missing };
-    // Ngày tra cứu tự chuyển sang hôm sau không làm mất hiệu lực chữ ký.
-    // Bao phủ chỉ là căn cứ của xem xét hệ thống, không phải xem xét một đợt.
-    // Bỏ các trường dẫn xuất không thuộc số liệu của đợt: `trend.enough` đổi khi
-    // chương trình đủ số đợt tối thiểu, TEa đổi theo cấu hình danh mục (N-05 chỉ
-    // là thông tin nội bộ). Giữ tín hiệu chuỗi vì nó quyết định việc điều tra.
-    // Mã dòng và số phiên bản đợt đổi mỗi lần bổ sung máy khác dù số liệu của
-    // phạm vi đã ký không đổi, nên cũng không đưa vào dấu vân tay.
-    const stable = (r: EqaReportView['rounds'][number]['results'][number]) => ({ ...r, id: undefined, tea_pct: undefined, within_tea: undefined,
-      trend: r.trend ? { signals: r.trend.signals, unsuccessful: r.trend.unsuccessful, j: r.trend.j } : null });
-    const snapshot = { scope, rounds: rounds.map(({ round, results, config, decisions }) => ({ round: { ...round, version: undefined, row_version: undefined, updated_at: undefined, missing_instruments: undefined }, results: results.map(stable), config,
-      sources: decisions.filter((d) => ['import', 'append', 'reimport'].includes(d.type)).map((d) => d.payload_json) })), coverage: scope.roundId ? undefined : { missing: coverage.missing } };
-    const fingerprint = sha256Hex(JSON.stringify(snapshot));
+      FROM tests t JOIN instruments i ON i.id=t.instrument_id WHERE t.active<>0 AND i.active<>0 AND (?='' OR i.id=?)
+      ORDER BY i.name,t.name,t.id`).all(scope.instrumentId || '', scope.instrumentId || '') as EqaReportView['coverage']['missing'];
+    const sources = reportDatesByRound();
+    const entries = db.prepare(`SELECT e.round_id,e.sample,e.test_id,t.instrument_id,r.report_date,substr(r.created_at,1,10) AS created
+      FROM eqa_results e JOIN eqa_rounds r ON r.id=e.round_id AND r.version=e.version JOIN tests t ON t.id=e.test_id
+      WHERE r.status='open' AND (?='' OR t.instrument_id=?)`).all(scope.instrumentId || '', scope.instrumentId || '') as Record<string, string>[];
+    const covered = new Set<string>();
+    for (const e of entries) {
+      const index = sources.get(e.round_id);
+      const day = (index?.slots.get(slotKey(e.instrument_id, e.sample))?.reportDate
+        ?? index?.machines.get(e.instrument_id)?.reportDate ?? e.report_date) || e.created;
+      if (day >= start && day <= end) covered.add(e.test_id);
+    }
+    const coverage = { start_date: start, end_date: end, missing: missing.filter(t => !covered.has(t.test_id)) };
+    const fingerprint = reportFingerprint(scope, rounds, coverage);
     const decisions = db.prepare(`SELECT d.* FROM eqa_decisions d JOIN eqa_rounds r ON r.id=d.round_id
       WHERE r.program_id=? AND r.year=? AND d.type IN ('preliminary_review','analysis_review','system_review') ORDER BY d.decided_at DESC,d.rowid DESC`)
       .all(scope.programId, scope.year) as ReviewDecision[];
@@ -180,8 +214,11 @@ export function createEqaReportHandlers(db: Db, list: () => EqaRoundRow[], get: 
       carReference: typeof data.carReference === 'string' ? data.carReference.trim() : '', communicationDate: typeof data.communicationDate === 'string' ? data.communicationDate : '' };
     w.commit((tx) => {
       // Ảnh chụp là căn cứ của chữ ký, không bị thay bằng dữ liệu của lần nhập sau.
+      // Các chữ ký cũ đã có trong reviews. Không sao chép lồng toàn bộ ảnh chụp của từng lần ký trước.
+      const snapshot = { ...report, rounds: report.rounds.map(r => ({ ...r,
+        decisions: r.decisions.filter(d => !kinds.includes(d.type as EqaReviewKind)) })) };
       db.prepare(`INSERT INTO eqa_decisions(id,round_id,type,payload_json,actor_user_id,actor_name,decided_at) VALUES (?,?,?,?,?,?,?)`)
-        .run(uid(), report.rounds[0].round.id, draft.kind, JSON.stringify({ scope: report.scope, fingerprint: report.fingerprint, draft, snapshot: report }), w.actor.userId, w.actor.name || w.actor.username, nowIso());
+        .run(uid(), report.rounds[0].round.id, draft.kind, JSON.stringify({ scope: report.scope, fingerprint: report.fingerprint, draft, snapshot }), w.actor.userId, w.actor.name || w.actor.username, nowIso());
       tx.audit('Xem xét báo cáo ngoại kiểm', `${report.program_name} · ${report.scope.year} · ${draft.kind}: ${draft.conclusion}`, report.program_name);
       tx.changed(['eqa_decisions', 'eqa_rounds']);
     });

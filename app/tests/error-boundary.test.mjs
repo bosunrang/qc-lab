@@ -38,8 +38,17 @@ test('PageErrorBoundary: bắt lỗi thành trạng thái, hiện thông báo k�
   assert.match(html, /role="alert"/);
   assert.match(html, /Trang này gặp lỗi khi hiển thị/);
   assert.match(html, /Dữ liệu đã lưu không bị ảnh hưởng/);
-  assert.match(html, /thiếu trường level/);
+  assert.match(html, /<details><summary>Chi tiết lỗi<\/summary><pre>thiếu trường level<\/pre><\/details>/);
   assert.match(html, />Thử lại</);
+  assert.match(html, />Tải lại ứng dụng</);
+});
+
+test('PageErrorBoundary: lỗi tải mô-đun chỉ đề nghị tải lại ứng dụng', async () => {
+  const { PageErrorBoundary } = await load('/components/ErrorBoundary.tsx');
+  const boundary = new PageErrorBoundary({ children: null });
+  boundary.state = { error: new SyntaxError("The requested module 'a' does not provide an export named 'b'") };
+  const html = renderToStaticMarkup(boundary.render());
+  assert.doesNotMatch(html, />Thử lại</);
   assert.match(html, />Tải lại ứng dụng</);
 });
 

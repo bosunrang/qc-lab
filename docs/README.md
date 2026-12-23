@@ -10,7 +10,7 @@
 
 ## Nghiệp vụ
 
-- **Xác minh phương pháp** · [Kế hoạch EP15 và bản thử Natri](<Nghiệp vụ/METHOD-VERIFICATION-PLAN-2026-11-24.md>).
+- **Kho vật tư & hoá chất** · [Hướng dẫn kho chung](<Nghiệp vụ/KHO-CHUNG.md>) và [Kế hoạch mở rộng và đối chiếu sổ Excel](<Nghiệp vụ/INVENTORY-PLAN-2026-12-15.md>).
 - **Ngoại kiểm** · [Kế hoạch phân hệ](<Nghiệp vụ/EQA-PLAN-2026-10-28.md>) và [căn cứ nghiệp vụ](<Nghiệp vụ/EQA-REVIEW-2026-10-28.md>).
 - **Khắc phục sự cố** · [Thiết kế hồ sơ NCE hiện hành](<Nghiệp vụ/NCE-REDESIGN-2026-10-12.md>) và [căn cứ, thuật ngữ, nguyên tắc NCE](<Nghiệp vụ/NCE-PLAN-2026-09-27.md>).
 - **Westgard** · [Rà soát lần 1](<Nghiệp vụ/WESTGARD-REVIEW-2026-09-22.md>) và [lần 2, gồm quyết định WG-26](<Nghiệp vụ/WESTGARD-REVIEW-2026-09-22-lan2.md>).
@@ -24,6 +24,7 @@
 
 ## Lịch sử dự án
 
+- **Xác minh phương pháp (đã gỡ)** · [Kế hoạch EP15 và bản thử Natri](<Nghiệp vụ/METHOD-VERIFICATION-PLAN-2026-11-24.md>).
 - [Kế hoạch tối ưu kiến trúc tháng 9/2026](<Lịch sử/ARCHITECTURE-PLAN.md>).
 - [Đánh giá 31/10](<Lịch sử/APP-REVIEW-2026-10-31.md>) và [kế hoạch khắc phục](<Lịch sử/APP-REMEDIATION-PLAN-2026-10-31.md>).
 - Rà soát tháng 11/2026 · [05/11](<Lịch sử/APP-REVIEW-2026-11-05.md>), [09/11](<Lịch sử/APP-REVIEW-2026-11-09.md>), [10/11](<Lịch sử/APP-REVIEW-2026-11-10.md>), [kiểm tra lại 10/11](<Lịch sử/APP-REVIEW-2026-11-10-RECHECK.md>) và [12/11](<Lịch sử/APP-REVIEW-2026-11-12.md>).

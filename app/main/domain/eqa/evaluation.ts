@@ -8,15 +8,13 @@
 export interface EqaConfig { zWarn: number; zReject: number }
 export const EQA_DEFAULT_CONFIG: EqaConfig = { zWarn: 2, zReject: 3 };
 
-/** Sai lệch cho phép khi so z của app với z nhà cung cấp: nhà cung cấp làm
- * tròn z tới 2 chữ số (sai số ≤ 0,005), cộng thêm làm tròn X và σp. */
+/** Ngưỡng đối chiếu nội bộ của QC Lab, áp dụng khi hai z cùng xếp loại. */
 const EQA_PROVIDER_Z_TOLERANCE = 0.02;
 
 export type EqaClass = 'ok' | 'warn' | 'rej';
-/** `match` khớp; `swapped` ngược dấu z trên báo cáo, dù trùng hay khác độ lớn
- * (đọc nhầm hoặc báo cáo sai, lỗi chặn khi nhập theo E-14); `mismatch` cùng dấu
- * nhưng lệch quá sai số làm tròn; `none`
- * không có z nhà cung cấp hoặc cả hai gần 0 nên không phân biệt được chiều. */
+/** `match` khớp trong ngưỡng; `swapped` ngược chiều báo cáo (lỗi chặn E-14);
+ * `mismatch` lệch quá ngưỡng hoặc khác xếp loại; `none` thiếu điểm z hoặc
+ * cả hai gần 0 nên không phân biệt được chiều. */
 export type EqaProviderCheck = 'match' | 'swapped' | 'mismatch' | 'none';
 
 export const EQA_CLASS_LABEL: Readonly<Record<EqaClass, string>> = { ok: 'Chấp nhận', warn: 'Cảnh báo', rej: 'Không chấp nhận' };
@@ -33,7 +31,7 @@ export type EqaPeer = Partial<Record<EqaPeerLevel, EqaPeerStats>>;
 
 /** z = (x − X) / σp (ISO 13528:2022). `null` khi thiếu số hoặc σp ≤ 0. */
 export function eqaZ(result: number | null, assigned: number | null, sigmaP: number | null): number | null {
-  if (result === null || assigned === null || sigmaP === null || !(sigmaP > 0)) return null;
+  if (result === null || assigned === null || sigmaP === null || !(sigmaP > 0) || !Number.isFinite(sigmaP)) return null;
   const z = (result - assigned) / sigmaP;
   return Number.isFinite(z) ? z : null;
 }
@@ -49,7 +47,7 @@ export function eqaPct(result: number | null, assigned: number | null): number |
  * So sánh trên z làm tròn 2 chữ số như báo cáo, để z = 2,004 không thành
  * cảnh báo chỉ vì phần thập phân không hiển thị. */
 export function eqaClass(z: number, config: EqaConfig = EQA_DEFAULT_CONFIG): EqaClass {
-  const a = Math.round(Math.abs(z) * 100) / 100;
+  const a = Math.abs(eqaRoundZ(z));
   if (a >= config.zReject) return 'rej';
   return a > config.zWarn ? 'warn' : 'ok';
 }
@@ -65,14 +63,35 @@ export function eqaAssignedLevel(peer: EqaPeer, assigned: number | null): EqaPee
   return (['instrument', 'method', 'all'] as const).find((level) => eqaSameValue(peer[level]?.mean ?? null, assigned)) ?? null;
 }
 
-export function eqaProviderCheck(z: number | null, zProvider: number | null, tolerance = EQA_PROVIDER_Z_TOLERANCE): EqaProviderCheck {
+/** So sánh bằng số nguyên để hai điểm cách nhau đúng 0,02 trên báo cáo
+ * không vượt ngưỡng do sai số dấu phẩy động. Làm tròn đối xứng qua 0. */
+function zHundredths(z: number): number {
+  return Math.sign(z) * Math.round(Math.abs(z) * 100);
+}
+
+/** Dùng cùng cách làm tròn ở cả hai phía của 0 cho xếp loại, chuỗi và hiển thị. */
+export function eqaRoundZ(z: number) {
+  return zHundredths(z) / 100;
+}
+
+/** Chỉ bù sai số phép toán dấu phẩy động ngay tại ranh giới TEa. */
+export function eqaWithinTea(pct: number | null, tea: number | null): boolean | null {
+  if (pct === null || tea === null || !Number.isFinite(pct) || !Number.isFinite(tea) || tea < 0) return null;
+  return Math.abs(pct) <= tea + 4 * Number.EPSILON * Math.max(100, tea);
+}
+
+export function eqaProviderCheck(z: number | null, zProvider: number | null, config: EqaConfig = EQA_DEFAULT_CONFIG): EqaProviderCheck {
   if (z === null || zProvider === null) return 'none';
-  if (Math.abs(z - zProvider) <= tolerance) return 'match';
-  if (Math.abs(z + zProvider) <= tolerance) return Math.abs(zProvider) > tolerance ? 'swapped' : 'none';
-  // Cả hai rõ ràng khác 0 mà trái dấu: chiều lệch so với giá trị ấn định đã
-  // ngược với báo cáo, không chỉ là sai số đối chiếu (E-14).
+  // Kiểm tra đảo chiều trên số gốc trước khi làm tròn (E-14).
+  const tolerance = EQA_PROVIDER_Z_TOLERANCE;
+  if (Math.abs(z - zProvider) > tolerance && Math.abs(z + zProvider) <= tolerance) {
+    return Math.abs(zProvider) > tolerance ? 'swapped' : 'none';
+  }
   if (Math.abs(z) > tolerance && Math.abs(zProvider) > tolerance && Math.sign(z) !== Math.sign(zProvider)) return 'swapped';
-  return 'mismatch';
+  // Ngay cả khi chỉ lệch 0,01, vẫn cần đối chiếu nếu vượt ranh giới xếp loại.
+  if (eqaClass(z, config) !== eqaClass(zProvider, config)) return 'mismatch';
+  const difference = Math.abs(zHundredths(z) - zHundredths(zProvider)) / 100;
+  return difference <= tolerance ? 'match' : 'mismatch';
 }
 
 export interface EqaPeerComparison { level: EqaPeerLevel; mean: number; sd: number | null; sdi: number | null; pct: number | null; cv: number | null; n: number | null }
@@ -82,8 +101,8 @@ export function eqaPeerComparison(result: number, peer: EqaPeer): EqaPeerCompari
   return EQA_PEER_LEVELS.flatMap((level) => {
     const stats = peer[level];
     if (!stats || stats.mean === null) return [];
-    const sdi = stats.sd && stats.sd > 0 ? (result - stats.mean) / stats.sd : null;
-    const pct = stats.mean !== 0 ? (result - stats.mean) / Math.abs(stats.mean) * 100 : null;
+    const sdi = eqaZ(result, stats.mean, stats.sd);
+    const pct = eqaPct(result, stats.mean);
     return [{ level, mean: stats.mean, sd: stats.sd, sdi, pct, cv: stats.cv, n: stats.n }];
   });
 }
@@ -121,13 +140,12 @@ export interface EqaCatalogTest {
 
 /** Gợi ý xét nghiệm cho một cặp mã thông số × tên máy của chương trình. Chỉ
  * là gợi ý: người dùng xác nhận ánh xạ trước khi ghi. */
-export function eqaSuggestTests(code: string, instrument: string, tests: readonly EqaCatalogTest[]): string[] {
+export function eqaSuggestTests(code: string, instrument: string, tests: readonly EqaCatalogTest[], instrumentId?: string): string[] {
   const codeKeys = new Set([eqaNormalize(code), ...tokensOf(code)].filter(Boolean));
   const device = eqaNormalize(instrument);
-  const deviceMatch = (test: EqaCatalogTest) => {
-    const names = [test.instrument_name, test.instrument_model].map(eqaNormalize).filter(Boolean);
-    return !!device && names.some((name) => name === device || name.includes(device) || device.includes(name));
-  };
+  // Máy đã được chọn ở bước đọc PDF. Không mở rộng sang máy cùng model hoặc tên gần giống.
+  const deviceMatch = (test: EqaCatalogTest) => !!device && eqaNormalize(test.instrument_name) === device
+    && (!instrumentId || test.instrument_id === instrumentId);
   const nameMatch = (test: EqaCatalogTest) => [test.abbreviation, test.name, test.display_name, test.standard_name, ...test.aliases]
     .map(eqaNormalize).filter(Boolean).some((key) => codeKeys.has(key));
   return tests.filter((test) => test.active && nameMatch(test) && deviceMatch(test)).map((test) => test.id);

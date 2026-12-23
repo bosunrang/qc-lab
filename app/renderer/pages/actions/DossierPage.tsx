@@ -1,9 +1,11 @@
 // Trang một hồ sơ NCE: đầu trang (mã, trạng thái, bước tiếp theo và những gì
 // còn thiếu do main tính), rồi các phần theo thứ tự quy trình. Mỗi phần chỉ
 // mở form khi người đang xem được phép (`dossier.can`).
+import { useManageStore } from '../../store/manage-store';
+import { useDraftSteps, useDossierLeave } from '../../lib/dossier-drafts';
 import { useEffect, useRef, useState } from 'react';
-import { useShallow } from 'zustand/react/shallow';
 import { useNceStore } from '../../store/nce-store';
+import { BackButton } from '../../components/BackButton';
 import { EmptyState } from '../../components/EmptyState';
 import { nceStatusBadge } from '../../lib/nce-labels';
 import { NCE_SOURCE_LABEL, NCE_TIER_LABEL } from '../../../main/domain/nce/labels';
@@ -12,9 +14,9 @@ import { PatientImpactSection, ReleaseSection, TechnicalAssessmentSection } from
 import { CapaWorkflow } from './CapaWorkflow';
 import { EqaDossierEvidence } from './EqaDossierEvidence';
 import { ReviewSection } from './DossierReview';
-import { dateText, Facts, holdText, Section, timeText, useDossier } from './shared';
+import { dateText, eqaReportOf, runPoints, Facts, holdText, Section, timeText, useDossier } from './shared';
 import { confirmDialog, errorDialog } from '../../state/dialog-store';
-import { nextStage, nceStages, stageForMissing, type NceStage } from './workflow';
+import { checkCounts, gateAction, nextStage, stageProgress, missingTarget, type MissingTarget, type NceStage } from './workflow';
 
 function LegacySection({ json }: { json: string }) {
   let detail: Record<string, unknown> = {};
@@ -35,17 +37,53 @@ function LegacySection({ json }: { json: string }) {
 }
 
 export function DossierPage({ id, onBack }: { id: string; onBack: () => void }) {
-  const users = useNceStore(useShallow((s) => s.users));
-  const { dossier, error, busy, pending, loading, reload, run, clearError } = useDossier(id);
+  useDossierLeave();
+  const users = useNceStore(s => s.users);
+  const { dossier, error, busy, pending, loading, reload, run, versionFor, clearError } = useDossier(id);
   const [selectedStage, setSelectedStage] = useState<NceStage | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [editorEpoch, setEditorEpoch] = useState(0);
   const workspace = useRef<HTMLDivElement>(null);
+  const [jump, setJump] = useState<MissingTarget>();
+  useEffect(() => {
+    if (!jump) return;
+    let highlighted: HTMLElement | null = null;
+    // Đợi nhóm CAPA và biểu mẫu tương ứng mở xong. Hồ sơ chỉ đọc dừng ở phần bằng chứng.
+    const clearHighlight = () => highlighted?.classList.remove('nce-jump-target');
+    const frame = requestAnimationFrame(() => {
+      const stage = workspace.current?.querySelector<HTMLElement>('.nce-stage:not([hidden])');
+      if (!stage) return;
+      const field = jump.field && document.getElementById(jump.field);
+      const group = jump.part && stage.querySelector<HTMLElement>('[data-nce-group="' + jump.part + '"]');
+      const row = jump.checkKey && stage.querySelector<HTMLElement>('[data-check-key="' + CSS.escape(jump.checkKey) + '"]');
+      const action = jump.action && stage.querySelector<HTMLElement>('[data-nce-action="' + jump.action + '"]');
+      const target = field && stage.contains(field) && field.getClientRects().length ? field : action || row || group || stage;
+      target.scrollIntoView({ block: 'center' });
+      if (target.matches('input,select,textarea,button')) target.focus({ preventScroll: true });
+      highlighted = target.closest<HTMLElement>('.field,.nce-checklist-row') ?? target;
+      highlighted.classList.add('nce-jump-target');
+      highlighted.addEventListener('focusout', clearHighlight, { once: true });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      highlighted?.removeEventListener('focusout', clearHighlight);
+      clearHighlight();
+    };
+  }, [jump]);
   const status = dossier?.record.status;
+  const dirtySteps = useDraftSteps();
+  const [ready, setReady] = useState(false);
+  const [draftChecks, setDraftChecks] = useState<ReturnType<typeof checkCounts> | null>(null);
+  const instrument = useManageStore(state => {
+    if (dossier?.record.source !== 'iqc') return '';
+    const test = state.tests.find(t => t.id === dossier.record.test_id);
+    return state.instruments.find(machine => machine.id === test?.instrument_id)?.name;
+  });
 
   // Chuyển bước sau một quyết định thành công; khi chờ duyệt, mở toàn bộ
   // bằng chứng để người duyệt không phải tìm qua từng mục.
   useEffect(() => {
+    setJump(undefined);
     setSelectedStage(null);
     setShowAll(status === 'pending_approval' || status === 'closed' || status === 'cancelled');
   }, [status]);
@@ -60,101 +98,158 @@ export function DossierPage({ id, onBack }: { id: string; onBack: () => void }) 
     return () => { active = false; };
   }, [error, clearError]);
 
-  if (dossier === undefined) return <div className="panel"><EmptyState size="compact" title={error ? 'Không tải được hồ sơ' : 'Đang tải hồ sơ…'} action={error && <button type="button" className="btn ghost" disabled={loading} onClick={() => void reload()}>{loading ? 'Đang thử lại…' : 'Thử lại'}</button>}>{error?.message}</EmptyState></div>;
-  if (dossier === null) {
-    return <div className="panel"><EmptyState title="Không tìm thấy hồ sơ" action={<button type="button" className="btn ghost" onClick={onBack}>Về danh sách</button>}>Hồ sơ có thể đã được phục hồi từ bản sao lưu khác.</EmptyState></div>;
+  if (dossier === undefined) {
+    return <div className="panel">
+      <EmptyState size="compact" title={error ? 'Không tải được hồ sơ' : 'Đang tải hồ sơ…'} action={<>
+        <BackButton label="Về danh sách" onBack={onBack} />
+        {error && <button type="button" className="btn ghost" disabled={loading} onClick={() => void reload()}>
+          {loading ? 'Đang thử lại…' : 'Thử lại'}
+        </button>}
+      </>}>{error?.message}</EmptyState>
+    </div>;
   }
-  const { record, missing } = dossier;
+  if (dossier === null) {
+    return <div className="panel"><EmptyState title="Không tìm thấy hồ sơ" action={<BackButton label="Về danh sách" onBack={onBack} />}>Hồ sơ có thể đã được phục hồi từ bản sao lưu khác.</EmptyState></div>;
+  }
+  const { record } = dossier;
+  const releaseReady = ready && record.status === 'open';
+  const missing = releaseReady ? dossier.missing.filter(item => item.code !== 'missing-rerun') : dossier.missing;
+  const trigger = dossier.runs.find(run => run.role === 'trigger');
+  const levels = trigger ? runPoints(trigger).filter(p => !p.voided && p.verdict === 'rej').map(point =>
+    ['Mức ' + point.level, point.lot && 'Lô ' + point.lot, (point.rejectRules ?? point.rules).join(', ')].filter(Boolean).join(' · ')) : [];
+  const context = [instrument || eqaReportOf(record)?.instrument, ...levels].filter(Boolean).join(' · ');
   const badge = nceStatusBadge(record);
-  const props = { dossier, users, busy, pending, run, error, onIdentity: () => openStage('identity') };
+  const props = { jump, dossier, users, versionFor, dirtySteps, busy, pending, run, error, onIdentity: () => openStage('identity') };
   const terminal = record.status === 'closed' || record.status === 'cancelled';
   const eqaLinked = !!record.eqa_result_id;
   const currentStage = nextStage(record, missing);
   const activeStage = selectedStage ?? currentStage;
 
-  // Chỉ hiển thị trạng thái đã được main xác định; không suy đoán một bước
-  // đã hoàn tất chỉ từ vị trí của nó trong thanh điều hướng.
-  const missingByStage = new Map<NceStage, typeof missing>();
-  for (const item of missing) {
-    const stage = stageForMissing(item, eqaLinked);
-    missingByStage.set(stage, [...(missingByStage.get(stage) ?? []), item]);
+  const stages = stageProgress(dossier, releaseReady, draftChecks);
+  const position = stages.findIndex(stage => stage.id === activeStage);
+  const previous = stages[position - 1];
+  const resume = !terminal && !showAll && !dirtySteps.includes(activeStage)
+    ? stages.find(stage => stage.id === (dirtySteps[0] ?? currentStage) && stage.id !== activeStage)
+    : undefined;
+  const next = stages[position + 1];
+  const onContinue = !showAll && next ? () => openStage(next.id) : undefined;
+  const holding = record.hold_results === 1;
+
+  function openIssue(item: typeof missing[number]) {
+    const target = missingTarget(item, record);
+    openStage(target.stage, target);
   }
 
-  function openStage(stage: NceStage) {
+  function openStage(stage: NceStage, target?: MissingTarget) {
+    setJump(target);
     setSelectedStage(stage);
     setShowAll(false);
     workspace.current?.scrollIntoView({ block: 'start' });
   }
 
+  function toggleView() {
+    setJump(undefined);
+    setShowAll((value) => !value);
+    workspace.current?.scrollIntoView({ block: 'start' });
+  }
+
   async function reloadDrafts() {
-    if (!(await confirmDialog('Tải dữ liệu mới sẽ bỏ các bản nháp đang mở trong hồ sơ này. Bạn có thể sao chép nội dung cần giữ trước khi tải lại.', { title: 'Hồ sơ đã được cập nhật', confirmLabel: 'Tải dữ liệu mới', cancelLabel: 'Quay lại' }))) return;
-    if (await reload()) setEditorEpoch((value) => value + 1);
+    if (!(await confirmDialog('Tải dữ liệu mới sẽ bỏ các bản nháp đang mở trong hồ sơ này. Bạn có thể sao chép nội dung cần giữ trước khi tải lại.', { title: 'Hồ sơ đã được cập nhật', intent: 'discard', confirmLabel: 'Tải dữ liệu mới', cancelAsBack: true }))) return;
+    if (await reload()) { setJump(undefined); setEditorEpoch((value) => value + 1); }
   }
 
   return (
     <div className="nce-dossier">
       <div className="panel nce-dossier-summary">
         <div className="panel-head">
-          <h2><button type="button" className="btn ghost sm" onClick={onBack}>← Danh sách</button>Hồ sơ {record.nce_id}</h2>
+          <BackButton label="Về danh sách" onBack={onBack} />
+          <h2>Hồ sơ {record.nce_id}</h2>
+          <span className={`tag ${holding && !terminal ? 'warn' : 'none'}`} title={holdText(record.hold_results, record.source === 'iqc')}>
+            {holding ? 'Đã dừng / giữ kết quả' : holdText(record.hold_results, record.source === 'iqc')}
+          </span>
           <span className={`tag ${badge.tone}`}>{badge.label}</span>
         </div>
-        <div className="nce-section-body">
-          <h3 className="nce-dossier-description">{record.description}</h3>
-          <p className="nce-meta">
-            {NCE_SOURCE_LABEL[record.source] ?? record.source}{record.test_name ? ` · ${record.test_name}` : ''} · phát hiện {dateText(record.detected_at)} · cập nhật {timeText(record.updated_at)}
-            {record.protocol_version < 4 && ' · hồ sơ phiên bản cũ'}
-          </p>
+        <div className="nce-dossier-details">
+          <div>
+            <h3 className="nce-dossier-description">{record.description}</h3>
+            {context && <p className="nce-meta nce-incident-context">{context}</p>}
+            <p className="nce-meta">
+              {NCE_SOURCE_LABEL[record.source] ?? record.source}{record.test_name ? ` · ${record.test_name}` : ''} · cập nhật {timeText(record.updated_at)}
+              {record.protocol_version < 4 && ' · hồ sơ phiên bản cũ'}
+            </p>
+          </div>
           <dl className="nce-dossier-meta">
             <div><dt>Người phụ trách</dt><dd>{record.owner_name || 'Chưa ghi nhận'}</dd></div>
             <div><dt>Hạn hoàn thành</dt><dd className={record.overdue_days ? 'nce-overdue' : undefined}>{dateText(record.due_date)}{record.overdue_days > 0 && ` · quá hạn ${record.overdue_days} ngày`}</dd></div>
             <div><dt>Phân tầng</dt><dd>{NCE_TIER_LABEL[record.tier] || 'Chưa phân tầng'}</dd></div>
-            <div><dt>Kiểm soát kết quả</dt><dd>{holdText(record.hold_results)}</dd></div>
           </dl>
         </div>
       </div>
 
       <EqaDossierEvidence dossier={dossier} />
+      {!dossier.can.edit && dirtySteps.some(step => step !== 'review') && !error && <div className="alert warn nce-dossier-error" role="alert">
+        <span>Hồ sơ đã khoá sửa. Các thay đổi chưa lưu ở phiên này chưa được ghi vào hồ sơ.</span>
+        <button type="button" className="btn ghost sm" disabled={loading || pending} onClick={() => void reloadDrafts()}>Tải dữ liệu mới</button>
+      </div>}
       {error && (error.kind !== 'write' || error.stale) && <div className="alert rej nce-dossier-error" role="alert"><div>{error.message}{error.stale && <p className="nce-note">Bản nháp chưa được lưu. Tải dữ liệu mới để xem thay đổi của người khác.</p>}</div>{error.stale || error.kind === 'uncertain' ? <button type="button" className="btn ghost sm" disabled={loading} onClick={() => void reloadDrafts()}>Tải dữ liệu mới</button> : <button type="button" className="btn ghost sm" disabled={loading} onClick={() => void reload()}>Thử lại</button>}</div>}
 
       <div className="nce-workspace" ref={workspace}>
         <nav className="nce-workflow-nav" aria-label="Các bước xử lý hồ sơ">
-          <p className="nce-eyebrow">{record.nce_id}</p>
-          <ol className="nce-steps">{nceStages(eqaLinked).map((stage, index) => {
-            const stageMissing = missingByStage.get(stage.id)?.length ?? 0;
+          {missing.length > 0 && <details className="nce-workflow-missing" key={`${record.next_step}-${record.row_version}`}>
+            <summary><span className="nce-gate-label">Còn {missing.length} điều kiện<small>Để {gateAction(record)}</small></span><span className="nce-workflow-missing-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="m4 6 4 4 4-4" /></svg></span></summary>
+            <ul className="nce-workflow-missing-list">{missing.map((item) => <li key={item.code + item.message}><button type="button" onClick={event => {
+              event.currentTarget.closest('details')?.removeAttribute('open');
+              openIssue(item);
+            }}>{item.message}<span aria-hidden="true">→</span></button></li>)}</ul>
+          </details>}
+          <select className="nce-stage-select" aria-label="Chọn bước xử lý hồ sơ" value={showAll ? '' : activeStage}
+            onChange={event => {
+              const stage = stages.find(item => item.id === event.target.value);
+              if (stage) openStage(stage.id);
+            }}>
+            {showAll && <option value="" disabled>Toàn bộ hồ sơ</option>}
+            {stages.map((stage, index) => <option key={stage.id} value={stage.id}>
+              {dirtySteps.includes(stage.id) ? 'Chưa lưu · ' : stage.done ? '✓ ' : ''}Bước {index + 1}/{stages.length} · {stage.label}{stage.hint && ` · ${stage.hint}`}
+            </option>)}
+          </select>
+          <ol className="nce-steps">{stages.map((stage, index) => {
             const isCurrent = !showAll && activeStage === stage.id;
-            const readyLabel = !terminal && stage.id === currentStage && !missing.length
-              ? record.status === 'pending_approval' ? 'Chờ duyệt' : 'Sẵn sàng'
-              : '';
-            return <li className={`nce-step is-${record.status === 'closed' ? 'done' : isCurrent ? 'current' : 'todo'}`} key={stage.id}>
-              <button type="button" className={`nce-stage-link${isCurrent ? ' on' : ''}`} aria-pressed={isCurrent} onClick={() => openStage(stage.id)}>
-                <span className="step-number">{index + 1}</span>
+            const done = stage.done && !dirtySteps.includes(stage.id);
+            return <li className={`nce-step is-${done ? 'done' : 'todo'}${isCurrent ? ' is-current' : ''}`} key={stage.id}>
+              <button type="button" className={`nce-stage-link${isCurrent ? ' on' : ''}`} aria-pressed={isCurrent} aria-current={isCurrent ? 'step' : undefined} onClick={() => openStage(stage.id)}>
+                <span className="step-number" aria-hidden="true">{done ? '✓' : index + 1}</span>
                 <span className="nce-stage-copy">
-                  <span className="nce-stage-title-row"><b>{stage.label}</b>{stageMissing > 0 ? <span className="tag warn nce-stage-status">{stageMissing} thiếu</span> : readyLabel ? <span className="tag ok nce-stage-status">{readyLabel}</span> : null}</span>
-                  <small>{stage.description}</small>
+                  <b>{stage.label}</b>
+                  {dirtySteps.includes(stage.id) && <small className="nce-draft-note">Chưa lưu</small>}
+                  <small className={`nce-stage-status is-${stage.tone}`}>{stage.hint}</small>
                 </span>
               </button>
             </li>;
           })}</ol>
-          {missing.length > 0 && <details className="nce-workflow-missing" key={`${record.next_step}-${record.updated_at}`}>
-            <summary><span><b>{missing.length}</b> điều kiện còn thiếu</span><span className="nce-workflow-missing-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="m4 6 4 4 4-4" /></svg></span></summary>
-            <ul className="nce-workflow-missing-list">{missing.map((item) => <li key={item.code}><button type="button" onClick={() => openStage(stageForMissing(item, eqaLinked))}>{item.message}<span aria-hidden="true">→</span></button></li>)}</ul>
-          </details>}
-          <button type="button" className={`btn ghost sm nce-view-all${showAll ? ' on' : ''}`} aria-pressed={showAll} onClick={() => { setShowAll((value) => !value); workspace.current?.scrollIntoView({ block: 'start' }); }}>{showAll ? 'Quay về từng bước' : 'Xem toàn bộ hồ sơ'}</button>
-          <p className="nce-note">{record.status === 'pending_approval' ? 'Hồ sơ đang khoá sửa để người duyệt rà soát.' : terminal ? 'Hồ sơ chỉ đọc, giữ nguyên nội dung và lịch sử.' : 'Nội dung đã lưu được giữ khi chuyển bước.'}</p>
+          {showAll
+            ? <BackButton label="Quay về từng bước" onBack={toggleView} />
+            : <button type="button" className="btn ghost sm nce-view-all" onClick={toggleView}>Xem toàn bộ hồ sơ</button>}
+          <p className="nce-note">{record.status === 'pending_approval' ? 'Hồ sơ đang khoá sửa để người duyệt rà soát.' : terminal ? 'Hồ sơ chỉ đọc, giữ nguyên nội dung và lịch sử.' : 'Bản nháp được giữ khi chuyển bước.'}</p>
         </nav>
         {/* Giữ các phần được gắn trong DOM để chuyển bước không làm mất bản
             nháp. Chỉ tải lại có xác nhận mới đặt lại các form đang mở. */}
         <div className="nce-stage-content" key={editorEpoch}>
-          <div className="nce-stage" hidden={!showAll && activeStage !== 'identity'}><IdentitySection {...props} /></div>
-          <div className="nce-stage" hidden={!showAll && activeStage !== 'check'}><QuickCheckSection {...props} />{eqaLinked && <InvestigationSection {...props} />}</div>
-          {!eqaLinked && <div className="nce-stage" hidden={!showAll && activeStage !== 'technical'}><TechnicalAssessmentSection {...props} /></div>}
-          <div className="nce-stage" hidden={!showAll && activeStage !== 'impact'}><PatientImpactSection {...props} /></div>
-          <div className="nce-stage" hidden={!showAll && activeStage !== 'release'}><ReleaseSection {...props} /></div>
-          <div className="nce-stage" hidden={!showAll && activeStage !== 'capa'}><CapaWorkflow {...props} showAll={showAll} /><div className="nce-stage-footer"><button type="button" className="btn ghost" onClick={() => openStage('review')}>Đến bước phê duyệt →</button></div></div>
+          <div className="nce-stage" hidden={!showAll && activeStage !== 'identity'}><IdentitySection {...props} onContinue={onContinue} /></div>
+          <div className="nce-stage" hidden={!showAll && activeStage !== 'check'}><QuickCheckSection onChecks={setDraftChecks} {...props} onContinue={eqaLinked ? undefined : onContinue} />{eqaLinked && <InvestigationSection {...props} onContinue={missing.some(item => item.code.startsWith('check-')) ? undefined : onContinue} />}</div>
+          {!eqaLinked && <div className="nce-stage" hidden={!showAll && activeStage !== 'technical'}><TechnicalAssessmentSection {...props} onContinue={onContinue} /></div>}
+          <div className="nce-stage" hidden={!showAll && activeStage !== 'impact'}><PatientImpactSection {...props} onContinue={onContinue} /></div>
+          <div className="nce-stage" hidden={!showAll && activeStage !== 'release'}><ReleaseSection onReady={setReady} {...props} /></div>
+          <div className="nce-stage" hidden={!showAll && activeStage !== 'capa'}><CapaWorkflow {...props} showAll={showAll} /></div>
           <div className="nce-stage" hidden={!showAll && activeStage !== 'review'}>
-            <ReviewSection {...props} onViewEvidence={!showAll ? () => setShowAll(true) : undefined} onMissing={(item) => openStage(stageForMissing(item, eqaLinked))} />
+            <ReviewSection {...props} dossier={{ ...dossier, missing }} onViewEvidence={!showAll ? () => setShowAll(true) : undefined} onMissing={openIssue} />
             {record.protocol_version < 4 && <LegacySection json={record.legacy_json} />}
           </div>
+          {!showAll && <div className="nce-stage-footer">
+            {previous && <button type="button" className="btn ghost" onClick={() => openStage(previous.id)}>← Bước trước</button>}
+            {next && <button type="button" className="btn ghost nce-next" onClick={() => openStage(next.id)}>Bước sau →</button>}
+            {resume && <button type="button" className="btn teal nce-resume" disabled={pending}
+              onClick={() => openStage(resume.id)}>{dirtySteps.length ? 'Về bản nháp' : 'Tiếp tục xử lý'} · {resume.label} →</button>}
+          </div>}
         </div>
       </div>
     </div>

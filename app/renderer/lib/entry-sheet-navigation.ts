@@ -64,7 +64,7 @@ export function handleSheetKeyDown(event: KeyboardEvent<HTMLInputElement>): void
   if (!isSheetNavigationKey(event.key)) return;
   const current = event.currentTarget;
   const inputs = sheetInputOrder(
-    [...document.querySelectorAll<HTMLInputElement>('.qc-sheet .qc-inline-input')].filter((el) => !el.disabled && el.offsetParent !== null),
+    [...document.querySelectorAll<HTMLInputElement>('.qc-sheet .qc-inline-input')].filter((el) => !el.disabled && !el.readOnly && el.offsetParent !== null),
   );
   const next = sheetNavigationTarget(inputs, current, event.key, event.shiftKey);
   if (!next) {
@@ -80,7 +80,7 @@ export function handleSheetKeyDown(event: KeyboardEvent<HTMLInputElement>): void
   current.blur();
   setTimeout(() => {
     const candidates = [...document.querySelectorAll<HTMLInputElement>('.qc-sheet .qc-inline-input')]
-      .filter((el) => el.dataset.focusDate === pendingDate
+      .filter((el) => !el.disabled && !el.readOnly && el.dataset.focusDate === pendingDate
         && focusColumn(el) === pendingColumn
         && (!pendingColumn || el.dataset.focusLevel === pendingLevel));
     const el = pickSheetFocusCandidate(candidates);

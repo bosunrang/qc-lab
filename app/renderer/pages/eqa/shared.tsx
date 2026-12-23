@@ -1,12 +1,20 @@
+import { teaDisplay, teaTone, type TeaComparison } from './tea-display';
 // Phần dùng chung của trang Phân tích ngoại kiểm: định dạng số, nhãn xếp
 // loại, trạng thái đợt, tín hiệu chuỗi và khối thông tin. Kết luận
 // (z, xếp loại, tín hiệu) do main tính.
 import type { EqaClassView, EqaSignalView, EqaResultRow } from '../../../shared/qc-api';
-import { EQA_CLASS_LABEL, EQA_PROVIDER_CHECK_LABEL } from '../../../main/domain/eqa/evaluation';
+import { EQA_CLASS_LABEL, EQA_PROVIDER_CHECK_LABEL, eqaRoundZ } from '../../../main/domain/eqa/evaluation';
 import { EQA_SIGNAL_LABEL } from '../../../main/domain/eqa/series';
 
+export function TeaTag({ row }: { row: TeaComparison }) {
+  const tone = teaTone(row.within_tea);
+  if (tone === 'none') return <>—</>;
+  return <span className={`tag ${tone}`}>{row.within_tea ? 'Trong' : 'Vượt'} TEa {teaDisplay(row, 1).limit}</span>;
+}
+
 export function numText(value: number | null | undefined, digits = 2): string {
-  return value === null || value === undefined || !Number.isFinite(value) ? '—' : value.toFixed(digits);
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  return (digits === 2 ? eqaRoundZ(value) : value).toFixed(digits);
 }
 
 /** Kết quả và giá trị ấn định giữ đủ chữ số như báo cáo gốc. */
@@ -14,8 +22,8 @@ export function rawNum(value: number | null | undefined): string {
   return value === null || value === undefined || !Number.isFinite(value) ? '—' : String(Number(value.toPrecision(10)));
 }
 
-export function pctText(value: number | null | undefined): string {
-  return value === null || value === undefined || !Number.isFinite(value) ? '—' : `${value.toFixed(1)}%`;
+export function pctText(value: number | null | undefined, digits = 1): string {
+  return value === null || value === undefined || !Number.isFinite(value) ? '—' : `${numText(value, digits)}%`;
 }
 
 export function ClassTag({ cls }: { cls: EqaClassView | null }) {
@@ -26,7 +34,12 @@ export function ClassTag({ cls }: { cls: EqaClassView | null }) {
 export function eqaResultNotes(row: Pick<EqaResultRow, 'assigned_check' | 'provider_check' | 'warnings'>): string[] {
   const out: string[] = [];
   const check = row.assigned_check;
-  if (check?.uncertain) out.push(`Giá trị ấn định kém chắc chắn: u(x_pt) = ${check.ratio.toFixed(2)}·σp > 0,3·σp (N = ${check.n}); z′ = ${check.z_prime.toFixed(2)}`);
+  if (check?.uncertain) {
+    // Khi sát ngưỡng, tránh diễn giải mâu thuẫn “0,30 > 0,3”.
+    const ratio = check.ratio.toFixed(2);
+    const detail = Number(ratio) > 0.3 ? ' = ' + ratio + '·σp' : '';
+    out.push(`Giá trị ấn định kém chắc chắn: u(x_pt)${detail} > 0,3·σp (N = ${check.n}); z′ = ${numText(check.z_prime)}`);
+  }
   if (row.provider_check === 'mismatch' || row.provider_check === 'swapped') out.push(EQA_PROVIDER_CHECK_LABEL[row.provider_check]);
   return [...out, ...row.warnings];
 }

@@ -27,8 +27,12 @@ export function dismissToast(id: number): void {
   toastStore.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
 }
 
+/** Câu giống hệt câu đang hiện thì thay dòng cũ, không xếp chồng nhiều dòng
+ * trùng nhau khi lưu liên tiếp. Dòng mới có id riêng nên tính lại thời gian. */
 export function showToast(message: string, kind: ToastKind = 'ok'): void {
   const id = nextId++;
-  toastStore.setState((s) => ({ toasts: [...s.toasts, { id, message, kind }].slice(-MAX_TOASTS) }));
+  toastStore.setState((s) => ({
+    toasts: [...s.toasts.filter((t) => t.message !== message || t.kind !== kind), { id, message, kind }].slice(-MAX_TOASTS),
+  }));
   setTimeout(() => dismissToast(id), toastDuration(message));
 }

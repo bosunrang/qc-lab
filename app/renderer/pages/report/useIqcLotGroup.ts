@@ -1,0 +1,103 @@
+import { useEffect, useState } from 'react';
+import type { IqcReportLotGroup, TestSummary } from '../../../shared/qc-api';
+import { useStoreInvalidation } from '../../lib/useStoreInvalidation';
+
+const allLots: IqcReportLotGroup = { id: 'all', kind: 'all', label: 'Tất cả các lô' };
+
+function defaultIqcLotGroup(options: IqcReportLotGroup[]) {
+  return options.find(option => option.kind === 'current') ?? options.find(option => option.kind === 'all');
+}
+
+type MachineGroup = {
+  id: string;
+  label: string;
+  scopes: Map<string, IqcReportLotGroup>;
+};
+
+async function loadMachineGroups(tests: TestSummary[]) {
+  const lists = await Promise.all(tests.map(test => window.qcApi.listIqcReportLotGroups(test.testId)));
+  const groups = new Map<string, MachineGroup>();
+  const defaults = new Map<string, IqcReportLotGroup>();
+  for (const [index, options] of lists.entries()) {
+    const { testId } = tests[index];
+    const preferred = defaultIqcLotGroup(options);
+    if (preferred) defaults.set(testId, preferred);
+    for (const option of options) {
+      if (option.kind === 'all') continue;
+      // Mỗi xét nghiệm có thể chỉ dùng một phần số lô trong nhóm. Giữ mã phạm vi
+      // gốc để máy chủ lọc cả điểm và phụ lục NCE theo đúng xét nghiệm.
+      const id = option.group ? JSON.stringify([option.kind, option.group.id]) : option.id;
+      const group = groups.get(id) ?? { id, label: option.label, scopes: new Map<string, IqcReportLotGroup>() };
+      if (group.label !== option.label && option.group) group.label = option.group.label;
+      group.scopes.set(testId, option);
+      groups.set(id, group);
+    }
+  }
+  return { groups: [...groups.values()], defaults };
+}
+
+export function useIqcLotGroup(testId: string, scopeKey: string, tests: TestSummary[]) {
+  const machineTests = !testId && scopeKey ? tests : undefined;
+  const [revision, setRevision] = useState(0);
+  const [result, setResult] = useState<{
+    testId: string; machineTests?: TestSummary[]; revision: number;
+    options: IqcReportLotGroup[]; batch?: Awaited<ReturnType<typeof loadMachineGroups>>; error: boolean;
+  }>();
+  const [chosenId, select] = useState('');
+  const retry = () => setRevision(value => value + 1);
+  useStoreInvalidation(['qc_points', 'test_levels', 'qc_lots', 'lot_groups', 'lot_transitions', 'qc_panel_tests'], testId, retry);
+  useEffect(() => { select(''); }, [testId, scopeKey]);
+  useEffect(() => {
+    if (!testId && !machineTests) return;
+    let live = true;
+    async function load() {
+      const source = { testId, machineTests, revision };
+      try {
+        const options = testId ? await window.qcApi.listIqcReportLotGroups(testId) : [];
+        const batch = machineTests ? await loadMachineGroups(machineTests) : undefined;
+        if (live) setResult({ ...source, options, batch, error: false });
+      } catch {
+        if (live) setResult({ ...source, options: [], error: true });
+      }
+    }
+    void load();
+    return () => { live = false; };
+  }, [testId, machineTests, revision]);
+
+  // Không dùng lại nhóm của máy hoặc xét nghiệm trước trong lúc chờ máy chủ.
+  const current = result?.testId === testId && result.machineTests === machineTests && result.revision === revision ? result : undefined;
+  const options = current?.options ?? [];
+  const selected = options.find(option => option.id === chosenId) ?? defaultIqcLotGroup(options);
+  const batch = current?.batch;
+  const groups = batch?.groups ?? [];
+  const machineGroup = groups.find(group => group.id === chosenId);
+  const exportTests = tests.filter(test => testId
+    ? test.testId === testId
+    : !machineGroup || machineGroup.scopes.has(test.testId));
+  async function scopeFor(id: string) {
+    if (testId) return selected;
+    if (machineGroup) return machineGroup.scopes.get(id);
+    if (chosenId === allLots.id) return allLots;
+    // Chỉ khi xem tất cả máy và tất cả Panel mới chưa tải nhóm lô trước khi xuất.
+    if (batch) return batch.defaults.get(id);
+    return defaultIqcLotGroup(await window.qcApi.listIqcReportLotGroups(id));
+  }
+
+  const loading = !!(testId || machineTests) && !current;
+  const error = current?.error;
+  const batchId = machineGroup?.id ?? (chosenId === allLots.id ? allLots.id : 'default');
+  const choices = testId ? options : [
+    { id: 'default', label: 'Nhóm mặc định của từng xét nghiệm' },
+    ...groups.map(({ id, label, scopes }) => ({
+      id, label: scopes.size < tests.length ? `${label} · ${scopes.size}/${tests.length} XN` : label,
+    })),
+    allLots,
+  ];
+  return {
+    selected, exportTests, scopeFor, select, retry, error,
+    disabled: loading || !!error || (!!testId && !selected),
+    label: testId ? selected?.label : machineGroup?.label,
+    value: testId ? selected?.id ?? '' : batchId,
+    options: choices,
+  };
+}
