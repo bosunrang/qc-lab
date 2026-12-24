@@ -216,6 +216,11 @@ Hàng hôm nay dùng `--qc-today-bg` và `--qc-today-border`. Lô chạy song
 song dùng nhóm `--qc-parallel-*` theo màu thông tin, giữ nền biểu đồ
 trắng. Điểm bị loại theo lần chạy giữ màu kết luận của chính điểm,
 có viền đứt `--qc-excluded-border` hoặc viền cảnh báo nếu điểm có cảnh báo.
+Danh mục nội kiểm và khung chờ chọn xét nghiệm có cùng chiều cao, cách
+tiêu đề trang và đáy cửa sổ một khoảng bằng `--page-header-gap`. Chỉ danh
+sách máy và xét nghiệm cuộn bên trong danh mục. Khi ẩn danh mục, khung
+chờ giữ nguyên chiều cao và mở rộng theo chiều ngang.
+
 Ô tìm danh mục và thanh lọc điểm Westgard cách tiêu đề 8 px
 (`--panel-header-py`). Kiểm thử Electron đo cả khi ẩn và hiện các phần này.
 

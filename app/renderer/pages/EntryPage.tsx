@@ -106,7 +106,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
 
   function setTreeVisibility(collapsed: boolean) {
     setTreeCollapsed(collapsed);
-    try { localStorage.setItem(ENTRY_TREE_COLLAPSE_KEY, collapsed ? '1' : '0'); } catch { /* ignore */ }
+    try { localStorage.setItem(ENTRY_TREE_COLLAPSE_KEY, collapsed ? '1' : '0'); } catch { /* Vẫn giữ trạng thái trong phiên nếu không ghi được vào trình duyệt. */ }
   }
   const collapseTree = useCallback(() => setTreeVisibility(true), []);
 
@@ -421,35 +421,40 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
           >{emptyState.message}</EmptyState>
         </div>
       ) : (
-      <div className={`entrygrid${treeCollapsed ? ' tree-collapsed' : ''}`}>
-        <button type="button" className="btn teal entry-tree-expand" onClick={() => setTreeVisibility(false)}
-          title="Hiện danh mục nội kiểm" aria-label="Hiện danh mục nội kiểm" aria-controls="entryTreePanel" aria-expanded={!treeCollapsed}><TreeToggleIcon /></button>
+        <div className={`entrygrid${treeCollapsed ? ' tree-collapsed' : ''}`}>
+          <button type="button" className="btn teal entry-tree-expand" onClick={() => setTreeVisibility(false)}
+            title="Hiện danh mục nội kiểm" aria-label="Hiện danh mục nội kiểm" aria-controls="entryTreePanel" aria-expanded={!treeCollapsed}>
+            <TreeToggleIcon />
+          </button>
 
-        <EntryTree summaries={operationalSummaries} instruments={instruments} catalog={catalog} testId={testId}
-          treeCollapsed={treeCollapsed} onSelect={selectFromTree} onCollapse={collapseTree} />
+          <EntryTree summaries={operationalSummaries} instruments={instruments} catalog={catalog} testId={testId}
+            treeCollapsed={treeCollapsed} onSelect={selectFromTree} onCollapse={collapseTree} />
 
-        <div className="entry-main" ref={entryMainRef} aria-busy={!!testId && !windowReady && !windowError}>
-          {!testId && <div className="panel"><EmptyState>Chọn xét nghiệm trong danh mục để xem bảng nhập và biểu đồ.</EmptyState></div>}
-          {testId && (
-            <>
-              {sameTest && windowError && <LoadNotice state="error" error={windowError} what="dữ liệu QC" onRetry={() => void loadTestData(testId, windowRequest)} />}
-              <EntrySheet key={testId} testId={testId} testName={testName} entryColumns={entryColumns}
-                previousLotSeries={previousLotSeries} decimals={decimals} writable={writable && worksheetReady}
-                jump={testDataReady && sheetJump?.testId === testId ? sheetJump : null} onJumpHandled={clearSheetJump}
-                todayStr={today} viewYear={viewYear} viewMonth={viewMonth} onPeriod={changePeriod}
-                onCommitRun={commitRun} onSaveNote={saveDayNote} />
-              <EntryLjPanel key={`charts:${testId}`} displayColumns={displayColumns} levelCount={levels.length}
-                previousLotSeries={previousLotSeries} decimals={decimals}
-                range={chartRange} today={today} onChange={changeRange} ready={windowReady} error={sameTest && !!windowError}
-                onTogglePreviousLot={togglePreviousLot} />
-              {!invalidRange && windowReady && <EntryPointsPanel displayColumns={displayColumns} voidedPoints={voidedPoints} decimals={decimals}
-                writable={writable} ljFrom={ljFrom} ljTo={ljTo} onVoid={openVoid} />}
-              <EntryRangePanel rangeCandidate={selectedRange} rangeError={sameTest ? rangeError : null} onRetry={reloadRange} levelNums={levelNums} rangeLevel={rangeLevel}
-                decimals={decimals} writable={writable} onRangeLevel={setRangeLevel} onOpen={setRangeMode} />
-            </>
-          )}
+          <div className="entry-main" ref={entryMainRef} aria-busy={!!testId && !windowReady && !windowError}>
+            {!testId ? (
+              <div className="panel entry-empty-panel">
+                <EmptyState>Chọn xét nghiệm trong danh mục để xem bảng nhập và biểu đồ.</EmptyState>
+              </div>
+            ) : (
+              <>
+                {sameTest && windowError && <LoadNotice state="error" error={windowError} what="dữ liệu QC" onRetry={() => void loadTestData(testId, windowRequest)} />}
+                <EntrySheet key={testId} testId={testId} testName={testName} entryColumns={entryColumns}
+                  previousLotSeries={previousLotSeries} decimals={decimals} writable={writable && worksheetReady}
+                  jump={testDataReady && sheetJump?.testId === testId ? sheetJump : null} onJumpHandled={clearSheetJump}
+                  todayStr={today} viewYear={viewYear} viewMonth={viewMonth} onPeriod={changePeriod}
+                  onCommitRun={commitRun} onSaveNote={saveDayNote} />
+                <EntryLjPanel key={`charts:${testId}`} displayColumns={displayColumns} levelCount={levels.length}
+                  previousLotSeries={previousLotSeries} decimals={decimals}
+                  range={chartRange} today={today} onChange={changeRange} ready={windowReady} error={sameTest && !!windowError}
+                  onTogglePreviousLot={togglePreviousLot} />
+                {!invalidRange && windowReady && <EntryPointsPanel displayColumns={displayColumns} voidedPoints={voidedPoints} decimals={decimals}
+                  writable={writable} ljFrom={ljFrom} ljTo={ljTo} onVoid={openVoid} />}
+                <EntryRangePanel rangeCandidate={selectedRange} rangeError={sameTest ? rangeError : null} onRetry={reloadRange} levelNums={levelNums} rangeLevel={rangeLevel}
+                  decimals={decimals} writable={writable} onRangeLevel={setRangeLevel} onOpen={setRangeMode} />
+              </>
+            )}
+          </div>
         </div>
-      </div>
       )}
 
       {voiding && <VoidPointModal point={voiding} decimals={decimals} onClose={closeVoid} onVoided={onVoided} />}

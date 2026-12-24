@@ -2,6 +2,35 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ADMIN, bootstrapAndLogin, launchApp, login, openPage, resizeAndWaitForLayout, seedOperationalTest } from './helpers.mjs';
 
+async function checkEntryLayout(page) {
+  const layout = await page.locator('.entrygrid').evaluate(grid => {
+    const main = grid.closest('main');
+    const header = main.querySelector('.head');
+    const top = header.getBoundingClientRect().bottom;
+    const bottom = main.getBoundingClientRect().bottom;
+    const margins = selector => {
+      const box = grid.querySelector(selector)?.getBoundingClientRect();
+      return box?.height ? { top: box.top - top, bottom: bottom - box.bottom } : null;
+    };
+    return {
+      gap: parseFloat(getComputedStyle(header).marginBottom),
+      tree: margins('#entryTreePanel'),
+      handle: margins('.entry-tree-dock > .resize-handle'),
+      empty: margins('.entry-empty-panel'),
+      overflow: main.scrollHeight > main.clientHeight || main.scrollWidth > main.clientWidth,
+    };
+  });
+  const panel = layout.tree ?? layout.empty;
+  assert.ok(panel, 'Có danh mục hoặc khung chờ chọn xét nghiệm');
+  assert.ok(Math.abs(panel.top - layout.gap) <= 1, 'Giữ lề dưới tiêu đề');
+  assert.ok(Math.abs(panel.bottom - layout.gap) <= 1, 'Giữ lề dưới cửa sổ');
+  assert.deepEqual(layout.handle, layout.tree, 'Thanh kéo thẳng hai mép với danh mục');
+  if (layout.empty) {
+    if (layout.tree) assert.deepEqual(layout.empty, layout.tree, 'Khung chờ chọn xét nghiệm thẳng hai mép với danh mục');
+    assert.equal(layout.overflow, false, 'Trang chưa chọn xét nghiệm không có khoảng cuộn thừa');
+  }
+}
+
 test('danh mục nội kiểm thu gọn máy khi đăng nhập và giữ các nhánh đã chọn trong phiên', { timeout: 90_000 }, async () => {
   const { app, page, errors } = await launchApp();
   try {
@@ -32,11 +61,12 @@ test('danh mục nội kiểm thu gọn máy khi đăng nhập và giữ các nh
     const secondGroup = group(second.machineName);
     const currentTest = (name) => page.locator('.qc-sheet-title').getByText(name, { exact: true });
     const checkInitialTree = async () => {
-      await page.locator('.entry-main .empty-notice').waitFor();
+      await page.locator('.entry-empty-panel .empty-notice').waitFor();
       assert.equal(await firstMachine.getAttribute('aria-expanded'), 'false');
       assert.equal(await secondMachine.getAttribute('aria-expanded'), 'false');
       assert.equal(await page.getByRole('treeitem').count(), 2, 'Chỉ hiện tên hai máy');
       assert.equal(await page.locator('[data-entry-section]').count(), 0, 'Chưa chọn thì chưa có bảng nhập hoặc biểu đồ');
+      await checkEntryLayout(page);
     };
     const navigateBackToEntry = async () => {
       await openPage(page, 'Tổng quan');
@@ -60,6 +90,13 @@ test('danh mục nội kiểm thu gọn máy khi đăng nhập và giữ các nh
     assert.deepEqual(await results.allTextContents(), [second.testName]);
     await search.fill('glucose');
     await page.getByText('Không có xét nghiệm phù hợp.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Ẩn danh mục nội kiểm' }).click();
+    await page.locator('#entryTreePanel').waitFor({ state: 'hidden' });
+    await checkEntryLayout(page);
+    await page.getByRole('button', { name: 'Hiện danh mục nội kiểm' }).click();
+    assert.equal(await search.inputValue(), 'glucose');
+    assert.equal(await filter.locator('option:checked').textContent(), second.machineName);
+    await checkEntryLayout(page);
     await filter.selectOption('');
     assert.deepEqual(await results.allTextContents(), [first.testName]);
     await search.clear();
@@ -84,6 +121,10 @@ test('danh mục nội kiểm thu gọn máy khi đăng nhập và giữ các nh
     await page.locator('.tn-config').filter({ hasText: second.testName }).click();
     await currentTest(second.testName).waitFor();
     await resizeAndWaitForLayout(page, 1024, 768);
+    await checkEntryLayout(page);
+    await page.locator('main').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await checkEntryLayout(page);
+    await page.locator('main').evaluate(el => { el.scrollTop = 0; });
     assert.ok(await page.locator('.tn-config[aria-current="true"]').evaluate(row => {
       const name = row.querySelector('.config-name');
       const badge = row.querySelector('.tag').getBoundingClientRect();
