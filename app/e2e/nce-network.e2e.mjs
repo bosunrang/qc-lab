@@ -52,6 +52,7 @@ test('NCE LAN: thử lại khi tải lỗi, giữ nháp khi mất phản hồi g
       }, { port, ca }),
     ]);
     station.setDefaultTimeout(20_000);
+    await station.setViewportSize({ width: 1366, height: 900 });
     await login(station, ADMIN);
     const stationErrors = watchErrors(station);
     let readMode = 'fail', loseWriteResponse = false, writes = 0;

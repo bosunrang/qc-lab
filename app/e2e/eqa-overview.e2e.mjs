@@ -4,7 +4,7 @@ import test from 'node:test';
 import path from 'node:path';
 import { checkColors, checkRoles, checkRowColors } from './ui-roles.mjs';
 import { mkdirSync } from 'node:fs';
-import { bootstrapAndLogin, launchApp, openPage } from './helpers.mjs';
+import { bootstrapAndLogin, launchApp, openPage, resizeAndWaitForLayout } from './helpers.mjs';
 
 async function failNextRead(app, channel) {
   await app.evaluate(({ ipcMain }, channel) => {
@@ -273,9 +273,8 @@ test('ngoại kiểm: tổng quan gọn, lọc đúng xét nghiệm và chi ti�
     await summary.getByText('83.3%', { exact: true }).waitFor();
     assert.equal(await map.getByRole('combobox').inputValue(), 'all', 'đổi phạm vi đặt lại bộ lọc');
     for (const width of [1920, 1366, 1000, 800]) {
-      await page.setViewportSize({ width, height: 1000 });
+      await resizeAndWaitForLayout(page, width, 1000);
       await page.evaluate(() => { document.querySelector('main').scrollTop = 0; });
-      await page.waitForTimeout(150);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `không cuộn ngang trang tại ${width}px`);
       const overflow = await page.locator('.eqa-overview-head, .eqa-overview-head>*, .eqa-overview-summary, .eqa-zmap-panel>.panel-head').evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => node.className));
       assert.deepEqual(overflow, [], `khối tổng hợp không tràn tại ${width}px`);

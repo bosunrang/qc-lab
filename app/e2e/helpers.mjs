@@ -43,6 +43,9 @@ export async function launchApp(options = {}) {
   const page = await app.firstWindow();
   page.setDefaultTimeout(20_000);
   const errors = watchErrors(page);
+  // Windows có thể ép cửa sổ theo màn hình máy chạy kiểm thử, làm ẩn các
+  // nút của bố cục máy tính. Các bài kiểm tra màn hình hẹp tự đổi kích thước.
+  await page.setViewportSize({ width: 1280, height: 800 });
   return { app, page, errors, port, userDataDir };
 }
 
