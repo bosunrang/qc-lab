@@ -1,8 +1,8 @@
 # Kế hoạch khắc phục sau đánh giá tổng thể — 31/10/2026
 
-Đi kèm `docs/Lịch sử/APP-REVIEW-2026-10-31.md`; mã phát hiện (N1, A2, U1…) lấy theo
-tài liệu đó. Kế hoạch chia thành **gói việc** (GV), mỗi gói là một thay đổi có
-thể review và commit riêng, kèm test hồi quy trong `app/tests/`.
+Các mã phát hiện (N1, A2, U1…) lấy từ [báo cáo ngày 31/10/2026](APP-REVIEW-2026-10-31.md).
+Kế hoạch chia thành **gói việc** (GV). Mỗi gói có thể được rà soát và đưa vào Git riêng,
+kèm ca kiểm thử hồi quy trong [thư mục kiểm thử](../../app/tests/).
 
 Ước lượng: **S** ≤ nửa ngày · **M** 1–2 ngày · **L** 3 ngày trở lên (gồm cả test).
 
@@ -104,8 +104,8 @@ GV2 và GV4 cùng chạm luồng Westgard/nhập điểm với GV1 nên đi sau 
 - Không chặn theo kỳ đã khoá: không lần chạy đã có nào đổi kết luận, nên kỳ đã khoá
   không bị chạm. Điều này chỉ đúng khi đổi LUẬT. Đổi DỮ LIỆU (huỷ điểm, nhập lùi
   ngày) vẫn đổi được kết luận lần chạy khác, nên ngày 09/11/2026 đã thêm cổng
-  riêng: chặn khi chạm kỳ đã khoá, đòi lý do khi đổi trạng thái loại bỏ (N26–N28,
-  `docs/Lịch sử/APP-REVIEW-2026-11-09.md`).
+  riêng: chặn khi chạm kỳ đã khoá, đòi lý do khi đổi trạng thái loại bỏ (xem
+  [các ca hồi quy N26–N28](../../app/tests/retro-run-conclusion.test.mjs)).
 - `evaluateQcSets()` vẫn là nguồn duy nhất, không lưu kết luận: với mỗi phiên bản,
   engine chạy trên chuỗi tới lần chạy cuối của phiên bản đó và chỉ lấy kết luận cho
   lần chạy thuộc phiên bản. Không đổi chữ ký `isOn`/`actionOf` của engine như dự

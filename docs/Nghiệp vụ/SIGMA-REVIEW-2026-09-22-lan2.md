@@ -173,7 +173,7 @@ Xác minh sau sửa: **150/150 test đạt**, `npm run typecheck`, `npm run buil
 
 ## Quyết định 12/10/2026 — điểm bị loại "đã xử lý" theo NCE mới
 
-Chốt cùng kế hoạch làm lại NCE (`docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md`, D-11). Đã
+Xem [quyết định D-11 trong thiết kế NCE](NCE-REDESIGN-2026-10-12.md#3-quyết-định-nghiệp-vụ-và-căn-cứ). Đã
 triển khai ở giai đoạn 2 của kế hoạch đó qua `nceResolvedPointIds()`
 (`db/nce-repository.ts`); hồ sơ đóng đặt `qc_resolved = 1`.
 
@@ -193,7 +193,7 @@ triển khai ở giai đoạn 2 của kế hoạch đó qua `nceResolvedPointIds
   chạy đã đóng. Đổi công thức này sẽ làm các rà soát cohort đã lưu phải xác
   nhận lại một lần, giống chi phí đã ghi ở cập nhật 23/09.
 
-Tiếp nối `SIGMA-REVIEW-2026-09-22.md` (SG01…SG12, đã sửa). Lần này rà phần
+Tiếp nối [đợt rà soát Six Sigma lần 1](SIGMA-REVIEW-2026-09-22.md) (SG01…SG12, đã sửa). Lần này rà phần
 **số mức QC đầu vào của gợi ý thiết kế, cổng cohort IQC, vòng đời snapshot TEa
 và biểu đồ MDC** — những chỗ lượt 1 chưa chạm tới, hoặc mới chỉ ghi ở mục
 "Quan sát bổ sung". Đánh số tiếp từ **SG13**.

@@ -36,7 +36,7 @@ trong cùng ngày (DB chưa lưu tới run/giờ), và giao diện/export trên 
 
 ## Quyết định 12/10/2026 — mốc bắt đầu lại chuỗi sau sự cố (thay phần WG-07)
 
-Chốt cùng kế hoạch làm lại NCE (`docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md`, D-03).
+Xem [quyết định D-03 trong thiết kế NCE](NCE-REDESIGN-2026-10-12.md#3-quyết-định-nghiệp-vụ-và-căn-cứ).
 Đã triển khai ở giai đoạn 2 của kế hoạch đó: mốc cắt lưu ở bảng `nce_cuts`,
 đọc qua `qcCuts()` (`db/westgard-evaluation.ts`) và so bằng `qcEpochOf()`
 (`domain/qc-cuts.ts`) cho cả luật nhiều lần chạy lẫn CUSUM. Kiểm thử:
@@ -89,7 +89,7 @@ Không sửa mã sản phẩm trong lượt rà soát này. Mọi ca dữ liệu
 ## Phạm vi và bằng chứng
 
 - Đọc engine, registry 13 luật, cấu hình hành động/phạm vi, handler đang vận hành/lưu trữ/lô chuyển tiếp, chuỗi accepted, CUSUM, store, bảng, biểu đồ và đường xuất Excel/PDF.
-- Đọc tài liệu hiện hành `docs/APP-PLAN.md`, đặc biệt mục 1.2 và 3.4. Tên `APP-V2-PLAN.md` trong AGENTS.md đã cũ; file hiện có là `APP-PLAN.md`.
+- Đã đối chiếu [tài liệu kiến trúc và nghiệp vụ](../APP-PLAN.md) tại thời điểm rà soát.
 - Chạy lại `npm test`: **107/107 test đạt**. Bài `westgard-standard.test.mjs` báo 183 phép kiểm đạt.
 - Chạy thêm các tình huống biên độc lập trên handler/engine thật đã được build từ mã hiện tại; kiểm tra race trong store và tọa độ vẽ của hàm biểu đồ thật.
 - Những phát hiện chỉ dựa trên mã nguồn được ghi rõ. Không coi kiểm tra tọa độ vẽ là kiểm thử giao diện tương tác hoàn chỉnh.

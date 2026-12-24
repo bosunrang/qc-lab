@@ -1,5 +1,7 @@
 # Đánh giá tổng thể QC Lab — 31/10/2026
 
+> Hồ sơ ngày 31/10/2026. Xem [kết quả khắc phục theo mã phát hiện](APP-REMEDIATION-PLAN-2026-10-31.md) và [kiểm thử giao diện U10](../../app/tests/design-system.test.mjs).
+
 Phạm vi: toàn bộ `app/` ở nhánh `feat/nce-redesign` (commit `86b3dbc` cộng các
 thay đổi EQA chưa commit). Bốn mảng được rà song song — nghiệp vụ, kiến trúc &
 bảo mật, chất lượng mã & kiểm thử, giao diện & UX — rồi các phát hiện mức Cao
@@ -64,7 +66,7 @@ Khoảng trống so với ISO 15189:2022:
   bị loại chưa xử lý trong kỳ (`report-handlers.ts:58`).
 - 7.3.7.2 — chưa có **phê duyệt người thứ hai** cho Mean/SD và lô mới (N3, N12).
 - 7.3.7.3 — EQA mới tới giai đoạn 2a; N-01, N-08, N-12, N-14 chưa cài (đúng lộ trình).
-- Bộ ca thẩm định (`docs/VALIDATION.md`) chưa có ca cho EQA (z, J, không thành
+- [Bộ ca thẩm định](../VALIDATION.md) chưa có ca cho EQA (z, J, không thành
   công), MU, EP26, lập dải và khoảng nghi ngờ bệnh nhân.
 
 Các quyết định đã chốt ở các đợt trước đã cài đúng: WG-16, WG-19, WG-20, WG-22,

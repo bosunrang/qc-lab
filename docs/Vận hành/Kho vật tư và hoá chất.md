@@ -1,6 +1,6 @@
 # Kho vật tư & hoá chất
 
-Mở **Vật tư & hoá chất → Kho vật tư & hoá chất**. Mọi tài khoản có quyền kho kết nối đến cùng một máy chủ đều xem chung một sổ. Bản xem trước trên cổng 5174 có dữ liệu riêng của trình duyệt. Sao lưu và phục hồi dữ liệu trên **máy chính Electron**.
+Mở thẻ **Kho vật tư & hoá chất**. Mọi tài khoản có quyền kho kết nối đến cùng một máy chủ đều xem chung một sổ. Bản xem trước trên cổng 5174 có dữ liệu riêng của trình duyệt. Sao lưu và phục hồi dữ liệu trên **máy chính Electron**.
 
 ## Bắt đầu
 

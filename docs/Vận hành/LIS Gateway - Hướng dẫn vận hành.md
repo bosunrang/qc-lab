@@ -1,10 +1,12 @@
-# QC Lab Gateway — phần nền
+# Hướng dẫn vận hành LIS Gateway
 
 Gateway lưu và chuyển kết quả nội kiểm QC đã chuẩn hoá vào QC Lab. Bộ kết
 nối HL7/ASTM/API/tệp của từng LIS sẽ được bổ sung khi có tài liệu. Các lệnh
 dưới đây chạy tại thư mục dự án, dùng Node.js của môi trường phát triển;
 đã kiểm thử với Node.js 26.5.0. Gateway hiện chạy bằng tiến trình Node riêng,
 chưa có bộ cài dịch vụ Windows hoặc cơ chế tự khởi động cùng Windows.
+
+Khi làm việc với nhà cung cấp LIS, dùng [phiếu thông tin kết nối (Word)](<LIS Gateway - Thông tin kết nối.docx>).
 
 ## Luồng dữ liệu
 
@@ -32,7 +34,7 @@ Thêm `--data-dir "D:\QC-Gateway"` vào **mọi lệnh** nếu đổi thư mục
 Thư mục này chứa bản tin, ánh xạ, hash token, nhật ký và phải được giới hạn
 quyền truy cập cho tài khoản vận hành cùng người quản trị.
 
-Trong Electron, đăng nhập quản trị → Cài đặt & Đám mây → LIS Gateway:
+Trong Electron, đăng nhập quản trị → Cài đặt & Kết nối → LIS Gateway:
 
 1. Nhập `http://127.0.0.1:8787`.
 2. Nhập **token app**, bật kiểm tra hàng chờ và bấm Lưu & kiểm tra.

@@ -1,36 +1,46 @@
 # Tài liệu QC Lab
 
-## Tra cứu nhanh
+## Vận hành
 
-| Tài liệu | Nội dung |
+| Công việc | Tài liệu |
 | --- | --- |
-| [Hiện trạng và nguyên tắc phát triển](APP-PLAN.md) | Kiến trúc, nghiệp vụ hiện hành và quy ước sửa ứng dụng |
-| [Hệ thiết kế](DESIGN-SYSTEM.md) | Token, thành phần giao diện và kiểm thử giao diện |
-| [Thẩm định tính toán](VALIDATION.md) | Cách chạy bộ ca, đối chiếu đáp án và đọc biên bản |
+| Quản lý kho | [Nhập xuất, tồn theo lô, kiểm kê và sao lưu](<Vận hành/Kho vật tư và hoá chất.md>) |
+| Kết nối LIS | [Hướng dẫn vận hành Gateway](<Vận hành/LIS Gateway - Hướng dẫn vận hành.md>) · [Phiếu thông tin gửi nhà cung cấp LIS (Word)](<Vận hành/LIS Gateway - Thông tin kết nối.docx>) |
+| Quản lý phiên bản | [Cấp phép, đóng gói và phát hành bản cập nhật](<Vận hành/Cấp phép và phát hành.md>) |
 
 ## Nghiệp vụ
 
-- **Kho vật tư & hoá chất** · [Hướng dẫn kho chung](<Nghiệp vụ/KHO-CHUNG.md>) và [Kế hoạch mở rộng và đối chiếu sổ Excel](<Nghiệp vụ/INVENTORY-PLAN-2026-12-15.md>).
-- **Ngoại kiểm** · [Kế hoạch phân hệ](<Nghiệp vụ/EQA-PLAN-2026-10-28.md>) và [căn cứ nghiệp vụ](<Nghiệp vụ/EQA-REVIEW-2026-10-28.md>).
-- **Khắc phục sự cố** · [Thiết kế hồ sơ NCE hiện hành](<Nghiệp vụ/NCE-REDESIGN-2026-10-12.md>) và [căn cứ, thuật ngữ, nguyên tắc NCE](<Nghiệp vụ/NCE-PLAN-2026-09-27.md>).
-- **Westgard** · [Rà soát lần 1](<Nghiệp vụ/WESTGARD-REVIEW-2026-09-22.md>) và [lần 2, gồm quyết định WG-26](<Nghiệp vụ/WESTGARD-REVIEW-2026-09-22-lan2.md>).
-- **Six Sigma** · [Rà soát lần 1](<Nghiệp vụ/SIGMA-REVIEW-2026-09-22.md>), [lần 2](<Nghiệp vụ/SIGMA-REVIEW-2026-09-22-lan2.md>) và [quyết định về Bias từ ngoại kiểm](<Nghiệp vụ/SIGMA-REVIEW-2026-11-17.md>).
+| Phân hệ | Nội dung cần tra cứu |
+| --- | --- |
+| Phân tích Westgard | [Luật theo số mức QC và xử lý khi đổi lô](<Nghiệp vụ/WESTGARD-REVIEW-2026-09-22-lan2.md>) · [Mốc bắt đầu lại chuỗi sau sự cố và rà soát ban đầu](<Nghiệp vụ/WESTGARD-REVIEW-2026-09-22.md>) |
+| Six Sigma & Sai số | [Bias từ ngoại kiểm](<Nghiệp vụ/SIGMA-REVIEW-2026-11-17.md>) · [TEa vận hành và TEa theo mức](<Nghiệp vụ/SIGMA-REVIEW-2026-09-22-lan2.md>) · [Rà soát công thức và ca kiểm thử](<Nghiệp vụ/SIGMA-REVIEW-2026-09-22.md>) |
+| Phân tích ngoại kiểm | [Quy trình và quyết định nghiệp vụ EQA](<Nghiệp vụ/EQA-REVIEW-2026-10-28.md>) · [Thiết kế phân hệ](<Nghiệp vụ/EQA-PLAN-2026-10-28.md>) |
+| Khắc phục sự cố | [Trạng thái, dữ liệu và ca nghiệm thu NCE](<Nghiệp vụ/NCE-REDESIGN-2026-10-12.md>) · [Căn cứ, thuật ngữ và nguyên tắc NCE/CAPA](<Nghiệp vụ/NCE-PLAN-2026-09-27.md>) |
 
-## Vận hành
+## Phát triển và thẩm định
 
-- [Cài đặt và vận hành LIS Gateway](<Vận hành/LIS-GATEWAY.md>).
-- [Thông tin kết nối Gateway gửi nhà cung cấp LIS](<Vận hành/Thong-tin-ket-noi-QC-Lab-Gateway-gui-LIS.docx>).
-- [Kích hoạt, đóng gói và phát hành](<Vận hành/SOFTWARE-LICENSE-AND-UPDATES.md>).
+- [Kiến trúc và nguyên tắc phát triển](APP-PLAN.md) mô tả ứng dụng hiện tại và các quy ước sửa mã.
+- [Hệ thống thiết kế](DESIGN-SYSTEM.md) quy định token CSS, thành phần giao diện và kiểm thử bố cục.
+- [Thẩm định tính toán](VALIDATION.md) hướng dẫn chạy các ca thẩm định, đối chiếu kết quả và đọc biên bản.
 
-## Lịch sử dự án
+## Lịch sử rà soát
 
-- **Xác minh phương pháp (đã gỡ)** · [Kế hoạch EP15 và bản thử Natri](<Nghiệp vụ/METHOD-VERIFICATION-PLAN-2026-11-24.md>).
-- [Kế hoạch tối ưu kiến trúc tháng 9/2026](<Lịch sử/ARCHITECTURE-PLAN.md>).
-- [Đánh giá 31/10](<Lịch sử/APP-REVIEW-2026-10-31.md>) và [kế hoạch khắc phục](<Lịch sử/APP-REMEDIATION-PLAN-2026-10-31.md>).
-- Rà soát tháng 11/2026 · [05/11](<Lịch sử/APP-REVIEW-2026-11-05.md>), [09/11](<Lịch sử/APP-REVIEW-2026-11-09.md>), [10/11](<Lịch sử/APP-REVIEW-2026-11-10.md>), [kiểm tra lại 10/11](<Lịch sử/APP-REVIEW-2026-11-10-RECHECK.md>) và [12/11](<Lịch sử/APP-REVIEW-2026-11-12.md>).
+Các hồ sơ dưới đây ghi nhận kết quả tại thời điểm kiểm tra. Mã phát hiện được giữ để đối chiếu với [kiểm thử hồi quy](../app/tests/) và biên bản thẩm định.
 
-### Tra cứu tệp đã bỏ
+| Thời điểm | Hồ sơ |
+| --- | --- |
+| 23–24/12/2026 | [QC Lab 1.1.9 · Kết quả khắc phục và kiểm tra 16 mục](<Lịch sử/2026-12-24 - Rà soát QC Lab 1.1.9.md>) |
+| 10/11/2026 | [Các tình huống R01–R06 và kết quả kiểm tra lại](<Lịch sử/APP-REVIEW-2026-11-10.md>) |
+| 31/10/2026 | [Đánh giá tổng thể](<Lịch sử/APP-REVIEW-2026-10-31.md>) · [Các đợt khắc phục và quyết định GV2 về lịch sử kết luận QC](<Lịch sử/APP-REMEDIATION-PLAN-2026-10-31.md>) |
 
-Quy tắc giao diện hiện hành nằm trong [Hệ thiết kế](DESIGN-SYSTEM.md). Các ca hồi quy chính thức nằm trong [`app/tests/`](../app/tests/) và chạy bằng `npm test`.
+## Tra cứu tệp đã bỏ
 
-Kế hoạch giao diện cũ và năm script tái hiện lỗi còn trong lịch sử Git tại `47be2af5`. Dùng `git show 47be2af5:docs/<tên-tệp>` để xem nội dung gốc.
+Để xem lại tài liệu đã gỡ, chạy các lệnh dưới đây từ thư mục gốc dự án.
+Bản trước khi dọn tài liệu nằm tại `1043cf8e`. Kế hoạch giao diện cũ và năm script tái hiện lỗi nằm tại `47be2af5`.
+
+```powershell
+git -c core.quotepath=false ls-tree -r --name-only 1043cf8e -- docs
+git show "1043cf8e:docs/README.md"
+git -c core.quotepath=false ls-tree -r --name-only 47be2af5 -- docs
+git show "47be2af5:docs/UI-RULES-PLAN.md"
+```

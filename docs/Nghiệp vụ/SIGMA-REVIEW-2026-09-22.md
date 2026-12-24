@@ -42,7 +42,7 @@ Chưa nên xác nhận thẻ này đã đúng nghiệp vụ toàn diện. Công 
 
 Ghi nhận 12 mục: 9 mục P1 cần ưu tiên, 3 mục P2. Trong đó SG07 là giới hạn an toàn đã được tài liệu thiết kế thừa nhận, không phải một hồi quy vừa phát sinh; SG12 là hướng dẫn chuyên môn thiếu điều kiện. Không có kết luận về việc các lỗi này đã xảy ra trên dữ liệu thật.
 
-Phạm vi: trang `SigmaPage`, store, biểu đồ, IPC, phép tính Sigma/Bias/MU, TEa, cohort IQC, thiết kế QC, xuất Excel/in PDF. Không phải kiểm định lại toàn bộ thẻ Khắc phục sự cố. Đã đối chiếu `docs/APP-PLAN.md` mục 3.5 và 4.1; đường dẫn `APP-V2-PLAN.md` trong AGENTS không còn tồn tại ở checkout này.
+Phạm vi: trang `SigmaPage`, store, biểu đồ, IPC, phép tính Sigma/Bias/MU, TEa, cohort IQC, thiết kế QC, xuất Excel/in PDF. Không phải kiểm định lại toàn bộ thẻ Khắc phục sự cố. Đã đối chiếu [tài liệu kiến trúc và nghiệp vụ](../APP-PLAN.md) tại thời điểm rà soát.
 
 ## Kiểm chứng
 

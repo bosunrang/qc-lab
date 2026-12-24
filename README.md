@@ -18,7 +18,7 @@ npm start         # Electron thật, dùng SQLite trên đĩa
 ## Thử nhận QC từ LIS trên Electron
 
 Phần nền Gateway có SQLite, API nhận QC chuẩn hoá, phân quyền token, ánh xạ,
-nhật ký và sao lưu. Xem [hướng dẫn Gateway](<docs/Vận hành/LIS-GATEWAY.md>) để khởi tạo
+nhật ký và sao lưu. Xem [hướng dẫn Gateway](<docs/Vận hành/LIS Gateway - Hướng dẫn vận hành.md>) để khởi tạo
 và vận hành. Bộ kết nối theo tài liệu từng LIS sẽ được bổ sung riêng.
 
 Chạy tại thư mục dự án:
@@ -78,7 +78,7 @@ ghi token vào repository.
 Từ 1.1.0, bản cài yêu cầu mã kích hoạt offline theo máy trước khi đăng nhập
 hoặc khởi tạo tài khoản admin. Bản EXE tự nhận diện và tải bản mới từ GitHub
 trong nền, sau đó hỏi khởi động lại để cập nhật. Xem
-[hướng dẫn cấp mã và phát hành](<docs/Vận hành/SOFTWARE-LICENSE-AND-UPDATES.md>).
+[hướng dẫn cấp mã và phát hành](<docs/Vận hành/Cấp phép và phát hành.md>).
 Bản chạy từ mã nguồn không yêu cầu kích hoạt và không tự cập nhật.
 
 Công cụ cấp key có giao diện riêng cho bên phát hành: `npm run license:gui`

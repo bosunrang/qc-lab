@@ -1,4 +1,4 @@
-# Kích hoạt phần mềm và cập nhật qua GitHub
+# Cấp phép và phát hành bản cập nhật QC Lab
 
 Từ phiên bản **1.1.0**, bản cài Windows yêu cầu giấy phép offline gắn với
 mã máy và có thể lấy bản cập nhật từ kho public `bosunrang/qc-lab`.

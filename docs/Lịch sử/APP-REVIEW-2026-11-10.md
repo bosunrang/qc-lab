@@ -1,5 +1,7 @@
 # Rà soát QC Lab — 10/11/2026
 
+> Hồ sơ ngày 10/11/2026. Xem [kết quả kiểm tra lại](#kết-quả-kiểm-tra-lại) và [các ca hồi quy R01–R06, RC01–RC03](../../app/tests/review-2026-11-10.test.mjs).
+
 Phạm vi: mã hiện tại trong `app/`, HEAD `b57c311`, nhánh
 `feat/nce-redesign`, bao gồm các thay đổi chưa commit đã có sẵn khi bắt đầu.
 Đọc kiến trúc, cổng ghi, phân quyền, báo cáo, ngoại kiểm, hàng chờ NCE,
@@ -74,7 +76,7 @@ lịch sử phiên bản, nhưng không còn tham gia chuỗi và cảnh báo hi
 
 Nguyên nhân: thay theo máy, không phân biệt mẫu. Giao diện cũng chặn hai tệp
 cùng máy trong cùng đợt, nên không giải quyết được bằng cách chọn cả hai tệp.
-Quyết định N-16 trong `docs/Nghiệp vụ/EQA-REVIEW-2026-10-28.md` đã nêu một đợt VEQAS có
+[Quyết định N-16 của EQA](<../Nghiệp vụ/EQA-REVIEW-2026-10-28.md#4-quyết-định-nghiệp-vụ>) đã nêu một đợt VEQAS có
 thể gồm nhiều mẫu.
 
 Đề xuất: phân biệt bổ sung mẫu mới với sửa mẫu đã có; xác định phạm vi thay
@@ -211,3 +213,13 @@ JSON trên CSDL trong bộ nhớ. Các ca hiện hành nằm trong
 Có thể [tra cứu script gốc trong Git](../README.md#tra-cứu-tệp-đã-bỏ).
 Biên bản thẩm định số học được tạo tại
 `validation-output/QC-Lab-tham-dinh-1.0.9-2026-11-10.xlsx`.
+
+## Kết quả kiểm tra lại
+
+Đợt kiểm tra lại ngày 10/11/2026 ghi nhận thêm ba trường hợp. Cả ba đã được khắc phục và kiểm tra trong phạm vi các ca sau.
+
+| Mã | Hành vi đã kiểm tra |
+| --- | --- |
+| RC01 | Khi còn lần chạy bị loại chưa lập hồ sơ NCE, hệ thống chặn thao tác ngừng dùng xét nghiệm trên nhiều máy và hoàn nguyên toàn bộ lần lưu. |
+| RC02 | Khi thay lô ở một mức, các mức của lần chạy cũ vẫn được đánh giá cùng nhau. Kết luận và chữ ký của kỳ đã khoá được giữ nguyên. |
+| RC03 | Khi tạo nhóm mới hoặc chuyển lô, hệ thống chặn thao tác làm mất lần chạy bị loại chưa lập hồ sơ NCE. |

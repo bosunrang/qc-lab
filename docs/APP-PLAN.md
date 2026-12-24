@@ -128,7 +128,7 @@ rộng hoặc chỉnh sửa mã nguồn.
   Cổng QC Lab/quản trị chỉ nghe loopback 8787. Có thể bật cổng ingress HTTPS
   riêng, chỉ nhận token nguồn LIS. Không tự thêm dữ liệu mẫu khi chạy thật.
   Bộ chuyển đổi theo giao thức của từng LIS chưa nằm trong phần nền này.
-  Xem `docs/Vận hành/LIS-GATEWAY.md` để vận hành và bàn giao hợp đồng tích hợp.
+  Xem [hướng dẫn vận hành LIS Gateway](<Vận hành/LIS Gateway - Hướng dẫn vận hành.md>) để thiết lập kết nối và bàn giao thông tin tích hợp.
 - Bản cài từ 1.1.0 xác minh giấy phép offline Ed25519 gắn với mã máy ở main;
   máy chưa kích hoạt hoặc hết hạn bị chặn cả IPC nghiệp vụ và máy trạm LAN.
   Khoá bí mật cấp mã nằm ngoài repository; bộ cài chỉ có khoá công khai.
@@ -194,7 +194,7 @@ rộng hoặc chỉnh sửa mã nguồn.
   ±25% nồng độ. Thao tác áp dụng Bias chung cập nhật các mức trong đúng kỳ,
   giữ CV/TEa/Mean riêng. Khi sửa CV/MU,
   giữ mã, nhãn và số liệu các vòng đã lưu; không tự lọc lại lịch sử theo
-  báo cáo, NCE hoặc Mean mới. Chi tiết tại `SIGMA-REVIEW-2026-11-17.md`.
+  báo cáo, NCE hoặc Mean mới. Xem [quyết định về Bias từ ngoại kiểm](<Nghiệp vụ/SIGMA-REVIEW-2026-11-17.md>).
   Số tháng được chụp cùng căn cứ khi áp dụng và khôi phục khi mở lại; sửa
   CV/MU không đổi khoảng đã lưu. Đổi số tháng yêu cầu lấy lại mẫu trước khi
   áp dụng, không dùng danh sách của khoảng cũ.
@@ -535,7 +535,7 @@ rộng hoặc chỉnh sửa mã nguồn.
 | Nhập QC | Ghi điểm, theo dõi lần chạy, ghi chú, huỷ điểm và dải vận hành |
 | Phân tích Westgard | Đánh giá luật, cảnh báo, lịch sử lô và biểu đồ |
 | Six Sigma & Sai số | Kỳ đánh giá, TEa, CV/Bias, MU, OPSpecs và xuất báo cáo |
-| Kho vật tư & hoá chất | [Kho chung](<Nghiệp vụ/KHO-CHUNG.md>), nhập xuất, tồn theo lô, kiểm kê và chốt số dư, danh mục, đối chiếu Excel và xuất báo cáo |
+| Kho vật tư & hoá chất | [Hướng dẫn vận hành kho](<Vận hành/Kho vật tư và hoá chất.md>), nhập xuất, tồn theo lô, kiểm kê và chốt số dư, danh mục, đối chiếu Excel và xuất báo cáo |
 | Phân tích ngoại kiểm | Tổng quan, lịch, báo cáo xem xét và khắc phục: nhập PDF, đối chiếu z/nhóm so sánh, liên kết kết quả cần điều tra với hồ sơ NCE và căn cứ đã chụp |
 | Khắc phục sự cố | Hồ sơ NCE theo lần chạy: kiểm soát, cho phép hoạt động trở lại, CAPA, hiệu lực và duyệt độc lập |
 | Báo cáo & Biểu mẫu | Nội kiểm theo ngày, biên bản tháng, khoá kỳ và cấu hình biểu mẫu |
@@ -686,8 +686,8 @@ liệu cũ vẫn được main kiểm tra và báo vào ô ngày đang nhập. L
 cũ còn hiển thị phải kèm thông báo lỗi làm mới. Quyền ghi và hộp xác nhận
 xoá lịch giữ nguyên qua các cách xem.
 
-Quy trình quản lý khoá, cấp mã theo máy và phát hành cập nhật nằm tại
-`docs/Vận hành/SOFTWARE-LICENSE-AND-UPDATES.md`. Giấy phép là cấu hình riêng của máy,
+Xem [hướng dẫn cấp phép và phát hành](<Vận hành/Cấp phép và phát hành.md>)
+để quản lý khoá, cấp mã theo máy và phát hành bản cập nhật. Giấy phép là cấu hình riêng của máy,
 không đồng bộ đám mây và không bị thay bằng giấy phép trong bản sao lưu.
 
 ## 6. Kiểm chứng thay đổi
@@ -871,20 +871,11 @@ không làm chậm hồi quy thường ngày:
 npm run test:performance
 ```
 
-Các quyết định nghiệp vụ chuyên sâu của Westgard và Six Sigma được ghi trong
-`docs/Nghiệp vụ/WESTGARD-REVIEW-*.md` và `docs/Nghiệp vụ/SIGMA-REVIEW-*.md`. Phải đọc tài liệu
-phù hợp trước khi thay đổi logic của hai khu vực này, đồng thời cập nhật kiểm
-thử hồi quy khi thay đổi quyết định nghiệp vụ.
+### Tài liệu cần đọc trước khi sửa nghiệp vụ
 
-Kế hoạch làm lại hồ sơ sự không phù hợp (mô hình, trạng thái, cổng, lộ trình)
-nằm tại `docs/Nghiệp vụ/NCE-REDESIGN-2026-10-12.md`; căn cứ tiêu chuẩn, thuật ngữ và
-nguyên tắc vẫn ở `docs/Nghiệp vụ/NCE-PLAN-2026-09-27.md`. Phải đọc cả hai và đối chiếu
-SOP đã được phòng xét nghiệm phê duyệt trước khi sửa nghiệp vụ NCE.
-
-Kế hoạch phân hệ Ngoại kiểm (EQA) — nhập báo cáo PDF của trung tâm ngoại
-kiểm và làm nguồn Bias cho Six Sigma — nằm tại
-`docs/Nghiệp vụ/EQA-PLAN-2026-10-28.md`; nghiệp vụ chuẩn và căn cứ tiêu chuẩn ở
-`docs/Nghiệp vụ/EQA-REVIEW-2026-10-28.md`, phải đọc trước khi sửa nghiệp vụ ngoại kiểm.
+- **Westgard và Six Sigma** · Đọc các quyết định liên quan trong [mục lục nghiệp vụ](README.md#nghiệp-vụ). Cập nhật kiểm thử hồi quy khi thay đổi quyết định nghiệp vụ.
+- **Khắc phục sự cố** · Đọc cả [thiết kế NCE](<Nghiệp vụ/NCE-REDESIGN-2026-10-12.md>) và [căn cứ NCE/CAPA](<Nghiệp vụ/NCE-PLAN-2026-09-27.md>). Đối chiếu với SOP đã được phòng xét nghiệm phê duyệt.
+- **Ngoại kiểm** · Đọc [quy trình và căn cứ EQA](<Nghiệp vụ/EQA-REVIEW-2026-10-28.md>). Xem [thiết kế phân hệ](<Nghiệp vụ/EQA-PLAN-2026-10-28.md>) để tra cứu luồng nhập PDF và nguồn Bias cho Six Sigma.
 
 ## 7. Quy ước mã nguồn
 

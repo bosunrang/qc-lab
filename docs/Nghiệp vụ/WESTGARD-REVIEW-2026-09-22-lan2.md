@@ -54,7 +54,7 @@ hợp đồng cũ không trả verdict sang hợp đồng mới trả đánh gi�
 
 ## Cập nhật 10/11/2026 — giữ ngữ cảnh khi đổi lô từng mức
 
-Khắc phục RC02 trong `APP-REVIEW-2026-11-10-RECHECK.md`, không đổi công thức,
+Khắc phục [RC02](<../Lịch sử/APP-REVIEW-2026-11-10.md#kết-quả-kiểm-tra-lại>), không đổi công thức,
 hành động luật hoặc cách xác định mốc cắt. `historicalPointEvaluations()` đọc
 cả nhóm còn vận hành khi đã có lô của xét nghiệm được thay và có điểm lịch
 sử. Kết luận của lần chạy đó được tính với đầy đủ các mức của nhóm cũ.
@@ -132,7 +132,7 @@ và các chỗ hiển thị).
 Xác minh sau sửa: **156/156 test đạt**, `npm run typecheck`, `npm run build`,
 `npm run app:css-parity` đều đạt.
 
-Tiếp nối `WESTGARD-REVIEW-2026-09-22.md` (WG-01…WG-14, đã sửa). Lần này rà
+Tiếp nối [đợt rà soát Westgard lần 1](WESTGARD-REVIEW-2026-09-22.md) (WG-01…WG-14, đã sửa). Lần này rà
 phần **cấu hình luật, phân giải phạm vi, tập accepted và đường NCE** — những
 chỗ lần 1 chưa chạm tới. Đánh số tiếp từ **WG-15** để không đụng số cũ.
 

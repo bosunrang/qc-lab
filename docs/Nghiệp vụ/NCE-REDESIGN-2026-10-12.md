@@ -1,8 +1,8 @@
-# Kế hoạch làm lại hồ sơ sự không phù hợp (NCE)
+# Thiết kế quy trình và dữ liệu hồ sơ sự không phù hợp (NCE)
 
 Lập ngày 2026-10-12, sau đợt rà soát nghiệp vụ và mã nguồn khu vực **Khắc
 phục sự cố**. Tài liệu này thay phần mô hình dữ liệu, trạng thái và lộ trình
-(mục 8, 9, 12, 13) của `docs/Nghiệp vụ/NCE-PLAN-2026-09-27.md`. Phần căn cứ pháp lý,
+(mục 8, 9, 12, 13) của [tài liệu NCE/CAPA ngày 27/09/2026](NCE-PLAN-2026-09-27.md). Phần căn cứ pháp lý,
 tiêu chuẩn, thuật ngữ và nguyên tắc (mục 2–7, 10, 11 của tài liệu đó) vẫn là
 căn cứ của kế hoạch này.
 
@@ -64,7 +64,7 @@ Các quyết định dưới đây chọn theo chuẩn. Chỉ đổi khi SOP ph�
 | --- | --- | --- |
 | D-01 | **Một hồ sơ cho một sự kiện**, không phải một điểm. Với IQC, sự kiện khởi đầu từ một lần chạy bị loại; các lần chạy bị loại tiếp theo của cùng xét nghiệm trước khi cho chạy lại được gắn vào cùng hồ sơ (đó là quá trình xử lý sự cố, không phải sự kiện mới) | ISO 15189:2022 7.5 (công việc không phù hợp), Westgard: lần chạy là đơn vị chấp nhận/loại |
 | D-02 | **Tách ba mốc**: (1) cho chạy lại (release-to-service), (2) hoàn thành hành động khắc phục, (3) kết luận hiệu lực. Cho chạy lại không phụ thuộc CAPA đã xong | ISO 15189:2022 7.5 (thẩm quyền cho hoạt động trở lại) và 8.7 (hành động khắc phục, đánh giá hiệu lực) là hai yêu cầu khác nhau |
-| D-03 | **Mốc cắt chuỗi Westgard và CUSUM = lần chạy rerun được chấp nhận khi cho chạy lại.** Lần chạy rerun là lần chạy đầu tiên của giai đoạn mới. Hiệu lực ngay khi cho chạy lại, không đợi duyệt, nên không có thay đổi hồi tố | Westgard, *Basic QC Practices* bài 18: sau khi loại và khắc phục, các luật nhiều lần chạy áp dụng lại từ quá trình đã sửa; WG-07 trong `WESTGARD-REVIEW-2026-09-22.md` |
+| D-03 | **Mốc cắt chuỗi Westgard và CUSUM = lần chạy rerun được chấp nhận khi cho chạy lại.** Lần chạy rerun là lần chạy đầu tiên của giai đoạn mới. Hiệu lực ngay khi cho chạy lại, không đợi duyệt, nên không có thay đổi hồi tố | Westgard, *Basic QC Practices* bài 18: sau khi loại và khắc phục, các luật nhiều lần chạy áp dụng lại từ quá trình đã sửa; WG-07 trong [tài liệu Westgard](WESTGARD-REVIEW-2026-09-22.md) |
 | D-04 | Rerun hợp lệ do main kiểm: cùng xét nghiệm; sau mọi lần chạy bị loại đã gắn vào hồ sơ; đủ các mức có mặt trong lần chạy khởi đầu; không mức nào bị loại khi đánh giá **trong giai đoạn mới**; không chứa điểm đã hủy hay điểm gây sự cố; khác lô thì bắt buộc giải thích. Chụp snapshot toàn lần chạy | Westgard (chạy lại vật liệu kiểm tra sau khắc phục); NCE-PLAN 7.1 |
 | D-05 | Cho chạy lại một sự cố IQC bắt buộc đã có quyết định ảnh hưởng bệnh nhân cho khoảng từ lần chạy đạt cuối cùng trước sự kiện đến lần rerun | ISO 15189:2022 7.5 b–d; NCE-PLAN 7.5 ("không dùng quy tắc QC chạy lại đạt thì kết quả cũ mặc nhiên hợp lệ") |
 | D-06 | **Phân tầng**: `low` (xử lý nhanh, không bắt RCA/CAPA, phải ghi lý do) và `capa` (bắt buộc nguyên nhân, hành động, đánh giá hiệu lực). Main ép `capa` khi có một tiêu chí kích hoạt (mục 5.3) | ISO 15189:2022 8.7.1 (hành động tương xứng với ảnh hưởng); QĐ 2429 Chương X |
@@ -72,7 +72,7 @@ Các quyết định dưới đây chọn theo chuẩn. Chỉ đổi khi SOP ph�
 | D-08 | Kết luận "không hiệu quả" thì bổ sung hành động và đánh giá lại **trong cùng hồ sơ**; không đóng hồ sơ khi lần đánh giá cuối không phải "hiệu quả". Tái diễn sau khi đã đóng mở hồ sơ mới có liên kết | ISO 15189:2022 8.7.1 e–f |
 | D-09 | Duyệt đóng hồ sơ cần capability `nce.approve` và người duyệt không phải người báo cáo, người phụ trách, người xác minh kỹ thuật, người đánh giá ảnh hưởng bệnh nhân, người cho chạy lại, người hoàn thành hành động hay người đánh giá hiệu lực | ISO 15189:2022 5.4 (trách nhiệm, thẩm quyền), 8.7; NCE-PLAN mục 10 |
 | D-10 | Hồ sơ đã cho chạy lại không được hủy (hủy sẽ làm đổi mốc cắt Westgard); chỉ hủy được khi còn ở `open` | Toàn vẹn hồ sơ QC |
-| D-11 | Sigma coi điểm bị loại "đã xử lý" khi hồ sơ chứa điểm đó ở trạng thái `closed` (thay cho "duyệt + hiệu quả"; hồ sơ tầng `capa` chỉ đóng được khi hiệu quả) | ISO/TS 20914 như đã chốt ở `SIGMA-REVIEW-2026-09-22-lan2.md` |
+| D-11 | Sigma coi điểm bị loại "đã xử lý" khi hồ sơ chứa điểm đó ở trạng thái `closed` (thay cho "duyệt + hiệu quả"; hồ sơ tầng `capa` chỉ đóng được khi hiệu quả) | ISO/TS 20914 như đã chốt ở [tài liệu Six Sigma lần 2](SIGMA-REVIEW-2026-09-22-lan2.md) |
 | D-12 | Đổi dải QC không phải NCE: thôi ghi vào bảng NCE (lịch sử đã có ở `test_levels.mean_sd_history_json` và audit). Cổng an toàn đổi dải chỉ bật khi có NCE sai số hệ thống **chưa đóng** hoặc gắn **lô đang dùng** của mức đó | Kiểm soát thay đổi khác với sự không phù hợp (ISO 15189:2022 8.5 so với 7.5) |
 | D-13 | Mọi ngày "hôm nay" ở main lấy theo giờ địa phương của máy chính (`isoLocalDate()`); thời điểm lưu ISO đầy đủ | Thống nhất với quy tắc quá hạn hiện có |
 | D-14 | Hàng chờ NCE chỉ gồm lần chạy bị **loại**; cảnh báo (1-2s và mọi luật đặt hành động "Cảnh báo") không vào hàng chờ, vẫn hiện ở Nhập QC và Tổng quan. Người dùng vẫn có thể tự mở NCE từ nguồn khác khi cần. Người dùng xác nhận ngày 2026-10-12 | Westgard: 1-2s là quy tắc cảnh báo, không loại lần chạy |
@@ -708,12 +708,12 @@ NCE cũ trong lúc làm.
 ### Giai đoạn 0 — Chốt và chuẩn bị (xong 2026-10-12)
 
 - Chốt hàng chờ chỉ gồm lần chạy bị loại (D-14).
-- Phụ lục D-03 ở `WESTGARD-REVIEW-2026-09-22.md` (thay phần WG-07) và D-11 ở
-  `SIGMA-REVIEW-2026-09-22-lan2.md`.
+- Phụ lục D-03 ở [tài liệu Westgard](WESTGARD-REVIEW-2026-09-22.md) (thay phần WG-07) và D-11 ở
+  [tài liệu Six Sigma lần 2](SIGMA-REVIEW-2026-09-22-lan2.md).
 - Commit các thay đổi đang dở trên nhánh `chore/ui-audit` (hàng chờ NCE giữ
   điểm bị loại tới khi có hồ sơ được duyệt; sửa mất số Mean/SD ở chuyển tiếp
   lô). Phần NCE trong đó sẽ bị thay ở giai đoạn 3.
-- Con trỏ trong `APP-PLAN.md` trỏ tới tài liệu này.
+- [Tài liệu kiến trúc](../APP-PLAN.md) dẫn đến thiết kế NCE này.
 
 ### Giai đoạn 1 — Domain thuần (xong 2026-10-12, nhánh `feat/nce-redesign`)
 
