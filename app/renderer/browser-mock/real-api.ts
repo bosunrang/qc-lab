@@ -151,6 +151,7 @@ export async function createRealBrowserApi(): Promise<QcApi> {
     checkSoftwareUpdate: async () => notAvailable(),
     downloadSoftwareUpdate: async () => notAvailable(),
     installSoftwareUpdate: async () => notAvailable(),
+    onUpdateInstalled: () => undefined,
     currentUser: async () => (sessionActor ? auth.getUser(sessionActor.userId) : null),
     bootstrapAdmin: async (input) => {
       const result = await auth.bootstrapAdmin(input);

@@ -1368,6 +1368,8 @@ export interface QcApi {
   pullLisQueue(): Promise<IpcResult<{ pending: LisQueueRecord[]; unresolved: LisQueueRecord[] }>>;
   importLisResult(input: { data: { record: LisQueueRecord } }): Promise<IpcResult<{ pointId: string; gatewayWarning?: string }>>;
   rejectLisResult(input: { data: { messageId: string; note?: string } }): Promise<IpcResult<{ messageId: string }>>;
+  /** Nhận phiên bản một lần khi bộ cài mở lại QC Lab trên máy chính. */
+  onUpdateInstalled(callback: (version: string) => void): void;
   /** `store:changed` có phạm vi: main phát bảng nào vừa đổi sau mỗi transaction
    * ghi thành công.
    * Trả về hàm huỷ đăng ký, gọi trong cleanup của `useEffect`. */

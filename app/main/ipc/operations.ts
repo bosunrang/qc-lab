@@ -38,7 +38,7 @@ import type { createSettingsHandlers } from './settings-handlers';
 import type { createSigmaHandlers } from './sigma-handlers';
 import type { createWestgardHandlers } from './westgard-handlers';
 
-export type ApiName = Exclude<keyof QcApi, 'onStoreChanged'>;
+export type ApiName = Exclude<keyof QcApi, 'onStoreChanged' | 'onUpdateInstalled'>;
 type Args<N extends ApiName> = Parameters<QcApi[N]>;
 type Result<N extends ApiName> = Awaited<ReturnType<QcApi[N]>>;
 

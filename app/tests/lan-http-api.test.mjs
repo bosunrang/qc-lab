@@ -83,6 +83,7 @@ test('màn đăng nhập của máy trạm không gọi RPC khi chưa có phiên
   const { context, ended } = loadClient();
   const calls = [];
   const api = context.createLanHttpApi(async (path) => { calls.push(path); return reply(401, { ok: false }); });
+  api.onUpdateInstalled(() => assert.fail('Máy trạm không nhận thông báo cài đặt của máy chính'));
   assert.equal(await api.hasAnyUsers(), true, 'máy trạm không khởi tạo tài khoản đầu tiên');
   assert.equal((await api.reportClientError({ message: 'x' })).ok, true);
   assert.deepEqual(calls, []);

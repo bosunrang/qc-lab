@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
-import { dismissToast, showToast, toastDuration, toastStore } from '../renderer/state/toast-store.ts';
+import { clearToasts, dismissToast, showToast, toastDuration, toastStore } from '../renderer/state/toast-store.ts';
 import {
   choiceDialog, closeDialog, confirmDialog, dialogStore, errorDialog, reasonDialog, reauthDialog, reportFormError,
 } from '../renderer/state/dialog-store.ts';
@@ -33,6 +33,20 @@ test('câu trùng thay dòng đang hiện và tính lại thời gian, khác m�
     mock.timers.tick(4000);
     assert.equal(toastStore.getState().toasts.length, 0);
   } finally { mock.timers.reset(); }
+});
+
+test('xoá thông báo khi kết thúc phiên, hẹn giờ cũ không làm mất thông báo mới', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    showToast('Đã lưu Mức 1.');
+    showToast('Mức 2 cảnh báo.', 'warn');
+    mock.timers.tick(1000);
+    clearToasts();
+    assert.deepEqual(toastStore.getState().toasts, []);
+    showToast('Đã lưu Mức 1.');
+    mock.timers.tick(3000);
+    assert.equal(toastStore.getState().toasts.length, 1);
+  } finally { clearToasts(); mock.timers.reset(); }
 });
 
 test('thời gian hiện theo độ dài câu, trong khoảng 4–8 giây', () => {

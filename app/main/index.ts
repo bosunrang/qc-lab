@@ -76,6 +76,8 @@ app.on('child-process-gone', (_event, details) => {
 let tray: Tray | null = null;
 let quitting = false;
 let mainWindow: BrowserWindow | null = null;
+const APP_VERSION = app.getVersion();
+const INSTALLED_ON_WINDOWS = app.isPackaged && process.platform === 'win32';
 // Bản đóng gói không nhận địa chỉ dev server từ biến môi trường: nếu không,
 // ai đặt được biến môi trường là thay được toàn bộ giao diện (GV5).
 const DEV_SERVER_URL = app.isPackaged ? undefined : process.env.QCLAB_DEV_SERVER_URL;
@@ -174,23 +176,21 @@ function createTray(port: number, ca: LanCa, actions: {
   const icon = nativeImage.createFromPath(path.join(app.getAppPath(), 'build', 'icon.png'));
   const hostTray = new Tray(icon);
   tray = hostTray;
-  const version = app.getVersion();
-  const installedOnWindows = app.isPackaged && process.platform === 'win32';
   const startup = { name: 'QC Lab', path: process.execPath };
-  hostTray.setToolTip(`QC Lab ${version} · Máy chủ LAN · Cổng ${port}`);
+  hostTray.setToolTip(`QC Lab ${APP_VERSION} · Máy chủ LAN · Cổng ${port}`);
 
   function refreshMenu() {
     const items: MenuItemConstructorOptions[] = [
-      { label: `QC Lab · Phiên bản ${version}`, enabled: false },
+      { label: `QC Lab · Phiên bản ${APP_VERSION}`, enabled: false },
       { label: `Máy chủ LAN · HTTPS · Cổng ${port}`, enabled: false },
       { type: 'separator' },
       { label: 'Mở QC Lab', click: showMainWindow },
       { label: 'Mở thư mục nhật ký…', click: actions.openLogs },
-      { label: 'Kiểm tra cập nhật…', enabled: installedOnWindows, click: actions.checkUpdate },
+      { label: 'Kiểm tra cập nhật…', enabled: INSTALLED_ON_WINDOWS, click: actions.checkUpdate },
       { label: 'Địa chỉ cho máy nhân viên…', click: () => showLanAddresses(port, ca) },
       { label: 'Xuất bản sao lưu…', click: actions.exportBackup },
     ];
-    if (installedOnWindows) {
+    if (INSTALLED_ON_WINDOWS) {
       const login = app.getLoginItemSettings(startup);
       items.push({
         label: 'Khởi động cùng Windows', type: 'checkbox',
@@ -273,8 +273,9 @@ async function createWindow(): Promise<void> {
   // đang đăng nhập. Actor nội bộ chỉ dùng cho sao lưu và nhật ký cài đặt.
   const updateActor: Actor = { userId: '', username: 'updater', name: 'Cập nhật phần mềm', role: 'admin', clientId: 'app-desktop' };
   let updatePromptOpen = false;
-  const updates = createUpdateService(app.isPackaged && process.platform === 'win32' ? autoUpdater : null, {
-    currentVersion: app.getVersion(), changed: () => {
+  const updates = createUpdateService(INSTALLED_ON_WINDOWS ? autoUpdater : null, {
+    currentVersion: APP_VERSION,
+    changed: () => {
       notifyChanged(['software_update']);
       if (updates.status().phase === 'downloaded') void promptInstall();
     },
@@ -335,7 +336,7 @@ async function createWindow(): Promise<void> {
   // `ipc/operations.ts`. Không gọi `ipcMain.handle` trực tiếp ở nơi khác.
   const softwareOperations = createSoftwareOperations(db, license, updates,
     { get: () => sessionActor, set: (actor) => { sessionActor = actor; } },
-    () => { if (app.isPackaged && process.platform === 'win32') void updates.check(); });
+    () => { if (INSTALLED_ON_WINDOWS) void updates.check(); });
   const desktopOperations = createDesktopOperations({ db, auth, backup, firebase }, {
     session: { get: () => sessionActor, set: (actor) => { sessionActor = actor; } },
     pickBackupSavePath: async (defaultName) => {
@@ -368,7 +369,7 @@ async function createWindow(): Promise<void> {
       return picked.canceled || !picked.filePath ? null : picked.filePath;
     },
     writeFile: (filePath, data) => writeFile(filePath, data),
-    appVersion: app.getVersion(),
+    appVersion: APP_VERSION,
     electronVersion: process.versions.electron,
   });
   const operationTables = [
@@ -445,12 +446,17 @@ async function createWindow(): Promise<void> {
   });
   win.on('closed', () => { if (mainWindow === win) mainWindow = null; });
 
+  if (INSTALLED_ON_WINDOWS) {
+    // NSIS mở lại ứng dụng với --updated. Chỉ báo sau lần tải giao diện đầu tiên.
+    if (process.argv.includes('--updated')) {
+      win.webContents.once('did-finish-load', () => win.webContents.send('software:updated', APP_VERSION));
+    }
+    const checkIfActivated = () => { if (license.allowed()) void updates.check(); };
+    setTimeout(checkIfActivated, 30_000).unref();
+    setInterval(checkIfActivated, 6 * 60 * 60_000).unref();
+  }
   if (DEV_SERVER_URL) win.loadURL(DEV_SERVER_URL);
   else win.loadFile(INDEX_HTML);
-  if (app.isPackaged && process.platform === 'win32') {
-    setTimeout(() => { if (license.allowed()) void updates.check(); }, 30_000).unref();
-    setInterval(() => { if (license.allowed()) void updates.check(); }, 6 * 60 * 60_000).unref();
-  }
 }
 
 // Một lần bấm icon thứ hai không được tạo thêm server LAN. Cổng 3200 là cố
@@ -463,7 +469,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     // Bản đóng gói bỏ menu mặc định của Electron (có mục mở DevTools, tải lại).
     if (app.isPackaged) Menu.setApplicationMenu(null);
-    logEvent({ level: 'info', source: 'app', message: `Khởi động QC Lab ${app.getVersion()} · Electron ${process.versions.electron}` });
+    logEvent({ level: 'info', source: 'app', message: `Khởi động QC Lab ${APP_VERSION} · Electron ${process.versions.electron}` });
     return createWindow();
   }).catch((error) => {
     logEvent({ level: 'error', source: 'app', message: `Không khởi động được: ${describeError(error).message}` });

@@ -125,6 +125,10 @@ lại QC Lab. Không chuẩn bị được sao lưu, đồng bộ hoặc nhật 
 khởi chạy bộ cài. Máy trạm LAN sẽ tạm mất
 kết nối trong lúc máy chính cập nhật.
 
+Khi bộ cài mở lại QC Lab sau cập nhật, máy chính hiện thông báo thành công
+kèm phiên bản đang chạy ở góc dưới bên phải. Thông báo tự tắt sau vài giây,
+không cần xác nhận và không lặp lại khi đăng nhập hoặc mở ứng dụng lần sau.
+
 Chọn **Để sau** thì tiếp tục làm việc; ứng dụng không tự đóng hoặc tự cài
 khi thoát. Lần mở sau sẽ nhận lại bản đã tải từ bộ nhớ đệm và hỏi cập nhật.
 Ứng dụng không nhận bản prerelease và không hạ phiên bản. Không đưa GitHub

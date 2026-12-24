@@ -190,6 +190,9 @@ const api = {
   pullLisQueue: () => ipcRenderer.invoke('lis:pullQueue'),
   importLisResult: (input: unknown) => ipcRenderer.invoke('lis:importResult', input),
   rejectLisResult: (input: unknown) => ipcRenderer.invoke('lis:rejectResult', input),
+  onUpdateInstalled: (callback) => {
+    ipcRenderer.once('software:updated', (_event, version: string) => callback(version));
+  },
   onStoreChanged: (callback: (payload: { tables: string[]; testIds: string[] }) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: { tables: string[]; testIds: string[] }) => callback(payload);
     ipcRenderer.on('store:changed', listener);

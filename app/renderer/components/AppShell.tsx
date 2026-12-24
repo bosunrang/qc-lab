@@ -5,8 +5,8 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { PageErrorBoundary } from './ErrorBoundary';
 import { useAuthStore } from '../store/auth-store';
 import { useSettingsStore } from '../store/settings-store';
+import { clearToasts } from '../state/toast-store';
 import { pageById, userPageIds } from '../lib/permissions';
-import { ToastHost } from './ToastHost';
 import { DatePickerPopup } from './DatePickerPopup';
 import { NavIcon } from './NavIcon';
 import { SoftwareLicenseFooter } from './SoftwareLicenseExpiry';
@@ -102,6 +102,8 @@ export function AppShell() {
   const iconOnly = narrow || collapsed;
 
   useEffect(() => { load(); }, [load]);
+  // Vùng thông báo vẫn tồn tại ở màn hình đăng nhập. Xoá nội dung của phiên vừa kết thúc.
+  useEffect(() => clearToasts, []);
 
   function toggleCollapsed() {
     const next = !collapsed;
@@ -147,7 +149,6 @@ export function AppShell() {
         </div>
       </aside>
       <PageContent />
-      <ToastHost />
       <DatePickerPopup />
     </div>
   );

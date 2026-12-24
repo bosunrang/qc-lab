@@ -58,6 +58,7 @@ export function createLanHttpApi(fetcher: Fetcher = (path, init) => fetch(path, 
   return new Proxy({} as QcApi, {
     get(_target, property: string) {
       if (property === 'onStoreChanged') return subscribe;
+      if (property === 'onUpdateInstalled') return () => undefined;
       // Màn đăng nhập hỏi trước khi có phiên. Máy trạm không bao giờ khởi tạo
       // tài khoản quản trị đầu tiên (chỉ làm trên máy chính), nên luôn coi là đã
       // có tài khoản thay vì gọi RPC rồi nhận 401.
