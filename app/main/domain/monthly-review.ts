@@ -55,10 +55,28 @@ export function summarizeReviewGroup(points: readonly ReviewPoint[]): ReviewGrou
   };
 }
 
+/** Cộng điểm theo cùng một quy tắc cho cả kỳ và bản trích từng máy.
+ * Số lần chạy bị loại được đếm riêng vì một lần chạy có thể có nhiều mức. */
+export function reviewPointTotals(rows: QcMonthlyReviewData['rows']) {
+  const totals = { points: 0, accepted: 0, rejected: 0, voided: 0, voided_rejected: 0 };
+  for (const row of rows) {
+    totals.points += row.n;
+    totals.accepted += row.accepted;
+    totals.rejected += row.rejected;
+    totals.voided += row.voided;
+    totals.voided_rejected += row.voided_rejected;
+  }
+  return totals;
+}
+
+export function isReviewNceOpen({ status }: QcMonthlyReviewData['nce'][number]) {
+  return status !== 'closed' && status !== 'cancelled';
+}
+
 /** Khi ký phải khớp cả hồ sơ NCE đang xem. Sau khi ký, cổng khoá kỳ
  * kiểm tra riêng số liệu QC và các việc còn tồn. */
 export function reviewSnapshotKey(data: QcMonthlyReviewData, latestId?: string): string {
-  return JSON.stringify([data.ym, data.rows, data.totals, data.nce, data.open_items, latestId]);
+  return JSON.stringify([data.ym, data.rows, data.totals, data.nce, data.open_items, data.pending_runs, data.machine_summaries, latestId]);
 }
 
 /** Các trường của một dòng biên bản mà chữ ký xác nhận. */

@@ -8,6 +8,7 @@ import { levelDash } from './qc-marker';
 import { mdcAxis, mdcBounds, mdcMarkers, mdcSectors } from './mdc-layout';
 import { mdcRatios } from './sigma-workflow';
 import { SIGMA_BOUND_LINES, SIGMA_NO_DATA, formatSigma, sigmaPresentation, sigmaGrade, sigmaLineColor } from './sigma-scale';
+import { sigmaFilenames } from './report-filenames';
 import { safeSheetName } from '../../main/domain/xlsx-sheet-name';
 
 export interface SigmaReportInput {
@@ -417,7 +418,7 @@ export async function exportSigmaReportXlsx(input: SigmaReportInput): Promise<st
       }
     }
     const bytes = await workbook.xlsx.writeBuffer();
-    download(bytes, onePeriod ? `Báo cáo Six Sigma - Kỳ ${displayedPeriod.replace('/', '-')}.xlsx` : `Báo cáo tổng hợp Six Sigma - ${input.test.name}.xlsx`);
+    download(bytes, sigmaFilenames(input.test.name, periods, input.mode, input.instrumentName).xlsx);
     return null;
   } catch (error) { return error instanceof Error ? error.message : 'Không tạo được báo cáo Six Sigma.'; }
 }

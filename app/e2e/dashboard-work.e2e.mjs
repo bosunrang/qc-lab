@@ -98,8 +98,8 @@ test('Công việc trong ca: ba dòng ở đầu trang, chuông và khung trư�
       assert.ok(await page.locator('main').evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'Trang cuộn ở ' + width);
     }
     // Đổi tên máy và lập hồ sơ NCE khi Tổng quan vẫn đang mở.
-    const renamed = await page.evaluate(id => window.qcApi.saveInstrument({
-      id, data: { name: 'EasyLyte mới', section: 'Sinh hoá' },
+    const renamed = await page.evaluate(async id => window.qcApi.saveInstrument({
+      id, expectedVersion: (await window.qcApi.listInstruments()).find(i => i.id === id).edit_version, data: { name: 'EasyLyte mới', section: 'Sinh hoá' },
     }), seed.instrumentId);
     assert.ok(renamed.ok, JSON.stringify(renamed));
     await work.locator('.shift-item').filter({ hasText: 'Ngoại kiểm' }).getByText(/EasyLyte mới/).waitFor();

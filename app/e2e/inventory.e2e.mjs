@@ -343,6 +343,14 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     await page.keyboard.press('Escape');
     assert.equal(await options.count(),0);
     assert.ok(await more.evaluate(el => el === document.activeElement));
+    const exportNames = new Map();
+    function checkName(name, filename, extension) {
+      assert.ok(filename.endsWith(extension),filename);
+      const base = filename.slice(0,-extension.length);
+      assert.match(base,/\d{2}-\d{2}-\d{4}$/);
+      if (exportNames.has(name)) assert.equal(base,exportNames.get(name));
+      exportNames.set(name,base);
+    }
     async function exportExcel(name, drawer) {
       const file = join(userDataDir, name + '.xlsx');
       await app.evaluate(({session}, path) => {
@@ -361,13 +369,16 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
       await book.xlsx.readFile(file);
       const filename = await app.evaluate(() => globalThis.__stockFilename);
       assert.ok(filename.startsWith(book.worksheets[0].name + ' - '),filename);
-      assert.match(filename,/\d{2}-\d{2}-\d{4}\.xlsx$/);
+      checkName(name,filename,'.xlsx');
       return book;
     }
     async function exportPdf(name, drawer) {
       const file = join(userDataDir,name + '.pdf');
       await app.evaluate(({dialog},filePath) => {
-        dialog.showSaveDialog = async () => ({canceled:false,filePath});
+        dialog.showSaveDialog = async (_win,options) => {
+          globalThis.__stockPdfName = options.defaultPath;
+          return {canceled:false,filePath};
+        };
       },file);
       if (!drawer && await more.count()) await more.click();
       await (drawer ? drawer.getByRole('button',{name:'In PDF'}) : printButton).click();
@@ -385,6 +396,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
         await page.waitForTimeout(100);
       }
       assert.ok(bytes,'Chưa ghi xong tệp ' + name + '.pdf');
+      checkName(name,await app.evaluate(() => globalThis.__stockPdfName),'.pdf');
       const {getDocument} = await import('pdfjs-dist/legacy/build/pdf.mjs');
       const task = getDocument({data:bytes,useSystemFonts:true});
       try {
@@ -740,6 +752,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     await card.waitFor();
     const cardReport = await exportExcel('the-kho',card);
     assert.equal(cardReport.worksheets[0].name,'Thẻ kho');
+    await exportPdf('the-kho',card);
     await page.keyboard.press('Escape');
     await card.waitFor({state:'detached'});
     await click('Danh mục');

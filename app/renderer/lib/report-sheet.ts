@@ -4,11 +4,11 @@ import { REPORT_FONT_FAMILY, REPORT_FONT_SIZE as size } from '../../main/domain/
 import { vnDate } from './format';
 import { printedDate, SIGNATURE_ROLES, type PrintIdentity } from './print-document';
 
-const color = (hex: string) => ({ argb: 'FF' + hex.slice(1).toUpperCase() });
-const ink = color(REPORT_LAYOUT_COLOR['body-text']);
-const muted = color(REPORT_MUTED_TEXT);
-const heading = color(REPORT_LAYOUT_COLOR['heading-text']);
-const border = { style: 'thin' as const, color: color(REPORT_LAYOUT_COLOR['table-border']) };
+export const reportCellColor = (hex: string) => ({ argb: 'FF' + hex.slice(1).toUpperCase() });
+const ink = reportCellColor(REPORT_LAYOUT_COLOR['body-text']);
+const muted = reportCellColor(REPORT_MUTED_TEXT);
+const heading = reportCellColor(REPORT_LAYOUT_COLOR['heading-text']);
+const border = { style: 'thin' as const, color: reportCellColor(REPORT_LAYOUT_COLOR['table-border']) };
 const font = { name: REPORT_FONT_FAMILY.split(',')[0], size: size.table, color: ink };
 const centered = { horizontal: 'center', vertical: 'middle', wrapText: true } as const;
 
@@ -77,7 +77,7 @@ export function createReportSheet(book: Workbook, sheetName: string, layout: She
     span(add(height), text).alignment = { ...centered, horizontal };
   }
 
-  function header(identity: PrintIdentity, title: string, label: string, meta = '') {
+  function letterhead(identity: PrintIdentity) {
     const logo = identity.logoData.match(/^data:image\/(png|jpeg);base64,/);
     if (logo) {
       const id = book.addImage({ base64: identity.logoData, extension: logo[1] === 'png' ? 'png' : 'jpeg' });
@@ -94,11 +94,16 @@ export function createReportSheet(book: Workbook, sheetName: string, layout: She
       info.alignment = { ...centered, horizontal: 'right' };
       info.font = { ...font, size: size.fine, color: muted };
     }
+  }
+
+  function header(identity: PrintIdentity | null, title: string, label: string, meta = '', options: { showPrintDate?: boolean } = {}) {
+    if (identity) letterhead(identity);
     span(add(28), title).font = { ...font, size: size.title, bold: true, color: heading };
-    span(add(textHeight(label, totalWidth)), label).font = { ...font, size: size.note, color: color(REPORT_LAYOUT_COLOR['subtitle-text']) };
-    const range = span(add(21), [meta, `Ngày in: ${printedDate()}`].filter(Boolean).join('      '));
+    span(add(textHeight(label, totalWidth)), label).font = { ...font, size: size.note, color: reportCellColor(REPORT_LAYOUT_COLOR['subtitle-text']) };
+    const info = options.showPrintDate === false ? meta : [meta, `Ngày in: ${printedDate()}`].filter(Boolean).join('      ');
+    const range = span(add(Math.max(21, textHeight(info, totalWidth))), info);
     range.font = { ...font, size: size.fine, color: muted };
-    range.border = { bottom: { style: 'medium', color: color(REPORT_LAYOUT_COLOR['header-rule']) } };
+    range.border = { bottom: { style: 'medium', color: reportCellColor(REPORT_LAYOUT_COLOR['header-rule']) } };
   }
 
   async function chart(png: string, caption = '', align: 'left' | 'center' = 'left') {
@@ -123,16 +128,30 @@ export function createReportSheet(book: Workbook, sheetName: string, layout: She
       cell.alignment = centered;
       cell.font = { ...font, size: layout.dense ? size.dense : size.table, bold: header, color: voided ? muted : ink, strike: voided && col !== values.length };
       cell.border = { top: border, bottom: border, left: border, right: border };
-      if (header) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: color(REPORT_LAYOUT_COLOR['table-head']) };
+      if (header) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: reportCellColor(REPORT_LAYOUT_COLOR['table-head']) };
     });
     return row;
   }
 
-  function table(title: string, headers: string[], rows: ReportRow[], headerHeight: number) {
+  function table(title: string, headers: string[], rows: ReportRow[], headerHeight: number, columnStarts?: number[]) {
     if (!rows.length) return;
     const gap = 9, titleHeight = title ? 25 : 0;
+    // Bảng phụ có thể dùng ít cột hơn bảng chính trên cùng trang tính.
+    const columnWidths = columnStarts?.map((start, i) =>
+      widths.slice(start - 1, (columnStarts[i + 1] ?? widths.length + 1) - 1).reduce((sum, w) => sum + w, 0)) ?? widths;
+    function writeRow(values: (string | number)[], height: number, header = false, voided = false) {
+      if (!columnStarts) return tableRow(values, height, header, voided);
+      const cells = widths.map<string | number>(() => '');
+      columnStarts.forEach((start, i) => { cells[start - 1] = values[i]; });
+      const row = tableRow(cells, height, header, voided);
+      columnStarts.forEach((start, i) => {
+        const end = (columnStarts[i + 1] ?? widths.length + 1) - 1;
+        if (end > start) sheet.mergeCells(row.number, start, row.number, end);
+      });
+      return row;
+    }
     const rowHeight = (values: (string | number)[]) => Math.max(...values.map((value, i) =>
-      typeof value === 'number' ? 20 : textHeight(value, widths[i])));
+      typeof value === 'number' ? 20 : textHeight(value, columnWidths[i])));
 
     // Giữ tiêu đề cùng dòng dữ liệu đầu tiên, không lặp tiêu đề khi bảng sang trang.
     reserve(gap + titleHeight + headerHeight + rowHeight(rows[0].values));
@@ -141,17 +160,17 @@ export function createReportSheet(book: Workbook, sheetName: string, layout: She
       const head = span(add(titleHeight), title);
       head.font = { ...font, bold: true, size: size.section, color: heading };
       head.alignment = { ...centered, horizontal: 'left', indent: 1 };
-      head.fill = { type: 'pattern', pattern: 'solid', fgColor: color(REPORT_LAYOUT_COLOR['table-group']) };
+      head.fill = { type: 'pattern', pattern: 'solid', fgColor: reportCellColor(REPORT_LAYOUT_COLOR['table-group']) };
       head.border = { top: border, bottom: border, left: border, right: border };
     }
-    const headerRow = tableRow(headers, headerHeight, true);
+    const headerRow = writeRow(headers, headerHeight, true);
     // Chỉ lặp tiêu đề khi in báo cáo một bảng, không chèn thêm dòng vào trang tính.
     if (layout.repeatTableHeader) sheet.pageSetup.printTitlesRow = `${headerRow.number}:${headerRow.number}`;
 
     for (const { values, voided, description, formats } of rows) {
       const height = rowHeight(values);
       reserve(height);
-      const row = tableRow(values, height, false, voided);
+      const row = writeRow(values, height, false, voided);
       if (formats) {
         for (const [column, format] of Object.entries(formats)) row.getCell(Number(column)).numFmt = format;
       }
@@ -171,6 +190,7 @@ export function createReportSheet(book: Workbook, sheetName: string, layout: She
         }
       }
     }
+    return headerRow.number;
   }
   function emptySection(title: string, text: string) {
     reserve(125);
@@ -193,5 +213,5 @@ export function createReportSheet(book: Workbook, sheetName: string, layout: She
     sheet.pageSetup.printArea = `A1:${lastColumn}${sheet.rowCount}`;
   }
 
-  return { header, note, chart, table, emptySection, finish, pageBreak };
+  return { sheet, header, note, chart, table, emptySection, finish, pageBreak };
 }

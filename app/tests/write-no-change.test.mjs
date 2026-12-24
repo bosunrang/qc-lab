@@ -43,9 +43,9 @@ function expectNoChange(ctx, label, work) {
 test('So sánh hoá chất: lưu lại đúng dữ liệu cũ, thêm giá trị chọn nhanh đã có', () => {
   const ctx = setup();
   const created = ctx.reagent.createComparison({ data: { name: 'Glucose', unit: 'mmol/L' } }, admin).data;
-  assert.equal(ctx.reagent.saveMetadata({ id: created.id, data: { operator: 'KTV A' } }, admin).ok, true);
-  expectNoChange(ctx, 'saveMetadata giữ nguyên', () => ctx.reagent.saveMetadata({ id: created.id, data: { operator: 'KTV A' } }, admin));
-  expectNoChange(ctx, 'saveRows giữ nguyên', () => ctx.reagent.saveRows({ id: created.id, rows: created.rows }, admin));
+  assert.equal(ctx.reagent.saveMetadata({ id: created.id, expectedVersion: ctx.reagent.listComparisons().find(r => r.id === created.id).edit_version, data: { operator: 'KTV A' } }, admin).ok, true);
+  expectNoChange(ctx, 'saveMetadata giữ nguyên', () => ctx.reagent.saveMetadata({ id: created.id, expectedVersion: ctx.reagent.listComparisons().find(r => r.id === created.id).edit_version, data: { operator: 'KTV A' } }, admin));
+  expectNoChange(ctx, 'saveRows giữ nguyên', () => ctx.reagent.saveRows({ id: created.id, expectedVersion: ctx.reagent.listComparisons().find(r => r.id === created.id).edit_version, rows: created.rows }, admin));
   assert.equal(ctx.reagent.addQuickListValue({ type: 'operator', value: 'KTV B' }, admin).ok, true);
   expectNoChange(ctx, 'addQuickListValue đã có', () => ctx.reagent.addQuickListValue({ type: 'operator', value: 'KTV B' }, admin));
 });
@@ -72,7 +72,7 @@ test('Six Sigma: đổi kỳ sang đúng kỳ hiện tại', () => {
 test('Lưu trữ nhật ký khi chưa có dòng nào đủ cũ; Mean/SD dự kiến chỉ bỏ mục không tồn tại', () => {
   const ctx = setup();
   ctx.config.saveInstrument({ data: { name: 'Máy B' } }, admin);
-  const archived = expectNoChange(ctx, 'archive không có gì để gỡ', () => ctx.audit.archive({ data: { months: 12 } }, admin));
+  const archived = expectNoChange(ctx, 'archive không có gì để gỡ', () => ctx.audit.archive({ data: { months: 12, previewId: ctx.audit.previewArchive({ data: { months: 12 } }, admin).data.previewId } }, admin));
   assert.equal(archived.removedCount, 0);
   const planned = expectNoChange(ctx, 'savePlannedTargets bỏ mục không tồn tại', () => ctx.config.savePlannedTargets({ remove: [{ testId: 'khong-co', level: 1, qcLotId: 'khong-co' }] }, admin));
   assert.deepEqual(planned, { saved: 0, removed: 0 });

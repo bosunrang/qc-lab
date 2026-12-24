@@ -343,7 +343,7 @@ test('màu hàng bảng, lưới và danh sách thống nhất theo trạng thá
   assert.equal(flat('--table-row-bg'), '#ffffff');
   assert.equal(flat('--table-row-hover-bg'), '#eff8f7');
   assert.equal(flat('--table-row-selected-bg'), '#e2f1f0');
-  const merged = ':is(.monthly-review-table,.eqa-schedule-list) tbody tr';
+  const merged = '.eqa-schedule-list tbody tr';
   const rows = ['tbody tr', '.target-row', '.assay-rule-row', '.rc-pair-row', '.sg-level-row',
     '.tnode', '.mrow', '.refrow', '.sg-period-history-item', '.eqa-assay-item'];
   const selected = ['tbody tr.is-selected', 'tbody tr[aria-selected="true"]', '.tn-config.on', '.mrow.on',
@@ -370,7 +370,7 @@ test('màu hàng bảng, lưới và danh sách thống nhất theo trạng thá
   assert.equal(backgrounds.get(merged + ':hover'), 'var(--table-row-bg)');
   const single = 'td:is(:not([rowspan]),[rowspan="1"])';
   const hover = [...backgrounds.keys()].find(s => s.replace(/\s+>/g, '>') ===
-    merged + ':has(>' + single + ':hover)>' + single + ':not(.monthly-review-attention)');
+    merged + ':has(>' + single + ':hover)>' + single);
   assert.equal(backgrounds.get(hover), 'var(--table-row-hover-bg)');
 });
 
@@ -622,15 +622,15 @@ test('Six Sigma dùng trực tiếp danh mục QC, không giữ bộ chọn theo
   const sigmaPage = readSigmaPageSources();
   const sigma = readFileSync(join(STYLE_DIR, 'pages', 'sigma.css'), 'utf8');
 
-  assert.match(sigmaPage, /const testOptions = useMemo\(\(\) => \{[\s\S]*?return tests\.map\(\(item\): SearchSelectOption => \(\{\s*value: item\.id, label: sigmaTestLabel\(item\)/,
-    'tất cả xét nghiệm từ Cấu hình chung đều hiện trong Six Sigma');
+  assert.match(sigmaPage, /const sigmaTestOption = [\s\S]*?value: item\.id, label: item\.name,/,
+    'ô chọn chỉ hiện tên xét nghiệm và giữ mã riêng cho từng cấu hình');
   assert.doesNotMatch(sigmaPage, /SigmaTrackingModal|trackingPickerOpen|setTracking\(/,
     'không còn luồng thêm hoặc gỡ xét nghiệm riêng trong Six Sigma');
   assert.doesNotMatch(sigma, /\.sg-tracking-/,
     'không giữ CSS chết của hộp chọn theo dõi đã bỏ');
   assert.doesNotMatch(sigmaPage, /<label>Tên xét nghiệm<\/label>/,
     'tên xét nghiệm đã thể hiện ở selector, không lặp lại ở trường chỉ đọc');
-  assert.match(sigmaPage, /<MachineFilter id="sgMachineSelect"[\s\S]*?className="field sg-test-picker"[\s\S]*?className="field sg-unit-field"/,
+  assert.match(sigmaPage, /<MachineFilter id="sgMachineSelect"[\s\S]*?<TestPicker [\s\S]*?className="field sg-unit-field"/,
     'hàng chọn máy, xét nghiệm và đơn vị theo đúng thứ tự thao tác');
   assert.match(sigma, /\.sg-control-row,\.sg-setup-fields\{grid-template-columns:minmax\(158px,\.6fr\) minmax\(0,1\.4fr\) minmax\(140px,\.4fr\);/,
     'hàng xét nghiệm và hàng TEa dùng chung lưới ba cột');
@@ -638,9 +638,6 @@ test('Six Sigma dùng trực tiếp danh mục QC, không giữ bộ chọn theo
   assert.match(sigma, /\.sg-setup-fields \.sg-tea-input\{grid-column:3;\}/);
   assert.match(sigmaPage, /<div className="field sg-unit-field"><label htmlFor="sg-unit">Đơn vị<\/label>/,
     'đơn vị nằm trong hàng nhận diện xét nghiệm');
-  assert.match(sigmaPage, /const sigmaTestLabel = \(item: typeof tests\[number\]\) => \{[\s\S]*?item\.instrument_id[\s\S]*?`\$\{item\.name\} — \$\{machine\}`/,
-    'lựa chọn Sigma nêu cả máy khi một xét nghiệm có nhiều cấu hình máy');
-  // 2026-11-06: bỏ ô tìm nhanh ở header; chọn xét nghiệm bằng `select` của hệ thống như Westgard.
   assert.doesNotMatch(sigmaPage, /Tìm nhanh xét nghiệm/, 'không còn ô tìm nhanh riêng');
   assert.doesNotMatch(sigma, /\.sg-setup-search/, 'không còn CSS của ô tìm nhanh');
 });
@@ -1208,6 +1205,7 @@ test('mọi cặp màu chữ/nền đạt WCAG AA', () => {
   }
   // Dấu hiệu lấy nét và báo lỗi phải rõ cả trên nền có màu trạng thái.
   for (const bg of [...lightSurfaces, '--accent-surface', '--warning-surface', '--danger-surface']) {
+    need('--input-border', bg, 3);
     need('--input-border-contrast', bg, 3);
     need('--control-hover-border', bg, 3);
     need('--border-strong', bg, 3);
@@ -1265,7 +1263,7 @@ test('mọi cặp màu chữ/nền đạt WCAG AA', () => {
 
 test('ô nhập dùng viền xám xanh 1px và có màu riêng khi tăng tương phản', () => {
   const appCss = readFileSync(join(STYLE_DIR, 'app.css'), 'utf8');
-  assert.equal(flat('--input-border'), '#94a8b2');
+  assert.equal(TOKEN['--input-border'], 'var(--gray-400)');
   assert.match(tokensSrc, /@media\s*\(prefers-contrast:\s*more\)\s*\{\s*:root\s*\{[^}]*--input-border:\s*var\(--input-border-contrast\);/);
   assert.equal(TOKEN['--control-border'], 'var(--surface-border)', 'viền nút giữ màu viền khung');
   for (const selector of [/\),select/, /textarea/, /\.datebox/]) {
@@ -1695,7 +1693,7 @@ test('chiều cao control và hàng bảng nằm trên thang, không tự đặt
     'mọi bảng dùng cùng một chiều cao tối thiểu cho hàng dữ liệu');
 
   const app = readFileSync(join(STYLE_DIR, 'app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.match(app, /(?:^|\})\s*tbody tr\{height:var\(--table-row-h\);/,
+  assert.match(app, /(?:^|\})\s*tbody>tr\{height:var\(--table-row-h\);/,
     'hàng chuẩn đặt bằng `height` (tối thiểu với <tr>), không phải `min-height`');
 
   const rules = [];

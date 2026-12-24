@@ -54,7 +54,12 @@ test('khoá kỳ còn lần chạy bị loại: phải xác nhận, nhật ký g
   assert.match(blocked.error.message, /1 lần chạy bị loại chưa có hồ sơ NCE \(Glucose 05\/10\/2026 lần 2026-10-05-1\)/);
   assert.equal(report.isPeriodLocked('2026-10'), false);
 
-  const locked = report.lockPeriod({ data: { ym: '2026-10', acknowledge: true } }, actor);
+  db.prepare("INSERT INTO nce_records(id,nce_id,source,test_id,detected_at,status,error_class) VALUES ('added','NCE-QA','iqc',?,'2026-10-08','open','RE')").run(t.id);
+  const outdated = report.lockPeriod({ data: { ym: '2026-10', acknowledge: true, reviewKey: blocked.error.reviewKey } }, actor);
+  assert.match(outdated.error.message, /NCE-QA/);
+  assert.equal(outdated.error.code, 'period-open-items');
+  assert.equal(report.isPeriodLocked('2026-10'), false);
+  const locked = report.lockPeriod({ data: { ym: '2026-10', acknowledge: true, reviewKey: outdated.error.reviewKey } }, actor);
   assert.equal(locked.ok, true, JSON.stringify(locked));
   const audit = db.prepare("SELECT detail FROM activity WHERE type='Khoá kỳ báo cáo' ORDER BY seq DESC LIMIT 1").get().detail;
   assert.match(audit, /Khoá khi còn: 1 lần chạy bị loại chưa có hồ sơ NCE/);

@@ -6,14 +6,21 @@ import test from 'node:test';
 import ExcelJS from 'exceljs';
 const { buildCatalogExcel, buildControlExcel, buildJournalExcel, buildStockExcel } = await import('../renderer/pages/inventory/inventory-excel.ts');
 import { controlEntries, makeControlReport } from '../renderer/pages/inventory/control-report.ts';
-import { inventoryExcelFilename } from '../main/domain/inventory-excel-names.ts';
+const { reportFilenames } = await import('../renderer/lib/report-filenames.ts');
 
-test('Tên tệp Excel kho ghi ngày Việt Nam, không lặp ngày và giữ dấu khi lọc ký tự cấm', () => {
+test('Tên PDF và Excel kho chỉ khác phần mở rộng, ghi ngày Việt Nam và giữ dấu', () => {
   const day = '2026-12-23';
-  assert.equal(inventoryExcelFilename('Danh mục mặt hàng', day), 'Danh mục mặt hàng - 23-12-2026.xlsx');
-  assert.equal(inventoryExcelFilename('Lịch sử xuất kho', {from:day,to:day}), 'Lịch sử xuất kho - 23-12-2026.xlsx');
-  assert.equal(inventoryExcelFilename('Tồn kho theo lô', {from:'2026-12-01',to:day}), 'Tồn kho theo lô - 01-12-2026 đến 23-12-2026.xlsx');
-  assert.equal(inventoryExcelFilename('Thẻ kho', {from:'',to:day},'Điện cực A/B'), 'Thẻ kho - Điện cực A-B - Đến 23-12-2026.xlsx');
+  assert.equal(reportFilenames('Danh mục mặt hàng', day).xlsx, 'Danh mục mặt hàng - 23-12-2026.xlsx');
+  for (const [title, period, detail, expected] of [
+    ['Lịch sử xuất kho', {from:day,to:day}, '', 'Lịch sử xuất kho - 23-12-2026'],
+    ['Tồn kho theo lô', {from:'2026-12-01',to:day}, '', 'Tồn kho theo lô - 01-12-2026 đến 23-12-2026'],
+    ['Thẻ kho', {from:'',to:day}, 'Điện cực A/B', 'Thẻ kho - Điện cực A-B - Đến 23-12-2026'],
+    ['Sổ kiểm soát VTTH', {from:'',to:day}, '', 'Sổ kiểm soát VTTH - Đến 23-12-2026'],
+    ['Phiếu kiểm kê', day, 'Nháp', 'Phiếu kiểm kê - Nháp - 23-12-2026'],
+    ['Phiếu kiểm kê', day, 'KK-000003', 'Phiếu kiểm kê - KK-000003 - 23-12-2026'],
+  ]) {
+    assert.deepEqual(reportFilenames(title, period, detail), {pdf:expected + '.pdf',xlsx:expected + '.xlsx'});
+  }
 });
 
 function checkAlignment(sheet, firstRow, lastRow, columns) {

@@ -4,6 +4,7 @@ import { Modal } from '../../components/Modal';
 import { EmptyState } from '../../components/EmptyState';
 import { PrintIcon } from '../../components/PrintIcon';
 import { printHtmlToPdf } from '../../lib/export';
+import { reportFilenames } from '../../lib/report-filenames';
 import { DOCUMENT_CSS, LANDSCAPE_TABLE_CSS, documentHeader, escapeHtml, loadPrintIdentity, type PrintIdentity } from '../../lib/print-document';
 import { useStoreInvalidation } from '../../lib/useStoreInvalidation';
 import { errorDialog } from '../../state/dialog-store';
@@ -41,7 +42,7 @@ export function EqaAnnualModal({ scope, onClose }: { scope: EqaReportScope; onCl
         view.retry();
         throw new Error('Dữ liệu đã thay đổi. Kiểm tra lại tổng kết trước khi in.');
       }
-      const error = await printHtmlToPdf(annualDocument(model, identity), `tong-ket-ngoai-kiem-${year}-${instrumentId || 'tat-ca-may'}.pdf`, { pageNumbers: true });
+      const error = await printHtmlToPdf(annualDocument(model, identity), reportFilenames('Tổng kết ngoại kiểm', String(year), model.subtitle).pdf, { pageNumbers: true });
       if (error) throw new Error(error);
     } catch (error) { await errorDialog(error instanceof Error ? error.message : 'Không xuất được tổng kết năm.'); }
     finally { setBusy(false); }

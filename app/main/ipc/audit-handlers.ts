@@ -4,7 +4,7 @@ import type { ActivityArchivePreview, ActivityPage, ActivityQuery } from '../../
 import { rowToAuditEntry, setActivityAnchor, type Actor, type IpcResult, requireAdmin } from './shared';
 import { writeCommand } from './write-command';
 import { activityPageWindow, activitySearchText, type ActivityLike, type ActivityPageWindow, type ActivitySearchFields } from '../domain/audit-filter';
-import { textKey } from '../domain/text-utils';
+import { uid, textKey } from '../domain/text-utils';
 import { localDayStartIso, validLocalDate } from '../domain/local-date';
 import { auditInventoryTarget, formatAuditDateTimeVN, formatAuditDetailVN } from '../domain/audit-format';
 import { roleLabel } from '../domain/page-roles';
@@ -13,7 +13,7 @@ type ActivityRow = ActivityLike & { id: string };
 import { verifyAuditChain, type ChainVerifyResult } from '../domain/audit-chain';
 
 type AuditQueryInput = { [K in keyof ActivityQuery]?: unknown };
-export interface AuditArchiveInput { data?: { months?: unknown } }
+export interface AuditArchiveInput { data?: { months?: unknown; previewId?: unknown } }
 const INVALID_ARCHIVE_MONTHS = 'Chỉ chấp nhận 12, 24 hoặc 36 tháng.';
 
 // Dùng mã tài khoản để giữ đúng người khi đổi tên. Các bản ghi cũ có thể thiếu mã.
@@ -57,11 +57,14 @@ function toCsv(rows: ActivityLike[]): string {
   return lines.join('\n');
 }
 
-function archiveWindow(rawMonths: unknown): { months: number; cutoffIso: string } | null {
-  const months = Math.round(Number(rawMonths));
-  if (![12, 24, 36].includes(months)) return null;
+function archiveWindow(rawMonths: unknown): { months: 12 | 24 | 36; cutoffIso: string } | null {
+  const months = rawMonths;
+  if (months !== 12 && months !== 24 && months !== 36) return null;
   const cutoff = new Date();
+  const day = cutoff.getDate();
+  cutoff.setDate(1);
   cutoff.setMonth(cutoff.getMonth() - months);
+  cutoff.setDate(Math.min(day, new Date(cutoff.getFullYear(), cutoff.getMonth() + 1, 0).getDate()));
   return { months, cutoffIso: cutoff.toISOString() };
 }
 
@@ -72,7 +75,9 @@ export function createAuditHandlers(db: Db) {
   }
 
   function archiveSegment(all: ActivityRow[], cutoffIso: string): ActivityRow[] {
-    return all.filter((activity) => activity.ts < cutoffIso);
+    // Chỉ cắt đoạn đầu liên tục theo thứ tự ghi, kể cả khi đồng hồ bị chỉnh lùi.
+    const end = all.findIndex(activity => activity.ts >= cutoffIso);
+    return end < 0 ? all : all.slice(0, end);
   }
 
 
@@ -147,16 +152,19 @@ export function createAuditHandlers(db: Db) {
     return { ok: true, data: toCsv(allChronological()) };
   }
 
-  /** Xem trước đúng đoạn sắp được gỡ. Renderer dùng CSV này trước bước xác
-   * nhận cuối; main vẫn tính lại đoạn cắt khi thực thi, không tin số đếm từ giao diện. */
+  // Chỉ giữ một lần xem trước. Đổi tài khoản hoặc mở lần mới sẽ vô hiệu xác nhận cũ.
+  let pending: { id: string; owner: string; months: number; cutoffIso: string; snapshot: string } | undefined;
+
   function previewArchive(input: AuditArchiveInput, actor: Actor): IpcResult<ActivityArchivePreview> {
     const denied = requireAdmin(actor); if (denied) return denied;
     const window = archiveWindow(input.data?.months);
     if (!window) return { ok: false, error: { code: 'invalid-months', message: INVALID_ARCHIVE_MONTHS } };
     const all = allChronological();
     const segment = archiveSegment(all, window.cutoffIso);
+    const previewId = uid();
+    pending = { ...window, id: previewId, owner: actor.userId, snapshot: JSON.stringify(segment) };
     return { ok: true, data: {
-      ...window,
+      ...window, previewId,
       removedCount: segment.length,
       retainedCount: all.length - segment.length,
       csv: toCsv(segment),
@@ -179,34 +187,38 @@ export function createAuditHandlers(db: Db) {
    * từ điểm cắt trở đi. CSV của chính đoạn cần gỡ được tạo ở `previewArchive`
    * trước bước xác nhận cuối; hàm này chỉ làm thay đổi dữ liệu. */
   const archive = writeCommand(db, 'archive', 'admin', (w, input: AuditArchiveInput): IpcResult<{ removedCount: number; retainedCount: number; cutoffIso: string }> => {
-    const window = archiveWindow(input.data?.months);
-    if (!window) {
-      return { ok: false, error: { code: 'invalid-months', message: INVALID_ARCHIVE_MONTHS } };
+    if (!archiveWindow(input.data?.months)) return { ok: false, error: { code: 'invalid-months', message: INVALID_ARCHIVE_MONTHS } };
+    const preview = pending;
+    const stale = { ok: false as const, error: { code: 'stale', message: 'Bản xem trước đã thay đổi hoặc hết hiệu lực. Hãy xuất lại CSV và kiểm tra trước khi gỡ.' } };
+    if (!preview || preview.id !== input.data?.previewId || preview.owner !== w.actor.userId || preview.months !== input.data.months) return stale;
+    pending = undefined;
+    const { cutoffIso, months } = preview;
+    if (preview.snapshot === '[]') return w.noChange({ removedCount: 0, retainedCount: allChronological().length, cutoffIso });
+    const changed = new Error(stale.error.message);
+    try {
+      const data = w.commit(tx => {
+        const all = allChronological();
+        const segment = archiveSegment(all, cutoffIso);
+        if (JSON.stringify(segment) !== preview.snapshot) throw changed;
+        const retainedCount = all.length - segment.length;
+        const lastRemovedHash = [...segment].reverse().find(a => a.hash)?.hash || getAnchor(db);
+        const ids = segment.map(a => a.id);
+        for (let start = 0; start < ids.length; start += 500) {
+          const chunk = ids.slice(start, start + 500);
+          db.prepare(`DELETE FROM activity WHERE id IN (${chunk.map(() => '?').join(',')})`).run(...chunk);
+        }
+        // Khi không còn dòng nào, nhật ký mới bắt đầu từ đầu chuỗi.
+        setActivityAnchor(db, retainedCount ? lastRemovedHash : '');
+        tx.audit('Lưu trữ nhật ký hoạt động',
+          `Đã xuất CSV và gỡ ${ids.length} dòng cũ hơn ${months} tháng (mốc ${formatAuditDateTimeVN(cutoffIso)}), còn lại ${retainedCount} dòng. Hash đỉnh phần lưu trữ: ${lastRemovedHash || '—'}.`, 'Nhật ký');
+        tx.changed(['activity']);
+        return { removedCount: ids.length, retainedCount, cutoffIso };
+      });
+      return { ok: true, data };
+    } catch (error) {
+      if (error === changed) return stale;
+      throw error;
     }
-    const all = allChronological();
-    const toRemove = archiveSegment(all, window.cutoffIso);
-    const retainedCount = all.length - toRemove.length;
-    if (!toRemove.length) return w.noChange({ removedCount: 0, retainedCount, cutoffIso: window.cutoffIso });
-    const lastRemovedHash = [...toRemove].reverse().find((a) => a.hash)?.hash || getAnchor(db);
-    const ids = toRemove.map((a) => a.id);
-    // Xoá dòng, dời anchor và ghi dòng giải thích là MỘT đơn vị: dừng giữa
-    // chừng thì chuỗi hash báo sai ngay dòng đầu. Xoá theo từng lô 500 id vì
-    // SQLite giới hạn số tham số của một câu lệnh (mặc định 32.766), trong khi
-    // phần cần gỡ có thể tới 50.000 dòng.
-    w.commit((tx) => {
-      for (let start = 0; start < ids.length; start += 500) {
-        const chunk = ids.slice(start, start + 500);
-        db.prepare(`DELETE FROM activity WHERE id IN (${chunk.map(() => '?').join(',')})`).run(...chunk);
-      }
-      // Nếu không còn dòng giữ lại, chuỗi mới phải bắt đầu lại rỗng. Giữ anchor
-      // trong trường hợp này sẽ khiến dòng audit ngay sau cắt có prevHash rỗng
-      // nhưng verifier lại đòi prevHash=anchor — lỗi từng có ở app.
-      setActivityAnchor(db, retainedCount ? lastRemovedHash : '');
-      tx.audit('Lưu trữ nhật ký hoạt động',
-        `Đã xuất CSV và gỡ ${toRemove.length} dòng cũ hơn ${window.months} tháng (mốc ${window.cutoffIso.slice(0, 10)}), còn lại ${retainedCount} dòng. Hash đỉnh phần lưu trữ: ${lastRemovedHash || '—'}.`, 'Nhật ký');
-      tx.changed(['activity']);
-    });
-    return { ok: true, data: { removedCount: toRemove.length, retainedCount, cutoffIso: window.cutoffIso } };
   });
 
   return { query, exportCsv, previewArchive, verifyChainNow, archive };

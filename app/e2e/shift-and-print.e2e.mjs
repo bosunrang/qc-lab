@@ -88,7 +88,7 @@ test('kỹ thuật viên in PDF Westgard và so sánh hoá chất khi không có
       if (!selected.ok) throw new Error(selected.error.message);
       const id = selected.data.id;
       const rows = Array.from({length:20},(_,i) => [String(10+i),String(10+i*1.01)]);
-      const saved = await api.saveReagentRows({id,rows});
+      const saved = await api.saveReagentRows({id,rows,expectedVersion:selected.data.edit_version});
       if (!saved.ok) throw new Error(saved.error.message);
       return id;
     },tech);

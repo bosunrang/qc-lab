@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { InventoryData, InventoryVoucher } from '../../../shared/qc-api';
 import { daysLeft, stockLedger } from '../../../main/domain/inventory';
-import { inventoryExcelFilename, type JournalKind, journalNames, journalTitle } from '../../../main/domain/inventory-excel-names';
+import { reportFilenames } from '../../lib/report-filenames';
+import { type JournalKind, journalNames, journalTitle } from '../../../main/domain/inventory-report-names';
 import { RowActionButton } from '../../components/RowActionButton';
 import { MoreActions } from '../../components/MoreActions';
 import { SpreadsheetIcon } from '../../components/BtnIcons';
@@ -109,11 +110,10 @@ export function Journal({ data, pending, page, changePage, setControlOpen, saved
       } else rows = visible.map(journalRow);
       const dates = periodLabel(period);
       const search = query.trim();
-      const name = journalNames[kind];
-      const title = journalTitle(name);
+      const title = journalTitle(journalNames[kind]);
+      const files = reportFilenames(title, period);
       const subtitle = search ? dates + ' · Tìm kiếm “' + search + '”' : dates;
       if (format === 'pdf') {
-        const file = name + ' - ' + (period.from ? period.from + ' - ' : 'đến ') + period.to;
         const html = await inventoryPrint({
           title, subtitle,
           headers: [columns[0], 'Số phiếu', ...columns.slice(1, -1)],
@@ -123,13 +123,13 @@ export function Journal({ data, pending, page, changePage, setControlOpen, saved
             lot.lot || '—', date(lot.expiry), qty(quantity), movementNote(line,voucher.note),
           ]),
         }, [4, 8, 9, 10, 15, 5, 7, 7, 7, 7, 8, 6, 7]);
-        const message = await printHtmlToPdf(html, file + '.pdf', { pageNumbers: true });
+        const message = await printHtmlToPdf(html, files.pdf, { pageNumbers: true });
         if (message) throw new Error(message);
         return;
       }
       const { buildJournalExcel } = await import('./inventory-excel');
       const report = await buildJournalExcel({ title, subtitle, rows });
-      downloadBlob(report, inventoryExcelFilename(title, period));
+      downloadBlob(report, files.xlsx);
     } catch (e) {
       await errorDialog(e instanceof Error ? e.message : 'Không tạo được tệp báo cáo.', { title: 'Chưa xuất được báo cáo' });
     }

@@ -2,7 +2,7 @@ import { expiryBands } from './inventory/lot-expiry';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { InventoryData, InventoryItem, InventoryJournalQuery, InventoryVoucher } from '../../shared/qc-api';
 import { JOURNAL_PAGE_SIZE, stockLedger } from '../../main/domain/inventory';
-import type { JournalKind } from '../../main/domain/inventory-excel-names';
+import type { JournalKind } from '../../main/domain/inventory-report-names';
 import { uid } from '../../main/domain/text-utils';
 import { useAsyncAction } from '../components/AsyncButton';
 import { PageHeader } from '../components/PageHeader';

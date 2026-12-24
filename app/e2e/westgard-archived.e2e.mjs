@@ -1,22 +1,21 @@
-// Tab "Nhóm lô đã dừng/lưu trữ" của trang Phân tích Westgard trên app thật:
-// dừng một nhóm lô đang có điểm QC, tab hiện đúng nhóm, đúng xét nghiệm từng
-// dùng nhóm đó và bảng Westgard lịch sử có điểm đã nhập.
+// Kiểm tra bộ lọc nhóm lô và dữ liệu lịch sử trên Electron.
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import ExcelJS from 'exceljs';
 import test from 'node:test';
 import { checkPanelSpacing } from './ui-roles.mjs';
 import { bootstrapAndLogin, countIpcCalls, launchApp, openPage, seedOperationalTest, selectSeededTest, todayIn } from './helpers.mjs';
 
-test('tab nhóm lô đã dừng hiện dữ liệu Westgard lịch sử', { timeout: 180_000 }, async () => {
+test('Westgard lọc nhóm đã dừng theo máy và xét nghiệm, cho phép thử lại khi đọc lỗi', { timeout: 180_000 }, async () => {
   const { app, page, errors } = await launchApp();
   try {
     await bootstrapAndLogin(page);
     const seeded = await seedOperationalTest(page);
     const today = await todayIn(page);
-    const stopped = await page.evaluate(async ({ instrumentId, date }) => {
+    await page.evaluate(async ({ instrumentId, date }) => {
       const api = window.qcApi;
       const must = (result, step) => { if (!result?.ok) throw new Error(`${step}: ${JSON.stringify(result?.error)}`); return result.data; };
       const other = must(await api.saveInstrument({ data: { name: 'AU480' } }), 'saveInstrument');
-      const groups = [];
       for (const [machine, number, val] of [[instrumentId, 1, 6.12], [other.id, 2, 6.24]]) {
         const test = must(await api.saveTest({ data: { name: 'Ure E2E', instrumentId: machine, unit: 'mmol/L' } }), 'saveTest');
         const lotA = must(await api.saveLot({ data: { lotNo: `URE-${number}A`, level: 1 } }), 'saveLot A');
@@ -26,67 +25,176 @@ test('tab nhóm lô đã dừng hiện dữ liệu Westgard lịch sử', { time
         must(await api.savePanel({ data: { name: `Panel Ure ${number}`, instrumentId: machine, testIds: [test.id] } }), 'savePanel');
         must(await api.addPoint({ data: { testId: test.id, level: 1, date, val } }), 'addPoint');
         must(await api.stopLotGroup({ id: group.id }), 'stopLotGroup');
-        groups.push(group.id);
       }
-      return groups;
     }, { instrumentId: seeded.instrumentId, date: today });
 
     await openPage(page, 'Phân tích Westgard');
-    // Lỗi đọc lịch sử phải có đường thử lại, không hiện như nhóm lô trống.
+    const machine = page.locator('#wgMachineSelect');
+    const group = page.getByLabel('Nhóm lô QC', { exact: true });
+    const input = page.locator('#wgTestSelect');
+    await group.locator('option:checked').filter({ hasText: 'Đang vận hành' }).waitFor({ state: 'attached' });
+    assert.equal(await page.getByRole('button', { name: /Nhóm lô đã dừng|Xét nghiệm đang vận hành/ }).count(), 0);
+    await checkPanelSpacing(page, ['.wg-test-picker']);
     await app.evaluate(({ ipcMain }) => {
-      for (const name of ['westgard:listArchivedGroupTests', 'westgard:listArchivedBlocks']) {
-        const read = ipcMain._invokeHandlers.get(name);
-        ipcMain._invokeHandlers.set(name, () => {
-          ipcMain._invokeHandlers.set(name, read);
-          throw new Error('Mất kết nối tạm thời');
-        });
-      }
+      const name = 'westgard:getLotScope';
+      const read = ipcMain._invokeHandlers.get(name);
+      ipcMain._invokeHandlers.set(name, () => {
+        ipcMain._invokeHandlers.set(name, read);
+        throw new Error('Mất kết nối tạm thời');
+      });
     });
-    await page.getByRole('button', { name: /Nhóm lô đã dừng\/lưu trữ \(2\)/ }).click();
-    for (const message of ['Không tải được xét nghiệm của nhóm lô.', 'Không tải được phân tích của nhóm lô.']) {
-      const alert = page.getByRole('alert').filter({ hasText: message });
-      await alert.waitFor();
-      assert.equal(await page.locator('.wg-table').count(), 0);
-      await alert.getByRole('button', { name: 'Thử lại' }).click();
-    }
-    const machine = page.getByLabel('Máy xét nghiệm', { exact: true });
-    const group = page.locator('#wg-archived-group');
-    const selected = page.locator('#wg-archived-test option:checked');
-    const search = page.locator('#wg-archived-search');
-    assert.equal(await machine.inputValue(), '');
-    assert.equal(await group.inputValue(), stopped[0]);
-    assert.match(await selected.innerText(), /Ure E2E.*Máy E2E/);
-    const row = page.locator('.wg-table tbody tr', { hasText: '6.12' }).first();
-    await row.waitFor();
-    await checkPanelSpacing(page, ['.wg-archive-view-mode']);
-    assert.match(await row.innerText(), /Đạt/);
-    assert.match(await page.locator('.wg-level-meta .tag.none').first().innerText(), /Đã dừng/);
-    const catalog = await countIpcCalls(app, ['westgard:listArchivedGroupTests']);
     await machine.selectOption({ label: 'AU480' });
-    assert.equal(await group.locator('option').count(), 1);
-    assert.equal(await group.inputValue(), stopped[1]);
-    assert.match(await selected.innerText(), /Ure E2E.*AU480/);
-    await page.locator('.wg-table tbody tr', { hasText: '6.24' }).waitFor();
-    assert.equal(await row.count(), 0);
-    await search.fill('URE-1A');
-    await page.getByText('Không tìm thấy kết quả', { exact: true }).waitFor();
+    const alert = page.getByRole('alert').filter({ hasText: 'Không tải được phân tích của nhóm lô.' });
+    await alert.waitFor();
     assert.equal(await page.locator('.wg-table').count(), 0);
-    await search.fill('ure e2e');
-    assert.equal(await group.inputValue(), stopped[1]);
-    await machine.selectOption({ label: 'Tất cả máy' });
-    assert.equal(await group.locator('option').count(), 2);
-    assert.equal(await group.inputValue(), stopped[1]);
-    await search.fill('URE-1A');
-    await row.waitFor();
-    assert.equal(await group.inputValue(), stopped[0]);
-    assert.equal((await catalog.read())['westgard:listArchivedGroupTests'], 0, 'lọc tại chỗ không đọc lại danh sách nhóm lô');
-    await machine.selectOption({ label: 'Máy E2E' });
-    await page.getByRole('button', { name: 'Xét nghiệm đang vận hành' }).click();
-    assert.equal(await machine.inputValue(), '', 'bộ lọc lịch sử không đổi máy ở thẻ đang vận hành');
-    await page.getByRole('button', { name: /Nhóm lô đã dừng\/lưu trữ/ }).click();
-    await row.waitFor();
-    assert.equal(await machine.inputValue(), seeded.instrumentId, 'giữ máy đã chọn khi quay lại lịch sử');
-    assert.equal(await search.inputValue(), 'URE-1A');
+    await alert.getByRole('button', { name: 'Thử lại' }).click();
+    await page.locator('.wg-table tr', { hasText: '6.24' }).waitFor();
+    assert.equal(await input.inputValue(), 'Ure E2E');
+    assert.match(await group.locator('option:checked').textContent(), /Nhóm Ure 2.*URE-2A.*Đã dừng/);
+    assert.equal(await group.locator('option').count(), 1);
+    assert.equal(await page.locator('.wg-export-actions button:enabled').count(), 2);
+    await machine.selectOption(seeded.instrumentId);
+    await input.fill('Ure');
+    await page.getByRole('listbox').getByRole('option').click();
+    await page.locator('.wg-table tr', { hasText: '6.12' }).waitFor();
+    assert.match(await group.locator('option:checked').textContent(), /Nhóm Ure 1.*URE-1A.*Đã dừng/);
+    assert.equal(await page.locator('.wg-table tr', { hasText: '6.24' }).count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await app.close();
+  }
+});
+
+test('đổi xét nghiệm giữ nhóm lô cũ theo đúng mức và trở về nhóm vận hành khi không còn khớp', { timeout: 90_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const seed = await seedOperationalTest(page);
+    const secondId = await page.evaluate(async ({ testId, instrumentId }) => {
+      const api = window.qcApi;
+      const must = result => { if (!result.ok) throw Error(result.error.message); return result.data; };
+      const [level] = await api.listTestLevels(testId);
+      const tests = [];
+      for (const name of ['Ure', 'Natri']) {
+        const test = must(await api.saveTest({ data: { name, instrumentId, unit: 'mmol/L' } }));
+        must(await api.saveTestLevel({ testId: test.id, data: {
+          level: 1, mean: 5, sd: .2, qcLotId: level.qc_lot_id,
+        } }));
+        tests.push(test.id);
+      }
+      must(await api.savePanel({ data: { name: 'Panel phụ', instrumentId, testIds: tests } }));
+      return tests[0];
+    }, seed);
+    await app.evaluate(({ app }, [first, second]) => {
+      const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+      const path = process.getBuiltinModule('node:path');
+      const db = new DatabaseSync(path.join(app.getPath('userData'), 'qclab.sqlite'));
+      try {
+        db.exec(`INSERT INTO lot_groups(id,name,active,archived_lot_ids_json)
+          VALUES ('old','Nhóm trước',0,'["old-1","old-2"]');
+          INSERT INTO qc_lots(id,lot_no,level,group_id) VALUES ('old-1','CU-1',1,'old'),('old-2','CU-2',2,'old')`);
+        const add = db.prepare(`INSERT INTO qc_points(id,test_id,level,date,run_id,val,lot,qc_mean,qc_sd)
+          VALUES (?,?,?,'2026-01-05','1',?,?,5,0.2)`);
+        add.run('A1', first, 1, 5.1, 'CU-1');
+        add.run('A2', first, 2, 5.2, 'CU-2');
+        add.run('B1', second, 1, 5.3, 'CU-1');
+      } finally { db.close(); }
+    }, [seed.testId, secondId]);
+    const pick = async (id, name) => {
+      await page.locator(id).fill(name);
+      await page.getByRole('option', { name, exact: true }).click();
+    };
+    await openPage(page, 'Phân tích Westgard');
+    const group = page.locator('#wgLotGroup');
+    const archived = group.locator('option').filter({ hasText: 'CU-2' });
+    await group.selectOption(await archived.getAttribute('value'));
+    await pick('#wgTestSelect', 'Ure');
+    await group.locator('option:checked').filter({ hasText: 'CU-1' }).waitFor({ state: 'attached' });
+    assert.doesNotMatch(await group.locator('option:checked').textContent(), /CU-2/);
+    await page.locator('.wg-table tr', { hasText: '5.30' }).waitFor();
+    await openPage(page, 'Báo cáo & Biểu mẫu');
+    const selected = page.locator('#rLotGroup option:checked');
+    await selected.filter({ hasText: 'CU-1' }).waitFor({ state: 'attached' });
+    assert.doesNotMatch(await selected.textContent(), /CU-2/);
+    await pick('#rTest', 'Natri');
+    await selected.filter({ hasText: 'Đang vận hành' }).waitFor({ state: 'attached' });
+    await pick('#rTest', seed.testName);
+    await selected.filter({ hasText: 'Đang vận hành' }).waitFor({ state: 'attached' });
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
+});
+
+test('Westgard xuất đúng lô song song khi trùng mã lần chạy với lô đang vận hành', { timeout: 90_000 }, async () => {
+  const { app, page, userDataDir, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const { testId } = await seedOperationalTest(page);
+    await page.evaluate(async id => {
+      const api = window.qcApi;
+      const must = result => { if (!result.ok) throw new Error(result.error.message); return result.data; };
+      const { today } = await api.getBusinessClock();
+      const next = must(await api.saveLot({ data: { lotNo: 'SS-01', level: 1 } }));
+      const [panel] = await api.listPanels();
+      const [level] = await api.listTestLevels(id);
+      must(await api.createLotTransition({ data: { panelId: panel.id, fromLotId: level.qc_lot_id, toLotId: next.id,
+        status: 'active', startDate: today, criteria: [{ testId: id, level: 1, mean: 8, sd: 0.2 }] } }));
+      const data = { testId: id, level: 1, date: today, runId: '1', val: 5.1 };
+      must(await api.addPoint({ data }));
+      must(await api.addPoint({ data: { ...data, lotNo: 'SS-01', val: 8.25 } }));
+    }, testId);
+    await openPage(page, 'Phân tích Westgard');
+    const group = page.locator('#wgLotGroup');
+    await page.locator('.wg-table tr', { hasText: '5.10' }).waitFor();
+    const parallel = group.locator('option').filter({ hasText: 'Chạy song song' });
+    await group.selectOption(await parallel.getAttribute('value'));
+    await page.locator('.wg-table tr', { hasText: '8.25' }).waitFor();
+    assert.equal(await page.locator('.wg-table tr', { hasText: '5.10' }).count(), 0);
+    const file = path.join(userDataDir, 'parallel.xlsx');
+    await app.evaluate(({ ipcMain, session }, output) => {
+      globalThis.__wgFile = new Promise(resolve => session.defaultSession.once('will-download', (_, item) => {
+        item.setSavePath(output);
+        item.once('done', (_, state) => resolve(state));
+      }));
+      globalThis.__wgPdf = new Promise(resolve => ipcMain._invokeHandlers.set('print:htmlToPdf', (_, input) => {
+        resolve(input.html);
+        return { ok: true, data: { path: '' } };
+      }));
+    }, file);
+    await page.getByRole('button', { name: 'Xuất Excel' }).click();
+    assert.equal(await app.evaluate(() => globalThis.__wgFile), 'completed');
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.readFile(file);
+    const sheet = book.worksheets[0].getSheetValues().flat().join(' ');
+    await page.getByRole('button', { name: 'In PDF' }).click();
+    const html = await app.evaluate(() => globalThis.__wgPdf);
+    for (const output of [html, sheet]) {
+      assert.match(output, /SS-01.*Chạy song song/);
+      assert.match(output, /8\.25/);
+      assert.doesNotMatch(output, /E2E-1A/);
+    }
+    await openPage(page, 'Báo cáo & Biểu mẫu');
+    const report = page.locator('#rLotGroup');
+    await report.locator('option:checked').filter({ hasText: 'SS-01' }).waitFor({ state: 'attached' });
+    await report.selectOption('all');
+    await openPage(page, 'Phân tích Westgard');
+    await page.locator('.wg-table tr', { hasText: '8.25' }).waitFor();
+    assert.match(await group.locator('option:checked').textContent(), /SS-01/);
+    await openPage(page, 'Báo cáo & Biểu mẫu');
+    await report.locator('option:checked[value="all"]').waitFor({ state: 'attached' });
+    const current = report.locator('option').filter({ hasText: 'Đang vận hành' });
+    await report.selectOption(await current.getAttribute('value'));
+    await openPage(page, 'Phân tích Westgard');
+    await page.locator('.wg-table tr', { hasText: '5.10' }).waitFor();
+    assert.match(await group.locator('option:checked').textContent(), /E2E-1A/);
+    await openPage(page, 'Báo cáo & Biểu mẫu');
+    await page.locator('#rTest').fill('Tất cả xét nghiệm');
+    await page.getByRole('option', { name: 'Tất cả xét nghiệm', exact: true }).click();
+    await report.selectOption('all');
+    await openPage(page, 'Phân tích Westgard');
+    await page.locator('.wg-table tr', { hasText: '5.10' }).waitFor();
+    await openPage(page, 'Báo cáo & Biểu mẫu');
+    await report.locator('option:checked[value="all"]').waitFor({ state: 'attached' });
+    assert.equal(await page.inputValue('#rTest'), 'Tất cả xét nghiệm');
     assert.deepEqual(errors, []);
   } finally {
     await app.close();
@@ -169,13 +277,33 @@ test('Westgard hiện lô hiện hành trước và bảng Nhập QC mở đúng
     await page.getByRole('button', { name: 'Xem lô mới', exact: true }).click();
     await page.locator('.wg-table tr', { hasText: '5.10' }).waitFor();
 
+    const group = page.locator('#wgLotGroup');
+    const current = await group.inputValue();
+    const archived = await group.locator('option').filter({ hasText: 'LO-CU-E2E' }).getAttribute('value');
+    await group.selectOption(archived);
+    await page.locator('.wg-table tr', { hasText: '7.25' }).waitFor();
+    assert.equal(await page.locator('.wg-table tr', { hasText: '5.10' }).count(), 0);
+    assert.equal(await page.locator('.wg-export-actions button:enabled').count(), 2);
+    await openPage(page, 'Báo cáo & Biểu mẫu');
+    const report = page.locator('#rLotGroup');
+    await report.locator('option:checked').filter({ hasText: 'LO-CU-E2E' }).waitFor({ state: 'attached' });
+    assert.equal(await report.inputValue(), archived);
+    await report.selectOption(current);
+    await report.selectOption(archived);
+    await openPage(page, 'Phân tích Westgard');
+    await page.locator('.wg-table tr', { hasText: '7.25' }).waitFor();
+    assert.equal(await group.inputValue(), archived);
+    await group.selectOption(current);
+    await page.locator('.wg-table tr', { hasText: '5.10' }).waitFor();
+
     await page.locator('main').evaluate(main => { main.scrollTop = main.scrollHeight; });
     assert.ok(await page.locator('main').evaluate(main => main.scrollTop > 0));
     await openPage(page, 'Nhập QC & Biểu đồ');
+    await page.getByRole('treeitem', { name: 'Máy E2E', exact: true }).waitFor();
+    assert.equal(await page.locator('main').evaluate(main => main.scrollTop), 0, 'đổi trang mở ở đầu');
     await selectSeededTest(page);
     const entry = page.locator('.entry-main[aria-busy="false"]');
     await entry.locator('.qc-value-cell', { hasText: '5.10' }).first().waitFor();
-    assert.equal(await page.locator('main').evaluate(main => main.scrollTop), 0, 'đổi trang mở ở đầu');
     assert.equal(await entry.locator('.qc-value-cell.prev').count(), 0);
     const chartRange = await entry.locator('.lj-range').innerText();
     await page.getByRole('combobox', { name: 'Năm của bảng nhập' }).selectOption(oldDay.slice(0, 4));

@@ -1,6 +1,9 @@
 import { dataVersion, type Db } from '../db/sqlite-like';
 import { readGlobalRules, writeGlobalRules } from '../db/rule-settings';
 import { createHistoricalWestgard } from '../db/historical-westgard';
+import { countOperationalLevels } from '../db/operational-levels';
+import { filterIqcLots, iqcLotScopes } from './iqc-report-lots';
+import { parallelLotTargets } from './parallel-columns';
 import { qcCuts } from '../db/westgard-evaluation';
 import { qcEpochOf } from '../domain/qc-cuts';
 import { cusumScan, acceptedRunPoints, rejectedLevelsByRun, pointTarget, type CombinedPointFlag, type QcPointLike, type RuleVerdict, type CusumResult } from '../domain/westgard-engine';
@@ -39,7 +42,7 @@ function cusumSignalAt(cs: CusumResult, index: number): 'CUSUM +h' | 'CUSUM −h
 }
 
 // Nguồn duy nhất: hợp đồng dùng chung.
-import type { TestSummary, LevelAnalysis, ArchivedBlock } from '../../shared/qc-api';
+import type { TestSummary, LevelAnalysis, ArchivedBlock, WestgardLotScope } from '../../shared/qc-api';
 
 export type { TestSummary };
 
@@ -295,7 +298,37 @@ export function createWestgardHandlers(db: Db) {
     return { points, cusum: { cPos: cs.cPos, cNeg: cs.cNeg, flags: cs.flags, k: cs.k, h: cs.h, ma: cs.ma || [] }, cusumOn };
   }
 
-  const { listArchivedBlocks, listArchivedGroupTests } = createHistoricalWestgard(db);
+  const { listArchivedBlocks, listArchivedGroupTests, analyzeLotBlocks } = createHistoricalWestgard(db);
+
+  function getWestgardLotScope(testId: string, scopeId: string): WestgardLotScope {
+    const scopes = iqcLotScopes(db, testId);
+    const options = scopes.map(scope => scope.option);
+    const selected = scopes.find(scope => scope.option.id === scopeId) ?? scopes[0];
+    if (!selected) return { options, selectedId: '', lotIds: [], blocks: [], excludedPointIds: [] };
+    const { option, members, keys } = selected;
+    const lotIds = members.map(lot => lot.id);
+    // Chỉ cần tách theo lần chạy khi một mức vẫn dùng chung lô sau chuyển tiếp.
+    let excludedPointIds: string[] = [];
+    if (scopes.some(scope => scope !== selected && [...scope.keys].some(key => keys.has(key)))) {
+      const rows = db.prepare('SELECT id,level,lot,date,run_id FROM qc_points WHERE test_id=?').all(testId) as
+        { id: string; level: number; lot: string; date: string; run_id: string }[];
+      const included = new Set(filterIqcLots(rows, scopes, option.id).map(row => row.id));
+      excludedPointIds = rows.filter(row => !included.has(row.id) &&
+        members.some(lot => lot.level === row.level && lot.lot_no === row.lot)).map(row => row.id);
+    }
+    // Luôn đánh giá đủ các mức liên quan trước khi tách nhóm để hiển thị.
+    // Nhóm đang vận hành vẫn dùng analyzeLevel để giữ cả phân tích CUSUM.
+    let blocks: ArchivedBlock[] = [];
+    if (option.kind === 'parallel') {
+      const candidates = parallelLotTargets(db, testId).map(({ row, target }) => ({
+        id: row.lot_id, level: row.level, lot_no: row.lot_no, target,
+      }));
+      blocks = analyzeLotBlocks(testId, candidates, countOperationalLevels(db, testId));
+    } else if (option.kind === 'history') {
+      blocks = option.group ? listArchivedBlocks(testId, option.group.id) : analyzeLotBlocks(testId, members);
+    }
+    return { options, selectedId: option.id, lotIds, excludedPointIds, blocks: blocks.filter(block => lotIds.includes(block.lotId)) };
+  }
   const listPreviousLotBlocks = (testId: string): ArchivedBlock[] => previousLotsOf(db, testId).blocks;
   const listPreviousLotLevels = (testId: string): number[] => [...new Set(listPreviousLotMetadata(db, testId).map(lot => lot.level))];
 
@@ -329,7 +362,7 @@ export function createWestgardHandlers(db: Db) {
     return { ok: true, data: { ruleId, action } };
   });
 
-  return { listTestSummaries, analyzeLevel, saveRuleAction, listRuleSettings, saveRuleSetting, resetRuleSettings, listArchivedBlocks, listArchivedGroupTests, listPreviousLotBlocks, listPreviousLotLevels };
+  return { listTestSummaries, analyzeLevel, saveRuleAction, listRuleSettings, saveRuleSetting, resetRuleSettings, getWestgardLotScope, listArchivedBlocks, listArchivedGroupTests, listPreviousLotBlocks, listPreviousLotLevels };
 }
 
 export type WestgardHandlers = ReturnType<typeof createWestgardHandlers>;

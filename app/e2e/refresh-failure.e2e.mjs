@@ -20,10 +20,12 @@ test('tải lại ngầm lỗi vẫn giữ hộp thoại và chữ đang nhập'
   try {
     await bootstrapAndLogin(page);
     const seeded = await seedOperationalTest(page);
-    const touch = (name) => page.evaluate(async ({ id, name }) => {
-      const saved = await window.qcApi.saveInstrument({ id, data: { name } });
+    let expectedVersion = await page.evaluate(async id => (await window.qcApi.listInstruments()).find(i => i.id === id).edit_version, seeded.instrumentId);
+    const touch = async (name) => { expectedVersion = await page.evaluate(async ({ id, name, expectedVersion }) => {
+      const saved = await window.qcApi.saveInstrument({ id, expectedVersion, data: { name } });
       if (!saved.ok) throw new Error(JSON.stringify(saved.error));
-    }, { id: seeded.instrumentId, name });
+      return saved.data.edit_version;
+    }, { id: seeded.instrumentId, name, expectedVersion }); };
     const notice = page.locator('main .alert[role=alert]').filter({ hasText: 'Mất kết nối thử nghiệm' });
 
     await openPage(page, 'Cấu hình chung');

@@ -30,7 +30,7 @@ function UserActions({ user, current, onEdit, onReset }: {
   const { update, remove } = useUsersStore(useShallow((s) => ({ update: s.update, remove: s.remove })));
 
   async function toggle() {
-    const result = await update(user.id, { name: user.name, role: user.role, active: !user.active });
+    const result = await update(user.id, { active: !user.active }, user.edit_version);
     if (!result.ok) await errorDialog(result.error.message);
   }
 

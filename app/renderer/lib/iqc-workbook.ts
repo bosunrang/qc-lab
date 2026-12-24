@@ -2,7 +2,6 @@ import type { Workbook } from 'exceljs';
 import type { TestSummary } from '../../shared/qc-api';
 import { createReportSheet, textHeight } from './report-sheet';
 import { safeSheetName } from '../../main/domain/xlsx-sheet-name';
-import { vnDate } from './format';
 import {
   DETAIL_HEADERS, NCE_HEADERS, NO_NCE, NO_POINTS, detailRow,
   iqcRangeText, iqcReportContent, levelSummary, nceRow, type IqcReportInput,
@@ -10,14 +9,6 @@ import {
 
 const appendixTitle = 'Phụ lục NCE';
 const widths = [15, 14, 22, 12, 11, 31, 21, 29];
-
-export function iqcExcelFilename(name: string, from: string, to: string) {
-  const scope = name.normalize('NFC').replace(/[\\/:*?"<>|]+/g, '-').trim().slice(0, 150) || 'Xét nghiệm';
-  const start = vnDate(from).replaceAll('/', '-'), end = vnDate(to).replaceAll('/', '-');
-  const period = start && end ? (start === end ? start : start + ' đến ' + end)
-    : start ? 'Từ ' + start : end ? 'Đến ' + end : 'Toàn bộ thời gian';
-  return 'Báo cáo nội kiểm - ' + scope + ' - ' + period + '.xlsx';
-}
 
 // Ưu tiên giữ tên máy khi hai xét nghiệm trùng tên và vượt giới hạn 31 ký tự.
 export function iqcSheetNames(tests: readonly TestSummary[]) {

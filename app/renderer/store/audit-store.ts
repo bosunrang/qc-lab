@@ -35,7 +35,7 @@ interface AuditState {
   exportCsv: () => Promise<IpcResult<string>>;
   previewArchive: (months: 12 | 24 | 36) => Promise<IpcResult<ActivityArchivePreview>>;
   verifyChainNow: () => Promise<IpcResult<ChainVerifyView>>;
-  archive: (months: 12 | 24 | 36) => Promise<IpcResult<{ removedCount: number; retainedCount: number; cutoffIso: string }>>;
+  archive: (months: 12 | 24 | 36, previewId: string) => Promise<IpcResult<{ removedCount: number; retainedCount: number; cutoffIso: string }>>;
 }
 
 export const useAuditStore = create<AuditState>((set, get) => ({
@@ -89,8 +89,8 @@ export const useAuditStore = create<AuditState>((set, get) => ({
   exportCsv: () => window.qcApi.exportActivityCsv({}),
   previewArchive: (months) => window.qcApi.previewArchiveActivity({ data: { months } }),
   verifyChainNow: () => window.qcApi.verifyActivityChainNow(),
-  archive: async (months) => {
-    const result = await window.qcApi.archiveActivity({ data: { months } });
+  archive: async (months, previewId) => {
+    const result = await window.qcApi.archiveActivity({ data: { months, previewId } });
     if (result.ok) await get().load(true);
     return result;
   },

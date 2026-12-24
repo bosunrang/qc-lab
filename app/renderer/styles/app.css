@@ -508,7 +508,8 @@ table{border:1px solid var(--surface-divider);border-radius:var(--table-radius);
 th,td{padding:var(--table-cell-py) var(--table-cell-px);text-align:left;border-bottom:1px solid var(--surface-divider);vertical-align:middle;line-height:var(--leading-snug);}
 th{height:var(--table-header-h);background:var(--table-head-bg);color:var(--table-head-ink);border-bottom-color:var(--table-head-border);font-weight:var(--table-head-weight);font-size:var(--table-head-size);letter-spacing:var(--table-head-tracking);text-transform:none;position:sticky;top:0;z-index:1;}
 /* `height` trên hàng bảng là chiều cao tối thiểu; `min-height` bị trình duyệt bỏ qua với <tr>. */
-tbody tr{height:var(--table-row-h);transition:background var(--motion-fast) ease;}
+/* Chỉ áp dụng cho hàng dữ liệu trực tiếp để tiêu đề bảng lồng giữ chiều cao chuẩn. */
+tbody>tr{height:var(--table-row-h);transition:background var(--motion-fast) ease;}
 /* Hàng thường không xen kẽ màu. Hàng đang chọn giữ màu khi rê chuột.
    Ô có trạng thái nghiệp vụ riêng được tô trực tiếp trên nền hàng. */
 tbody tr,.target-row,.assay-rule-row,.rc-pair-row,.sg-level-row,

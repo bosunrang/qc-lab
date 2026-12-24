@@ -14,7 +14,7 @@ export function ymOfDate(date: string): string {
 
 /** `acknowledge`: người khoá đã xem danh sách việc còn tồn của kỳ và vẫn khoá
  * (GV4 mục 3) — chỉ nhận đúng `true`. */
-export interface LockPeriodInput { ym?: unknown; note?: unknown; acknowledge?: unknown }
+export interface LockPeriodInput { ym?: unknown; note?: unknown; acknowledge?: unknown; reviewKey?: unknown }
 export interface PreparedLockPeriod { ym: string; note: string; acknowledge: boolean }
 
 /** `today` (YYYY-MM-DD theo giờ máy): kỳ chưa tới không có dữ liệu để xem xét,

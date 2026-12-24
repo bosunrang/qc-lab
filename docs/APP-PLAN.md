@@ -21,8 +21,23 @@ rộng hoặc chỉnh sửa mã nguồn.
   để sao lưu, phục hồi dữ liệu và kiểm tra nguy cơ mất hồ sơ. Quyền của trang
   đã gỡ không cấp quyền vào trang khác. Nếu không còn trang nào, quản trị viên
   cần cấp lại quyền trước khi tài khoản đó đăng nhập.
-- Phân tích Westgard hiển thị lô hiện hành trước, chỉ đọc phân tích lô đã
-  chuyển tiếp khi người dùng mở lô cũ. Nhập QC đọc một lượt điểm thuộc tháng
+- Westgard, Six Sigma và Báo cáo nội kiểm theo ngày dùng chung máy và
+  xét nghiệm đã chọn trong phiên đăng nhập. Thẻ mở đầu tiên xác định máy mặc định.
+  Nếu máy này không có trong danh sách của một thẻ, thẻ đó tạm dùng máy
+  mặc định của mình. Đổi máy sẽ bỏ lựa chọn xét nghiệm của máy trước.
+  Hai thẻ phân tích dùng chung xét nghiệm gần nhất theo mã, kể cả khi
+  người dùng chuyển báo cáo sang “Tất cả xét nghiệm”.
+- Westgard và báo cáo ngày đồng bộ nhóm lô QC đã chọn cho từng xét nghiệm.
+  Khi đổi xét nghiệm trên cùng máy, giữ nhóm cùng mã và trạng thái nếu có,
+  dùng đúng các mức của xét nghiệm mới. Nếu không có, ưu tiên nhóm đang
+  vận hành. Đổi máy hoặc đăng xuất sẽ bỏ lựa chọn nhóm lô. “Tất cả các lô”
+  và bộ lọc nhóm lô khi xuất nhiều xét nghiệm chỉ áp dụng cho báo cáo.
+- Khi mở đầu bằng Phân tích Westgard, ưu tiên máy có xét nghiệm đang
+  vận hành. Ô xét nghiệm chỉ hiện tên xét nghiệm của máy đã chọn.
+  Danh sách nhóm lô dùng cùng phạm vi với
+  báo cáo nội kiểm, ưu tiên nhóm đang vận hành, tiếp đến nhóm chạy song song
+  và lịch sử. Chỉ đọc phân tích lô cũ khi chọn nhóm hoặc mở đối chiếu từng mức.
+  Nhập QC đọc một lượt điểm thuộc tháng
   của bảng hoặc khoảng ngày của biểu đồ. Main đánh giá trên toàn bộ chuỗi
   và các mức liên quan trước khi lọc điểm gửi về, đồng thời tính thống kê
   tích luỹ từ đầu lô tới ngày kết thúc khoảng biểu đồ.
@@ -90,7 +105,8 @@ rộng hoặc chỉnh sửa mã nguồn.
   Chỉ lọc điểm sau khi main đánh giá đầy đủ, giữ nguyên kết luận, bằng chứng
   và Mean/SD đích. Biểu đồ, bảng từng mức và file xuất dùng chung khoảng
   xem; thống kê quan sát ghi rõ theo khoảng. Lô cũ đang mở cũng được lọc;
-  Tab nhóm lô đã dừng giữ phạm vi riêng. Khoảng đảo ngày báo lỗi
+  Nhóm song song và lịch sử mặc định xem toàn bộ lô, dùng khoảng ngày
+  riêng với nhóm đang vận hành. Khoảng đảo ngày báo lỗi
   ngay tại ô Đến ngày và chặn xuất. Biểu đồ rỗng nêu rõ khoảng chưa có điểm.
   Chỉ cho xuất khi có điểm và đã nạp đúng lô người dùng yêu cầu ở mọi mức.
   Nếu không đọc được lịch sử, báo lỗi kèm nút Thử lại ngay tại tab đang xem.
@@ -398,9 +414,28 @@ rộng hoặc chỉnh sửa mã nguồn.
   dưới tiêu đề trang bằng trạng thái warning chung; không đưa nhắc này vào
   bản in. Giấy phép vĩnh viễn không có cảnh báo. Trạng thái lấy từ main và
   được nạp lại mỗi phút; giao diện không tự quyết định quyền sử dụng.
+- Lưu trữ nhật ký trên máy chính cố định mốc và đoạn đầu của chuỗi ngay khi xem trước.
+  Sau xác thực, người thao tác chọn lại CSV vừa lưu để đối chiếu từng byte. Mọi
+  khác biệt hoặc huỷ chọn đều giữ nhật ký. Khi ghi phải khớp đúng người, mã
+  xem trước dùng một lần, số tháng và nội dung đoạn đã xuất trong giao dịch.
+- Sửa người dùng, máy xét nghiệm và phép so sánh hoá chất gửi phiên bản đã đọc.
+  Khi dữ liệu gốc thay đổi, đối chiếu bản mới trước khi lưu. Khoá tài khoản
+  chỉ cập nhật trạng thái. Các cặp đo đang xung đột được giữ trên biểu mẫu.
+- Khi thay hoá chất, lô, loại mẫu, đơn vị hoặc dữ liệu đo, người thực hiện
+  phải xác nhận lại độ bao phủ. Nhật ký lưu phiên bản bộ đo được xác nhận.
+- Lịch ngoại kiểm hỏi lại khi năm hạn nộp cách năm chương trình trên một năm.
+  Các quy tắc ngày hợp lệ và thứ tự ngày vẫn áp dụng. Thời điểm sao lưu trên
+  trang Cài đặt dùng giờ Việt Nam và năm đủ bốn chữ số.
 - Báo cáo Excel và PDF lấy dữ liệu tại thời điểm xuất. Tiêu đề đơn vị, địa chỉ,
   biểu mẫu và thông tin ký duyệt lấy từ phần cài đặt hiện hành. Biên bản QC tháng
   đã ký lấy thông tin từ bản chụp lúc ký.
+- PDF và Excel dùng chung tên tiếng Việt có dấu qua renderer/lib/report-filenames.ts.
+  Tên gồm loại báo cáo, thông tin phân biệt và thời gian của báo cáo. Ngày ghi
+  DD-MM-YYYY, kỳ tháng ghi MM-YYYY, tổng kết năm giữ YYYY. Khoảng có hai
+  mốc khác nhau nối bằng “đến”. So sánh hoá chất dùng ngày thực hiện, nếu chưa
+  nhập thì dùng ngày xuất theo đồng hồ nghiệp vụ.
+  Nội kiểm ngày, Westgard và Sigma thêm máy, nhóm lô nếu có. Khi buộc rút
+  gọn tên, giữ ngày và thêm mã phân biệt cho phần chữ đã rút gọn.
 - Các mẫu in/PDF dùng Arial và thang chữ chung ở `app/main/domain/report-typography.ts`:
   tiêu đề 14pt, tiêu đề mục 11pt, nội dung 10pt, bảng 9,5pt; bảng nhiều cột
   8,5pt, chú thích 9pt và thông tin phụ 8pt. Nội kiểm, Westgard, Sigma,
@@ -418,8 +453,9 @@ rộng hoặc chỉnh sửa mã nguồn.
   lặp tiêu đề khi qua trang; từng biểu đồ và khu vực ký được giữ nguyên khối.
   Stylesheet PDF hoá chất nằm riêng ở `renderer/print/reagent.css`, nạp bằng
   `?raw` vào HTML bản in, không đưa vào cascade CSS của màn hình.
-- Báo cáo nội kiểm theo ngày mặc định chọn tất cả máy, tất cả Panel và
-  tất cả xét nghiệm. Chọn máy chỉ có một Panel đang dùng thì tự chọn Panel đó.
+- Báo cáo nội kiểm theo ngày mặc định chọn tất cả xét nghiệm cho tới khi
+  người dùng chọn một xét nghiệm cụ thể ở một trong ba thẻ. Máy chỉ có một
+  Panel đang dùng thì tự chọn Panel đó, trừ khi xét nghiệm đã chọn nằm ngoài Panel.
   Có thể chọn lại tất cả Panel để xem cả xét nghiệm chưa được gán. Khi chọn
   một Panel, danh sách xét nghiệm và thứ tự trang Excel theo cấu hình Panel,
   nhóm lô chỉ lấy từ các xét nghiệm trong Panel.
@@ -454,18 +490,39 @@ rộng hoặc chỉnh sửa mã nguồn.
   riêng cho từng loại biểu mẫu. Khi ký từ màn hình, đối chiếu số liệu,
   NCE, việc còn tồn và lần ký mới nhất với bản đang xem. Nếu đã thay đổi,
   yêu cầu xem lại trước khi ký. Bản chưa ký đọc lại số liệu lúc in.
-- Biên bản xem xét QC tháng nhấn vàng các ô Bị loại/Huỷ có số lượng lớn hơn
-  0, không có hàng tổng hợp riêng. Hồ sơ NCE và việc còn tồn nằm trong mục thu/mở dưới
-  bảng, có nhãn nhắc rà soát khi còn việc.
-  In bản đã ký mặc định lấy lần ký mới nhất, có thể chọn bản ký trước theo tháng.
+- Biên bản xem xét QC tháng chọn tháng và năm riêng, dùng chung kỳ với phần khoá kỳ.
+  Bộ lọc máy áp dụng cho bảng số liệu, PDF và Excel. Khi chọn một máy,
+  tên tệp và tiêu đề ghi rõ máy, số liệu, hồ sơ NCE và việc còn tồn được
+  lọc theo máy. Danh sách NCE trên màn hình và chữ ký vẫn áp dụng toàn kỳ.
+  Bản trích từ lần ký ghi rõ kết luận của toàn tháng. Bản ký mới lưu mã máy,
+  tên và số sê-ri, kèm danh sách đầy đủ các lần chạy thiếu hồ sơ. Dùng mã
+  máy để đối chiếu khi đổi tên. Bản cũ thiếu mã máy chỉ xuất Tất cả máy.
+  Nhóm thay đổi đích trong tháng có nhãn ở chi tiết, PDF và Excel. Dịch và
+  Bias tiếp tục so với đích cuối của nhóm theo cách tính hiện hành.
+  Khi khoá kỳ, xác nhận gắn với cả danh sách việc còn tồn và bản ký mới nhất.
+  Nếu có thay đổi, hiển thị lại cảnh báo trước khi ghi. Nhật ký khoá giữ đủ
+  các mục người dùng đã xác nhận.
+  Nút Xuất Excel cạnh nút in tạo một trang tính A4 ngang gồm số liệu theo máy,
+  xét nghiệm, mức và lô, hồ sơ NCE, việc còn tồn và kết luận. Tên tệp ghi
+  trạng thái chưa ký hoặc số lần ký được chọn và kỳ báo cáo MM-YYYY.
+  Mỗi máy có một bảng, mỗi xét nghiệm một hàng tổng hợp số điểm. Nút Chi tiết
+  sau cột Huỷ mở bảng trượt từ phải, kèm tên xét nghiệm, máy, tháng và các
+  mức/lô. Danh sách giữ nguyên vị trí, không tự mở xét nghiệm ở bất kỳ bộ lọc nào.
+  Mean, SD, CV, giá trị đích, dịch và Bias giữ riêng theo mức/lô. Nhấn vàng
+  số điểm bị loại hoặc huỷ lớn hơn 0. Thống kê từng máy nằm ở đầu bảng của máy đó.
+  Hồ sơ NCE và việc còn tồn nằm trong mục thu/mở dưới bảng, có nhãn nhắc
+  rà soát khi còn việc. Mỗi lần chạy bị loại chưa có hồ sơ được hiển thị
+  riêng theo ngày, xét nghiệm, máy và mã lần chạy, trước danh sách hồ sơ đã lập.
+  In và xuất Excel bản đã ký mặc định lấy lần ký mới nhất, có thể chọn bản ký trước theo tháng.
   Số liệu, hồ sơ NCE, việc còn tồn, chữ ký, tên đơn vị, logo và biểu mẫu của
-  bản in đều lấy theo lần ký được chọn. Bản ký cũ chưa lưu nhận diện đơn vị
+  bản in và tệp Excel đều lấy theo lần ký được chọn. Bản ký cũ chưa lưu nhận diện đơn vị
   và biểu mẫu vẫn in được nội dung đã lưu, kèm dòng nêu phần chưa được chụp.
   Khi chưa ký, bản in được ghi rõ là bản chưa ký. Màn hình và cổng khoá kỳ
   tiếp tục dùng số liệu hiện tại.
-  Trạng thái ký nằm cùng phần kết luận, không lặp lại thành các dải thông báo.
-  Bảng trên màn hình và bản in cùng đặt Máy trước Xét nghiệm, gộp dọc các ô liền
-  nhau theo máy và định danh xét nghiệm, giữ riêng số liệu từng mức/lô.
+  Trạng thái ký nằm cạnh tiêu đề. Mục nhận xét và ký cho phép xem lại kỳ,
+  tổng số điểm, việc còn tồn và kết luận trước khi xác nhận ký.
+  Bản in gộp dọc các ô liền nhau theo máy và định danh xét nghiệm, giữ riêng
+  số liệu từng mức/lô.
   Các xét nghiệm khác định danh không gộp dù trùng tên.
   Trong mỗi nhóm máy, xét nghiệm xếp theo thứ tự thêm trong danh mục (cũ
   trước, mới sau), rồi theo mức/lô; không tự sắp lại theo tên xét nghiệm.
@@ -489,9 +546,10 @@ bằng nhau khi có tối đa hai mức QC và cửa sổ đủ rộng. Từ ba 
 dùng cả chiều rộng bên dưới Thiết lập phân tích. Khuyến nghị cải thiện luôn
 hiện đầy đủ bên dưới hai khung khi có mức cần cải thiện.
 Trong Thiết lập phân tích, bộ lọc Máy xét nghiệm nằm trước ô Chọn xét nghiệm
-và Đơn vị. Mặc định chọn Tất cả máy. Giữ xét nghiệm hiện tại nếu còn trong
-danh sách đã lọc, nếu không thì chọn xét nghiệm đầu tiên của máy. Tên xét
-nghiệm kèm tên máy để phân biệt các cấu hình cùng tên. Bộ lọc vẫn dùng được
+và Đơn vị. Khi chưa chọn máy ở thẻ khác, Six Sigma dùng máy của xét nghiệm
+đầu tiên trong danh mục.
+Ô Chọn xét nghiệm chỉ hiện tên xét nghiệm thuộc máy đã chọn. Khi đổi máy,
+chọn xét nghiệm đầu tiên của máy mới. Bộ lọc vẫn dùng được
 khi chưa có mức QC hoặc kỳ Sigma. Nguồn TEa vận hành trải rộng dưới hai ô
 Máy xét nghiệm và Chọn xét nghiệm. Ô tiêu chí TEa thẳng cột với Đơn vị.
 Panel hẹp đưa Đơn vị xuống hàng và dành cả hàng cho từng ô nguồn, tiêu chí TEa.

@@ -6,7 +6,8 @@ import {
 } from '../domain/reagent-validation';
 import { calculateReagentComparison, RC_MIN_PAIRS, type ReagentComparisonResult } from '../domain/reagent-stats';
 import { type IpcResult } from './shared';
-import { writeCommand } from './write-command';
+import { sha256Hex } from '../domain/sha256';
+import { checkEditVersion, writeCommand } from './write-command';
 
 export interface ReagentComparisonRow {
   id: string; reagent: string; lot_old: string; lot_new: string; date: string; operator: string;
@@ -15,12 +16,18 @@ export interface ReagentComparisonRow {
 }
 
 export interface ReagentComparisonView extends ReagentComparisonRow {
+  edit_version: string;
   rows: [string, string][];
   result: ReagentComparisonResult;
 }
 
 function objectInput(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function comparisonVersion(row: ReagentComparisonRow) {
+  return sha256Hex(JSON.stringify([row.id, row.reagent, row.lot_old, row.lot_new, row.date, row.operator,
+    row.sample_type, row.unit, row.bias_target, row.alpha, row.coverage_confirmed, row.rows_json]));
 }
 
 function toView(row: ReagentComparisonRow): ReagentComparisonView {
@@ -33,7 +40,7 @@ function toView(row: ReagentComparisonRow): ReagentComparisonView {
     rows,
     test: { biasTarget: row.bias_target ?? 6, alpha: row.alpha ?? 0.05, coverageConfirmed: !!row.coverage_confirmed },
   }, RC_MIN_PAIRS);
-  return { ...row, rows, result };
+  return { ...row, edit_version: comparisonVersion(row), rows, result };
 }
 
 export function createReagentHandlers(db: Db) {
@@ -58,6 +65,11 @@ export function createReagentHandlers(db: Db) {
     return { ok: true, data: toView(db.prepare('SELECT * FROM reagent_tests WHERE id=?').get(id) as unknown as ReagentComparisonRow) };
   });
 
+  function checkComparison(id: string, expected: unknown) {
+    const latest = db.prepare('SELECT * FROM reagent_tests WHERE id=?').get(id) as ReagentComparisonRow | undefined;
+    checkEditVersion(expected, latest && comparisonVersion(latest));
+  }
+
   const saveMetadata = writeCommand(db, 'saveMetadata', 'write', (w, input: unknown): IpcResult<ReagentComparisonView> => {
     const payload = objectInput(input);
     const id = cleanId(payload.id);
@@ -71,15 +83,19 @@ export function createReagentHandlers(db: Db) {
     });
     if (!validation.ok) return validation;
     const meta = validation.data;
+    const scopeChanged = meta.reagent !== existing.reagent || meta.lotOld !== existing.lot_old || meta.lotNew !== existing.lot_new
+      || meta.sampleType !== existing.sample_type || meta.unit !== existing.unit;
+    if (scopeChanged) meta.coverageConfirmed = false;
     const unchanged = meta.reagent === existing.reagent && meta.lotOld === existing.lot_old && meta.lotNew === existing.lot_new
       && meta.date === existing.date && meta.operator === existing.operator && meta.sampleType === existing.sample_type
       && meta.unit === existing.unit && meta.biasTarget === (existing.bias_target ?? 6) && meta.alpha === (existing.alpha ?? 0.05)
       && meta.coverageConfirmed === !!existing.coverage_confirmed;
-    if (unchanged) return w.noChange(toView(existing));
+    if (unchanged && payload.expectedVersion === comparisonVersion(existing)) return w.noChange(toView(existing));
     w.commit((tx) => {
+      checkComparison(id, payload.expectedVersion);
       db.prepare(`UPDATE reagent_tests SET reagent=?,lot_old=?,lot_new=?,date=?,operator=?,sample_type=?,unit=?,bias_target=?,alpha=?,coverage_confirmed=? WHERE id=?`)
         .run(meta.reagent, meta.lotOld, meta.lotNew, meta.date, meta.operator, meta.sampleType, meta.unit, meta.biasTarget, meta.alpha, meta.coverageConfirmed ? 1 : 0, id);
-      tx.audit('Sửa thông tin so sánh hoá chất', `Cập nhật "${meta.reagent}"`, meta.reagent);
+      tx.audit('Sửa thông tin so sánh hoá chất', `Cập nhật "${meta.reagent}"${existing.coverage_confirmed !== Number(meta.coverageConfirmed) ? (meta.coverageConfirmed ? ` · Xác nhận độ bao phủ mẫu cho lô ${meta.lotOld || "—"}/${meta.lotNew || "—"} · Phiên bản ${comparisonVersion(existing)}` : " · Bỏ xác nhận độ bao phủ mẫu") : ""}`, meta.reagent);
       tx.changed(['reagent_tests']);
     });
     return { ok: true, data: toView(db.prepare('SELECT * FROM reagent_tests WHERE id=?').get(id) as unknown as ReagentComparisonRow) };
@@ -97,10 +113,11 @@ export function createReagentHandlers(db: Db) {
     }
     const rows = prepareReagentRows(payload.rows);
     const rowsJson = JSON.stringify(rows);
-    if (rowsJson === existing.rows_json) return w.noChange(toView(existing));
+    if (rowsJson === existing.rows_json && payload.expectedVersion === comparisonVersion(existing)) return w.noChange(toView(existing));
     w.commit((tx) => {
-      db.prepare('UPDATE reagent_tests SET rows_json=? WHERE id=?').run(rowsJson, id);
-      tx.audit('Sửa dữ liệu so sánh hoá chất', `Cập nhật số liệu "${existing.reagent}"`, existing.reagent);
+      checkComparison(id, payload.expectedVersion);
+      db.prepare('UPDATE reagent_tests SET rows_json=?,coverage_confirmed=0 WHERE id=?').run(rowsJson, id);
+      tx.audit('Sửa dữ liệu so sánh hoá chất', `Cập nhật số liệu "${existing.reagent}"${existing.coverage_confirmed ? " · Bỏ xác nhận độ bao phủ mẫu" : ""}`, existing.reagent);
       tx.changed(['reagent_tests']);
     });
     return { ok: true, data: toView(db.prepare('SELECT * FROM reagent_tests WHERE id=?').get(id) as unknown as ReagentComparisonRow) };

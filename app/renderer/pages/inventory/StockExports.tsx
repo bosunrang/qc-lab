@@ -1,5 +1,6 @@
 import { useAsyncAction } from '../../components/AsyncButton';
-import { inventoryExcelFilename, inventorySheets } from '../../../main/domain/inventory-excel-names';
+import { reportFilenames } from '../../lib/report-filenames';
+import { inventorySheets } from '../../../main/domain/inventory-report-names';
 import { SpreadsheetIcon } from '../../components/BtnIcons';
 import { PrintIcon } from '../../components/PrintIcon';
 import { downloadBlob, printHtmlToPdf } from '../../lib/export';
@@ -23,18 +24,18 @@ export function StockExports({ lots, period, valid, group, query, filter }: {
     try {
       const scope = [filter, group && 'Nhóm ' + group, query.trim() && 'Tìm kiếm “' + query.trim() + '”'].filter(Boolean).join(' · ');
       const report = stockReport(lots, period, scope);
+      const files = reportFilenames(inventorySheets.stock, period);
       if (format === 'pdf') {
-        const file = 'Tồn kho - ' + (period.from ? period.from + ' - ' : 'đến ') + period.to;
         const html = await inventoryPrint({
           ...report,
           rows: report.rows.map(([name, category, lot, expiry, ...rest]) => [name, category, lot, date(expiry), ...rest]),
         }, pdfWidths[(report.disposed ? 1 : 0) + (report.adjusted ? 1 : 0)]);
-        const message = await printHtmlToPdf(html, file + '.pdf', { pageNumbers: true });
+        const message = await printHtmlToPdf(html, files.pdf, { pageNumbers: true });
         if (message) throw new Error(message);
       } else {
         const { buildStockExcel } = await import('./inventory-excel');
         const lab = await window.qcApi.getLabProfile();
-        downloadBlob(await buildStockExcel(report, lab), inventoryExcelFilename(inventorySheets.stock, period));
+        downloadBlob(await buildStockExcel(report, lab), files.xlsx);
       }
     } catch (e) {
       await errorDialog(e instanceof Error ? e.message : 'Không tạo được tệp báo cáo.', { title: 'Chưa xuất được báo cáo' });

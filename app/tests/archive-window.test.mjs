@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const { openDatabase } = require('../../app-dist/main/db/open-database.js');
+const { createAuditHandlers } = require('../../app-dist/main/ipc/audit-handlers.js');
+const { writeAudit } = require('../../app-dist/main/ipc/shared.js');
+const actor = { userId: 'admin', username: 'admin', name: 'Quản trị', role: 'admin', clientId: 'test' };
+
+test('mốc lưu trữ cố định khi xác nhận sau 30 giây và lùi đúng ngày cuối tháng', t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const audit = createAuditHandlers(db);
+  const start = new Date(2026, 4, 10, 10, 0, 0).getTime();
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2025, 4, 10, 9, 58, 0).getTime() });
+  writeAudit(db, actor, 'Thử', 'Dòng A', '');
+  t.mock.timers.tick(130000);
+  writeAudit(db, actor, 'Thử', 'Dòng B', '');
+  t.mock.timers.setTime(start);
+  const view = () => audit.previewArchive({ data: { months: 12 } }, actor).data;
+  const { previewId, removedCount, csv } = view();
+  assert.equal(removedCount, 1);
+  assert.doesNotMatch(csv, /Dòng B/);
+  t.mock.timers.tick(30000);
+  const result = audit.archive({ data: { months: 12, previewId } }, actor);
+  assert.equal(result.data.removedCount, 1);
+  assert.ok(db.prepare("SELECT 1 FROM activity WHERE detail='Dòng B'").get());
+  assert.ok(audit.verifyChainNow(actor).data.ok);
+  t.mock.timers.setTime(new Date(2028, 1, 29, 10).getTime());
+  assert.equal(view().cutoffIso, new Date(2027, 1, 28, 10).toISOString());
+});
+
+test('Xác nhận qua nửa đêm chỉ gỡ dòng đã xuất, từ chối bản xem trước hết hiệu lực và không dùng lại', t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const audit = createAuditHandlers(db);
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2025, 4, 10, 23, 59, 0).getTime() });
+  writeAudit(db, actor, 'Thử', 'Trong tệp', '');
+  t.mock.timers.setTime(new Date(2025, 4, 11, 0, 0, 1).getTime());
+  writeAudit(db, actor, 'Thử', 'Qua nửa đêm', '');
+  t.mock.timers.setTime(new Date(2026, 4, 10, 23, 59, 59).getTime());
+  const preview = () => audit.previewArchive({ data: { months: 12 } }, actor).data;
+  const archive = previewId => audit.archive({ data: { months: 12, previewId } }, actor);
+  const cancelled = preview();
+  const view = preview();
+  assert.equal(archive(cancelled.previewId).ok, false);
+  t.mock.timers.tick(4000);
+  writeAudit(db, actor, 'Thử', 'Phát sinh sau khi tải', '');
+  assert.equal(archive(view.previewId).data.removedCount, 1);
+  assert.equal(archive(view.previewId).ok, false);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM activity WHERE type='Thử'").get().n, 2);
+  assert.ok(audit.verifyChainNow(actor).data.ok);
+  const changed = preview();
+  db.prepare("UPDATE activity SET detail='Đã khác tệp' WHERE detail='Qua nửa đêm'").run();
+  assert.equal(archive(changed.previewId).ok, false);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM activity WHERE type='Thử'").get().n, 2);
+});

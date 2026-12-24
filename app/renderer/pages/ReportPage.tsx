@@ -7,7 +7,7 @@ import { useStoreInvalidation } from '../lib/useStoreInvalidation';
 import { useAuthStore } from '../store/auth-store';
 import { isAdmin } from '../lib/permissions';
 import { isLanStation } from '../lib/runtime';
-import { monthLabel, dateTimeText } from '../lib/monthly-review-print';
+import { monthLabel, dateTimeText } from '../lib/monthly-review-document';
 import { PeriodFields } from './report/PeriodFields';
 import { TemplateFields } from './report/ReportFields';
 import { Modal } from '../components/Modal';
@@ -57,9 +57,9 @@ function ReportWorkspace({ today }: { today: string }) {
     let result = await lock(lockYm, '');
     // Kỳ còn lần chạy bị loại chưa có NCE hoặc NCE chưa đóng (GV4): main trả
     // danh sách; người khoá xem rồi mới quyết định, và danh sách vào nhật ký.
-    if (!result.ok && result.error.code === 'period-open-items') {
+    while (!result.ok && result.error.code === 'period-open-items' && result.error.reviewKey) {
       if (!(await confirmDialog(result.error.message, { title: `Kỳ ${label} còn việc chưa xem xét`, confirmLabel: 'Vẫn khoá kỳ', cancelLabel: 'Để xem xét trước', danger: true }))) return;
-      result = await lock(lockYm, '', true);
+      result = await lock(lockYm, '', result.error.reviewKey);
     }
     if (!result.ok) { await errorDialog(result.error.message); return; }
     showToast(`Đã khoá kỳ ${label}.`);

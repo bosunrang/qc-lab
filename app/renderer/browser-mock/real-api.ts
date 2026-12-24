@@ -194,7 +194,7 @@ export async function createRealBrowserApi(): Promise<QcApi> {
     syncFirebase: async () => notAvailable(),
     disconnectFirebase: async () => notAvailable(),
     exportTableXlsx: exportTableXlsxInBrowser,
-    printHtmlToPdf: ({ html }) => printHtmlToPdfInBrowser(html),
+    printHtmlToPdf: printHtmlToPdfInBrowser,
     exportBackup: async () => notAvailable(),
     chooseBackupFile: async () => notAvailable(),
     importBackup: async () => notAvailable(),

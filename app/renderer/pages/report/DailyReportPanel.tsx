@@ -10,7 +10,8 @@ import { LoadNotice, RefreshNotice } from '../../components/LoadNotice';
 import { renderQcMultiChartPng } from '../../components/QcChart';
 import { useCatalog } from '../../lib/useCatalog';
 import { useTestSelection } from '../../lib/useTestSelection';
-import { downloadBlob, printHtmlToPdf } from '../../lib/export';
+import { downloadWorkbook, printHtmlToPdf } from '../../lib/export';
+import { analysisScope, reportFilenames } from '../../lib/report-filenames';
 import { loadPrintIdentity } from '../../lib/print-document';
 import { buildIqcPrintHtml, iqcChartSeries } from '../../lib/iqc-report';
 import { vnDate } from '../../lib/format';
@@ -20,6 +21,13 @@ import { ReportDate } from './ReportFields';
 import { useIqcLotGroup } from './useIqcLotGroup';
 
 const allTestsLabel = 'Tất cả xét nghiệm';
+
+function reportTestOption(test: TestSummary) {
+  return {
+    value: test.testId, label: test.testName,
+    keywords: [test.instrumentName, ...test.levels.map(level => level.lot)].join(' '),
+  };
+}
 
 function reportTestLabel(test: TestSummary): string {
   return [test.testName, test.instrumentName].filter(Boolean).join(' · ');
@@ -44,21 +52,23 @@ export function DailyReportPanel({ today, summaries, admin }: DailyReportProps) 
   const [invalidStart, setInvalidStart] = useState(false);
   const [invalidEnd, setInvalidEnd] = useState(false);
 
-  const { machineFilter, filtered: machineTests } = useMachineFilter(instruments, summaries);
+  const { machineFilter, filtered: machineTests, instrumentName } = useMachineFilter(instruments, summaries);
   const machineId = machineFilter.value;
-  const panelOptions = panels.filter(p => p.active && (!machineId || p.instrument_id === machineId));
-  const panel = panelId === null && machineId && panelOptions.length === 1
+  const { selectedId, select } = useTestSelection({ machineId, items: machineTests, idOf: t => t.testId, allowAll: true });
+  const panelOptions = panels.filter(p => p.active && p.instrument_id === machineId);
+  const candidate = panelId === null && panelOptions.length === 1
     ? panelOptions[0] : panelOptions.find(p => p.id === panelId);
+  // Mở tất cả Panel nếu xét nghiệm từ thẻ phân tích nằm ngoài Panel mặc định.
+  const panel = selectedId && !candidate?.testIds.includes(selectedId) ? undefined : candidate;
   const dailyTests = useMemo(() => {
     if (!panel) return machineTests;
     const byId = new Map(machineTests.map(test => [test.testId, test]));
     return panel.testIds.map(id => byId.get(id))
       .filter((test): test is TestSummary => test?.instrumentId === panel.instrument_id);
   }, [machineTests, panel]);
-  const { selectedId, select } = useTestSelection({ items: dailyTests, idOf: t => t.testId, allowAll: true });
   const allTests = !selectedId;
   const scopeKey = panel ? 'panel:' + panel.id : machineId;
-  const lotGroup = useIqcLotGroup(selectedId, scopeKey, dailyTests);
+  const lotGroup = useIqcLotGroup(machineId, selectedId, scopeKey, dailyTests);
   const { selected: group, exportTests } = lotGroup;
   const selected = allTests ? undefined : exportTests[0];
   // Chặn khoảng ngày đảo ngược để tránh xuất nhầm một báo cáo trống.
@@ -87,31 +97,28 @@ export function DailyReportPanel({ today, summaries, admin }: DailyReportProps) 
     setBusy(true);
     try {
       const [identity] = await Promise.all([loadPrintIdentity('iqc'), document.fonts.ready]);
+      const scope = selected ? analysisScope(selected.testName, instrumentName, group?.label) : [allTestsLabel, instrumentName, panel?.name, lotGroup.label].filter(Boolean).join(' - ');
+      const files = reportFilenames('Báo cáo nội kiểm', { from: start, to: end }, scope);
       if (format === 'pdf') {
         if (!selected || !group) return;
-        const name = selected.testName.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'xet-nghiem';
-        const filename = `bao-cao-${name}-${today}`;
         const html = buildIqcPrintHtml({ identity, ...await collect(selected, group) });
-        const error = await printHtmlToPdf(html, `${filename}.pdf`, { pageNumbers: true });
+        const error = await printHtmlToPdf(html, files.pdf, { pageNumbers: true });
         if (error) await errorDialog(error);
         return;
       }
 
-      const { buildIqcWorkbook, iqcExcelFilename, iqcSheetNames } = await import('../../lib/iqc-workbook');
+      const { buildIqcWorkbook, iqcSheetNames } = await import('../../lib/iqc-workbook');
       // Dựng lần lượt để không giữ đồng thời dữ liệu thô và biểu đồ của mọi xét nghiệm.
       async function* sheets() {
         const names = allTests ? iqcSheetNames(exportTests) : [];
         for (const [index, test] of exportTests.entries()) {
-          const scope = await lotGroup.scopeFor(test.testId);
+          const scope = lotGroup.scopeFor(test.testId);
           if (!scope) throw new Error(`Chưa tải được nhóm lô QC của ${reportTestLabel(test)}.`);
           yield { identity, sheetName: names[index], ...await collect(test, scope) };
         }
       }
       const workbook = await buildIqcWorkbook(sheets());
-      const machine = machineFilter.options.find(item => item.id === (panel?.instrument_id || machineId));
-      const scope = selected?.testName ?? [allTestsLabel, machine?.name, panel?.name, lotGroup.label].filter(Boolean).join(' - ');
-      const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
-      downloadBlob(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), iqcExcelFilename(scope, start, end));
+      await downloadWorkbook(workbook, files.xlsx);
     } catch (error) {
       await errorDialog(error instanceof Error ? error.message : 'Không tạo được báo cáo.', { title: 'Chưa xuất được báo cáo' });
     } finally {
@@ -146,16 +153,11 @@ export function DailyReportPanel({ today, summaries, admin }: DailyReportProps) 
             <select id="rPanelSelect" value={panel?.id ?? ''} title={panel?.name} disabled={!panelOptions.length}
               onChange={event => { setPanelId(event.target.value); select(''); }}>
               <option value="">Tất cả Panel</option>
-              {panelOptions.map(item => {
-                const duplicate = !machineId && panelOptions.some(other => other.id !== item.id && other.name === item.name);
-                const machine = duplicate && machineFilter.options.find(m => m.id === item.instrument_id);
-                return <option key={item.id} value={item.id}>{machine ? `${item.name} · ${machine.name}` : item.name}</option>;
-              })}
+              {panelOptions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </div>
           <TestPicker items={dailyTests} allLabel={allTestsLabel} selectedId={selectedId}
-            onSelect={select} idOf={t => t.testId} labelOf={t => t.testName}
-            keywordsOf={t => [t.instrumentName, ...t.levels.map(level => level.lot)].join(' ')}
+            onSelect={id => { setPanelId(panel?.id ?? ''); select(id); }} optionOf={reportTestOption}
             id="rTest" label="Xét nghiệm" countId="reportTestCount" />
           <div className="field">
             <label htmlFor="rLotGroup">Nhóm lô QC</label>

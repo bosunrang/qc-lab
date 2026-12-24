@@ -78,7 +78,7 @@ export function createLanHttpApi(fetcher: Fetcher = (path, init) => fetch(path, 
       // Xuất Excel/in PDF trên máy chính mở hộp thoại lưu tệp CỦA MÁY CHÍNH nên
       // không mở qua LAN (`lan: false`); máy trạm tự làm bằng trình duyệt của nó.
       if (property === 'exportTableXlsx') return exportTableXlsxInBrowser;
-      if (property === 'printHtmlToPdf') return ({ html }: { html: string }) => printHtmlToPdfInBrowser(html);
+      if (property === 'printHtmlToPdf') return printHtmlToPdfInBrowser;
       if (property === 'getLoginBrand') return async () => request('/api/brand') as ReturnType<QcApi['getLoginBrand']>;
       if (property === 'getLicenseStatus') return async () => request('/api/license') as ReturnType<QcApi['getLicenseStatus']>;
       return async (...args: unknown[]) => request('/api/rpc', { method: 'POST', body: JSON.stringify({ method: property, args }) });

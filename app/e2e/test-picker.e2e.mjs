@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
-import { bootstrapAndLogin, launchApp, openPage, resizeAndWaitForLayout, seedOperationalTest } from './helpers.mjs';
+import { ADMIN, bootstrapAndLogin, launchApp, login, openPage, resizeAndWaitForLayout, seedOperationalTest } from './helpers.mjs';
 import { checkDropdownColors } from './dropdown-colors.mjs';
 
 async function checkMenu(menu, anchor) {
@@ -26,7 +26,7 @@ async function checkMenu(menu, anchor) {
   assert.ok(box.bottom <= field.y || box.top >= field.y + field.height, 'Danh sách không che ô nhập');
 }
 
-test('Westgard, Six Sigma và báo cáo ngày lọc theo máy, phân biệt xét nghiệm trùng tên và giữ lựa chọn khi bỏ lọc', { timeout: 90_000 }, async () => {
+test('Westgard, Six Sigma và báo cáo ngày chọn máy cụ thể và phân biệt xét nghiệm trùng tên khi đổi máy', { timeout: 90_000 }, async () => {
   const { app, page, errors } = await launchApp();
   try {
     await bootstrapAndLogin(page);
@@ -53,11 +53,10 @@ test('Westgard, Six Sigma và báo cáo ngày lọc theo máy, phân biệt xét
     const machine = page.getByLabel('Máy xét nghiệm', { exact: true });
     const input = page.locator('#wgTestSelect');
     const count = page.locator('#wgTestCount');
-    assert.equal(await machine.inputValue(), '');
-    assert.equal(await count.innerText(), '(3)');
-    await machine.selectOption({ label: 'Máy E2E' });
+    assert.equal(await machine.inputValue(), seeded.instrumentId);
+    assert.equal(await machine.locator('option[value=""]').count(), 0);
     assert.equal(await count.innerText(), '(1)');
-    assert.match(await input.inputValue(), /Glucose E2E.*Máy E2E/);
+    assert.equal(await input.inputValue(), 'Glucose E2E');
     await page.locator('.wg-table').first().waitFor();
     await page.locator('.wg-export-actions button:enabled').first().waitFor();
     await input.fill('Sodium');
@@ -66,15 +65,16 @@ test('Westgard, Six Sigma và báo cáo ngày lọc theo máy, phân biệt xét
 
     await machine.selectOption({ label: 'AU480' });
     assert.equal(await count.innerText(), '(2)');
-    assert.match(await input.inputValue(), /AU480/);
+    assert.doesNotMatch(await input.inputValue(), /AU480|· LOT/);
     await page.getByText('Chưa có mức QC đang vận hành').waitFor();
     assert.equal(await page.locator('.wg-table').count(), 0);
     assert.equal(await page.locator('.wg-export-actions button:disabled').count(), 2);
     await input.fill('Sodium');
     await page.getByRole('listbox').getByRole('option').click();
-    await machine.selectOption({ label: 'Tất cả máy' });
-    assert.equal(await count.innerText(), '(3)');
-    assert.match(await input.inputValue(), /Sodium.*AU480/);
+    assert.equal(await input.inputValue(), 'Sodium');
+    await machine.selectOption({ label: 'Máy E2E' });
+    assert.equal(await count.innerText(), '(1)');
+    assert.equal(await input.inputValue(), 'Glucose E2E');
 
     await openPage(page, 'Six Sigma & Sai số');
     const sigma = page.locator('#sgTestSelect');
@@ -102,11 +102,10 @@ test('Westgard, Six Sigma và báo cáo ngày lọc theo máy, phân biệt xét
           `Sigma ${width}px: bộ lọc và TEa thẳng hàng trong khung rộng`);
       }
     }
-    assert.equal(await machine.inputValue(), '');
-    assert.equal(await sigmaCount.innerText(), '(3)');
-    await machine.selectOption({ label: 'Máy E2E' });
+    assert.equal(await machine.inputValue(), seeded.instrumentId);
+    assert.equal(await machine.locator('option[value=""]').count(), 0);
     assert.equal(await sigmaCount.innerText(), '(1)');
-    assert.match(await sigma.inputValue(), /Glucose E2E.*Máy E2E/);
+    assert.equal(await sigma.inputValue(), 'Glucose E2E');
     await sigma.fill('Sodium');
     await page.locator('.search-select-empty').waitFor();
     await sigma.press('Escape');
@@ -114,18 +113,17 @@ test('Westgard, Six Sigma và báo cáo ngày lọc theo máy, phân biệt xét
     await machine.selectOption({ label: 'AU480' });
     await noLevel.waitFor();
     assert.equal(await sigmaCount.innerText(), '(2)');
-    assert.match(await noLevel.inputValue(), /Glucose E2E.*AU480/);
+    assert.equal(await noLevel.inputValue(), 'Glucose E2E');
     assert.equal(await page.locator('#sg-unit').inputValue(), 'mg/dL');
     assert.equal(await period.count(), 0, 'không hiện kỳ của xét nghiệm cùng tên trên máy khác');
     await noLevel.fill('Sodium');
+    assert.deepEqual(await page.getByRole('listbox').getByRole('option').allTextContents(), ['Sodium']);
     await page.getByRole('listbox').getByRole('option').click();
-    await machine.selectOption({ label: 'Tất cả máy' });
-    assert.equal(await sigmaCount.innerText(), '(3)');
-    assert.match(await noLevel.inputValue(), /Sodium.*AU480/);
+    assert.equal(await noLevel.inputValue(), 'Sodium');
     await machine.selectOption({ label: 'Máy E2E' });
     await period.waitFor();
     assert.equal(await page.locator('#sg-unit').inputValue(), 'mmol/L');
-    assert.match(await sigma.inputValue(), /Glucose E2E.*Máy E2E/);
+    assert.equal(await sigma.inputValue(), 'Glucose E2E');
 
     await openPage(page, 'Báo cáo & Biểu mẫu');
     const report = page.locator('.report-filter-grid');
@@ -134,12 +132,11 @@ test('Westgard, Six Sigma và báo cáo ngày lọc theo máy, phân biệt xét
     const reportCount = report.locator('#reportTestCount');
     const reportGroup = report.locator('#rLotGroup');
     const dateRange = () => report.locator('.date-text').evaluateAll(fields => fields.map(field => field.value));
-    assert.equal(await reportMachine.inputValue(), '');
-    assert.equal(await reportCount.innerText(), '(3)');
+    assert.equal(await reportMachine.inputValue(), seeded.instrumentId);
+    assert.equal(await reportMachine.locator('option[value=""]').count(), 0);
     const dates = await dateRange();
     assert.equal(dates.length, 2);
     await page.locator('#reportNceAppendix').uncheck();
-    await reportMachine.selectOption({ label: 'Máy E2E' });
     assert.equal(await reportCount.innerText(), '(1)');
     assert.equal(await reportTest.inputValue(), 'Tất cả xét nghiệm');
     await reportGroup.locator('option').filter({ hasText: 'E2E-1A' }).waitFor({ state: 'attached' });
@@ -154,14 +151,99 @@ test('Westgard, Six Sigma và báo cáo ngày lọc theo máy, phân biệt xét
     assert.doesNotMatch(await reportGroup.textContent(), /E2E-1A/);
     await reportTest.fill('Sodium');
     await page.getByRole('listbox').getByRole('option').click();
-    await reportMachine.selectOption({ label: 'Tất cả máy' });
-    assert.equal(await reportCount.innerText(), '(3)');
     assert.equal(await reportTest.inputValue(), 'Sodium');
     await reportTest.fill('Glucose AU480');
     assert.deepEqual(await page.getByRole('listbox').getByRole('option').allTextContents(), ['Glucose E2E']);
     await reportTest.press('Escape');
+    await reportMachine.selectOption({ label: 'Máy E2E' });
+    assert.equal(await reportTest.inputValue(), 'Tất cả xét nghiệm');
     assert.deepEqual(await dateRange(), dates);
     assert.equal(await page.locator('#reportNceAppendix').isChecked(), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await app.close();
+  }
+});
+
+test('Westgard, Sigma và báo cáo ngày dùng chung máy đến khi đăng xuất', { timeout: 90_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const seeded = await seedOperationalTest(page);
+    const au480 = await page.evaluate(async () => {
+      const api = window.qcApi;
+      const machine = await api.saveInstrument({ data: { name: 'AU480' } });
+      if (!machine.ok) throw Error(machine.error.message);
+      const test = await api.saveTest({ data: { name: 'Sodium', instrumentId: machine.data.id, unit: 'mmol/L' } });
+      if (!test.ok) throw Error(test.error.message);
+      return machine.data.id;
+    });
+    const westgard = page.locator('#wgMachineSelect');
+    const sigma = page.locator('#sgMachineSelect');
+    const report = page.locator('#rMachineSelect');
+    await openPage(page, 'Phân tích Westgard');
+    await westgard.selectOption(au480);
+    await openPage(page, 'Six Sigma & Sai số');
+    assert.equal(await sigma.inputValue(), au480);
+    assert.equal(await page.inputValue('#sgTestSelectNoLevel'), 'Sodium');
+    await openPage(page, 'Báo cáo & Biểu mẫu');
+    assert.equal(await report.inputValue(), au480);
+    assert.equal(await page.inputValue('#rTest'), 'Tất cả xét nghiệm');
+    await report.selectOption(seeded.instrumentId);
+    await openPage(page, 'Phân tích Westgard');
+    assert.equal(await westgard.inputValue(), seeded.instrumentId);
+    await openPage(page, 'Six Sigma & Sai số');
+    await sigma.selectOption(au480);
+    await openPage(page, 'Tổng quan');
+    await openPage(page, 'Phân tích Westgard');
+    assert.equal(await westgard.inputValue(), au480);
+    assert.equal(await page.inputValue('#wgTestSelect'), 'Sodium');
+    await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click();
+    await login(page, ADMIN);
+    await openPage(page, 'Phân tích Westgard');
+    assert.equal(await westgard.inputValue(), seeded.instrumentId);
+    assert.deepEqual(errors, []);
+  } finally {
+    await app.close();
+  }
+});
+
+test('đồng bộ xét nghiệm qua ba thẻ, giữ riêng lựa chọn tất cả và mở được xét nghiệm ngoài Panel', { timeout: 90_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const seeded = await seedOperationalTest(page);
+    const created = await page.evaluate(instrumentId => window.qcApi.saveTest({
+      data: { name: 'Sodium', instrumentId, unit: 'mmol/L' },
+    }), seeded.instrumentId);
+    assert.ok(created.ok);
+    async function choose(selector, name) {
+      await page.locator(selector).fill(name);
+      await page.getByRole('listbox').getByRole('option', { name, exact: true }).click();
+    }
+    await openPage(page, 'Phân tích Westgard');
+    await choose('#wgTestSelect', 'Sodium');
+    await openPage(page, 'Six Sigma & Sai số');
+    assert.equal(await page.inputValue('#sgTestSelectNoLevel'), 'Sodium');
+    await openPage(page, 'Báo cáo & Biểu mẫu');
+    assert.equal(await page.inputValue('#rTest'), 'Sodium');
+    assert.equal(await page.inputValue('#rPanelSelect'), '');
+    await choose('#rTest', 'Tất cả xét nghiệm');
+    await openPage(page, 'Phân tích Westgard');
+    assert.equal(await page.inputValue('#wgTestSelect'), 'Sodium');
+    await openPage(page, 'Báo cáo & Biểu mẫu');
+    assert.equal(await page.inputValue('#rTest'), 'Tất cả xét nghiệm');
+    await choose('#rTest', seeded.testName);
+    await openPage(page, 'Six Sigma & Sai số');
+    assert.equal(await page.inputValue('#sgTestSelect'), seeded.testName);
+    await choose('#sgTestSelect', 'Sodium');
+    await openPage(page, 'Tổng quan');
+    await openPage(page, 'Phân tích Westgard');
+    assert.equal(await page.inputValue('#wgTestSelect'), 'Sodium');
+    await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click();
+    await login(page, ADMIN);
+    await openPage(page, 'Phân tích Westgard');
+    assert.equal(await page.inputValue('#wgTestSelect'), seeded.testName);
     assert.deepEqual(errors, []);
   } finally {
     await app.close();
@@ -185,19 +267,26 @@ test('ô tìm/chọn xét nghiệm toàn app: chọn chữ, xoá nhanh và giữ
       await openPage(page, label);
       const input = page.locator(inputId);
       await input.waitFor();
+      if (label === 'Báo cáo & Biểu mẫu') await page.locator('#rPanelSelect').selectOption('');
       assert.equal(await page.locator(countId).innerText(), '(2)', `${label}: đủ hai xét nghiệm`);
       assert.notEqual(await input.inputValue(), '', `${label}: mở trang đã có xét nghiệm được chọn sẵn`);
       if (label === 'Phân tích Westgard') {
-        for (const width of [900, 1366]) {
+        for (const width of [900, 1024, 1049, 1050, 1051, 1100, 1280, 1366, 1920]) {
           // Chờ thanh điều hướng thu gọn hoặc mở rộng trước khi so vị trí hai ô.
           await resizeAndWaitForLayout(page, width, 900);
           const inputBox = await input.boundingBox();
           const machineBox = await page.locator('#wgMachineSelect').boundingBox();
           assert.ok(machineBox.x + machineBox.width < inputBox.x && Math.abs(machineBox.y - inputBox.y) < 1,
             `Westgard ${width}px: ô máy nằm bên trái và thẳng hàng với ô xét nghiệm`);
+          const lotBox = await page.locator('#wgLotGroup').boundingBox();
+          if (width <= 1100) {
+            assert.ok(lotBox.y > inputBox.y && Math.abs(lotBox.x - machineBox.x) < 1 && lotBox.width > 400,
+              'Nhóm lô đủ rộng ở hàng kế tiếp tại ' + width);
+          }
+          if (width === 1920) assert.ok(Math.abs(lotBox.y - inputBox.y) < 1, 'Màn hình rộng giữ cả bộ lọc trên một hàng');
           for (const button of await page.locator('.wg-export-actions .btn').all()) {
             const box = await button.boundingBox();
-            assert.ok(Math.abs(box.y - inputBox.y) < 1, `Westgard ${width}px: nút xuất thẳng hàng ô chọn`);
+            assert.ok(box.x >= lotBox.x + lotBox.width && Math.abs(box.y - lotBox.y) < 1, `Westgard ${width}px: nút xuất thẳng hàng ô nhóm lô`);
             assert.ok(Math.abs(box.height - inputBox.height) < 1, 'nút và ô chọn cùng chiều cao');
           }
         }

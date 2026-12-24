@@ -28,14 +28,16 @@ assert.equal(created.ok, true);
 assert.equal(created.data.reagent, 'Glucose');
 assert.equal(reagent.listComparisons().length, 2);
 
-const metaSaved = reagent.saveMetadata({ id: created.data.id, data: { lotOld: 'L1', lotNew: 'L2', biasTarget: 8, coverageConfirmed: true } }, actor);
+const version = () => reagent.listComparisons().find(row => row.id === created.data.id).edit_version;
+const metaSaved = reagent.saveMetadata({ id: created.data.id, expectedVersion: version(), data: { lotOld: 'L1', lotNew: 'L2', biasTarget: 8, coverageConfirmed: true } }, actor);
 assert.equal(metaSaved.ok, true);
 assert.equal(metaSaved.data.lot_old, 'L1');
 assert.equal(metaSaved.data.bias_target, 8);
-assert.equal(metaSaved.data.coverage_confirmed, 1);
+assert.equal(metaSaved.data.coverage_confirmed, 0);
+assert.equal(reagent.saveMetadata({ id: created.data.id, expectedVersion: version(), data: { coverageConfirmed: true } }, actor).ok, true);
 // Giao diện lưu từng ô riêng khi rời ô: cập nhật một field không được xoá
 // lô, ngưỡng, coverage hay đơn vị đã có từ lượt lưu trước.
-const partialMetaSaved = reagent.saveMetadata({ id: created.data.id, data: { operator: 'KTV A' } }, actor);
+const partialMetaSaved = reagent.saveMetadata({ id: created.data.id, expectedVersion: version(), data: { operator: 'KTV A' } }, actor);
 assert.equal(partialMetaSaved.ok, true);
 assert.equal(partialMetaSaved.data.operator, 'KTV A');
 assert.equal(partialMetaSaved.data.lot_old, 'L1');
@@ -46,33 +48,40 @@ assert.equal(partialMetaSaved.data.coverage_confirmed, 1);
 // Rời ô mà không sửa gì không được ghi thêm một audit giả, nếu không nhật ký
 // sẽ đầy các dòng "cập nhật" vô nghĩa trong thao tác nhập liệu thường ngày.
 const auditBeforeNoop = db.prepare('SELECT COUNT(*) AS c FROM activity').get().c;
-const sameMetaSaved = reagent.saveMetadata({ id: created.data.id, data: { operator: 'KTV A' } }, actor);
+const sameMetaSaved = reagent.saveMetadata({ id: created.data.id, expectedVersion: version(), data: { operator: 'KTV A' } }, actor);
 assert.equal(sameMetaSaved.ok, true);
 assert.equal(db.prepare('SELECT COUNT(*) AS c FROM activity').get().c, auditBeforeNoop);
-const badBias = reagent.saveMetadata({ id: created.data.id, data: { biasTarget: 0 } }, actor);
+const badBias = reagent.saveMetadata({ id: created.data.id, expectedVersion: version(), data: { biasTarget: 0 } }, actor);
 assert.equal(badBias.ok, false);
 assert.equal(badBias.error.code, 'invalid-bias-target');
-const badAlpha = reagent.saveMetadata({ id: created.data.id, data: { alpha: 1 } }, actor);
+const badAlpha = reagent.saveMetadata({ id: created.data.id, expectedVersion: version(), data: { alpha: 1 } }, actor);
 assert.equal(badAlpha.ok, false);
 assert.equal(badAlpha.error.code, 'invalid-alpha');
-const badOneTailAlpha = reagent.saveMetadata({ id: created.data.id, data: { alpha: 0.5 } }, actor);
+const badOneTailAlpha = reagent.saveMetadata({ id: created.data.id, expectedVersion: version(), data: { alpha: 0.5 } }, actor);
 assert.equal(badOneTailAlpha.ok, false);
 assert.equal(badOneTailAlpha.error.code, 'invalid-alpha');
 
 const oldVals = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 15, 25, 35, 45, 55, 65, 75, 85, 95, 105];
 const rows = oldVals.map(v => [String(v), String(v * 1.01)]);
-const rowsSaved = reagent.saveRows({ id: created.data.id, rows }, actor);
+const rowsSaved = reagent.saveRows({ id: created.data.id, expectedVersion: version(), rows }, actor);
 assert.equal(rowsSaved.ok, true);
 assert.notEqual(rowsSaved.data.result, null);
 assert.equal(rowsSaved.data.result.N, 20);
-assert.equal(rowsSaved.data.result.passScreen, true, 'bias 1% + coverage confirmed + du 20 cap phai dat sang loc');
+assert.equal(rowsSaved.data.coverage_confirmed, 0);
+const stale = reagent.saveRows({ id: created.data.id, expectedVersion: partialMetaSaved.data.edit_version, rows: [['9','8']] }, actor);
+assert.equal(stale.error.code, 'stale');
+const confirmed = reagent.saveMetadata({ id: created.data.id, expectedVersion: version(), data: { coverageConfirmed: true } }, actor);
+assert.equal(confirmed.data.result.passScreen, true, 'bias 1% + coverage confirmed + du 20 cap phai dat sang loc');
 
 for (const invalid of [undefined, {}, [['12']], [['1', 'NaN']], [['Infinity', '2']]]) {
-  const rejected = reagent.saveRows({ id: created.data.id, rows: invalid }, actor);
+  const rejected = reagent.saveRows({ id: created.data.id, expectedVersion: version(), rows: invalid }, actor);
   assert.equal(rejected.error.code, 'invalid-rows');
   assert.deepEqual(reagent.listComparisons().find(item => item.id === created.data.id).rows, rows);
 }
 
+const changeLot = reagent.saveMetadata({ id: created.data.id, expectedVersion: version(), data: { lotNew: 'L3' } }, actor);
+assert.equal(changeLot.data.coverage_confirmed, 0);
+assert.equal(changeLot.data.result.passScreen, false);
 const removedFirst = reagent.removeComparison({ id: firstId }, actor);
 assert.equal(removedFirst.ok, true);
 assert.equal(reagent.listComparisons().length, 1);

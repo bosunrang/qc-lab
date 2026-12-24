@@ -39,7 +39,7 @@ interface ManageState {
   loadTeaRefs: () => Promise<void>;
   loadRuleScopes: (testId: string) => Promise<void>;
 
-  saveInstrument: (id: string | undefined, data: ApiInputData<'saveInstrument'>) => Promise<IpcResult<Instrument>>;
+  saveInstrument: (id: string | undefined, data: ApiInputData<'saveInstrument'>, expectedVersion?: string) => Promise<IpcResult<Instrument>>;
   removeInstrument: (id: string) => Promise<IpcResult<{ id: string }>>;
   saveTest: (id: string | undefined, data: ApiInputData<'saveTest'>) => Promise<IpcResult<Test>>;
   saveTargetMatrix: QcApi['saveTargetMatrix'];
@@ -110,8 +110,8 @@ export const useManageStore = create<ManageState>((set, get) => ({
       set(s => ({ ruleScopesByTestId: { ...s.ruleScopesByTestId, [testId]: scopes } })));
   },
 
-  saveInstrument: async (id, data) => {
-    const result = await window.qcApi.saveInstrument({ id, data });
+  saveInstrument: async (id, data, expectedVersion) => {
+    const result = await window.qcApi.saveInstrument({ id, data, expectedVersion });
     if (result.ok) await get().loadInstruments();
     return result;
   },

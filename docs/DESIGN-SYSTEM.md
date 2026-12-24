@@ -32,7 +32,7 @@ Lớp 4 "bí danh tạm" (91 tên đồng nghĩa, 820 chỗ dùng) đã xoá ng�
 | Thanh điều hướng | mục 14 px, nhãn nhóm, dòng cổng/phiên bản và hạn dùng giấy phép 11 px, icon 18 × 18 px, nét 1.8 | `--text-base`, `--sidebar-group-font-size`, `--icon-sidebar` |
 | Khoảng cách | 2 / 4 / 6 / 8 / 10 / 12 / 14 / 16 / 20 / 24 / 28 / 32 / 40 / 56 / 64px | `--space-0-5` … `--space-8`, `--space-10/14/16` |
 | Bo góc | 8 px cho thành phần thông thường, 999 px cho dạng viên thuốc | `--radius-md` dùng chung cho cả `xs`, `sm` và `lg`, `--radius-full` |
-| Viền ô nhập, ô chọn, ô ngày và vùng văn bản | Mặc định `#94A8B2` (2,47:1 trên nền trắng). Khi hệ thống yêu cầu tăng tương phản, dùng `#6F818A` (tối thiểu 3:1 trên các nền sáng của biểu mẫu) | `--input-border`, `--input-border-contrast` |
+| Viền ô nhập, ô chọn, ô ngày và vùng văn bản | Mặc định `#758993` (3,65:1 trên nền trắng). Khi hệ thống yêu cầu tăng tương phản, dùng `#6F818A` (tối thiểu 3:1 trên các nền sáng của biểu mẫu) | `--input-border`, `--input-border-contrast` |
 | Chiều cao control | 28 / 32 / 36px | `--control-h-sm`, `--control-h-compact`, `--control-h` |
 | Ô chọn Panel QC ở Mean/SD và xét nghiệm ở Lịch sử dữ liệu | Rộng 380 px, co theo khung | `--config-selector-width` |
 | Hàng dữ liệu trong bảng và lưới trên màn hình | Tối thiểu 58 px | `--table-row-h` |
@@ -304,8 +304,7 @@ tràn cột, thiếu dữ liệu hoặc làm phiếu một trang sang trang th�
 - Trạng thái: 5 họ `success / info / warning / danger / neutral`, mỗi họ đủ
   các vai trò `-text`, `-surface`, `-border`, `-accent`.
 - Viền mặc định của ô biểu mẫu và ô nhập trong bảng dùng
-  `--control-border`, cùng màu `--surface-border` của khung Hướng dẫn nhanh
-  luật Westgard. Đường chia nội bộ dùng `--surface-divider`. Viền ô bị vô hiệu hóa dùng `--control-disabled-border`. Viền đầu cột dùng `--table-head-border`.
+  `--input-border`. Khung Hướng dẫn nhanh luật Westgard dùng `--surface-border`. Đường chia nội bộ dùng `--surface-divider`. Viền ô bị vô hiệu hóa dùng `--control-disabled-border`. Viền đầu cột dùng `--table-head-border`.
 - Khi ô ngày bị khoá, khung và vạch chia dùng `--control-disabled-border`.
   Biểu tượng lịch giữ `--text-disabled` trên nền `--surface-page` cả khi rê chuột.
 - Số ngày trong lưới nhập QC là dữ liệu nhấn mạnh, dùng `--text-strong`.

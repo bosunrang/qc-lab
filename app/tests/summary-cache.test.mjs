@@ -126,8 +126,11 @@ test('mọi thao tác ghi thật: kết quả có bộ nhớ đệm trùng lư�
   check('tắt luật chung');
   must(config.saveRuleScope(B.id, '2-2s', 'within', actor), 'phạm vi luật');
   check('phạm vi luật của B');
-  must(config.saveInstrument({ id: instrument.id, data: { name: 'Máy A mới' } }, actor), 'đổi tên máy');
+  must(config.saveInstrument({ id: instrument.id, expectedVersion: instrument.edit_version, data: { name: 'Máy A mới' } }, actor), 'đổi tên máy');
   check('đổi tên máy');
+  const conflicting = config.saveInstrument({ id: instrument.id, expectedVersion: instrument.edit_version, data: { name: 'Máy A', section: 'Khoa khác' } }, actor);
+  assert.equal(conflicting.error.code, 'stale');
+  assert.equal(config.listInstruments().find(i => i.id === instrument.id).name, 'Máy A mới');
   must(config.saveLot({ id: lot1.id, data: { lotNo: 'L1-MOI', level: 1 } }, actor), 'đổi số lô');
   check('đổi số lô dùng chung');
 

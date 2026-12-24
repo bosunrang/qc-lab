@@ -13,7 +13,7 @@ test('hồ sơ TEa: lựa chọn trực quan, giữ nháp, lỗi theo mức và 
       const prepared = must(await create('tea_preparer', 'KTV kiểm tra'));
       const approved = must(await create('tea_reviewer', 'Trưởng PXN'));
       const inactive = must(await create('tea_inactive', 'Tài khoản ngừng dùng'));
-      must(await window.qcApi.updateUser({ id: inactive.id, data: { name: inactive.name, role: inactive.role, active: false } }));
+      must(await window.qcApi.updateUser({ id: inactive.id, expectedVersion: inactive.edit_version, data: { name: inactive.name, role: inactive.role, active: false } }));
       return { prepared, approved, inactive };
     });
     await page.setViewportSize({ width: 1366, height: 1000 });
@@ -157,8 +157,8 @@ test('hồ sơ TEa: lựa chọn trực quan, giữ nháp, lỗi theo mức và 
     assert.equal(await common.isChecked(), true);
     assert.equal(await modal.locator('.tea-form-primary #tea-profile-value').inputValue(), '15');
     await page.evaluate(async people => {
-      const a = await window.qcApi.updateUser({ id: people.prepared.id, data: { name: 'KTV kiểm tra đổi tên', role: people.prepared.role, active: true } });
-      const b = await window.qcApi.updateUser({ id: people.approved.id, data: { name: people.approved.name, role: people.approved.role, active: false } });
+      const a = await window.qcApi.updateUser({ id: people.prepared.id, expectedVersion: people.prepared.edit_version, data: { name: 'KTV kiểm tra đổi tên', role: people.prepared.role, active: true } });
+      const b = await window.qcApi.updateUser({ id: people.approved.id, expectedVersion: people.approved.edit_version, data: { name: people.approved.name, role: people.approved.role, active: false } });
       if (!a.ok || !b.ok) throw new Error('Chưa cập nhật được tài khoản kiểm thử.');
     }, people);
     await page.waitForFunction(({ preparedId, approvedId }) => {

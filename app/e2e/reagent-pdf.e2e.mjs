@@ -16,12 +16,14 @@ test('In PDF hoá chất đang chọn: đủ nội dung, hai biểu đồ và d�
       const selected = await api.createReagentComparison({ data: { name: 'Glucose chọn in', unit: 'mmol/L' } });
       if (!selected.ok) throw new Error(selected.error.message);
       const id = selected.data.id;
-      const metadata = await api.saveReagentMetadata({ id, data: { lotOld: 'LO-CU-001', lotNew: 'LO-MOI-002', date: '2026-11-11',
+      const metadata = await api.saveReagentMetadata({ id, expectedVersion: selected.data.edit_version, data: { lotOld: 'LO-CU-001', lotNew: 'LO-MOI-002', date: '2026-11-11',
         operator: 'Người thực hiện ban đầu', sampleType: 'Huyết thanh', biasTarget: 6, alpha: 0.05, coverageConfirmed: true } });
       if (!metadata.ok) throw new Error(metadata.error.message);
       const rows = Array.from({ length: 20 }, (_, i) => [String(10 + i * 5), String((10 + i * 5) * 1.01 + (i % 3) * 0.1)]);
-      const saved = await api.saveReagentRows({ id, rows });
+      const saved = await api.saveReagentRows({ id, rows, expectedVersion: metadata.data.edit_version });
       if (!saved.ok) throw new Error(saved.error.message);
+      const confirm = await api.saveReagentMetadata({ id, expectedVersion: saved.data.edit_version, data: { coverageConfirmed: true } });
+      if (!confirm.ok) throw new Error(confirm.error.message);
       await api.createReagentComparison({ data: { name: 'Creatinine không chọn', unit: 'µmol/L' } });
       return id;
     });
@@ -70,7 +72,10 @@ test('In PDF hoá chất đang chọn: đủ nội dung, hai biểu đồ và d�
     assert.ok(points.every(opacity => opacity === 1), 'điểm trên biểu đồ Bland–Altman giữ đủ độ đục');
     await app.evaluate(({ dialog }, outputPath) => {
       // Chỉ phiên kiểm thử dùng đường dẫn tạm, không mở hộp thoại lưu của người dùng.
-      dialog.showSaveDialog = async () => ({ canceled: false, filePath: outputPath });
+      dialog.showSaveDialog = async (_, options) => {
+        globalThis.__reagentName = options.defaultPath;
+        return { canceled: false, filePath: outputPath };
+      };
     }, output);
     await app.evaluate(({ ipcMain }) => {
       const handlers = ipcMain._invokeHandlers;
@@ -95,6 +100,7 @@ test('In PDF hoá chất đang chọn: đủ nội dung, hai biểu đồ và d�
     await page.getByRole('button', { name: 'In PDF', exact: true }).click();
     await page.getByRole('button', { name: 'In PDF', exact: true }).waitFor();
     const bytes = await readFile(output);
+    assert.equal(await app.evaluate(() => globalThis.__reagentName), 'So sánh hoá chất - Glucose chọn in - 11-11-2026.pdf');
     assert.ok(bytes.length > 10_000);
     const task = getDocument({ data: new Uint8Array(bytes), useSystemFonts: true });
     const document = await task.promise;
@@ -135,12 +141,14 @@ test('Bland–Altman · hiệu số cố định chỉ còn một nhãn trên bi
       const created = await api.createReagentComparison({ data: { name: 'Glucose hiệu số cố định', unit: 'mmol/L' } });
       if (!created.ok) throw new Error(created.error.message);
       const id = created.data.id;
-      const meta = await api.saveReagentMetadata({ id, data: { lotOld: 'CU', lotNew: 'MOI', date: '2026-11-11',
+      const meta = await api.saveReagentMetadata({ id, expectedVersion: created.data.edit_version, data: { lotOld: 'CU', lotNew: 'MOI', date: '2026-11-11',
         operator: 'Kỹ thuật viên', sampleType: 'Huyết thanh', biasTarget: 6, alpha: 0.05, coverageConfirmed: true } });
       if (!meta.ok) throw new Error(meta.error.message);
       const rows = Array.from({ length: 20 }, (_, i) => [String(10 + i * 5), String(11 + i * 5)]);
-      const saved = await api.saveReagentRows({ id, rows });
+      const saved = await api.saveReagentRows({ id, rows, expectedVersion: meta.data.edit_version });
       if (!saved.ok) throw new Error(saved.error.message);
+      const confirm = await api.saveReagentMetadata({ id, expectedVersion: saved.data.edit_version, data: { coverageConfirmed: true } });
+      if (!confirm.ok) throw new Error(confirm.error.message);
       return id;
     });
     await openPage(page, 'So sánh hoá chất');

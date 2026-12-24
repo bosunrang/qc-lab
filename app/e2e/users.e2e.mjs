@@ -105,7 +105,8 @@ test('Người dùng: tạo tài khoản qua hộp thoại và sửa thẻ truy 
     await row.getByText('Nguyễn Thị Lan', { exact: true }).waitFor();
     await row.getByText('NTL', { exact: true }).waitFor();
     const changed = await page.evaluate(async id => (await window.qcApi.listUsers()).data.find(u => u.id === id), newUser.id);
-    assert.deepEqual(changed, { ...newUser, name: 'Nguyễn Thị Lan', initials: 'NTL', pagePerms: ['entry', 'dash'] });
+    assert.ok(changed.edit_version && changed.edit_version !== newUser.edit_version, 'Phiên bản thay đổi sau khi lưu hồ sơ');
+    assert.deepEqual(changed, { ...newUser, edit_version: changed.edit_version, name: 'Nguyễn Thị Lan', initials: 'NTL', pagePerms: ['entry', 'dash'] });
     await page.screenshot({ path: path.join(userDataDir, 'users-table.png') });
     await row.getByRole('button', { name: 'Đặt lại mật khẩu cho Nguyễn Thị Lan' }).click();
     const reset = page.getByRole('dialog', { name: 'Đặt lại mật khẩu — ktv-layout' });
@@ -142,7 +143,8 @@ test('Người dùng: quản trị viên đổi họ tên của mình, giữ tê
     await page.locator('.top-user').getByText('Đặng Văn An', { exact: true }).waitFor();
     assert.equal(await page.locator('.top-user .avatar').innerText(), 'ĐVA');
     const after = await page.evaluate(() => window.qcApi.currentUser());
-    assert.deepEqual(after, { ...before, name: 'Đặng Văn An', initials: 'ĐVA' });
+    assert.ok(after.edit_version && after.edit_version !== before.edit_version, 'Phiên bản thay đổi sau khi lưu hồ sơ');
+    assert.deepEqual(after, { ...before, edit_version: after.edit_version, name: 'Đặng Văn An', initials: 'ĐVA' });
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });
@@ -181,7 +183,8 @@ test('Người dùng: loại quyền đã gỡ khi tạo và sửa tài khoản'
     await edit.getByRole('button', { name: 'Lưu thay đổi' }).click();
     await edit.waitFor({ state: 'hidden' });
     const renamed = await page.evaluate(async id => (await window.qcApi.listUsers()).data.find(u => u.id === id), id);
-    assert.deepEqual(renamed, { ...user, name: 'Trần Minh Anh', initials: 'TMA' });
+    assert.ok(renamed.edit_version && renamed.edit_version !== user.edit_version, 'Phiên bản thay đổi sau khi lưu hồ sơ');
+    assert.deepEqual(renamed, { ...user, edit_version: renamed.edit_version, name: 'Trần Minh Anh', initials: 'TMA' });
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });

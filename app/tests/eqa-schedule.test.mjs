@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { must } from './helpers/nce-flow.mjs';
 
 const require = createRequire(import.meta.url);
-const { validateEqaSchedule, eqaScheduleStatus, daysBetween, needsAction, EQA_DUE_SOON_DAYS } = require('../../app-dist/main/domain/eqa/schedule.js');
+const { unusualScheduleYear, validateEqaSchedule, eqaScheduleStatus, daysBetween, needsAction, EQA_DUE_SOON_DAYS } = require('../../app-dist/main/domain/eqa/schedule.js');
 const { isoLocalDate, isoLocalDateAfter } = require('../../app-dist/main/domain/local-date.js');
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handlers.js');
@@ -227,4 +227,12 @@ test('báo cáo và bảo vệ hồ sơ áp đúng máy khi cùng đợt có nhi
     assert.equal(eqa.listEqaSchedule().length, 1);
     assert.equal(eqa.listEqaSchedule()[0].status, 'reported');
   } finally { db.close(); }
+});
+
+test('Cảnh báo năm chương trình bất thường, giữ đợt giao năm và kiểm tra ngày hợp lệ riêng', () => {
+  assert.equal(unusualScheduleYear(2026, '2036-11-30'), true);
+  assert.equal(unusualScheduleYear(2026, '2016-02-29'), true);
+  assert.equal(unusualScheduleYear(2026, '2027-01-01'), false);
+  assert.equal(unusualScheduleYear(2026, '2025-12-31'), false);
+  assert.equal(unusualScheduleYear(2026, '2035-02-29'), false);
 });

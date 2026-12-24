@@ -1,3 +1,4 @@
+import { confirmLock } from './helpers/confirm-lock.mjs';
 // Kiểm chứng END-TO-END lis-handlers.ts — mock `fetch` toàn cục (không cần
 // chạy gateway thật). Trọng tâm: thứ tự "ghi trước, báo sau" —
 // TUYỆT ĐỐI không gọi gateway nếu ghi điểm QC cục bộ thất bại.
@@ -108,7 +109,7 @@ assert.equal(notPending.data.pointId, imported.data.pointId);
 assert.equal(decideCalls().length, 0);
 assert.equal(db.prepare('SELECT COUNT(*) AS n FROM qc_points').get().n, 1);
 
-report.lockPeriod({ data: { ym: '2026-09', note: 'Chot ky', acknowledge: true } }, actor);
+confirmLock(report, { ym: '2026-09', note: 'Chot ky' }, actor);
 fetchCalls.length = 0;
 queue = [fakeRecord('m4', '2026-09-10T02:00:00Z')];
 const blockedImport = await lis.importResult({ data: { record: fakeRecord('m4', '2026-09-10T02:00:00Z') } }, actor);

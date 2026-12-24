@@ -50,8 +50,8 @@ function scenario(t) {
     must(report.saveReportTemplateSettings({ data: { kind: 'review', ...form } }, admin), 'lưu mẫu biên bản');
   };
   function liveData() {
-    const { ym, rows, nce, totals, open_items } = report.getQcMonthlyReview(YM);
-    return { ym, rows, nce, totals, open_items };
+    const { ym, rows, nce, totals, open_items, machine_summaries, pending_runs } = report.getQcMonthlyReview(YM);
+    return { ym, rows, nce, totals, open_items, machine_summaries, pending_runs };
   }
 
   addPoint('01', 4.9);
@@ -63,7 +63,7 @@ function scenario(t) {
       must(nce.cancelNce({ data: { id: record.id, expectedVersion: record.row_version, reason: 'Phát hiện hồ sơ này ghi nhận nhầm' } }, admin), 'huỷ hồ sơ NCE');
     },
     rename() {
-      must(config.saveInstrument({ id: instrument.id, data: { name: 'Máy B' } }, admin), 'đổi tên máy');
+      must(config.saveInstrument({ id: instrument.id, expectedVersion: instrument.edit_version, data: { name: 'Máy B' } }, admin), 'đổi tên máy');
       must(config.saveTest({ id: assay.id, data: { name: 'Glucose mới', instrumentId: instrument.id, unit: 'mg/dL' } }, admin), 'đổi thông tin xét nghiệm');
     },
     sign(conclusion, note, actor = admin) {
@@ -83,6 +83,8 @@ test('in lại đúng số liệu, việc còn tồn, chữ ký và biểu mẫu
   assert.equal(firstData.totals.points, 2);
   assert.deepEqual(firstData.nce.map(({ status }) => status), ['open']);
   assert.ok(firstData.open_items.includes(firstNce.record.nce_id));
+  assert.equal(firstData.nce[0].instrument_name, firstData.rows[0].instrument_name);
+  assert.equal(firstData.machine_summaries[0].open_items, firstData.open_items);
   const first = fixture.sign('monitor', 'Theo dõi xử lý sự cố thiết bị A.');
   const firstRaw = fixture.snapshot(first.id);
 
@@ -109,14 +111,16 @@ test('in lại đúng số liệu, việc còn tồn, chữ ký và biểu mẫu
 test('bản ký cũ vẫn đọc được dữ liệu và chữ ký, nhận diện là null', (t) => {
   const fixture = scenario(t);
   const firstData = fixture.liveData();
+  delete firstData.machine_summaries;
   const signed = fixture.sign('ok', 'Số liệu đã được xem xét.');
-  const legacy = JSON.stringify(firstData);
+  const legacy = JSON.stringify(firstData, (key, value) =>
+    ['pending_runs', 'instrument_id', 'instrument_serial'].includes(key) ? undefined : value);
   fixture.replaceSnapshot(signed.id, legacy);
   fixture.setIdentity(identities[1]);
   fixture.addPoint('05', 5.2);
 
   const copy = must(fixture.report.getQcMonthlyReviewSignedCopy(YM, signed.id), 'đọc bản ký kiểu cũ');
-  assert.deepEqual(copy, { data: firstData, signature: { ...signed }, identity: null });
+  assert.deepEqual(copy, { data: JSON.parse(legacy), signature: { ...signed }, identity: null });
   assert.equal(fixture.snapshot(signed.id), legacy, 'không bổ sung nhận diện vào hồ sơ lịch sử');
 });
 

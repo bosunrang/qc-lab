@@ -11,6 +11,7 @@ import { DatePickerPopup } from './DatePickerPopup';
 import { NavIcon } from './NavIcon';
 import { SoftwareLicenseFooter } from './SoftwareLicenseExpiry';
 import { BrandIdentity } from './BrandIdentity';
+import { useQcSelectionState } from '../lib/useQcSelection';
 
 // Chỉ khai báo nhóm và thứ tự. Nhãn và đường dẫn của từng trang lấy từ PAGE_DEFS.
 const NAV_GROUPS = [
@@ -76,11 +77,12 @@ const RUNTIME_LABEL = `Cổng 3200 · V${import.meta.env.VITE_APP_VERSION}`;
 
 function PageContent() {
   const { pathname } = useLocation();
+  const selection = useQcSelectionState();
   // Chỉ đặt lại vùng cuộn và trạng thái lỗi khi đổi trang, giữ nguyên khi đổi bộ lọc.
   return (
     <main key={pathname} tabIndex={-1}>
       <PageErrorBoundary resetKey={pathname}>
-        <Outlet />
+        <Outlet context={selection} />
       </PageErrorBoundary>
     </main>
   );

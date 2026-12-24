@@ -117,7 +117,7 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     await station.getByRole('button', { name: 'Xuất Excel' }).click();
     await waitFor(async () => (await app.evaluate(() => globalThis.__stationDownloads)).length === 1, 'máy trạm tải được tệp Excel');
     const [download] = await app.evaluate(() => globalThis.__stationDownloads);
-    assert.match(download.name, /^westgard-.+\.xlsx$/);
+    assert.match(download.name, /^Phân tích Westgard - .+\.xlsx$/);
     assert.ok(download.bytes > 1000, `tệp Excel có nội dung (${download.bytes} byte)`);
     assert.equal(await station.locator('.modal, [role="dialog"]').count(), 0, 'không có hộp thoại báo lỗi');
 

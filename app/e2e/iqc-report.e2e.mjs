@@ -30,7 +30,10 @@ test('báo cáo nội kiểm: biểu đồ đúng khoảng ngày và bảng riê
     const htmlPath = path.join(userDataDir, 'iqc-report.html');
     await app.evaluate(({ dialog, ipcMain }, paths) => {
       const fs = process.getBuiltinModule('node:fs');
-      dialog.showSaveDialog = async () => ({ canceled: false, filePath: paths.pdfPath });
+      dialog.showSaveDialog = async (_, options) => {
+        globalThis.__iqcName = options.defaultPath;
+        return { canceled: false, filePath: paths.pdfPath };
+      };
       const original = ipcMain._invokeHandlers.get('print:htmlToPdf');
       ipcMain.removeHandler('print:htmlToPdf');
       ipcMain.handle('print:htmlToPdf', async (event, input) => {
@@ -151,6 +154,7 @@ test('báo cáo nội kiểm: biểu đồ đúng khoảng ngày và bảng riê
     await app.evaluate(({ session }, filePath) => {
       globalThis.savedReport = new Promise(resolve => {
         session.defaultSession.once('will-download', (_event, item) => {
+          globalThis.__iqcExcelName = item.getFilename();
           item.setSavePath(filePath);
           item.once('done', (_event, state) => resolve(state));
         });
@@ -158,6 +162,9 @@ test('báo cáo nội kiểm: biểu đồ đúng khoảng ngày và bảng riê
     }, xlsxPath);
     await excelButton.click();
     assert.equal(await app.evaluate(() => globalThis.savedReport), 'completed');
+    const names = await app.evaluate(() => [globalThis.__iqcName, globalThis.__iqcExcelName]);
+    assert.match(names[0], /^Báo cáo nội kiểm - .+ - \d{2}-\d{2}-\d{4}.*\.pdf$/);
+    assert.equal(names[1], names[0].replace(/\.pdf$/, '.xlsx'));
     const book = new ExcelJS.Workbook();
     await book.xlsx.readFile(xlsxPath);
     assert.equal(book.worksheets.length, 1);

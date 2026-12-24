@@ -38,6 +38,7 @@ const CHANNEL_PAGES: Readonly<Record<string, readonly string[]>> = {
   'entry:applyLabRange': ['entry'], 'entry:revertManufacturerRange': ['entry'], 'entry:rangeCandidate': ['entry'],
   'westgard:saveRuleAction': ['manage'], 'westgard:saveRuleSetting': ['westgard'], 'westgard:resetRuleSettings': ['westgard'],
   'westgard:listPreviousLotLevels': ['westgard'], 'westgard:printForm': ['westgard'],
+  'westgard:getLotScope': ['westgard'],
   // Tổng quan và Báo cáo đọc tóm tắt NCE; Cài đặt sửa cấu hình NCE.
   'nce:list': [], 'nce:getConfig': ['settings'], 'nce:saveConfig': ['settings'],
   // Các trang xuất báo cáo được đọc biểu mẫu chung, quyền sửa vẫn thuộc quản trị viên.

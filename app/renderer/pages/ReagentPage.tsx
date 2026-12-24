@@ -8,7 +8,7 @@
 //
 // Toàn bộ phép tính đến từ `calculateReagentComparison()` ở main — trang
 // này chỉ trình bày, không tự tính lại thống kê nào.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useCatalog } from '../lib/useCatalog';
 import { useReagentStore } from '../store/reagent-store';
@@ -27,8 +27,10 @@ import { fmtFixed, MIN_PAIRS } from '../lib/reagent-format';
 import { ReagentToolIcon } from '../components/ReagentToolIcon';
 import { PrintIcon } from '../components/PrintIcon';
 import { QuickValuePicker } from '../components/QuickValuePicker';
+import { showToast } from '../state/toast-store';
 import { confirmDialog, errorDialog } from '../state/dialog-store';
 import { printHtmlToPdf } from '../lib/export';
+import { reportFilenames } from '../lib/report-filenames';
 import { loadPrintIdentity } from '../lib/print-document';
 import { useStoreInvalidation } from '../lib/useStoreInvalidation';
 import { TEA_CATALOG } from '../../main/domain/tea-catalog';
@@ -94,6 +96,28 @@ function CreateComparisonModal({ onClose, onCreate }: { onClose: () => void; onC
  * không hiện "Đang tải…" lần nữa (U30). */
 let comparisonsLoadedOnce = false;
 
+// Cập nhật những ô đang nghỉ khi máy khác lưu. Ô đang gõ giữ nguyên bản nháp
+// và kiểm tra phiên bản lúc rời ô, kể cả khi danh sách vừa tải lại ở nền.
+function MetadataInput({ defaultValue, onCommit, ...props }: Omit<ComponentProps<'input'>, 'defaultValue'> & {
+  defaultValue: string | number;
+  onCommit: (input: HTMLInputElement) => Promise<unknown>;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  const original = useRef('');
+  useLayoutEffect(() => {
+    const input = ref.current;
+    if (input && document.activeElement !== input) input.value = String(defaultValue);
+  }, [defaultValue]);
+  return <input {...props} ref={ref} defaultValue={defaultValue}
+    onFocus={event => { original.current = event.currentTarget.value; }}
+    onBlur={async event => {
+      const input = event.currentTarget;
+      const typed = input.value;
+      if (typed !== original.current) await onCommit(input);
+      if (input.value === typed && document.activeElement !== input) input.value = input.defaultValue;
+    }} />;
+}
+
 export function ReagentPage() {
   const store = useReagentStore(useShallow((s) => ({ comparisons: s.comparisons, create: s.create, remove: s.remove, saveMetadata: s.saveMetadata, saveRows: s.saveRows })));
   const role = useAuthStore((s) => s.user)?.role;
@@ -102,6 +126,10 @@ export function ReagentPage() {
   const [currentId, setCurrentId] = useState('');
   const [creating, setCreating] = useState(false);
   const [printing, setPrinting] = useState(false);
+  // Chỉ nối tiếp các lượt lưu của chính biểu mẫu, không lấy phiên bản từ lần tải nền.
+  type Save = Promise<IpcResult<ReagentComparisonView>>;
+  const queue = useRef(new Map<string, { base: string; saved: Save }>());
+  const metaFocus = useRef<string | null>(null);
   const pendingWrites = useRef(new Set<Promise<IpcResult<ReagentComparisonView>>>());
 
   function trackWrite(write: Promise<IpcResult<ReagentComparisonView>>) {
@@ -117,7 +145,7 @@ export function ReagentPage() {
   }
   const [quickType, setQuickType] = useState<'operator' | 'sampleType' | null>(null);
   type Rows = ReagentComparisonView['rows'];
-  const [drafts, setDrafts] = useState<Record<string, { rows: Rows; error?: string }>>({});
+  const [drafts, setDrafts] = useState<Record<string, { rows: Rows; version: string; error?: string; stale?: boolean }>>({});
 
   // Lần nạp đầu có trạng thái riêng: store khởi tạo mảng rỗng nên nếu không,
   // trang báo "Chưa có phép so sánh nào" cả khi dữ liệu chưa về hay nạp lỗi.
@@ -129,8 +157,10 @@ export function ReagentPage() {
       await useReagentStore.getState().load();
       comparisonsLoadedOnce = true;
       setListState({ state: 'ready', error: '' });
+      return true;
     } catch (e) {
       setListState({ state: comparisonsLoadedOnce ? 'ready' : 'error', error: e instanceof Error ? e.message : String(e) });
+      return false;
     }
   }, []);
   useEffect(() => { void loadList(); }, [loadList]);
@@ -163,21 +193,37 @@ export function ReagentPage() {
   const draft = drafts[comparisonId];
   const rowsDraft = draft?.rows ?? current.rows;
   const result = current.result;
+  function enqueue(base: string, save: (version: string) => Save) {
+    const previous = queue.current.get(comparisonId);
+    const saved = trackWrite(previous ? previous.saved.then(result => {
+      if (!result.ok) return result;
+      return save(previous.base === base ? result.data.edit_version : base);
+    }) : save(base));
+    queue.current.set(comparisonId, { base, saved });
+    void saved.then(result => {
+      if (queue.current.get(comparisonId)?.saved === saved) queue.current.delete(comparisonId);
+      if (result.ok) {
+        if (metaFocus.current === base) metaFocus.current = result.data.edit_version;
+        setDrafts(prev => prev[comparisonId]?.version === base
+          ? { ...prev, [comparisonId]: { ...prev[comparisonId], version: result.data.edit_version } } : prev);
+      }
+    });
+    return saved;
+  }
   const meta = async (data: Record<string, unknown>) => {
-    const saved = await trackWrite(store.saveMetadata(current.id, data));
-    if (!saved.ok) await errorDialog(saved.error.message, { title: 'Chưa lưu được thông tin' });
+    const base = metaFocus.current ?? current.edit_version;
+    metaFocus.current = null;
+    const saved = await enqueue(base, version => store.saveMetadata(current.id, data, version));
+    if (!saved.ok) {
+      if (saved.error.code === 'stale') await loadList();
+      await errorDialog(saved.error.message, { title: 'Chưa lưu được thông tin' });
+    } else if (current.coverage_confirmed && !saved.data.coverage_confirmed && !('coverageConfirmed' in data)) {
+      showToast('Thông tin mẫu đã đổi. Cần xác nhận lại độ bao phủ.');
+    }
     return saved;
   };
-  /** Ô bắt buộc có giá trị: để trống thì main giữ giá trị cũ, nhập sai thì main
-   * từ chối. Cả hai trường hợp đều đưa giá trị đang lưu trở lại ô, để số trên
-   * màn hình luôn là số dùng tính kết quả và in PDF. */
-  async function commitRequired(input: HTMLInputElement, field: 'reagent' | 'biasTarget' | 'alpha') {
-    const { id } = current;
-    const typed = input.value;
-    const saved = await meta({ [field]: field === 'reagent' || typed === '' ? typed : Number(typed) });
-    const stored = saved.ok ? saved.data : useReagentStore.getState().comparisons.find((item) => item.id === id);
-    if (!stored || input.value !== typed) return;
-    input.value = String(field === 'reagent' ? stored.reagent : field === 'biasTarget' ? stored.bias_target ?? 6 : stored.alpha ?? 0.05);
+  function commitRequired(input: HTMLInputElement, field: 'reagent' | 'biasTarget' | 'alpha') {
+    return meta({ [field]: field === 'reagent' || input.value === '' ? input.value : Number(input.value) });
   }
   const wp = { disabled: !writable };
 
@@ -185,16 +231,21 @@ export function ReagentPage() {
     const rows = rowsDraft.slice();
     rows[rowIndex] = [...rows[rowIndex]];
     rows[rowIndex][col] = value;
-    setDrafts(prev => ({ ...prev, [comparisonId]: { rows, error: draft?.error } }));
+    setDrafts(prev => ({ ...prev, [comparisonId]: { rows, version: draft?.version ?? current.edit_version, error: draft?.error, stale: draft?.stale } }));
   }
   async function commitRows(rows: Rows) {
     const id = comparisonId;
-    setDrafts(prev => ({ ...prev, [id]: { rows } }));
-    const saved = await trackWrite(store.saveRows(id, rows));
+    const version = draft?.version ?? current.edit_version;
+    if (draft?.stale) return;
+    setDrafts(prev => ({ ...prev, [id]: { rows, version } }));
+    const saved = await enqueue(version, expected => store.saveRows(id, rows, expected));
+    if (saved.ok && current.coverage_confirmed && !saved.data.coverage_confirmed) {
+      showToast('Dữ liệu đo đã đổi. Cần xác nhận lại độ bao phủ mẫu.');
+    }
     // Một lượt lưu về chậm không được xoá phần đang nhập ở ô kế tiếp.
     setDrafts(prev => {
       if (prev[id]?.rows !== rows) return prev;
-      if (!saved.ok) return { ...prev, [id]: { rows, error: saved.error.message } };
+      if (!saved.ok) return { ...prev, [id]: { rows, version, error: saved.error.message, stale: saved.error.code === 'stale' } };
       const next = { ...prev };
       delete next[id];
       return next;
@@ -236,7 +287,8 @@ export function ReagentPage() {
       const identity = await loadPrintIdentity('reagent');
       const { buildReagentReport } = await import('../lib/reagent-report');
       const html = buildReagentReport(selected, identity);
-      const error = await printHtmlToPdf(html, 'so-sanh-' + selected.reagent + '.pdf', { pageNumbers: true });
+      const day = selected.date || (await window.qcApi.getBusinessClock()).today;
+      const error = await printHtmlToPdf(html, reportFilenames('So sánh hoá chất', day, selected.reagent).pdf, { pageNumbers: true });
       if (error) await errorDialog(error);
     } catch (error) {
       const message = error instanceof Error && !error.message.includes('Error invoking remote method') ? error.message
@@ -272,11 +324,11 @@ export function ReagentPage() {
       <div className="rc-entry-grid" key={current.id}>
         <div className="panel rc-info-panel">
           <h2 className="panel-title">Thông tin đánh giá</h2>
-          <div className="rc-info-grid">
-            <div className="field rc-field"><label htmlFor="rc-reagent">Tên hoá chất</label><input {...wp} id="rc-reagent" defaultValue={current.reagent} placeholder="Tên hoá chất / xét nghiệm" onBlur={(e) => commitRequired(e.target, 'reagent')} /></div>
-            <div className="field rc-field"><label htmlFor="rc-unit">Đơn vị</label><input {...wp} id="rc-unit" defaultValue={current.unit} placeholder="mmol/L..." onBlur={(e) => meta({ unit: e.target.value })} /></div>
-            <div className="field rc-field"><label htmlFor="rc-lot-old">Số lô cũ</label><input {...wp} id="rc-lot-old" aria-label="Số lô cũ" defaultValue={current.lot_old} onBlur={(e) => meta({ lotOld: e.target.value })} /></div>
-            <div className="field rc-field"><label htmlFor="rc-lot-new">Số lô mới</label><input {...wp} id="rc-lot-new" aria-label="Số lô mới" defaultValue={current.lot_new} onBlur={(e) => meta({ lotNew: e.target.value })} /></div>
+          <div className="rc-info-grid" onFocusCapture={() => { metaFocus.current = current.edit_version; }}>
+            <div className="field rc-field"><label htmlFor="rc-reagent">Tên hoá chất</label><MetadataInput {...wp} id="rc-reagent" defaultValue={current.reagent} placeholder="Tên hoá chất / xét nghiệm" onCommit={(input) => commitRequired(input, 'reagent')} /></div>
+            <div className="field rc-field"><label htmlFor="rc-unit">Đơn vị</label><MetadataInput {...wp} id="rc-unit" defaultValue={current.unit} placeholder="mmol/L..." onCommit={(input) => meta({ unit: input.value })} /></div>
+            <div className="field rc-field"><label htmlFor="rc-lot-old">Số lô cũ</label><MetadataInput {...wp} id="rc-lot-old" aria-label="Số lô cũ" defaultValue={current.lot_old} onCommit={(input) => meta({ lotOld: input.value })} /></div>
+            <div className="field rc-field"><label htmlFor="rc-lot-new">Số lô mới</label><MetadataInput {...wp} id="rc-lot-new" aria-label="Số lô mới" defaultValue={current.lot_new} onCommit={(input) => meta({ lotNew: input.value })} /></div>
             <div className="field rc-field rc-date-field">
               <label htmlFor="rc-date">Ngày thực hiện</label>
               <DateField id="rc-date" value={current.date} disabled={!writable} onChange={(v) => meta({ date: v })} />
@@ -284,25 +336,22 @@ export function ReagentPage() {
             <div className="field rc-field">
               <label htmlFor="rc-operator">Người thực hiện</label>
               <div className="rc-quick-field">
-                {/* `key` bắt ô nhập remount khi giá trị đổi từ modal "Chọn nhanh"
-                    — ô này KHÔNG kiểm soát (defaultValue), React chỉ đọc
-                    defaultValue lúc mount đầu, không tự cập nhật lại sau đó. */}
-                <input {...wp} id="rc-operator" key={current.operator} defaultValue={current.operator} placeholder="Họ tên" onBlur={(e) => meta({ operator: e.target.value })} />
+                <MetadataInput {...wp} id="rc-operator" defaultValue={current.operator} placeholder="Họ tên" onCommit={(input) => meta({ operator: input.value })} />
                 <button type="button" className="rc-icon-btn" disabled={!writable} onClick={() => setQuickType('operator')} title="Chọn nhanh người thực hiện" aria-label="Chọn nhanh người thực hiện"><ReagentToolIcon type="user" /></button>
               </div>
             </div>
             <div className="field rc-field">
               <label htmlFor="rc-sample-type">Loại mẫu</label>
               <div className="rc-quick-field">
-                <input {...wp} id="rc-sample-type" key={current.sample_type} defaultValue={current.sample_type} placeholder="Loại mẫu" onBlur={(e) => meta({ sampleType: e.target.value })} />
+                <MetadataInput {...wp} id="rc-sample-type" defaultValue={current.sample_type} placeholder="Loại mẫu" onCommit={(input) => meta({ sampleType: input.value })} />
                 <button type="button" className="rc-icon-btn" disabled={!writable} onClick={() => setQuickType('sampleType')} title="Chọn nhanh loại mẫu" aria-label="Chọn nhanh loại mẫu"><ReagentToolIcon type="sample" /></button>
               </div>
             </div>
-            <div className="field rc-field"><label htmlFor="rc-bias-target">Bias mong muốn (%)</label><input {...wp} id="rc-bias-target" aria-label="Bias mong muốn (%)" type="number" step="any" defaultValue={current.bias_target ?? 6} onBlur={(e) => commitRequired(e.target, 'biasTarget')} /></div>
-            <div className="field rc-field"><label htmlFor="rc-alpha">Mức ý nghĩa (α, alpha)</label><input {...wp} id="rc-alpha" aria-label="Mức ý nghĩa (alpha)" type="number" step="any" defaultValue={current.alpha ?? 0.05} onBlur={(e) => commitRequired(e.target, 'alpha')} /></div>
+            <div className="field rc-field"><label htmlFor="rc-bias-target">Bias mong muốn (%)</label><MetadataInput {...wp} id="rc-bias-target" aria-label="Bias mong muốn (%)" type="number" step="any" defaultValue={current.bias_target ?? 6} onCommit={(input) => commitRequired(input, 'biasTarget')} /></div>
+            <div className="field rc-field"><label htmlFor="rc-alpha">Mức ý nghĩa (α, alpha)</label><MetadataInput {...wp} id="rc-alpha" aria-label="Mức ý nghĩa (alpha)" type="number" step="any" defaultValue={current.alpha ?? 0.05} onCommit={(input) => commitRequired(input, 'alpha')} /></div>
             <div className="field rc-field rc-coverage-cell">
               <label className="rc-coverage-check">
-                <input {...wp} type="checkbox" defaultChecked={!!current.coverage_confirmed} onChange={(e) => meta({ coverageConfirmed: e.target.checked })} />
+                <input {...wp} type="checkbox" checked={!!current.coverage_confirmed} onChange={(e) => meta({ coverageConfirmed: e.target.checked })} />
                 <span>Mẫu đã bao phủ khoảng đo và/hoặc điểm quyết định lâm sàng theo SOP</span>
               </label>
             </div>
@@ -312,7 +361,11 @@ export function ReagentPage() {
         <div className="panel rc-pair-panel">
           <h2 className="panel-title table-title">Dữ liệu đo bắt cặp</h2>
           {draft?.error && <div className="alert rej" role="alert">Chưa lưu dữ liệu đo. {draft.error}{' '}
-            <button className="btn ghost sm" onClick={() => commitRows(rowsDraft)}>Thử lưu lại</button>
+            {draft.stale ? <button className="btn ghost sm" onClick={async () => {
+              if (!await confirmDialog('Bỏ các ô đang nhập và tải lại dữ liệu đã lưu?', { title: 'Tải lại cặp đo' })) return;
+              if (!await loadList()) return;
+              setDrafts(prev => { const next = { ...prev }; delete next[comparisonId]; return next; });
+            }}>Bỏ nháp và tải lại</button> : <button className="btn ghost sm" onClick={() => commitRows(rowsDraft)}>Thử lưu lại</button>}
           </div>}
           <div className="rc-pair-wrap">
             <div className="rc-pair-head">

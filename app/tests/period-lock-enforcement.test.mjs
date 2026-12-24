@@ -1,3 +1,4 @@
+import { confirmLock } from './helpers/confirm-lock.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
@@ -21,7 +22,7 @@ makeOperationalQc(db, { testId: test.id, instrumentId: instrument.id, assignment
 const beforeLock = entry.addPoint({ data: { testId: test.id, level: 1, date: '2026-08-05', val: 5, runId: 'r1' } }, actor);
 assert.equal(beforeLock.ok, true);
 
-const lock = report.lockPeriod({ data: { ym: '2026-08', note: 'Chot ky', acknowledge: true } }, actor);
+const lock = confirmLock(report, { ym: '2026-08', note: 'Chot ky' }, actor);
 assert.equal(lock.ok, true);
 
 const blockedAdd = entry.addPoint({ data: { testId: test.id, level: 1, date: '2026-08-20', val: 6, runId: 'r1' } }, actor);

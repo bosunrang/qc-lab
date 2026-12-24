@@ -38,10 +38,13 @@ export function periodOpenItems(ym: string, queue: readonly NceQueueRow[], openR
 export const hasPeriodOpenItems = (items: PeriodOpenItems) => items.unreviewedRuns.length > 0 || items.openNceIds.length > 0 || items.reviewMissing || items.reviewStale;
 
 const LIST_LIMIT = 5;
-const listText = (items: readonly string[]) => items.slice(0, LIST_LIMIT).join('; ') + (items.length > LIST_LIMIT ? `; … (+${items.length - LIST_LIMIT})` : '');
+
 
 /** "2 lần chạy bị loại chưa có hồ sơ NCE (Glucose 05/10/2026 lần 2026-10-05-1; …); 1 hồ sơ NCE chưa đóng (NCE-2026-001)". */
-export function periodOpenItemsText(items: PeriodOpenItems, testName: (testId: string) => string): string {
+export function periodOpenItemsText(items: PeriodOpenItems, testName: (testId: string) => string, full = false): string {
+  // Chỉ thu gọn phần tóm tắt. Xác nhận và nhật ký khoá kỳ phải đủ từng mục.
+  const listText = (lines: string[]) => full || lines.length <= LIST_LIMIT ? lines.join('; ')
+    : lines.slice(0, LIST_LIMIT).join('; ') + '; … (+' + (lines.length - LIST_LIMIT) + ')';
   const parts: string[] = [];
   if (items.unreviewedRuns.length) {
     parts.push(`${items.unreviewedRuns.length} lần chạy bị loại chưa có hồ sơ NCE (${listText(items.unreviewedRuns.map((run) => `${testName(run.testId)} ${viDate(run.date)} lần ${run.runId}`))})`);

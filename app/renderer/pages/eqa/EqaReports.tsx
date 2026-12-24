@@ -12,6 +12,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { PrintIcon } from '../../components/PrintIcon';
 import { confirmDialog, errorDialog } from '../../state/dialog-store';
 import { downloadBlob, printHtmlToPdf } from '../../lib/export';
+import { reportFilenames } from '../../lib/report-filenames';
 import { loadPrintIdentity } from '../../lib/print-document';
 import { buildEqaPaperBody, buildEqaReportDocx, buildEqaReportHtml, EQA_REVIEW_LABELS } from '../../lib/eqa-report-document';
 import { useEqaRead, useEqaRevision } from './useEqaRead';
@@ -98,11 +99,23 @@ export function EqaReports() {
         if (selectedId) saved.retry(); else view.retry();
         throw new Error('Phiếu xem xét đã thay đổi. Kiểm tra lại bản xem trước khi xuất.');
       }
-      const filename = `bao-cao-ngoai-kiem-${current.scope.year}${current.scope.roundId ? `-${current.rounds[0].round.round_no}` : '-tong-hop'}${current.scope.instrumentId ? `-may-${current.scope.instrumentId}` : '-tat-ca-may'}${selectedId ? `-lich-su-${selectedId}` : ''}${outputDrafts.length ? '-ban-nhap' : ''}`;
       if (format === 'pdf') {
-        const error = await printHtmlToPdf(buildEqaReportHtml(printIdentity, current, outputDrafts), `${filename}.pdf`);
+        const { scope, rounds } = current;
+        const round = scope.roundId ? rounds[0].round : null;
+        const instrument = scope.instrumentId
+          ? rounds.flatMap(row => row.instruments).find(item => item.instrument_id === scope.instrumentId) : null;
+        const machine = scope.instrumentId ? instrument?.instrument_name || 'Máy đã chọn' : 'Tất cả máy';
+        const period = (round && (instrument?.report_date || round.report_date)) || String(scope.year);
+        // Bản chụp chỉ chứa các lần ký đến thời điểm lập phiếu đang xem.
+        const detail = [round ? 'Đợt ' + round.round_no : 'Tổng hợp', outputDrafts.length && 'Bản nháp',
+          selectedId && 'Lần ký ' + current.reviews.length, machine, current.program_name].filter(Boolean).join(' - ');
+        const files = reportFilenames('Báo cáo ngoại kiểm', period, detail);
+        const error = await printHtmlToPdf(buildEqaReportHtml(printIdentity, current, outputDrafts), files.pdf);
         if (error) throw new Error(error);
-      } else downloadBlob(await buildEqaReportDocx(printIdentity, current, outputDrafts), `${filename}.docx`);
+      } else {
+        const filename = `bao-cao-ngoai-kiem-${current.scope.year}${current.scope.roundId ? `-${current.rounds[0].round.round_no}` : '-tong-hop'}${current.scope.instrumentId ? `-may-${current.scope.instrumentId}` : '-tat-ca-may'}${selectedId ? `-lich-su-${selectedId}` : ''}${outputDrafts.length ? '-ban-nhap' : ''}`;
+        downloadBlob(await buildEqaReportDocx(printIdentity, current, outputDrafts), `${filename}.docx`);
+      }
     } catch (e) { await errorDialog(e instanceof Error ? e.message : 'Không xuất được báo cáo ngoại kiểm.'); }
     finally { exportLock.current = false; setExporting(false); }
   }

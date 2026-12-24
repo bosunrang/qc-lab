@@ -134,7 +134,7 @@ const DATA_API_NAMES = [
   'hasAnyUsers', 'currentUser', 'listInstruments', 'listTests', 'listTestLevels', 'listPlannedTargets',
   'listRuleScopes', 'listLots', 'listLotGroups', 'listPanels', 'listLotTransitions',
   'listTeaRefs', 'queryPoints', 'getEntryWindow', 'getMachineQcDay', 'listEntryHistoryPoints', 'listVoidedEntryPoints', 'listParallelEntryColumns',
-  'listPreviousEntryLotSeries', 'listTestSummaries', 'analyzeLevel', 'listRuleSettings', 'listArchivedBlocks',
+  'listPreviousEntryLotSeries', 'listTestSummaries', 'analyzeLevel', 'listRuleSettings', 'listArchivedBlocks', 'getWestgardLotScope',
   'listArchivedGroupTests', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listSigmaPeriods', 'listSigmaCohorts', 'getSigmaEqaBias', 'listNce', 'listNceQueue', 'getNce', 'listNceUsers', 'getNceConfig',
   'listReagentComparisons', 'listEqaRounds', 'listEqaSchedule', 'listEqaPrograms', 'listEqaAssignees', 'getEqaRound', 'getEqaReport', 'getEqaSeries', 'getEqaWorkload', 'getEqaInstrumentGrid', 'listEqaAttention', 'listEqaCorrective', 'getEqaCorrectiveEvidence', 'getLabProfile', 'getLoginBrand', 'getStorageInfo', 'getReportTemplateSettings', 'getWestgardPrintForm', 'getReagentPrintForm',
   'getFirebaseSettings', 'listPeriodLocks', 'listIqcReportLotGroups', 'queryIqcReport', 'queryReport', 'getQcMonthlyReview', 'backupStatus', 'getLisSettings',
@@ -262,6 +262,7 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     saveRuleSetting: { channel: 'westgard:saveRuleSetting', lan: false, run: (ctx, ruleId, on) => westgard.saveRuleSetting(ruleId, on, ctx.actor()) },
     resetRuleSettings: { channel: 'westgard:resetRuleSettings', lan: false, run: (ctx, levelCount) => westgard.resetRuleSettings(levelCount, ctx.actor()) },
     listArchivedBlocks: { channel: 'westgard:listArchivedBlocks', lan: true, run: (_ctx, testId, groupId) => westgard.listArchivedBlocks(testId, groupId) },
+    getWestgardLotScope: { channel: 'westgard:getLotScope', lan: true, run: (_ctx, testId, scopeId) => westgard.getWestgardLotScope(testId, scopeId) },
     listArchivedGroupTests: { channel: 'westgard:listArchivedGroupTests', lan: true, run: (_ctx, groupId) => westgard.listArchivedGroupTests(groupId) },
     listPreviousLotBlocks: { channel: 'westgard:listPreviousLotBlocks', lan: true, run: (_ctx, testId) => westgard.listPreviousLotBlocks(testId) },
     // Kiểm tra mức có lô cũ để hiện nút, dữ liệu chi tiết chỉ tải khi mở lô.

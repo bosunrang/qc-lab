@@ -12,6 +12,7 @@ const require = createRequire(import.meta.url);
 const { reviewSnapshotKey, summarizeReviewGroup, validateReviewSignature } = require('../../app-dist/main/domain/monthly-review.js');
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handlers.js');
+const { createWestgardHandlers } = require('../../app-dist/main/ipc/westgard-handlers.js');
 const { createReportHandlers } = require('../../app-dist/main/ipc/report-handlers.js');
 
 const admin = { userId: 'u1', username: 'admin', name: 'Quản trị', role: 'admin', clientId: 'test' };
@@ -98,6 +99,16 @@ test('nội kiểm theo ngày tách lô song song, lô lưu trữ và NCE cùng 
   assert.match(options[2].label, /A \/ B.*Đã lưu trữ/);
   const query = lotGroupId => report.queryIqcReport({ testId, from: '2026-10-03', to: '2026-10-04', withNce: true, lotGroupId });
   const [active, parallel, old, all] = options.map(group => query(group.id));
+  const westgard = createWestgardHandlers(db);
+  const currentGroup = westgard.getWestgardLotScope(testId, '');
+  assert.equal(currentGroup.selectedId, options[0].id);
+  assert.deepEqual(currentGroup.excludedPointIds, ['archived-2']);
+  for (const [index, expected] of [[1, parallel], [2, old]]) {
+    const scope = westgard.getWestgardLotScope(testId, options[index].id);
+    const ids = scope.blocks.flatMap(block => block.analysis.points.map(point => point.id))
+      .filter(id => !scope.excludedPointIds.includes(id));
+    assert.deepEqual(ids.sort(), expected.points.map(p => p.id).sort());
+  }
   assert.deepEqual(active.points.map(p => p.id).sort(), ['c', 'current-2', 'd']);
   assert.ok(active.points.find(p => p.id === 'd').voided);
   assert.deepEqual(parallel.points.map(p => p.id), ['parallel-1']);
@@ -134,6 +145,28 @@ function scenario() {
   db.prepare(`INSERT INTO nce_runs(id,nce_record_id,test_id,date,run_id,role,snapshot_json) VALUES ('r1','n1',?,'2026-10-03','2026-10-03-1','trigger','{}')`).run(t.id);
   return { db, report, testId: t.id, lot };
 }
+
+test('danh sách thiếu hồ sơ NCE giữ đủ các lần chạy, tách riêng hồ sơ đã lập', () => {
+  const { db, report, testId, lot } = scenario();
+  try {
+    const add = db.prepare('INSERT INTO qc_points(id,test_id,level,date,run_id,val,lot,qc_mean,qc_sd) VALUES (?,?,1,?,?,6,?,5,0.2)');
+    for (let day = 10; day <= 16; day++) add.run('pending-' + day, testId, '2026-10-' + day, 'Ca ' + day, lot);
+    const review = report.getQcMonthlyReview('2026-10');
+    assert.equal(review.pending_runs.length, 7);
+    const signed = report.signQcMonthlyReview({ data: { ym: '2026-10', conclusion: 'ok' } }, admin);
+    assert.equal(signed.ok, true);
+    add.run('pending-17', testId, '2026-10-17', 'Ca 17', lot);
+    assert.equal(report.getQcMonthlyReview('2026-10').pending_runs.length, 8);
+    assert.deepEqual(report.getQcMonthlyReviewSignedCopy('2026-10', signed.data.id).data.data.pending_runs, review.pending_runs);
+    for (let day = 10; day <= 16; day++) {
+      assert.deepEqual(review.pending_runs.find(row => row.date === '2026-10-' + day), {
+        test_id: testId, test_name: 'Glucose', instrument_id: review.rows[0].instrument_id, instrument_name: 'Máy A', date: '2026-10-' + day, run_id: 'Ca ' + day,
+      });
+    }
+    assert.deepEqual(review.nce.map(row => row.nce_id), ['NCE-01']);
+    assert.deepEqual(report.getQcMonthlyReview('2026-09').pending_runs, []);
+  } finally { db.close(); }
+});
 
 test('số liệu tháng theo xét nghiệm × mức × lô, kèm điểm huỷ và NCE', () => {
   const { report, lot } = scenario();

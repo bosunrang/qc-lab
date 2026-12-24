@@ -1,3 +1,4 @@
+import { confirmLock } from './helpers/confirm-lock.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
@@ -53,7 +54,7 @@ const badFormat = report.lockPeriod({ data: { ym: '2026/08' } }, actor);
 assert.equal(badFormat.ok, false);
 assert.equal(badFormat.error.code, 'invalid-period');
 
-const locked = report.lockPeriod({ data: { ym: '2026-08', note: 'Da chot bao cao thang 8', acknowledge: true } }, actor);
+const locked = confirmLock(report, { ym: '2026-08', note: 'Da chot bao cao thang 8' }, actor);
 assert.equal(locked.ok, true);
 assert.equal(locked.data.ym, '2026-08');
 assert.equal(report.isPeriodLocked('2026-08'), true);
@@ -120,8 +121,8 @@ assert.ok(rowsRanged.every(r => r.test_id === testA.id), 'khong duoc lan diem cu
   const fields = readFileSync(new URL('../renderer/pages/report/ReportFields.tsx', import.meta.url), 'utf8');
   const printable = readFileSync(new URL('../renderer/lib/iqc-report.ts', import.meta.url), 'utf8');
   // Tên tệp theo tên xét nghiệm, không phải uid — đây là hồ sơ đem lưu.
-  assert.match(daily, /const name = selected\.testName\.replace\(.*\)\.trim\(\) \|\| 'xet-nghiem'/);
-  assert.ok(daily.includes('const filename = `bao-cao-${name}-${today}`'));
+  assert.ok(daily.includes('analysisScope(selected.testName, instrumentName, group?.label)'));
+  assert.ok(daily.includes("reportFilenames('Báo cáo nội kiểm', { from: start, to: end }, scope)"));
   assert.doesNotMatch(daily, /`\$\{selectedId\}-\$\{today\}`/, 'không đặt tên tệp bằng testId');
 
   // Mỗi mức có một bảng riêng, cột Lô đứng ngay sau Ngày.
@@ -152,8 +153,8 @@ assert.ok(rowsRanged.every(r => r.test_id === testA.id), 'khong duoc lan diem cu
   assert.match(daily, /loadPrintIdentity\('iqc'\)/);
   assert.match(printable, /documentHeader\(identity, 'Báo cáo nội kiểm'/);
   assert.match(printable, /\$\{appendix\}\$\{signatureBlock\(\)\}/);
-  assert.ok(daily.includes('`${filename}.pdf`, { pageNumbers: true }'));
-  assert.ok(daily.includes('iqcExcelFilename(scope, start, end)'));
+  assert.ok(daily.includes('files.pdf, { pageNumbers: true }'));
+  assert.ok(daily.includes('files.xlsx)'));
   const reportCss = readFileSync(new URL('../renderer/styles/pages/report.css', import.meta.url), 'utf8');
   assert.match(reportCss, /\.report-template-fields input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\)\{height:var\(--control-h\);min-height:var\(--control-h\);\}/);
 }

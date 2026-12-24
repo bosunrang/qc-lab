@@ -25,10 +25,10 @@
 .users-toolbar-icon svg { width:var(--icon-md); height:var(--icon-md); }
 
 .users-list-panel, .user-table-wrap { min-width:0; }
-.user-table-wrap { overflow-x:auto; }
+.user-table-wrap { overflow-x:auto; container-type:inline-size; }
 .user-table {
   width:100%;
-  min-width:900px;
+  min-width:740px;
   table-layout:fixed;
 }
 .user-table th:not(:first-child), .user-table td:not(:first-child) { text-align:center; }
@@ -40,7 +40,12 @@
   /* Chừa đủ chỗ cho bốn nút, ba khoảng cách và lề hai bên ô. */
   width:calc(4 * var(--control-h-compact) + 3 * var(--space-1-5) + 2 * var(--table-cell-px));
 }
-.user-table td { overflow-wrap:anywhere; }
+.user-table :is(th,td) { overflow-wrap:anywhere; }
+@container (max-width:920px) {
+  .user-table th:nth-child(3) { width:11%; }
+  .user-table th:nth-child(5) { width:144px; }
+  .user-table th:nth-child(2) { width:14%; }
+}
 .user-row-actions {
   display:flex;
   gap:var(--space-1-5);

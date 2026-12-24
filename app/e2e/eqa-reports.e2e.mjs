@@ -89,6 +89,7 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
     await page.getByRole('button', { name: 'Báo cáo', exact: true }).click();
     assert.equal(await page.locator('#eqa-report-machine').inputValue(), seed.instrument.id);
     await page.selectOption('#eqa-report-round', seed.round.id);
+    await paper.getByText(/Đã đối chiếu đủ 18 kết quả/).waitFor();
     assert.equal(await editor.locator('[name=conclusion]').inputValue(), preliminaryText);
     for (const width of [1920, 1680, 1440, 1280]) {
       await page.setViewportSize({ width, height: width === 1440 ? 768 : 1000 });
@@ -168,7 +169,8 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
       const original = ipcMain._invokeHandlers.get('print:htmlToPdf');
       ipcMain.removeHandler('print:htmlToPdf');
       ipcMain.handle('print:htmlToPdf', async (event, input) => {
-        const draft = input.defaultFileName.includes('ban-nhap');
+        globalThis.__eqaName = input.defaultFileName;
+        const draft = input.defaultFileName.includes('Bản nháp');
         globalThis.__eqaPdfPath = files[draft ? 'draft-pdf' : 'pdf'];
         fs.writeFileSync(files[draft ? 'draft-html' : 'html'], input.html, 'utf8');
         const result = await original(event, input);
@@ -185,6 +187,7 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
       });
       await preview.getByRole('button', { name: 'In / PDF', exact: true }).click();
       assert.equal((await app.evaluate(() => globalThis.__eqaPdf)).ok, true);
+      assert.match(await app.evaluate(() => globalThis.__eqaName), /^Báo cáo ngoại kiểm - Đợt 1 - .* - \d{2}-\d{2}-\d{4}\.pdf$/);
       assert(existsSync(file) && statSync(file).size > 5000);
       assert.match(readFileSync(file).toString('latin1'), /\/Type\s*\/Pages\s*\/Count\s+1\b/);
     }
@@ -283,6 +286,7 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
     assert.equal(await page.getByRole('dialog').count(), 0);
     await page.screenshot({ path: path.join(userDataDir, 'eqa-report-history-preview.png'), fullPage: true });
     await exportPdf(false);
+    assert.ok((await app.evaluate(() => globalThis.__eqaName)).includes(' - Lần ký 2 - ' + seed.instrument.name + ' - '));
     assert.match(readFileSync(paths.html, 'utf8'), /z=2.5/);
     assert.doesNotMatch(readFileSync(paths.html, 'utf8'), /z=2.8|Nội dung cần giữ khi nguồn báo cáo|BẢN NHÁP/);
     const historyWord = await exportWord(false);

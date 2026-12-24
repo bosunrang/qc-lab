@@ -105,6 +105,13 @@ function beginWrite(db: Db, name: string, actor: Actor) {
   return { steps, finish };
 }
 
+class StaleEdit extends Error {}
+
+/** Đối chiếu bản người dùng đã mở với bản đọc lại ngay trong giao dịch. */
+export function checkEditVersion(expected: unknown, actual: string | undefined) {
+  if (!actual || expected !== actual) throw new StaleEdit('Dữ liệu đã thay đổi ở phiên khác. Hãy đối chiếu với bản mới trước khi lưu lại.');
+}
+
 export function writeCommand<A extends unknown[], T>(
   db: Db,
   name: string,
@@ -117,7 +124,12 @@ export function writeCommand<A extends unknown[], T>(
     const denied = check(actor);
     if (denied) return denied;
     const { steps, finish } = beginWrite(db, name, actor);
-    return finish(body(steps, ...(args.slice(0, -1) as unknown as A)));
+    try {
+      return finish(body(steps, ...(args.slice(0, -1) as unknown as A)));
+    } catch (error) {
+      if (error instanceof StaleEdit) return finish({ ok: false, error: { code: 'stale', message: error.message } });
+      throw error;
+    }
   };
   return Object.assign(command, { [WRITE_COMMAND]: name });
 }

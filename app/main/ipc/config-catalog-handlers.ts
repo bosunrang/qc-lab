@@ -17,7 +17,8 @@ import { recordRuleConfigChange } from '../db/rule-config-history';
 import { countOperationalLevels, listOperationalLevels } from '../db/operational-levels';
 import { isoLocalDate } from '../domain/local-date';
 import { type IpcResult, nowIso } from './shared';
-import { writeCommand, type WriteSteps, type WriteTx } from './write-command';
+import { sha256Hex } from '../domain/sha256';
+import { checkEditVersion, writeCommand, type WriteSteps, type WriteTx } from './write-command';
 import { commitKeepingRejectedRuns } from './pending-runs-guard';
 import { isLotGroupInUse } from '../db/lot-groups';
 import { LostRejectedRunsError, assertNoLostRejectedRuns, unrecordedRejectedRuns } from '../db/nce-evaluation';
@@ -26,25 +27,38 @@ import { preserveSigmaTeaHistory } from '../db/sigma-tea-history';
 export function createCatalogConfigHandlers(db: Db) {
   const lotGroupInUse = (lotIds: string[]): boolean => isLotGroupInUse(db, lotIds);
 
-  function listInstruments() {
-    return db.prepare('SELECT * FROM instruments ORDER BY name').all();
+  function instrumentView(row: Instrument): Instrument {
+    const { id, name, manufacturer, model, serial, section, active } = row;
+    return { ...row, edit_version: sha256Hex(JSON.stringify([id, name, manufacturer, model, serial, section, active])) };
   }
 
-  const saveInstrument = writeCommand(db, 'saveInstrument', 'admin', (w, input: { id?: string; data: InstrumentInput }): IpcResult<Instrument> => {
+  function readInstrument(id: string): Instrument | undefined {
+    const row = db.prepare('SELECT * FROM instruments WHERE id=?').get(id) as Instrument | undefined;
+    return row && instrumentView(row);
+  }
+
+  function listInstruments() {
+    return (db.prepare('SELECT * FROM instruments ORDER BY name').all() as unknown as Instrument[]).map(instrumentView);
+  }
+
+  const saveInstrument = writeCommand(db, 'saveInstrument', 'admin', (w, input: { id?: string; expectedVersion?: unknown; data: InstrumentInput }): IpcResult<Instrument> => {
     const id = input.id || '';
     const existingNames = (db.prepare('SELECT name FROM instruments WHERE id != ?').all(id) as { name: string }[]).map(r => r.name);
     const result = validateInstrument(input.data, existingNames);
     if (!result.ok) return { ok: false, error: { code: result.code, message: result.message } };
     const { name, manufacturer, model, serial, section, active } = result.data;
     if (id) {
-      const existing = db.prepare('SELECT id FROM instruments WHERE id=?').get(id);
+      const existing = readInstrument(id);
       if (!existing) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy máy xét nghiệm cần cập nhật.' } };
       const saved = w.commit((tx) => {
+        checkEditVersion(input.expectedVersion, readInstrument(id)?.edit_version);
         db.prepare('UPDATE instruments SET name=?,manufacturer=?,model=?,serial=?,section=?,active=? WHERE id=?')
           .run(name, manufacturer, model, serial, section, active ? 1 : 0, id);
-        tx.audit('Sửa máy xét nghiệm', `Cập nhật máy "${name}"`, name);
+        const changes = [[existing.name, name, 'Tên'], [existing.serial, serial, 'Sê-ri'], [existing.section, section, 'Khoa']]
+          .filter(([old, next]) => old !== next).map(([old, next, field]) => field + ': ' + (old || '—') + ' → ' + (next || '—'));
+        tx.audit('Sửa máy xét nghiệm', ['Cập nhật máy ' + name, ...changes].join(' · '), name);
         tx.changed(['instruments']);
-        return db.prepare('SELECT * FROM instruments WHERE id=?').get(id);
+        return readInstrument(id)!;
       });
       return { ok: true, data: saved };
     }
@@ -54,7 +68,7 @@ export function createCatalogConfigHandlers(db: Db) {
         .run(newId, name, manufacturer, model, serial, section, active ? 1 : 0);
       tx.audit('Thêm máy xét nghiệm', `Tạo máy "${name}"`, name);
       tx.changed(['instruments']);
-      return db.prepare('SELECT * FROM instruments WHERE id=?').get(newId);
+      return readInstrument(newId)!;
     });
     return { ok: true, data: saved };
   });

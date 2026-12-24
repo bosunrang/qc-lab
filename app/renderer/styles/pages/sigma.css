@@ -41,7 +41,7 @@
 /* Hai hàng dùng chung độ rộng cột để tiêu chí TEa thẳng với đơn vị. */
 .sg-control-row,.sg-setup-fields{grid-template-columns:minmax(158px,.6fr) minmax(0,1.4fr) minmax(140px,.4fr);}
 .sg-control-row>.field,.sg-setup-fields>.field{min-width:0;}
-.sg-test-picker input:not(:focus){text-overflow:ellipsis;}
+.sg-control-row .search-select input:not(:focus){text-overflow:ellipsis;}
 .sg-setup-fields .sg-tea-source{grid-column:1 / span 2;}
 .sg-setup-fields .sg-tea-input{grid-column:3;}
 .sg-tea-input input[readonly]{text-overflow:ellipsis;}

@@ -240,6 +240,10 @@ test('Westgard: lọc ngày LJ, giữ CUSUM toàn bộ chuỗi và không gọi 
     assert.ok(rows.some(row => row[4] === 5.46 && typeof row[7] === 'number' && row[8] === 'Loại bỏ' && row[11].includes('2-2s')));
     await page.getByRole('button', { name: 'In PDF', exact: true }).click();
     const pdf = await captured('__wgRangePdf');
+    const base = path.basename(excel.file, '.xlsx');
+    assert.ok(base.startsWith('Phân tích Westgard - ' + seeded.testName + ' - Máy E2E - '));
+    assert.ok(base.includes('E2E-1A') && base.endsWith(' - ' + baseline.first.split('-').reverse().join('-')));
+    assert.equal(pdf.defaultFileName, base + '.pdf');
     writeFileSync(path.join(userDataDir, 'westgard-report.html'), pdf.html, 'utf8');
     assert.match(pdf.html, /Khoảng hiển thị:/);
     assert.ok(pdf.html.includes(baseline.first.split('-').reverse().join('/')));

@@ -40,6 +40,11 @@ export interface PreparedEqaSchedule {
 
 export type ValidationResult<T> = { ok: true; data: T } | { ok: false; code: string; message: string };
 
+/** Cho phép đợt giao năm liền kề. Năm cách xa chỉ cần người nhập xác nhận. */
+export function unusualScheduleYear(year: number, dueDate: string) {
+  return Number.isInteger(year) && year > 0 && realDate(dueDate) && Math.abs(Number(dueDate.slice(0, 4)) - year) > 1;
+}
+
 function realDate(value: string): boolean {
   if (!DATE_RE.test(value)) return false;
   const [y, m, d] = value.split('-').map(Number);

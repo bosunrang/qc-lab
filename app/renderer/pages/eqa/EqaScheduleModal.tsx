@@ -12,9 +12,9 @@ import { useAsyncAction } from '../../components/AsyncButton';
 import { formError, formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
 import { useStoreInvalidation } from '../../lib/useStoreInvalidation';
-import { reportFormError } from '../../state/dialog-store';
+import { confirmDialog, reportFormError } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
-import { EQA_SAMPLE_TYPES } from '../../../main/domain/eqa/schedule';
+import { EQA_SAMPLE_TYPES, unusualScheduleYear } from '../../../main/domain/eqa/schedule';
 import { useEqaProgramLabels } from './useEqaScope';
 import type { EqaAssigneeOption, EqaScheduleRow } from '../../../shared/qc-api';
 
@@ -80,10 +80,14 @@ export function EqaScheduleModal({ row, initialDueDate = '', initialYear, onClos
   async function submit(form: HTMLFormElement) {
     const fd = new FormData(form);
     const isNew = programId === NEW_PROGRAM;
+    const year = Number(fd.get('year'));
+    if (unusualScheduleYear(year, dueDate) &&
+        !await confirmDialog('Hạn nộp ' + dueDate.split('-').reverse().join('/') + ' cách năm chương trình ' + year + ' hơn một năm. Bạn muốn giữ ngày này?',
+          { title: 'Kiểm tra lại năm nộp kết quả', confirmLabel: 'Giữ ngày', cancelLabel: 'Sửa lại' })) return;
     const result = await saveSchedule({
       programId: isNew ? '' : programId,
       programName: isNew ? String(fd.get('programName') || '') : '', provider: isNew ? String(fd.get('provider') || '') : '',
-      year: Number(fd.get('year')), round: String(fd.get('round') || ''),
+      year, round: String(fd.get('round') || ''),
       receiveDate, runDate, dueDate, sampleType, instrumentIds: [...machineIds],
       assignee: assignee.name, assigneeId: assignee.id, note: String(fd.get('note') || ''),
     }, row?.id);

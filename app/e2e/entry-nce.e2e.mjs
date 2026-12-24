@@ -35,6 +35,10 @@ test('bảng nhập không dùng lần đạt trước che lần bị loại sau
     await record(2, 2, 15);
     await row.getByText('R', { exact: true }).waitFor();
     await row.locator('.qc-value-cell.run-excluded').waitFor();
+    const marked = row.locator('.qc-run-slot').filter({ has: page.locator('.qc-exclusion') });
+    assert.equal(await marked.count(), 1);
+    assert.match(await marked.innerText(), /Đạt[\s\S]*Lần bị loại/);
+    assert.ok(await marked.locator('.qc-exclusion').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await record(3, 1, 5);
     assert.equal(await row.locator('.tag').innerText(), 'R');
     await record(3, 2, 15);

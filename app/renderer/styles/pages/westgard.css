@@ -1,35 +1,34 @@
 /* Bộ lọc và bảng điểm của trang Phân tích Westgard. */
 
+.wg-setup-panel{container:wg-setup / inline-size;}
 .wg-test-picker{
   display:grid; gap:var(--field-gap); align-items:start; margin:var(--panel-content-gap) var(--panel-padding) 0;
+  grid-template-columns:minmax(126px,0.8fr) minmax(0,1.24fr) minmax(0,1.65fr) max-content;
 }
 .wg-test-picker>.field{min-width:0;}
-.wg-test-picker-archived{
-  grid-template-columns:minmax(168px,0.8fr) minmax(0,1.12fr) minmax(218px,0.98fr) minmax(258px,1.5fr);
-  max-width:1320px;
+.wg-test-picker select{text-overflow:ellipsis;}
+.wg-test-picker>.wg-export-actions{align-self:end;}
+.wg-test-picker:last-child{margin-bottom:var(--panel-content-gap);}
+@container wg-setup (max-width:1130px){
+  .wg-test-picker{grid-template-columns:minmax(150px,0.8fr) minmax(0,1fr) max-content;}
+  .wg-test-picker>.field:nth-child(2){grid-column:2/-1;}
+  .wg-test-picker>.field:nth-child(3){grid-column:1/3;}
+  .wg-test-picker>.wg-export-actions{grid-column:3;}
 }
-@media(max-width:1280px){
-  .wg-test-picker-archived{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);}
+@container wg-setup (max-width:690px){
+  .wg-test-picker>.wg-export-actions,.wg-test-picker>.field:nth-child(2){grid-column:auto;}
+  .wg-test-picker{grid-template-columns:minmax(140px,1fr) minmax(0,1.6fr);}
+  .wg-test-picker>.field:nth-child(3){grid-column:1/-1;}
 }
-/* Dành phần rộng hơn cho tên xét nghiệm và số lô, giữ hai nút xuất cạnh nhau. */
-.wg-test-picker-current{
-  grid-template-columns:clamp(160px,22%,260px) minmax(0,520px) max-content; justify-content:start;
-}
-/* Căn nút theo đáy ô chọn thật, không dùng nhãn trống có lề khác nhãn field. */
-.wg-test-picker-current>.wg-export-actions{align-self:end;}
-@media(max-width:850px){
-  .wg-test-picker-current{grid-template-columns:minmax(160px,1fr) minmax(0,2fr);}
-  .wg-test-picker-current>.wg-export-actions{grid-column:1/-1;}
-}
-@media(max-width:600px){
-  .wg-test-picker-current,.wg-test-picker-archived{grid-template-columns:minmax(0,1fr);}
+@container wg-setup (max-width:560px){
+  .wg-test-picker>.field:nth-child(2){grid-column:1/-1;}
+  .wg-test-picker{grid-template-columns:minmax(0,1fr);}
 }
 .wg-rules{
   margin:var(--space-3) var(--panel-padding) 0;
   accent-color:var(--accent);
 }
 .wg-rules>b{font-size:var(--title-sub);font-weight:var(--title-sub-weight);}
-.wg-archive-view-mode{margin:var(--panel-content-gap) var(--panel-padding) 0;}
 .wg-archive-note{margin:var(--space-3) var(--panel-padding) var(--space-3-5);max-width:none;}
 .panel.wg-prev-lot{background:var(--surface);border:1px dashed var(--surface-border);}
 .panel.wg-prev-lot .wg-lot-name{color:var(--text-archived);}

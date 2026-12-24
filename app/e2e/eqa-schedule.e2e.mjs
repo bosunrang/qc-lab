@@ -109,6 +109,12 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
     assert.deepEqual(dateFields, { sameRow: true, sameWidth: true });
     assert.equal(await creation.locator('input[name="dueDate"]').inputValue(), pickedDate);
     assert.equal(await creation.locator('#eqa-s-year').inputValue(), pickedDate.slice(0, 4));
+    await creation.locator('#eqa-s-year').fill(String(Number(pickedDate.slice(0, 4)) - 10));
+    await creation.getByRole('button', { name: 'Thêm vào lịch' }).click();
+    const warning = page.getByRole('dialog', { name: 'Kiểm tra lại năm nộp kết quả' });
+    await warning.getByRole('button', { name: 'Sửa lại' }).click();
+    assert.equal(await creation.locator('input[name="dueDate"]').inputValue(), pickedDate);
+    await creation.locator('#eqa-s-year').fill(pickedDate.slice(0, 4));
     assert.equal(await creation.locator('input[name="runDate"]').inputValue(), '', 'không tự gán ngày chạy mẫu');
     await creation.getByRole('button', { name: 'Huỷ', exact: true }).click();
     await emptyMain.getByRole('button', { name: 'Thêm đợt', exact: true }).click();

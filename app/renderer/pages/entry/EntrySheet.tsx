@@ -200,13 +200,8 @@ export const EntrySheet = memo(function EntrySheet({
                             </div>
                           ))}
                           {runs.map((p) => {
-                            // Ô này quá hẹp để thêm chữ, nên trạng
-                            // thái "không vào thống kê" hiện bằng
-                            // NÉT ĐỨT — cùng ngữ nghĩa với vòng
-                            // rỗng trên biểu đồ: màu vẫn nói kết
-                            // luận thật của điểm, phần đứt/rỗng nói
-                            // nó không vào Mean/SD/CV. Lý do đầy đủ
-                            // nằm ở tooltip.
+                            // Màu thể hiện kết luận riêng của điểm. Nét đứt và nhãn riêng giải thích
+                            // vì sao điểm đạt hoặc cảnh báo vẫn bị loại khỏi thống kê của lần chạy.
                             const excluded = runExcludedNote(p);
                             const verdict = entryVerdict(p);
                             return (
@@ -214,6 +209,7 @@ export const EntrySheet = memo(function EntrySheet({
                                 <b ref={isTarget && jump.pointId === p.id ? targetPoint : null} tabIndex={-1}
                                   className={`qc-value-cell${verdict !== 'ok' ? ' ' + verdict : ''}${excluded ? ' run-excluded' : ''}`}>{qcMeasurement(p.val, decimals)}</b>
                                 <small>{zText(p, column)} · {VERDICT_LABEL[verdict]}</small>
+                                {excluded && verdict !== 'rej' && <small className="qc-exclusion">Lần bị loại</small>}
                               </div>
                             );
                           })}

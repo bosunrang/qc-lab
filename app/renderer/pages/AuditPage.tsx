@@ -1,5 +1,5 @@
 // Nhật ký hoạt động: xuất CSV, lưu trữ bản ghi cũ theo 12/24/36 tháng sau khi
-// xác thực lại và xác minh thủ công chuỗi hash.
+// xác thực lại và đối chiếu tệp đã tải với phần nhật ký cần lưu trữ.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAuditStore, type ChainVerifyView } from '../store/audit-store';
@@ -18,7 +18,8 @@ import { useBusinessDay } from '../lib/useBusinessDay';
 import { roleLabel } from '../lib/permissions';
 import { auditActionLabel, formatAuditDateTimeVN, formatAuditDetailVN } from '../../main/domain/audit-format';
 import { auditSizeWarning, updateAuditDateRange } from '../../main/domain/audit-filter';
-import { downloadCsv } from '../lib/export';
+import type { ActivityArchivePreview } from '../../shared/qc-api';
+import { downloadCsv, matchesArchivedCsv } from '../lib/export';
 import { AsyncButton } from '../components/AsyncButton';
 
 const AUTO_VERIFY_MAX = 5000;
@@ -191,10 +192,13 @@ export function AuditPage() {
 
 function ArchiveModal({ onClose }: { onClose: () => void }) {
   const { archive, previewArchive } = useAuditStore(useShallow((s) => ({ archive: s.archive, previewArchive: s.previewArchive })));
-  const [months, setMonths] = useState<'12' | '24' | '36'>('24');
+  const [months, setMonths] = useState<ActivityArchivePreview['months']>(24);
+
+  const [pending, setPending] = useState<ActivityArchivePreview | null>(null);
+  const [file, setFile] = useState<File | null>(null);
 
   async function submit() {
-    const preview = await previewArchive(Number(months) as 12 | 24 | 36);
+    const preview = await previewArchive(months);
     if (!preview.ok) { await errorDialog(preview.error.message, { title: 'Chưa lưu trữ được nhật ký' }); return; }
     if (!preview.data.removedCount) {
       await infoDialog('Không có dòng nhật ký nào cũ hơn mốc đã chọn.');
@@ -202,7 +206,7 @@ function ArchiveModal({ onClose }: { onClose: () => void }) {
       return;
     }
     const firstConfirm = await confirmDialog(
-      `Xuất CSV rồi gỡ ${preview.data.removedCount} dòng nhật ký cũ hơn ${months} tháng? Còn lại ${preview.data.retainedCount} dòng trong hệ thống. File CSV giữ nguyên PrevHash/Hash để nối tiếp và kiểm chứng chuỗi còn lại.`,
+      `Xuất CSV rồi gỡ ${preview.data.removedCount} dòng nhật ký cũ hơn ${months} tháng? Mốc ${formatAuditDateTimeVN(preview.data.cutoffIso)}. Còn lại ${preview.data.retainedCount} dòng trong hệ thống. File CSV giữ nguyên PrevHash/Hash để nối tiếp và kiểm chứng chuỗi còn lại.`,
       { title: 'Lưu trữ nhật ký cũ', confirmLabel: 'Lưu trữ', cancelLabel: 'Huỷ', danger: true },
     );
     if (!firstConfirm) return;
@@ -211,32 +215,56 @@ function ArchiveModal({ onClose }: { onClose: () => void }) {
     // CSV là đúng đoạn sẽ bị gỡ, gồm PrevHash/Hash. Nếu bước tải gây lỗi thì
     // luồng dừng trước khi gọi archive(), nên không thể xoá mà mất bản lưu.
     try {
-      downloadCsv(preview.data.csv, `luu-tru-nhat-ky-${preview.data.cutoffIso.slice(0, 10)}.csv`);
+      downloadCsv(preview.data.csv, `Lưu trữ nhật ký - ${formatAuditDateTimeVN(preview.data.cutoffIso).replace(/[^0-9]+/g, '-')}.csv`);
     } catch {
       await errorDialog('Không tạo được file CSV lưu trữ. Nhật ký chưa bị thay đổi.', { title: 'Chưa tạo được tệp lưu trữ' });
       return;
     }
-    const downloaded = await confirmDialog(
-      'Mở thư mục Tải xuống và kiểm tra file vừa tải có mở được, đủ dòng và đủ cột PrevHash/Hash.',
-      { title: 'Đã có file CSV lưu trữ chưa?', confirmLabel: 'Đã kiểm tra, gỡ khỏi hệ thống', cancelLabel: 'Chưa, giữ nguyên', danger: true },
-    );
-    if (!downloaded) return;
-    const result = await archive(Number(months) as 12 | 24 | 36);
-    if (!result.ok) { await errorDialog(result.error.message, { title: 'Chưa lưu trữ được nhật ký' }); return; }
+    setPending(preview.data);
+  }
+
+  async function verifyAndArchive() {
+    if (!pending || !file) return;
+    try {
+      if (!await matchesArchivedCsv(file, pending.csv)) {
+        await errorDialog('Tệp đã chọn không khớp với nhật ký vừa xuất. Hãy chọn bản CSV gốc chưa chỉnh sửa.', { title: 'Đã giữ nguyên nhật ký' });
+        return;
+      }
+    } catch {
+      await errorDialog('Không đọc được tệp đã chọn. Vui lòng kiểm tra lại tệp.', { title: 'Đã giữ nguyên nhật ký' });
+      return;
+    }
+    const result = await archive(pending.months, pending.previewId);
+    if (!result.ok) {
+      setPending(null);
+      setFile(null);
+      await errorDialog(result.error.message, { title: 'Chưa lưu trữ được nhật ký' });
+      return;
+    }
     showToast(result.data.removedCount > 0 ? `Đã lưu trữ ${result.data.removedCount} dòng cũ hơn ${months} tháng.` : 'Không có dòng nào cũ hơn mốc đã chọn.');
     onClose();
   }
 
   return (
     <Modal title="Lưu trữ nhật ký cũ" onClose={onClose}
-      footer={<><button className="btn ghost" onClick={onClose}>Huỷ</button><AsyncButton className="btn teal" onClick={submit}>Lưu trữ</AsyncButton></>}>
-      <p className="audit-archive-copy">Xuất CSV phần sẽ lưu trữ, kèm PrevHash/Hash để đối chiếu chuỗi. Chỉ xoá sau khi bạn xác thực lại và xác nhận đã kiểm tra tệp.</p>
+      footer={<><button className="btn ghost" onClick={onClose}>Huỷ</button>{pending
+        ? <AsyncButton className="btn danger" disabled={!file} onClick={verifyAndArchive}>Đối chiếu và gỡ {pending.removedCount} dòng</AsyncButton>
+        : <AsyncButton className="btn teal" onClick={submit}>Xuất CSV</AsyncButton>}</>}>
+      {pending ? <>
+        <p className="audit-archive-copy">Chọn lại tệp CSV vừa tải. Chỉ khi nội dung khớp hoàn toàn, hệ thống mới gỡ {pending.removedCount} dòng trước {formatAuditDateTimeVN(pending.cutoffIso)}. Thao tác này không thể hoàn tác.</p>
+        <div className="field">
+          <label htmlFor="audit-archive-file">Tệp CSV đã lưu</label>
+          <input id="audit-archive-file" type="file" accept=".csv" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        </div>
+      </> : <>
+      <p className="audit-archive-copy">Xuất CSV kèm PrevHash/Hash để đối chiếu chuỗi. Nhật ký được giữ nguyên cho đến khi bạn xác thực và đối chiếu tệp đã lưu.</p>
       <div className="field">
         <label htmlFor="audit-archive-months">Giữ lại dữ liệu trong</label>
-        <select id="audit-archive-months" value={months} onChange={(e) => setMonths(e.target.value as never)}>
+        <select id="audit-archive-months" value={months} onChange={(e) => setMonths(Number(e.target.value) as ActivityArchivePreview['months'])}>
           <option value="12">12 tháng gần nhất</option><option value="24">24 tháng gần nhất</option><option value="36">36 tháng gần nhất</option>
         </select>
       </div>
+      </>}
     </Modal>
   );
 }

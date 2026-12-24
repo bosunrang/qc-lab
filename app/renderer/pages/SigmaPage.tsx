@@ -4,7 +4,7 @@ import { formatSigma } from '../lib/sigma-scale';
 // báo lệch dấu và modal MU ba thành phần. Hộp thoại, khối hiển thị và hàm
 // thuần nằm ở `pages/sigma/`. Bộ chọn luôn lấy toàn bộ danh mục
 // Cấu hình chung — không tạo hay bật/tắt xét nghiệm riêng trong Sigma.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useCatalog } from '../lib/useCatalog';
 import { useNavigate } from 'react-router-dom';
@@ -20,17 +20,17 @@ import { RowActionButton } from '../components/RowActionButton';
 import { PageHeader } from '../components/PageHeader';
 import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
 import { EmptyState } from '../components/EmptyState';
-import { SearchSelect } from '../components/SearchSelect';
+import { TestPicker } from '../components/TestPicker';
 import { MachineFilter, useMachineFilter } from '../components/MachineFilter';
 import { useTestSelection } from '../lib/useTestSelection';
 import { ResizeHandle, useStoredWidth } from '../components/ResizeHandle';
-import type { SearchSelectOption } from '../lib/search-options';
 import { printHtmlToPdf } from '../lib/export';
+import { sigmaFilenames } from '../lib/report-filenames';
 import { exportSigmaReportXlsx, teaText } from '../lib/sigma-summary-export';
 import { buildSigmaComparisonPrintHtml, buildSigmaPeriodPrintHtml } from '../lib/sigma-print-report';
 import { loadPrintIdentity } from '../lib/print-document';
 import { confirmDialog, errorDialog } from '../state/dialog-store';
-import type { SigmaCohortView, SigmaLevelResult, SigmaPeriodView } from '../../shared/qc-api';
+import type { SigmaCohortView, SigmaLevelResult, SigmaPeriodView, Test } from '../../shared/qc-api';
 import { resolveSigmaTea, sigmaOperationalTeaSource, sigmaLabLevelTeas, teaCriterionText, type SigmaTeaSource } from '../lib/sigma-tea';
 import { governingSigmaLevel } from '../lib/sigma-workflow';
 import { AddSigmaPeriodModal } from './sigma/AddSigmaPeriodModal';
@@ -62,8 +62,12 @@ export function SigmaPage() {
   // Nguồn và giá trị TEa là tiêu chí chất lượng: main chặn bằng `qc.config`
   // ở `sigma-handlers.saveTeaConfig`, nên KTV không có quyền này chỉ xem.
   const teaEditable = hasUserCapability(currentUser, 'qc.config');
-  const { machineFilter, filtered: tests } = useMachineFilter(instruments, catalogTests);
-  const { selectedId: testId, select: setTestId } = useTestSelection({ items: tests, idOf: item => item.id });
+  const { machineFilter, filtered: tests, instrumentName } = useMachineFilter(instruments, catalogTests);
+  const sigmaTestOption = useCallback((item: Test) => ({
+    value: item.id, label: item.name,
+    keywords: [instrumentName, item.unit, item.section].filter(Boolean).join(' '),
+  }), [instrumentName]);
+  const { selectedId: testId, select: setTestId } = useTestSelection({ machineId: machineFilter.value, items: tests, idOf: item => item.id });
   const currentTest = useRef(testId);
   currentTest.current = testId;
   /** Kỳ được chọn điều khiển workspace, thiết kế QC và MU. `null` rơi về kỳ mới
@@ -116,19 +120,6 @@ export function SigmaPage() {
     [test, teaRefs, teaSource, sourceTargetMean],
   );
   const admin = isAdmin(currentUser?.role);
-  // Bộ chọn và báo cáo dùng cùng tên máy cho từng cấu hình xét nghiệm.
-  const machineNames = useMemo(() => new Map(instruments.map(machine => [machine.id, machine.name])), [instruments]);
-  const instrumentName = test ? machineNames.get(test.instrument_id) ?? '' : '';
-  const testOptions = useMemo(() => {
-    const sigmaTestLabel = (item: typeof tests[number]) => {
-      const machine = machineNames.get(item.instrument_id);
-      return machine ? `${item.name} — ${machine}` : item.name;
-    };
-    return tests.map((item): SearchSelectOption => ({
-      value: item.id, label: sigmaTestLabel(item),
-      keywords: [item.unit, item.section].filter(Boolean).join(' '),
-    }));
-  }, [tests, machineNames]);
   // Chỉ xét hồ sơ TEa PXN khớp ĐÚNG xét nghiệm đang xem, không phải cả bảng.
   const labTeaByLevel = useMemo(() => test ? sigmaLabLevelTeas(test, teaRefs) : [], [test, teaRefs]);
   const teaSourceValueText = (source: string): string => {
@@ -266,7 +257,7 @@ export function SigmaPage() {
       teaSource: TEA_SOURCES.find((source) => source.value === (period.teaSource || teaSource))?.label || period.teaSource || teaSource,
       teaCriterion: teaSourceValueText(period.teaSource || teaSource),
       period,
-    }), `Báo cáo Six Sigma - ${period.period}.pdf`, { pageNumbers: true });
+    }), sigmaFilenames(test.name, [period], 'period', instrumentName).pdf, { pageNumbers: true });
     if (error) await errorDialog(error);
   }
   async function printAllPeriods() {
@@ -279,7 +270,7 @@ export function SigmaPage() {
       unit: test.unit,
       instrumentName,
       periods,
-    }), `Báo cáo tổng hợp Six Sigma - ${test.name}.pdf`, { pageNumbers: true });
+    }), sigmaFilenames(test.name, periods, 'comparison', instrumentName).pdf, { pageNumbers: true });
     if (error) await errorDialog(error);
   }
 
@@ -342,10 +333,8 @@ export function SigmaPage() {
   const testPicker = (
     <div className="sg-control-row">
       <MachineFilter id="sgMachineSelect" {...machineFilter} />
-      <div className="field sg-test-picker" title={testOptions.find(option => option.value === testId)?.label}>
-        <label htmlFor={pickerId}>Chọn xét nghiệm <span className="hint" id="sgTestCount">({testOptions.length})</span></label>
-        <SearchSelect id={pickerId} ariaLabel="Chọn xét nghiệm" placeholder="Gõ tên xét nghiệm…" value={testId} options={testOptions} onChange={setTestId} />
-      </div>
+      <TestPicker items={tests} selectedId={testId} onSelect={setTestId} optionOf={sigmaTestOption}
+        id={pickerId} label="Chọn xét nghiệm" title={test.name} countId="sgTestCount" />
       <div className="field sg-unit-field"><label htmlFor="sg-unit">Đơn vị</label><input id="sg-unit" value={test.unit} aria-label="Đơn vị" readOnly /></div>
     </div>
   );

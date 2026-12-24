@@ -7,8 +7,8 @@ interface ReagentState {
   comparisons: ReagentComparisonView[];
   load: () => Promise<void>;
   create: (name: string, unit: string) => Promise<IpcResult<ReagentComparisonView>>;
-  saveMetadata: (id: string, data: Record<string, unknown>) => Promise<IpcResult<ReagentComparisonView>>;
-  saveRows: (id: string, rows: [string, string][]) => Promise<IpcResult<ReagentComparisonView>>;
+  saveMetadata: (id: string, data: Record<string, unknown>, expectedVersion: string) => Promise<IpcResult<ReagentComparisonView>>;
+  saveRows: (id: string, rows: [string, string][], expectedVersion: string) => Promise<IpcResult<ReagentComparisonView>>;
   remove: (id: string) => Promise<IpcResult<{ id: string }>>;
 }
 
@@ -30,12 +30,13 @@ export const useReagentStore = create<ReagentState>((set, get) => ({
   // sau commit và trang So sánh hoá chất nạp lại qua `useStoreInvalidation` — tự nạp ở đây làm
   // danh sách nạp HAI lần. Không chỗ gọi nào đọc danh sách ngay sau `await`.
   // Riêng `create` vẫn tự nạp: trang chọn ngay phép so sánh mới theo id.
-  saveMetadata: async (id, data) => {
-    const result = await window.qcApi.saveReagentMetadata({ id, data });
+  saveMetadata: async (id, data, expectedVersion) => {
+    const result = await window.qcApi.saveReagentMetadata({ id, data, expectedVersion });
+    if (result.ok) set(state => ({ comparisons: state.comparisons.map(item => item.id === id ? result.data : item) }));
     return result;
   },
-  saveRows: async (id, rows) => {
-    const result = await window.qcApi.saveReagentRows({ id, rows });
+  saveRows: async (id, rows, expectedVersion) => {
+    const result = await window.qcApi.saveReagentRows({ id, rows, expectedVersion });
     // Phản ánh ngay cặp đã lưu khi người dùng chuyển nhanh sang ô tiếp theo.
     if (result.ok) set(state => ({ comparisons: state.comparisons.map(item => item.id === id ? result.data : item) }));
     return result;

@@ -10,7 +10,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const { DETAIL_HEADERS, detailRow, iqcLevelGroups, iqcChartSeries, buildIqcPrintHtml } = await import('../renderer/lib/iqc-report.ts');
-const { buildIqcWorkbook, iqcExcelFilename, iqcSheetNames } = await import('../renderer/lib/iqc-workbook.ts');
+const { buildIqcWorkbook, iqcSheetNames } = await import('../renderer/lib/iqc-workbook.ts');
 const identity = { labName: 'Phòng xét nghiệm', labDept: '', labAddress: '', logoData: '', form: { formCode: 'BM-NK-01', version: '1.0', effectiveDate: '' } };
 const row = (over = {}) => ({ id: 'p1', test_id: 't1', level: 1, date: '2026-11-02', run_id: '1', val: 10, lot: 'A', note: '', operator_name: 'KTV', voided: 0, void_reason: '', target_mean: 10, target_sd: 1, z: 0, verdict: 'ok', rules: [], accepted: true, run_rejected_by: [], ...over });
 
@@ -129,7 +129,12 @@ test('xét nghiệm trùng tên dài giữ tên máy và mã viết tắt trên 
   assert.deepEqual(iqcSheetNames(tests.slice(0, 1)), ['Carbon dioxide partial pressure']);
 });
 
-test('tên tệp Excel tiếng Việt giữ dấu và khoảng ngày, thay ký tự cấm trên Windows', () => {
-  assert.equal(iqcExcelFilename('Điện giải/Na', '2026-12-23', '2026-12-23'), 'Báo cáo nội kiểm - Điện giải-Na - 23-12-2026.xlsx');
-  assert.equal(iqcExcelFilename('Tất cả xét nghiệm', '2026-12-01', '2026-12-23'), 'Báo cáo nội kiểm - Tất cả xét nghiệm - 01-12-2026 đến 23-12-2026.xlsx');
+test('tên tệp PDF và Excel tiếng Việt giữ dấu và khoảng ngày, thay ký tự cấm trên Windows', async () => {
+  const { reportFilenames } = await import('../renderer/lib/report-filenames.ts');
+  const day = '2026-12-23';
+  const files = reportFilenames('Báo cáo nội kiểm', { from: day, to: day }, 'Điện giải/Na');
+  assert.equal(files.xlsx, 'Báo cáo nội kiểm - Điện giải-Na - 23-12-2026.xlsx');
+  assert.equal(files.pdf, 'Báo cáo nội kiểm - Điện giải-Na - 23-12-2026.pdf');
+  assert.equal(reportFilenames('Báo cáo nội kiểm', { from: '2026-12-01', to: day }, 'Tất cả xét nghiệm').xlsx,
+    'Báo cáo nội kiểm - Tất cả xét nghiệm - 01-12-2026 đến 23-12-2026.xlsx');
 });

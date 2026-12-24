@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
+import { downloadReportExcel } from './report-excel-helper.mjs';
 import { bootstrapAndLogin, launchApp, openPage, resizeAndWaitForLayout, todayIn } from './helpers.mjs';
 
 // Mỗi máy có lô riêng. Dùng cùng tên xét nghiệm giữa các máy để kiểm tra phạm vi lọc.
-test('Biên bản QC nhiều máy: hiện đủ các mức trong một bảng và ký cả tháng', { timeout: 120_000 }, async () => {
+test('Biên bản QC nhiều máy: thu mở từng xét nghiệm theo máy và ký cả tháng', { timeout: 120_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
   console.log('Ảnh biên bản nhiều máy', userDataDir);
   try {
@@ -56,32 +57,119 @@ test('Biên bản QC nhiều máy: hiện đủ các mức trong một bảng v�
     const wrap = page.locator('.monthly-review-table-wrap');
     const panel = page.locator('.panel').filter({ has: wrap });
     const button = name => page.getByRole('button', { name, exact: true });
-    await wrap.locator('tbody tr').first().waitFor();
-    assert.equal(await wrap.locator('table').count(), 1);
-    assert.equal(await wrap.locator('thead th').count(), 15);
-    assert.equal(await wrap.locator('tbody tr').count(), 57);
-    assert.equal(await wrap.locator('td[data-column="1"]').count(), 19);
-    assert.deepEqual(await wrap.locator('td[data-column="0"]').evaluateAll(cells => cells.map(cell => cell.rowSpan)), [30, 9, 9, 9]);
+    const machines = wrap.locator('.monthly-review-machine');
+    const toggles = wrap.locator('.monthly-review-summary button.row-action.is-detail');
+    const drawer = page.locator('.modal-bg[data-placement="right"] .modal').filter({ has: page.locator('.monthly-review-detail') });
+    async function closeDrawer() {
+      await page.keyboard.press('Escape');
+      await drawer.waitFor({ state: 'detached' });
+    }
+    await toggles.first().waitFor();
+    assert.equal(await machines.count(), 4);
+    assert.equal(await toggles.count(), 19);
+    assert.equal(await drawer.count(), 0);
+    assert.deepEqual(await machines.evaluateAll(items => items.map(item => item.querySelectorAll('.monthly-review-summary').length)), [10, 3, 3, 3]);
+    const filter = panel.locator('#review-machine');
+    assert.deepEqual(await filter.locator('option').allTextContents(), ['Tất cả máy', 'AU480', 'EasyBlood Gas 1', 'EasyBlood Gas 2', 'EasyLyte Expand']);
+    await filter.selectOption({ label: 'EasyBlood Gas 2' });
+    assert.equal(await machines.count(), 1);
+    assert.equal(await toggles.count(), 3);
+    assert.equal(await drawer.count(), 0);
+    await toggles.first().click();
+    await drawer.waitFor();
+    assert.equal(await toggles.first().getAttribute('aria-expanded'), 'true');
+    assert.match(await drawer.innerText(), /EasyBlood Gas 2 · Tháng/);
+    await closeDrawer();
+    assert.doesNotMatch(await wrap.innerText(), /Tổng tháng/);
+    assert.equal(await wrap.locator('.monthly-review-points').innerText(), '35 điểm QC');
+    assert.equal(await wrap.locator('.monthly-review-summary td:nth-child(5) .monthly-review-attention').innerText(), '1');
+    const excel = panel.getByRole('button', { name: /Xuất Excel/ });
+    const draft = await downloadReportExcel(app, excel, path.join(userDataDir, 'may-2.xlsx'));
+    assert.match(draft.name, /EasyBlood Gas 2 - Chưa ký/);
+    const draftText = draft.workbook.worksheets[0].getSheetValues().flat().join(' ');
+    assert.match(draftText, /35 kết quả · 35 dùng thống kê · 0 lần chạy bị loại · 1 điểm huỷ/);
+    assert.match(draftText, /DEMO-3-1/);
+    assert.doesNotMatch(draftText, /EasyBlood Gas 1|AU480|EasyLyte|DEMO-2-|Việc còn tồn/);
+    await button('Tải lại số liệu').click();
+    await panel.locator('#review-machine:enabled').waitFor();
+    assert.equal(await filter.locator('option:checked').innerText(), 'EasyBlood Gas 2');
+    await filter.selectOption({ label: 'EasyBlood Gas 1' });
+    assert.equal(await drawer.count(), 0);
+    assert.equal(await wrap.locator('.monthly-review-points').innerText(), '36 điểm QC');
+    assert.equal(await wrap.locator('.monthly-review-attention').count(), 0);
+    await filter.selectOption({ label: 'Tất cả máy' });
+    assert.equal(await machines.count(), 4);
+    assert.doesNotMatch(await wrap.innerText(), /Tổng tháng/);
+    assert.ok(await machines.evaluateAll(items => items.every(item => {
+      const style = getComputedStyle(item);
+      return style.borderBottomWidth === '1px' && style.borderBottomLeftRadius === '8px';
+    })));
+    assert.equal(await drawer.count(), 0);
+    for (const toggle of await toggles.all()) {
+      await toggle.click();
+      await drawer.waitFor();
+      assert.equal(await drawer.locator('.monthly-review-levels tbody tr').count(), 3);
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+      await closeDrawer();
+    }
     for (const width of [800, 1050, 1366, 1617]) {
       await resizeAndWaitForLayout(page, width, 950);
-      await panel.evaluate(el => el.scrollIntoView({ block: 'start' }));
+      await panel.evaluate(el => {
+        el.style.scrollMarginTop = document.querySelector('.head').offsetHeight + 8 + 'px';
+        el.scrollIntoView({ block: 'start' });
+      });
       await page.mouse.move(2, 2);
       const layout = await wrap.evaluate(el => ({
         hiddenRows: el.scrollHeight - el.clientHeight,
         hiddenColumns: el.scrollWidth - el.clientWidth,
+        clipped: [...el.querySelectorAll('th, td')].some(cell =>
+          cell.scrollHeight > cell.clientHeight + 1 || cell.scrollWidth > cell.clientWidth + 1),
         pageOverflow: el.closest('.panel').scrollWidth - el.closest('.panel').clientWidth,
       }));
       assert.ok(layout.hiddenRows <= 1 && layout.pageOverflow <= 1, JSON.stringify({ width, layout }));
-      if (width >= 1366) assert.ok(layout.hiddenColumns <= 1, JSON.stringify({ width, layout }));
+      assert.ok(!layout.clipped && layout.hiddenColumns <= 1, JSON.stringify({ width, layout }));
       await page.screenshot({ path: path.join(userDataDir, 'bien-ban-' + width + '.png') });
+      const before = await toggles.first().boundingBox();
+      await toggles.first().click();
+      await drawer.waitFor();
+      await drawer.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      assert.ok(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right === innerWidth));
+      assert.equal(await drawer.locator('.monthly-review-levels tbody tr').count(), 3);
+      await page.screenshot({ path: path.join(userDataDir, 'chi-tiet-' + width + '.png') });
+      await closeDrawer();
+      assert.deepEqual(await toggles.first().boundingBox(), before);
     }
+    await filter.selectOption({ label: 'AU480' });
+    assert.equal(await wrap.locator('.monthly-review-points').innerText(), '120 điểm QC');
+    assert.equal(await wrap.locator('.monthly-review-rejected').innerText(), '6 bị loại');
+    await panel.locator('.monthly-review-sign summary').click();
+    await button('Xem lại trước khi ký').click();
+    await page.getByText(/Ký cho tất cả máy trong tháng/).waitFor();
     await button('Ký xem xét').click();
-    await button('Ký lại').waitFor();
+    await panel.getByText('Đã ký', { exact: true }).waitFor();
     const signed = await page.evaluate(async ym => {
       const review = await window.qcApi.getQcMonthlyReview(ym);
       return window.qcApi.getQcMonthlyReviewSignedCopy(ym, review.signatures.at(-1).id);
     }, ym);
     assert.equal(signed.data.data.rows.length, 57);
+    const copy = await downloadReportExcel(app, excel, path.join(userDataDir, 'au480.xlsx'));
+    assert.match(copy.name, /AU480 - Lần ký 1/);
+    const copyText = copy.workbook.worksheets[0].getSheetValues().flat().join(' ');
+    assert.match(copyText, /Trích từ biên bản đã ký.*120 kết quả · 114 dùng thống kê · 2 lần chạy bị loại · 0 điểm huỷ/);
+    assert.match(copyText, /Việc còn tồn.*Kết luận xem xét toàn tháng/);
+    assert.doesNotMatch(copyText, /EasyBlood|EasyLyte/);
+    const rename = await page.evaluate(async () => {
+      const api = window.qcApi;
+      const instrument = (await api.listInstruments()).find(i => i.name === 'AU480');
+      return api.saveInstrument({ id: instrument.id, expectedVersion: instrument.edit_version,
+        data: { name: 'AU480 đổi tên', section: instrument.section, serial: instrument.serial } });
+    });
+    assert.ok(rename.ok, JSON.stringify(rename));
+    await button('Tải lại số liệu').click();
+    await filter.locator('option:checked').filter({ hasText: 'AU480 đổi tên · Khi ký: AU480' }).waitFor({ state: 'attached' });
+    const renamedCopy = await downloadReportExcel(app, excel, path.join(userDataDir, 'doi-ten.xlsx'));
+    assert.equal(renamedCopy.name, copy.name);
+    assert.equal(renamedCopy.workbook.worksheets[0].getSheetValues().flat().join(' '), copyText);
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });

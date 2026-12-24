@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
+import { downloadReportExcel } from './report-excel-helper.mjs';
 import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest, todayIn } from './helpers.mjs';
 
 test('biên bản tháng: gom việc còn tồn, ký và đổi tháng không giữ thông báo cũ', { timeout: 90_000 }, async () => {
@@ -16,7 +17,7 @@ test('biên bản tháng: gom việc còn tồn, ký và đổi tháng không gi
       const api = window.qcApi;
       const must = (result) => { if (!result.ok) throw new Error(JSON.stringify(result.error)); return result.data; };
       const date = `${ym}-01`;
-      for (const run of [1, 2]) for (const level of [1, 2]) {
+      for (const run of [1, 2, 3, 4]) for (const level of [1, 2]) {
         must(await api.addPoint({ data: { testId, level, date, runId: `${date}-${run}`, val: level === 1 ? 5 : run === 1 ? 15 : 17.1 } }));
       }
       const user = await api.currentUser();
@@ -27,62 +28,48 @@ test('biên bản tháng: gom việc còn tồn, ký và đổi tháng không gi
     }, { testId, ym });
     await openPage(page, 'Báo cáo & Biểu mẫu');
     const panel = page.locator('.panel').filter({ has: page.getByRole('heading', { name: 'Biên bản xem xét QC tháng', exact: true }) });
-    await panel.locator('.monthly-review-table tbody tr').first().waitFor();
-    assert.deepEqual((await panel.locator('.monthly-review-table thead th').allTextContents()).slice(0, 2), ['Máy', 'Xét nghiệm']);
-    assert.equal(await panel.locator('.monthly-review-table td[data-column="0"]').count(), 1);
-    assert.equal(await panel.locator('.monthly-review-table td[data-column="0"]').getAttribute('rowspan'), '2');
-    assert.equal(await panel.locator('.monthly-review-table td[data-column="1"]').count(), 1);
-    assert.equal(await panel.locator('.monthly-review-table td[data-column="1"]').getAttribute('rowspan'), '2');
-    const borders = await panel.locator('.monthly-review-table').evaluate((table) => {
-      const body = table.tBodies[table.tBodies.length - 1];
-      const bottom = [...body.rows].flatMap((row, index) => [...row.cells]
-        .filter((cell) => index + cell.rowSpan === body.rows.length)
-        .map((cell) => getComputedStyle(cell).borderBottomWidth));
-      return { bottom, outer: getComputedStyle(table).borderBottomWidth, divider: getComputedStyle(body.rows[0].querySelector('[data-column="2"]')).borderBottomWidth };
+    const summary = panel.locator('.monthly-review-summary');
+    const drawer = page.getByRole('dialog', { name: 'Glucose E2E', exact: true });
+    const levels = drawer.locator('.monthly-review-levels tbody tr');
+    await summary.waitFor();
+    const toggle = summary.getByRole('button');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await levels.count(), 0);
+    await toggle.click();
+    await drawer.waitFor();
+    assert.match(await drawer.innerText(), /Máy E2E · Tháng/);
+    assert.deepEqual(await panel.locator('.monthly-review-table > thead th').allTextContents(), ['Xét nghiệm', 'Số điểm QC', 'Dùng thống kê', 'Bị loại', 'Huỷ', 'Chi tiết']);
+    const detail = await drawer.locator('.monthly-review-levels').evaluate(table => {
+      const style = getComputedStyle(table);
+      return [style.borderTopWidth, style.borderRadius, table.tHead.offsetHeight];
     });
-    assert.deepEqual(borders.bottom, Array(15).fill('0px'), 'đáy các ô gộp và ô thường không chồng viền');
-    assert.equal(borders.outer, '1px', 'chỉ giữ một nét viền ngoài mảnh');
-    assert.equal(borders.divider, '1px', 'vẫn giữ đường chia giữa các mức');
-    assert.equal(await panel.getByRole('group', { name: 'Tổng hợp số liệu tháng' }).count(), 0);
+    assert.deepEqual(detail, ['1px', '8px', 40]);
+    assert.match(await panel.locator('.monthly-review-machine-heading').innerText(), /Máy E2E/);
+    const { points, accepted, rejected, voided } = review.totals;
+    assert.deepEqual(await summary.locator('td.num').allTextContents(), [points, accepted, rejected, voided].map(String));
+    assert.equal(await summary.locator('.monthly-review-attention').count(), 2);
+    assert.equal(await panel.locator('.monthly-review-points').innerText(), `${points} điểm QC`);
+    assert.equal(await panel.locator('.monthly-review-rejected').innerText(), `${rejected} bị loại`);
+    assert.equal(await levels.count(), review.rows.length);
     for (const [index, row] of review.rows.entries()) {
-      const tableRow = panel.locator('.monthly-review-table tbody tr').nth(index);
-      for (const [column, count] of [[6, row.rejected], [14, row.voided]]) {
-        assert.equal(await tableRow.locator(`td[data-column="${column}"]`).evaluate((el) => el.classList.contains('monthly-review-attention')), count > 0, 'chỉ nhấn vàng khi có điểm bị loại hoặc đã huỷ');
-      }
+      const cells = levels.nth(index).locator('td');
+      assert.equal(await cells.first().locator('.hint').first().innerText(), `${row.n} điểm QC · ${row.accepted} dùng thống kê`);
+      assert.match(await cells.first().innerText(), new RegExp(`M${row.level}.*${row.lot}`));
+      assert.equal(await cells.first().locator('.monthly-review-attention').count(), Number(row.voided > 0));
+      assert.equal(await cells.last().locator('.monthly-review-attention').count(), Number(row.rejected > 0));
+      assert.equal(await cells.last().innerText(), String(row.rejected));
+      assert.equal(await cells.nth(1).locator('.hint').innerText(), 'Đích ' + row.target_mean.toFixed(row.decimal_places));
+      assert.equal(await cells.nth(2).innerText(), row.sd == null ? '—' : row.sd.toFixed(row.decimal_places + 1));
     }
-    assert.ok(await panel.locator('.monthly-review-attention').count() > 0);
-    // Đọc màu nền thực tế cả khi ô trong suốt và nhận màu từ hàng phía sau.
-    const background = (cell) => cell.evaluate((el) => {
-      for (let node = el; node; node = node.parentElement) {
-        const color = getComputedStyle(node).backgroundColor;
-        if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') return color;
-      }
-      return 'transparent';
-    });
-    const rows = panel.locator('.monthly-review-table tbody tr');
-    const m1 = rows.nth(0).locator('td[data-column="2"]');
-    const m2 = rows.nth(1).locator('td[data-column="2"]');
-    const machine = panel.locator('td[data-column="0"]');
-    const testName = panel.locator('td[data-column="1"]');
-    const rejected = rows.nth(0).locator('td[data-column="6"]');
-    await panel.getByRole('heading', { name: 'Biên bản xem xét QC tháng', exact: true }).hover();
-    const neutral = await background(m1), warning = await background(rejected);
-    await m1.hover();
-    assert.notEqual(await background(m1), neutral);
-    assert.equal(await background(m2), neutral);
-    assert.equal(await background(machine), neutral);
-    assert.equal(await background(testName), neutral);
-    assert.equal(await background(rejected), warning, 'giữ màu vàng khi rê vào dòng mức');
-    await m2.hover();
-    assert.notEqual(await background(m2), neutral);
-    assert.equal(await background(m1), neutral);
-    for (const merged of [machine, testName]) {
-      await merged.hover();
-      assert.equal(await background(m1), neutral, 'rê ô gộp không nhấn hàng đầu');
-      assert.equal(await background(m2), neutral);
-      assert.equal(await background(machine), neutral);
-      assert.equal(await background(testName), neutral);
-    }
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached' });
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    await toggle.press('Space');
+    await drawer.waitFor();
+    assert.equal(await levels.count(), review.rows.length);
+    await drawer.getByRole('button', { name: 'Đóng hộp thoại' }).click();
+    await drawer.waitFor({ state: 'detached' });
     const followup = panel.locator('.monthly-review-followup');
     const tableBox = await panel.locator('.monthly-review-table-wrap').boundingBox();
     const followupBox = await followup.boundingBox();
@@ -94,14 +81,21 @@ test('biên bản tháng: gom việc còn tồn, ký và đổi tháng không gi
     await followup.locator('summary').focus();
     await page.keyboard.press('Enter');
     await followup.locator('.monthly-review-nce-list').waitFor();
-    assert.equal(await followup.locator('summary').evaluate(el => getComputedStyle(el).borderBottomWidth), '1px');
+    const pending = followup.locator('.monthly-review-run-list li');
+    assert.equal(await pending.count(), 2);
+    assert.deepEqual((await pending.locator('b').allTextContents()).sort(), [ym + '-01-3', ym + '-01-4']);
+    assert.equal(await followup.locator('.monthly-review-followup-title').last().innerText(), 'Hồ sơ NCE đã lập');
+    await followup.screenshot({ path: path.join(userDataDir, 'monthly-review-nce.png') });
     assert.equal(await followup.locator('li').first().evaluate(el => getComputedStyle(el).borderTopWidth), '0px', 'không lặp đường kẻ ở dòng đầu');
     assert.doesNotMatch(await followup.innerText(), /hồ sơ NCE chưa đóng/, 'không nhắc lại mã hồ sơ đã có trong danh sách');
     assert.equal(await followup.locator('.monthly-review-nce-list li').count(), 1);
     assert.match(await followup.locator('.monthly-review-nce-list').innerText(), /Glucose E2E/);
     await panel.screenshot({ path: path.join(userDataDir, 'monthly-review-expanded.png') });
     await followup.locator('summary').click();
-    await panel.getByText(`Chưa ký · tháng ${ym.slice(5)}/${ym.slice(0, 4)}`, { exact: true }).waitFor();
+    await panel.locator('.monthly-review-heading').getByText('Chưa ký', { exact: true }).waitFor();
+    assert.equal(await panel.locator('#review-year').inputValue(), ym.slice(0, 4));
+    assert.equal(await panel.locator('#review-month').inputValue(), String(Number(ym.slice(5))));
+    await panel.locator('.monthly-review-sign summary').click();
     await app.evaluate(({ ipcMain }) => {
       const handlers = ipcMain._invokeHandlers;
       const read = handlers.get('report:getMonthlyReview');
@@ -114,31 +108,56 @@ test('biên bản tháng: gom việc còn tồn, ký và đổi tháng không gi
     await refresh.click();
     const loadError = panel.getByRole('alert').filter({ hasText: 'Hãy tải lại số liệu' });
     await loadError.waitFor();
-    assert.ok(await panel.getByRole('button', { name: 'Ký xem xét' }).isDisabled());
+    assert.ok(await panel.getByRole('button', { name: 'Xem lại trước khi ký' }).isDisabled());
     assert.ok(await panel.getByRole('button', { name: 'In bản chưa ký' }).isDisabled());
+    const excel = panel.getByRole('button', { name: /Xuất Excel/ });
+    assert.ok(await excel.isDisabled());
     await refresh.click();
     await loadError.waitFor({ state: 'detached' });
     await refresh.waitFor();
+    const draft = await downloadReportExcel(app, excel, path.join(userDataDir, 'nhap.xlsx'));
+    assert.equal(draft.name, 'Biên bản xem xét QC tháng - Chưa ký - ' + ym.split('-').reverse().join('-') + '.xlsx');
+    assert.equal(draft.workbook.worksheets.length, 1);
+    const sheet = draft.workbook.getWorksheet('Biên bản QC tháng');
+    assert.equal(sheet.pageSetup.orientation, 'landscape');
+    const contents = sheet.getSheetValues().flat().join(' ');
+    assert.match(contents, /Bản chưa ký.*Ngày in:.*Việc còn tồn:.*Số liệu theo xét nghiệm, mức và lô/);
+    assert.ok(contents.includes(review.nce[0].nce_id));
+    assert.match(contents, /Chưa có kết luận xem xét.*NGƯỜI LẬP/);
+    const firstRow = sheet.getSheetValues().findIndex(values => values?.[3] === 'M1');
+    assert.ok(firstRow > 0);
+    assert.equal(sheet.getCell(firstRow + 1, 1).master.address, 'A' + firstRow);
+    assert.equal(sheet.getCell(firstRow + 1, 2).master.address, 'B' + firstRow);
+    assert.equal(sheet.getCell(firstRow, 7).value, review.rows[0].rejected);
+    assert.equal(sheet.getCell(firstRow, 15).value, review.rows[0].voided);
+    assert.equal(sheet.getCell(firstRow, 15).fill.pattern, 'solid');
     await panel.locator('#review-conclusion').selectOption('monitor');
     await panel.locator('#review-note').fill('Theo dõi hồ sơ NCE chưa đóng và hiệu lực hành động.');
-    await panel.getByRole('button', { name: 'Ký xem xét', exact: true }).click();
-    await panel.getByRole('button', { name: 'Ký lại', exact: true }).waitFor();
-    assert.match(await panel.locator('.monthly-review-status').innerText(), /Đã ký.*Quản trị E2E/);
+    const preview = panel.getByRole('button', { name: 'Xem lại trước khi ký' });
+    await preview.click();
+    await page.getByRole('button', { name: 'Quay lại', exact: true }).click();
+    assert.match(await panel.locator('#review-note').inputValue(), /Theo dõi hồ sơ/);
+    await preview.click();
+    await page.getByRole('button', { name: 'Ký xem xét', exact: true }).click();
+    await panel.getByText('Đã ký', { exact: true }).waitFor();
+    assert.match(await panel.locator('.monthly-review-status').innerText(), /Quản trị E2E/);
     assert.match(await panel.locator('.monthly-review-signed-conclusion').innerText(), /Cần theo dõi thêm.*Theo dõi hồ sơ NCE/);
     await panel.screenshot({ path: path.join(userDataDir, 'monthly-review-desktop.png') });
     await page.setViewportSize({ width: 800, height: 900 });
     await followup.locator('summary').click();
     await panel.locator('#review-conclusion').selectOption('monitor');
     await panel.locator('#review-note').fill('Nháp chỉ thuộc kỳ này');
-    const previousMonth = Number(ym.slice(5)) === 1 ? 12 : Number(ym.slice(5)) - 1;
-    if (previousMonth === 12) await panel.locator('#review-year').selectOption(String(Number(ym.slice(0, 4)) - 1));
-    await panel.locator('#review-month').selectOption(String(previousMonth));
+    const month = Number(ym.slice(5));
+    if (month === 1) await panel.locator('#review-year').selectOption(String(Number(ym.slice(0, 4)) - 1));
+    await panel.locator('#review-month').selectOption(String(month === 1 ? 12 : month - 1));
     await panel.getByText(/Không có kết quả QC trong tháng/).waitFor();
+    assert.ok(await panel.locator('#review-machine').isDisabled());
+    assert.equal(await panel.locator('#review-machine option').count(), 1);
     assert.equal(await panel.locator('#review-note').inputValue(), '');
     assert.equal(await panel.locator('#review-conclusion').inputValue(), 'ok');
-    assert.equal(await panel.locator('.monthly-review-followup').count(), 0);
+    assert.equal(await panel.locator('.monthly-review-followup li').count(), 0);
     assert.equal(await panel.locator('.monthly-review-signed-conclusion').count(), 0);
-    assert.match(await panel.locator('.monthly-review-status').innerText(), /Chưa ký/);
+    assert.match(await panel.locator('.monthly-review-heading .tag').innerText(), /Chưa ký/);
     await panel.screenshot({ path: path.join(userDataDir, 'monthly-review-narrow-empty.png') });
     console.log(`Ảnh kiểm tra biên bản tháng: ${userDataDir}`);
     assert.deepEqual(errors, []);
@@ -207,16 +226,39 @@ test('in PDF theo từng lần ký, giữ đúng số liệu, NCE và biểu m�
     assert.match(latest.html, /Nhận xét của lần ký thứ hai/);
     assert.match(latest.html, /2 kết quả · 2 dùng thống kê/);
     assert.ok(latest.html.includes(signed.nceId));
+    const excel = panel.getByRole('button', { name: /Xuất Excel/ });
+    const latestExcel = await downloadReportExcel(app, excel, path.join(userDataDir, 'moi-nhat.xlsx'));
+    assert.equal(latestExcel.name, path.basename(latest.filePath, '.pdf') + '.xlsx');
+    const latestText = latestExcel.workbook.worksheets[0].getSheetValues().flat().join(' ');
+    assert.match(latestText, /BM-MOI-02.*Bản đã ký.*2 kết quả · 2 dùng thống kê.*Nhận xét của lần ký thứ hai/);
+    assert.ok(latestText.includes(signed.nceId));
 
     await choices.selectOption(signed.first.id);
     const older = await print(1);
-    assert.match(older.filePath, /-lan-1\.pdf$/);
+    assert.equal(path.basename(older.filePath), 'Biên bản xem xét QC tháng - Lần ký 1 - ' + ym.split('-').reverse().join('-') + '.pdf');
     assert.match(older.html, /Đơn vị trước khi ký/);
     assert.match(older.html, /Mã biểu mẫu: BM-CU-01/);
     assert.match(older.html, /Nhận xét của lần ký đầu/);
     assert.match(older.html, /1 kết quả · 1 dùng thống kê/);
     assert.doesNotMatch(older.html, /Đơn vị sau thay đổi|BM-MOI-02|Nhận xét của lần ký thứ hai|Cần ký lại|Ngày in:/);
     assert.ok(!older.html.includes(signed.nceId));
+    const oldExcel = await downloadReportExcel(app, excel, path.join(userDataDir, 'lan-dau.xlsx'));
+    assert.equal(oldExcel.name, path.basename(older.filePath, '.pdf') + '.xlsx');
+    const oldText = oldExcel.workbook.worksheets[0].getSheetValues().flat().join(' ');
+    assert.match(oldText, /ĐƠN VỊ TRƯỚC KHI KÝ.*BM-CU-01.*1 kết quả · 1 dùng thống kê.*Nhận xét của lần ký đầu.*Người xem xét/);
+    assert.doesNotMatch(oldText, /BM-MOI-02|Ngày in:|Nhận xét của lần ký thứ hai/);
+    assert.ok(!oldText.includes(signed.nceId));
+    await panel.locator('#review-machine').selectOption({ label: 'Máy E2E' });
+    const extract = await print(2);
+    assert.match(path.basename(extract.filePath), /Máy E2E - Lần ký 1/);
+    assert.match(extract.html, /Máy E2E · Trích từ biên bản đã ký/);
+    assert.match(extract.html, /1 kết quả · 1 dùng thống kê/);
+    assert.match(extract.html, /Kết luận xem xét toàn tháng/);
+    assert.ok(!extract.html.includes(signed.nceId));
+    await choices.selectOption(signed.second.id);
+    const current = await print(3);
+    assert.ok(current.html.includes(signed.nceId));
+    assert.match(current.html, /1 hồ sơ NCE, 1 chưa đóng/);
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });

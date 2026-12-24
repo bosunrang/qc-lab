@@ -115,7 +115,8 @@ test('WG11/12: chart and invalidation wiring use the shared run key and all eval
   const page = readWestgardPageSources();
   const subscriptions = [...page.matchAll(/useStoreInvalidation\(\[([^\]]+)\]/g)];
   const evaluations = subscriptions.filter(match => match[1].includes("'qc_points'"));
-  assert.equal(evaluations.length, 2);
+  assert.equal(evaluations.length, 1);
+  assert.match(page, /reloadAnalysis\(\);\s*refreshPrevious\(\);\s*group\.refresh\(\);/);
   for (const subscription of evaluations) for (const table of ['nce_cuts', 'app_meta', 'qc_panels', 'qc_panel_tests', 'lot_transitions']) assert.ok(subscription[1].includes(`'${table}'`));
 });
 
@@ -207,7 +208,7 @@ test('WG17: lý do lần chạy bị loại đọc từ main, không tự dò l�
   // Từ 2026-09-26 hai bảng là MỘT component `WestgardPointTable`, nên nhãn chỉ
   // được gọi ở một chỗ và bảng đó được dùng cho cả hai nơi.
   assert.equal((page.match(/runExclusionLabel\(p\)/g) || []).length, 1, 'nhãn chỉ dựng ở bảng dùng chung');
-  assert.equal((page.match(/<WestgardPointTable /g) || []).length, 2, 'cả bảng lô hiện hành lẫn tab nhóm lô đã dừng đều dùng bảng dùng chung');
+  assert.equal((page.match(/<WestgardPointTable /g) || []).length, 1, 'mọi nhóm lô hiển thị qua cùng một bảng');
   assert.doesNotMatch(page, /candidate\.verdict === 'rej'/, 'không còn vòng dò lại ở renderer');
 });
 

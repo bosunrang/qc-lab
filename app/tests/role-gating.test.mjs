@@ -1,3 +1,4 @@
+import { confirmLock } from './helpers/confirm-lock.mjs';
 // Kiểm chứng end-to-end RANH GIỚI QUYỀN THẬT ở main process: mọi handler
 // ghi phải chặn đúng vai trò, và khi bị chặn thì KHÔNG được đụng vào DB lẫn
 // nhật ký hoạt động (chặn nằm TRƯỚC writeAudit — nếu đảo thứ tự, mỗi lần một
@@ -63,7 +64,7 @@ assertForbidden(entry.voidPoint({ data: { pointId: 'bat-ky', reason: 'Ly do du d
 assertForbidden(sigma.savePeriod({ testId: test.id, period: '2026-09', tea: 10, levels: [{ level: 1, cv: 3 }] }, viewer), 'viewer saveSigmaPeriod');
 assertForbidden(westgard.saveRuleAction(test.id, '1-3s', 'inactive', viewer), 'viewer saveRuleAction');
 assertForbidden(nce.createNce({ data: { source: 'other', description: 'Hồ sơ đào tạo thiếu chữ ký', correction: 'Bổ sung hồ sơ đào tạo', holdResults: false, detectedAt: '2026-09-01', ownerUserId: 'u-tech' } }, viewer), 'viewer createNce');
-assertForbidden(reagent.saveMetadata({ id: comparison.id, data: { reagent: 'Doi ten' } }, viewer), 'viewer saveReagentMetadata');
+assertForbidden(reagent.saveMetadata({ id: comparison.id, expectedVersion: comparison.edit_version, data: { reagent: 'Doi ten' } }, viewer), 'viewer saveReagentMetadata');
 assertForbidden(reagent.removeComparison({ id: comparison.id }, viewer), 'viewer removeReagentComparison');
 assertForbidden(report.lockPeriod({ data: { ym: '2026-09' } }, viewer), 'viewer lockPeriod');
 assertForbidden(report.unlockPeriod({ data: { ym: '2026-09', note: 'Ly do du dai' } }, viewer), 'viewer unlockPeriod');
@@ -92,7 +93,7 @@ assertForbidden(config.saveInstrument({ data: { name: 'May la' } }, unknown), 'v
 const techPoint = entry.addPoint({ data: { testId: test.id, level: 1, date: '2026-09-01', val: 5, runId: 'r1' } }, tech);
 assert.equal(techPoint.ok, true, 'KTV phai them duoc diem QC');
 assert.equal(sigma.savePeriod({ testId: test.id, period: '2026-09', tea: 10, levels: [{ level: 1, cv: 3 }] }, tech).ok, true, 'KTV phai luu duoc ky Sigma');
-assert.equal(reagent.saveMetadata({ id: comparison.id, data: { reagent: 'KTV sua ten' } }, tech).ok, true, 'KTV phai sua duoc so sanh hoa chat');
+assert.equal(reagent.saveMetadata({ id: comparison.id, expectedVersion: comparison.edit_version, data: { reagent: 'KTV sua ten' } }, tech).ok, true, 'KTV phai sua duoc so sanh hoa chat');
 db.prepare("INSERT INTO users(id,username,name,role,active) VALUES ('u-tech','ktv','Ky thuat vien','technician',1)").run();
 const techNce = nce.createNce({ data: { source: 'other', description: 'Hồ sơ đào tạo thiếu chữ ký', correction: 'Bổ sung hồ sơ đào tạo', holdResults: false, detectedAt: '2026-09-01', ownerUserId: 'u-tech' } }, tech);
 assert.equal(techNce.ok, true, 'KTV phai lap duoc ho so NCE');
@@ -117,7 +118,7 @@ assert.equal(westgard.listRuleSettings().find((rule) => rule.id === '1-2s').on, 
 
 // ── 5) admin: làm được cả 2 nhóm ──────────────────────────────────────────
 assert.equal(config.saveTestLevel({ testId: test.id, data: { level: 1, mean: 5, sd: 0.2, qcLotId: operational.lotIds[0] } }, admin).ok, true, 'admin phai luu duoc Mean/SD');
-assert.equal(report.lockPeriod({ data: { ym: '2026-10', acknowledge: true } }, admin).ok, true, 'admin phai khoa duoc ky bao cao');
+assert.equal(confirmLock(report, { ym: '2026-10' }, admin).ok, true, 'admin phai khoa duoc ky bao cao');
 assert.equal(westgard.saveRuleSetting('1-2s', false, admin).ok, true, 'admin phai tat duoc luat chung');
 assert.equal(westgard.resetRuleSettings(admin).ok, true, 'admin phai khoi phuc duoc luat chung');
 assert.equal(settings.saveLabProfile({ data: { name: 'Khoa Xet nghiem' } }, admin).ok, true, 'admin phai luu duoc ho so PXN');

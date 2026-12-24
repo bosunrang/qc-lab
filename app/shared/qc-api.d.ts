@@ -28,6 +28,7 @@ export interface LisQueueRecord {
 }
 
 export interface Instrument {
+  edit_version: string;
   id: string;
   name: string;
   manufacturer: string;
@@ -232,7 +233,7 @@ export interface ActivityEntry {
   hash: string;
 }
 
-export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string } };
+export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string; reviewKey?: string } };
 
 export interface ActivityQuery {
   query?: string; from?: string; to?: string; page?: number; pageSize?: number;
@@ -249,7 +250,8 @@ export interface ActivityPage {
 }
 
 export interface ActivityArchivePreview {
-  months: number;
+  previewId: string;
+  months: 12 | 24 | 36;
   cutoffIso: string;
   removedCount: number;
   retainedCount: number;
@@ -442,9 +444,17 @@ export interface RuleSetting { id: string; desc: string; on: boolean; custom: bo
 /** Một xét nghiệm chỉ xuất hiện một lần trong mỗi nhóm, dù có nhiều mức QC. */
 export interface ArchivedGroupTest { group_id: string; id: string; label: string }
 
-/** Phân tích Westgard cho một lô thuộc nhóm lô đã dừng/lưu trữ. Kết quả được
- * tính lại theo bộ luật đang bật, dùng Mean/SD đã chốt của lô thay vì
- * Mean/SD hiện hành của mức. */
+/** Nhóm lô của một xét nghiệm. Nhóm vận hành dùng kết quả từ analyzeLevel.
+ * Khi một lô thuộc nhiều nhóm, bỏ các điểm gắn với lần chạy của nhóm khác. */
+export interface WestgardLotScope {
+  options: IqcReportLotGroup[];
+  selectedId: string;
+  lotIds: string[];
+  excludedPointIds: string[];
+  blocks: ArchivedBlock[];
+}
+
+/** Phân tích theo dải đã chốt của lô cũ hoặc dải ứng viên của lô song song. */
 export interface ArchivedBlock {
   level: number; lotId: string; lotNo: string; mean: number; sd: number; analysis: LevelAnalysis;
 }
@@ -670,6 +680,7 @@ export interface ReagentComparisonResult {
   passScreen: boolean; level: 'ok' | 'mid' | 'no';
 }
 export interface ReagentComparisonView {
+  edit_version: string;
   id: string; reagent: string; lot_old: string; lot_new: string; date: string; operator: string;
   sample_type: string; unit: string; bias_target: number | null; alpha: number | null;
   coverage_confirmed: 0 | 1; extra_json: string; rows_json: string;
@@ -677,6 +688,7 @@ export interface ReagentComparisonView {
 }
 
 export interface PublicUser {
+  edit_version: string;
   id: string; username: string; name: string; initials: string; role: 'admin' | 'technician' | 'viewer';
   /** Quyền theo từng trang. `null` = KHÔNG thu hẹp, tài
    * khoản xem đủ các thẻ của vai trò. Mảng rỗng không bao giờ được lưu —
@@ -718,6 +730,7 @@ export interface ExportTableInput {
 export type ReportTemplateSettings = Record<ReportFormKind, ReportForm>;
 /** Một dòng biên bản xem xét QC tháng: một xét nghiệm × mức × lô (GV4 mục 2). */
 export interface QcMonthlyReviewRow {
+  instrument_id?: string; instrument_serial?: string;
   test_id: string; test_name: string; instrument_name: string; unit: string; decimal_places: number; level: number; lot: string;
   n: number; accepted: number; rejected: number; unevaluated: number;
   mean: number | null; sd: number | null; cv: number | null;
@@ -726,20 +739,23 @@ export interface QcMonthlyReviewRow {
   /** Điểm đã huỷ trong tháng; trong đó thuộc lần chạy bị loại. */
   voided: number; voided_rejected: number;
 }
-export interface QcMonthlyReviewNce { nce_id: string; test_name: string; status: string; error_class: string; detected_at: string }
+export interface QcMonthlyReviewNce { instrument_id?: string; instrument_serial?: string; nce_id: string; test_name: string; instrument_name?: string; status: string; error_class: string; detected_at: string }
 export type QcReviewConclusion = 'ok' | 'monitor' | 'action';
 export interface QcMonthlyReviewSignature {
   id: string; ym: string; conclusion: QcReviewConclusion; note: string;
   reviewer_name: string; reviewer_username: string; reviewed_at: string;
 }
 export interface QcMonthlyReviewData {
+  /** Lần chạy còn tồn ngay lúc lập biên bản. Các bản cũ chỉ lưu tóm tắt. */
+  pending_runs?: { test_id: string; test_name: string; instrument_id: string; instrument_name: string; date: string; run_id: string }[];
   ym: string; rows: QcMonthlyReviewRow[]; nce: QcMonthlyReviewNce[];
+  /** Bản ký cũ chưa tách số lần chạy bị loại và việc còn tồn theo máy. */
+  machine_summaries?: { instrument_id?: string; instrument_serial?: string; instrument_name: string; rejected_runs: number; open_items: string }[];
   totals: { points: number; accepted: number; rejected: number; rejected_runs: number; voided: number; voided_rejected: number; nce: number; nce_open: number };
   /** Việc còn tồn của kỳ (lần chạy bị loại chưa có NCE, NCE chưa đóng); rỗng nếu không còn. */
   open_items: string;
 }
 export interface QcMonthlyReview extends QcMonthlyReviewData {
-  /** Lần chạy cần lập hồ sơ, tách khỏi danh sách NCE đã có. */
   unreviewed_runs: string;
   /** Các lần ký, cũ trước; lần cuối là kết luận hiện hành. */
   signatures: QcMonthlyReviewSignature[];
@@ -1084,7 +1100,7 @@ export interface QcApi {
   createUser(input: { data: { username: string; name: string; initials?: string; role: string; password: string; pagePerms?: string[]; capabilities?: string[] } }): Promise<IpcResult<PublicUser>>;
   /** Main tự tính mã viết tắt. Bỏ qua danh sách quyền để giữ nguyên khi sửa tên.
    * Chuyển sang vai trò chỉ xem luôn thu hồi quyền nghiệp vụ. */
-  updateUser(input: { id: string; data: { name: string; role: string; active: boolean; initials?: string; pagePerms?: string[]; capabilities?: string[] } }): Promise<IpcResult<PublicUser>>;
+  updateUser(input: { id: string; expectedVersion: string; data: { active: boolean } | { name: string; role: string; active: boolean; initials?: string; pagePerms?: string[]; capabilities?: string[] } }): Promise<IpcResult<PublicUser>>;
   /** Cấp/thu quyền NCE cho một tài khoản (chỉ quản trị viên). */
   setUserNceCapabilities(input: { id: string; capabilities: string[] }): Promise<IpcResult<PublicUser>>;
   deleteUser(input: { id: string }): Promise<IpcResult<{ id: string }>>;
@@ -1096,7 +1112,7 @@ export interface QcApi {
   setAvatar(input: { data: { dataUrl: string } }): Promise<IpcResult<{ avatar: string }>>;
   clearAvatar(): Promise<IpcResult<{ avatar: string }>>;
   listInstruments(): Promise<Instrument[]>;
-  saveInstrument(input: { id?: string; data: InstrumentDraft }): Promise<IpcResult<Instrument>>;
+  saveInstrument(input: { id?: string; expectedVersion?: string; data: InstrumentDraft }): Promise<IpcResult<Instrument>>;
   removeInstrument(input: { id: string }): Promise<IpcResult<{ id: string }>>;
   listTests(): Promise<Test[]>;
   saveTest(input: { id?: string; data: TestDraft }): Promise<IpcResult<Test>>;
@@ -1171,7 +1187,7 @@ export interface QcApi {
   previewArchiveActivity(input: { data: { months: 12 | 24 | 36 } }): Promise<IpcResult<ActivityArchivePreview>>;
   exportActivityCsv(input: { query?: string; from?: string; to?: string }): Promise<IpcResult<string>>;
   verifyActivityChainNow(): Promise<IpcResult<{ ok: boolean; checked: number; unhashed: number; brokenIndex: number; reason: string }>>;
-  archiveActivity(input: { data: { months: 12 | 24 | 36 } }): Promise<IpcResult<{ removedCount: number; retainedCount: number; cutoffIso: string }>>;
+  archiveActivity(input: { data: { previewId: string; months: 12 | 24 | 36 } }): Promise<IpcResult<{ removedCount: number; retainedCount: number; cutoffIso: string }>>;
   queryPoints(testId: string, level: number): Promise<QcPointView[]>;
   getEntryWindow(testId: string, request: EntryWindowRequest): Promise<EntryWindow>;
   getMachineQcDay(instrumentId: string, date: string): Promise<MachineQcPoint[]>;
@@ -1209,6 +1225,7 @@ export interface QcApi {
   saveRuleSetting(ruleId: string, on: boolean): Promise<IpcResult<{ ruleId: string; on: boolean }>>;
   resetRuleSettings(levelCount?: number): Promise<IpcResult<RuleSetting[]>>;
   listArchivedBlocks(testId: string, groupId: string): Promise<ArchivedBlock[]>;
+  getWestgardLotScope(testId: string, scopeId: string): Promise<WestgardLotScope>;
   /** Bỏ trống mã nhóm để lọc theo máy trên toàn bộ nhóm đã dừng hoặc lưu trữ. */
   listArchivedGroupTests(groupId?: string): Promise<ArchivedGroupTest[]>;
   /** Chuỗi lô cũ của từng mức đang vận hành — công tắc "Xem lô cũ" trên trang
@@ -1282,8 +1299,8 @@ export interface QcApi {
   commitInventoryImport(input: InventoryRequest & InventoryImport): Promise<IpcResult<InventoryReview>>;
   listReagentComparisons(): Promise<ReagentComparisonView[]>;
   createReagentComparison(input: { data: { name?: string; unit?: string } }): Promise<IpcResult<ReagentComparisonView>>;
-  saveReagentMetadata(input: { id: string; data: { reagent?: string; lotOld?: string; lotNew?: string; date?: string; operator?: string; sampleType?: string; unit?: string; biasTarget?: number; alpha?: number; coverageConfirmed?: boolean } }): Promise<IpcResult<ReagentComparisonView>>;
-  saveReagentRows(input: { id: string; rows: [string, string][] }): Promise<IpcResult<ReagentComparisonView>>;
+  saveReagentMetadata(input: { id: string; expectedVersion: string; data: { reagent?: string; lotOld?: string; lotNew?: string; date?: string; operator?: string; sampleType?: string; unit?: string; biasTarget?: number; alpha?: number; coverageConfirmed?: boolean } }): Promise<IpcResult<ReagentComparisonView>>;
+  saveReagentRows(input: { id: string; expectedVersion: string; rows: [string, string][] }): Promise<IpcResult<ReagentComparisonView>>;
   removeReagentComparison(input: { id: string }): Promise<IpcResult<{ id: string }>>;
   /** "Chọn nhanh" người thực hiện/loại mẫu — 1 danh sách CHUNG cho toàn app
    * (không gắn theo phép so sánh), lưu ở `app_meta`. */
@@ -1307,7 +1324,7 @@ export interface QcApi {
   getQcMonthlyReview(ym: string): Promise<QcMonthlyReview>;
   getQcMonthlyReviewSignedCopy(ym: string, signatureId: string): Promise<IpcResult<QcMonthlyReviewSignedCopy>>;
   signQcMonthlyReview(input: { data: { ym: string; expectedReview?: string; conclusion: QcReviewConclusion; note?: string } }): Promise<IpcResult<QcMonthlyReviewSignature>>;
-  lockPeriod(input: { data: { ym: string; note?: string; acknowledge?: boolean } }): Promise<IpcResult<PeriodLockRow>>;
+  lockPeriod(input: { data: { ym: string; note?: string; acknowledge?: boolean; reviewKey?: string } }): Promise<IpcResult<PeriodLockRow>>;
   unlockPeriod(input: { data: { ym: string; note: string } }): Promise<IpcResult<{ ym: string }>>;
   listIqcReportLotGroups(testId: string): Promise<IqcReportLotGroup[]>;
   queryIqcReport(input: { testId: string; from: string; to: string; withNce: boolean; lotGroupId?: string }): Promise<{ points: ReportPointRow[]; nce: ReportNceRow[] | null }>;

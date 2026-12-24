@@ -1,5 +1,5 @@
 import { XLSX_COLOR } from '../../../main/domain/report-palette';
-import { inventorySheets } from '../../../main/domain/inventory-excel-names';
+import { inventorySheets } from '../../../main/domain/inventory-report-names';
 import ExcelJS, { type Row, type Worksheet } from 'exceljs';
 import type { InventoryCount, InventoryItem, LabProfile } from '../../../shared/qc-api';
 import type { ControlReport } from './control-report';

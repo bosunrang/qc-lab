@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import type { InventoryData, InventoryItem, InventoryVoucher } from '../../../shared/qc-api';
 import { availableStock, countLocks, isStockAdjustment, stockKinds, stockLedger } from '../../../main/domain/inventory';
 import { uid } from '../../../main/domain/text-utils';
-import { inventoryExcelFilename, inventorySheets } from '../../../main/domain/inventory-excel-names';
+import { reportFilenames } from '../../lib/report-filenames';
+import { inventorySheets } from '../../../main/domain/inventory-report-names';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { RowActionIcon } from '../../components/RowActionButton';
 import { confirmDialog, errorDialog } from '../../state/dialog-store';
@@ -83,7 +84,7 @@ export function StockCard({ data, item, initialLotId, initial, close, detail }: 
           {data.lots.filter(l => l.item_id === item.id).map(l => <option key={l.id} value={l.id}>Lô {l.lot || '—'}</option>)}</select>
         <PeriodPicker period={p} today={data.today} change={set} />
         <Exports buildSheet={buildSheet} disabled={!entries.length} sheetName={inventorySheets.card}
-          excelFilename={inventoryExcelFilename(inventorySheets.card,p,item.name)} />
+          files={reportFilenames(inventorySheets.card,p,item.name)} />
       </div>
       <StockTable key={lotId + periodLabel(p)} variant="stock-ledger" headers={headers} rows={rows} unit="giao dịch"
         empty={valid ? 'Không có biến động trong kỳ.' : 'Kiểm tra khoảng ngày.'} />

@@ -87,6 +87,7 @@ const api = {
   saveRuleSetting: (ruleId: string, on: boolean) => ipcRenderer.invoke('westgard:saveRuleSetting', ruleId, on),
   resetRuleSettings: (levelCount?: number) => ipcRenderer.invoke('westgard:resetRuleSettings', levelCount),
   listArchivedBlocks: (testId: string, groupId: string) => ipcRenderer.invoke('westgard:listArchivedBlocks', testId, groupId),
+  getWestgardLotScope: (testId, scopeId) => ipcRenderer.invoke('westgard:getLotScope', testId, scopeId),
   listArchivedGroupTests: (groupId?: string) => ipcRenderer.invoke('westgard:listArchivedGroupTests', groupId),
   listPreviousLotBlocks: (testId: string) => ipcRenderer.invoke('westgard:listPreviousLotBlocks', testId),
   listPreviousLotLevels: (testId) => ipcRenderer.invoke('westgard:listPreviousLotLevels', testId),

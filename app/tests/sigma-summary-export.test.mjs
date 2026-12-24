@@ -178,7 +178,9 @@ test('xuất Sigma phân biệt báo cáo kỳ, bảng dữ liệu thô và so s
   assert.match(exporter, /BÁO CÁO THEO DÕI SIX SIGMA/);
   assert.match(exporter, /SO SÁNH CÁC KỲ/);
   assert.match(exporter, /const sheetName = onePeriod \? `Kỳ \$\{displayedPeriod\.replace\('\/', '-'\)\}` : 'So sánh các kỳ'/);
-  assert.match(exporter, /Báo cáo Six Sigma - Kỳ \$\{displayedPeriod\.replace\('\/', '-'\)\}\.xlsx/);
+  assert.ok(exporter.includes('sigmaFilenames(input.test.name, periods, input.mode, input.instrumentName).xlsx'));
+  assert.ok(page.includes("sigmaFilenames(test.name, [period], 'period', instrumentName).pdf"));
+  assert.ok(page.includes("sigmaFilenames(test.name, periods, 'comparison', instrumentName).pdf"));
   assert.doesNotMatch(exporter, /sheet\.autoFilter/);
   assert.match(exporter, /import \{ XLSX_COLOR \} from .*report-palette/);
   assert.match(exporter, /size: 10, bold: true, color: \{ argb: XLSX_COLOR\.paper \}.*fgColor: \{ argb: XLSX_COLOR\.sigmaHead \}/);

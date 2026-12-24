@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { InventoryVoucher } from '../../../shared/qc-api';
-import { inventoryExcelFilename, inventorySheets } from '../../../main/domain/inventory-excel-names';
+import { reportFilenames } from '../../lib/report-filenames';
+import { inventorySheets } from '../../../main/domain/inventory-report-names';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { SpreadsheetIcon } from '../../components/BtnIcons';
 import { PrintIcon } from '../../components/PrintIcon';
@@ -79,13 +80,13 @@ export function ControlReportDrawer({ identity, entries, period, query, vouchers
     try {
       const current = await loadPrintIdentity('vtth');
       const report = makeControlReport(current,chosen,{room,kind,operator,useIssueDate,notes});
+      const files = reportFilenames(inventorySheets.control, period);
       if (format === 'pdf') {
-        const file = 'Sổ kiểm soát VTTH - ' + (period.from && period.from !== period.to ? period.from + ' - ' : '') + period.to;
-        const message = await printHtmlToPdf(controlPrint(report),file + '.pdf',{pageNumbers:true});
+        const message = await printHtmlToPdf(controlPrint(report),files.pdf,{pageNumbers:true});
         if (message) throw new Error(message);
       } else {
         const { buildControlExcel } = await import('./inventory-excel');
-        downloadBlob(await buildControlExcel(report),inventoryExcelFilename(inventorySheets.control,period));
+        downloadBlob(await buildControlExcel(report),files.xlsx);
       }
     } catch (e) {
       await errorDialog(e instanceof Error ? e.message : 'Không tạo được tệp báo cáo.',{title:'Chưa xuất được sổ kiểm soát'});

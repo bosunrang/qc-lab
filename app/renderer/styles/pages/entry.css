@@ -103,6 +103,7 @@ button.entry-tree-expand{display:none;position:absolute;left:-14px;top:18px;z-in
 .qc-value-cell.warn{border-color:var(--warning-border);background:var(--warning-surface);color:var(--warning-text);}
 .qc-value-cell.rej{border-color:var(--danger-border);background:var(--danger-surface);color:var(--danger-text);}
 .qc-run-slot{padding:0;display:grid;justify-items:center;gap:var(--space-0-5);}
+.qc-run-slot .qc-exclusion{color:var(--danger-text);}
 .qc-run-slot small{color:var(--text-tertiary);font-size:var(--table-note-size);font-weight:var(--table-note-weight);line-height:var(--leading-display);text-align:center;display:block;white-space:nowrap;}
 /* Chừa chỗ cho viền chọn ở cả hai mép, kể cả khi tự cuộn đến một lần chạy. */
 .qc-run-grid{display:flex;align-items:flex-start;justify-content:safe center;max-width:100%;padding:var(--space-0-5);scroll-padding-inline:var(--space-0-5);overflow-x:auto;gap:var(--space-1-5);}

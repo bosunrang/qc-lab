@@ -114,8 +114,8 @@ test('mỗi kênh chỉ đăng ký một lần, và handler IPC chạy bằng ph
   addTech(db);
   const handlers = new Map();
   registerIpcOperations({ handle: (channel, fn) => handlers.set(channel, fn) }, tables, sessionContext(() => session.get()));
-  assert.equal(handlers.size, 185);
-  for (const channel of ['clock:businessDay', 'westgard:printForm', 'reagent:printForm', 'report:queryIqcReport', 'config:saveTargetMatrix']) assert.ok(handlers.has(channel), channel);
+  assert.equal(handlers.size, 186);
+  for (const channel of ['clock:businessDay', 'westgard:getLotScope', 'westgard:printForm', 'reagent:printForm', 'report:queryIqcReport', 'config:saveTargetMatrix']) assert.ok(handlers.has(channel), channel);
   assert.ok(![...handlers.keys()].some(channel => channel.startsWith('method:')));
 
   const signedOut = await handlers.get('nce:create')({}, NCE_INPUT);
@@ -144,7 +144,7 @@ test('máy trạm LAN chỉ nhập liệu: danh sách mở là tường minh', (
     'getLicenseStatus', 'getLisSettings', 'getLoginBrand', 'getMachineQcDay', 'getNce', 'getNceConfig', 'getQcMonthlyReview', 'getQcMonthlyReviewSignedCopy', 'getRangeCandidate',
     // Ngoại kiểm (2026-10-28): nhập kết quả là nhập liệu của KTV, cùng nhóm với NCE.
     // Máy trạm được lấy từng mẫu khi có quyền vào đúng trang nghiệp vụ.
-    'getReagentPrintForm', 'getReportTemplateSettings', 'getSigmaEqaBias', 'getSoftwareUpdateStatus', 'getStorageInfo', 'getVoidPointAssessment', 'getWestgardPrintForm', 'hasAnyUsers', 'importEqaRound', 'importLisResult',
+    'getReagentPrintForm', 'getReportTemplateSettings', 'getSigmaEqaBias', 'getSoftwareUpdateStatus', 'getStorageInfo', 'getVoidPointAssessment', 'getWestgardLotScope', 'getWestgardPrintForm', 'hasAnyUsers', 'importEqaRound', 'importLisResult',
     'listArchivedBlocks', 'listArchivedGroupTests', 'listEntryHistoryPoints', 'listEqaAssignees', 'listEqaAttention', 'listEqaCorrective', 'listEqaPrograms', 'listEqaRounds', 'listEqaSchedule', 'listInstruments',
     'listIqcReportLotGroups', 'listLotGroups', 'listLotTransitions', 'listLots', 'listNce', 'listNceQueue', 'listNceUsers',
     'listPanels', 'listParallelEntryColumns', 'listPeriodLocks', 'listPlannedTargets',

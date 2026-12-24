@@ -173,15 +173,14 @@ export function StockTable({ headers, rows = emptyRows, unit, empty, active = -1
 }
 
 export type Sheet = { title: string; subtitle: string; headers: string[]; rows: (string | number)[][]; usage?: boolean; signatures?: string[] };
-export function Exports({ buildSheet, disabled, sheetName, excelFilename }: {
-  buildSheet: () => Sheet; disabled: boolean; sheetName: string; excelFilename: string;
+export function Exports({ buildSheet, disabled, sheetName, files }: {
+  buildSheet: () => Sheet; disabled: boolean; sheetName: string; files: { xlsx: string; pdf: string };
 }) {
   async function run(print: boolean) {
     try {
       const sheet = buildSheet();
-      const file = sheet.title.replace(/[<>:"/\\|?*]/g, '-').slice(0,110);
-      const message = print ? await printHtmlToPdf(await inventoryPrint(sheet), file + '.pdf', { pageNumbers: true })
-        : await exportTableXlsx(sheetName, ['STT',...sheet.headers], sheet.rows.map((r,i) => [i + 1,...r]), excelFilename);
+      const message = print ? await printHtmlToPdf(await inventoryPrint(sheet), files.pdf, { pageNumbers: true })
+        : await exportTableXlsx(sheetName, ['STT',...sheet.headers], sheet.rows.map((r,i) => [i + 1,...r]), files.xlsx);
       if (message) await errorDialog(message, { title: 'Chưa xuất được báo cáo' });
     } catch (e) { await errorDialog((e as Error).message, { title: 'Chưa xuất được báo cáo' }); }
   }

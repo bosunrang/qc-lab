@@ -2,7 +2,7 @@ import type { Cell } from 'exceljs';
 import type { InventoryImport } from '../../shared/qc-api';
 import { checkedWorkbookBytes } from './workbook-bytes';
 import { checkStock, stockText } from './inventory';
-import { inventorySheets, journalNames, journalTitle } from './inventory-excel-names';
+import { inventorySheets, journalNames, journalTitle } from './inventory-report-names';
 
 // Giữ khả năng đọc danh mục cũ và chặn sổ kèm giao dịch ở cả hai mẫu.
 const sheetKey = (name: string) => name.trim().normalize('NFC').toLowerCase();

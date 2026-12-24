@@ -79,7 +79,20 @@ for (const e of relinked) {
 }
 assert.equal(verifyChainNow().ok, true, 'chuoi phai van hop le sau khi noi lai voi dong cu chen dau');
 
-const archived = audit.archive({ data: { months: 12 } }, actor);
+const request = () => audit.previewArchive({ data: { months: 12 } }, actor).data;
+const obsolete = request();
+// Chặn cả khi cùng số lượng nhưng một dòng trong đoạn đã xuất thay đổi.
+const first = db.prepare('SELECT id,detail FROM activity ORDER BY seq LIMIT 1').get();
+db.prepare('UPDATE activity SET detail=? WHERE id=?').run('Đã thay đổi', first.id);
+assert.equal(audit.archive({ data: { months: 12, previewId: obsolete.previewId } }, actor).error.code, 'stale');
+db.prepare('UPDATE activity SET detail=? WHERE id=?').run(first.detail, first.id);
+const fresh = request();
+const confirmArchive = previewId => audit.archive({ data: { months: 12, previewId } }, actor);
+assert.equal(confirmArchive(obsolete.previewId).error.code, 'stale');
+assert.equal(confirmArchive(undefined).error.code, 'stale');
+const archived = confirmArchive(fresh.previewId);
+assert.equal(archived.data.cutoffIso, fresh.cutoffIso);
+assert.equal(confirmArchive(fresh.previewId).error.code, 'stale');
 assert.equal(archived.ok, true);
 assert.equal(archived.data.removedCount, 1, 'chi dong 3 nam truoc moi cu hon 12 thang');
 const afterArchiveVerify = verifyChainNow();
@@ -105,7 +118,7 @@ assert.equal(allOldPreview.ok, true);
 assert.equal(allOldPreview.data.removedCount, allOldRelinked.length);
 assert.equal(allOldPreview.data.retainedCount, 0);
 assert.match(allOldPreview.data.csv, /PrevHash,Hash/);
-const allOldArchived = audit.archive({ data: { months: 12 } }, actor);
+const allOldArchived = confirmArchive(allOldPreview.data.previewId);
 assert.equal(allOldArchived.ok, true);
 assert.equal(allOldArchived.data.retainedCount, 0);
 assert.equal(verifyChainNow().ok, true, 'cat het log phai khoi dau chuoi hash moi hop le');

@@ -1,3 +1,4 @@
+import { confirmLock } from './helpers/confirm-lock.mjs';
 // Quy tắc bắt buộc của mọi cổng ghi: kiểm quyền → kiểm dữ liệu → transaction
 // → writeAudit() → notifyChanged(). Trước 2026-09-25 các handler tài khoản,
 // NCE, so sánh hoá chất, khoá kỳ, hồ sơ đơn vị, LIS và lưu trữ nhật ký ghi dữ
@@ -84,7 +85,7 @@ test('tài khoản: tạo, sửa, đặt lại mật khẩu, xoá đều nguyên
   const actor = { ...admin, userId: boot.data.id };
   const user = (await auth.createUser({ data: { username: 'ktv1', name: 'Nguyễn Văn A', role: 'technician', password: 'ktv-pass-123' } }, actor)).data;
   await assertAtomicAsync(db, ['users'], 'createUser', () => auth.createUser({ data: { username: 'ktv2', name: 'Trần B', role: 'technician', password: 'ktv-pass-123' } }, actor));
-  assertAtomic(db, ['users'], 'updateUser', () => auth.updateUser({ id: user.id, data: { name: 'Tên mới', role: 'technician', active: true } }, actor));
+  assertAtomic(db, ['users'], 'updateUser', () => auth.updateUser({ id: user.id, expectedVersion: user.edit_version, data: { name: 'Tên mới', role: 'technician', active: true } }, actor));
   await assertAtomicAsync(db, ['users'], 'resetPassword', () => auth.resetPassword({ id: user.id, data: { newPassword: 'mat-khau-moi-9' } }, actor));
   assertAtomic(db, ['users'], 'deleteUser', () => auth.deleteUser({ id: user.id }, actor));
 });
@@ -145,12 +146,12 @@ test('so sánh hoá chất, khoá kỳ, hồ sơ đơn vị, LIS đều nguyên 
   const comparison = reagent.createComparison({ data: { name: 'Glucose' } }, admin).data;
   reagent.createComparison({ data: { name: 'Ure' } }, admin);
   assertAtomic(db, ['reagent_tests'], 'reagent.create', () => reagent.createComparison({ data: { name: 'Mới' } }, admin));
-  assertAtomic(db, ['reagent_tests'], 'reagent.saveRows', () => reagent.saveRows({ id: comparison.id, rows: [['1', '2']] }, admin));
+  assertAtomic(db, ['reagent_tests'], 'reagent.saveRows', () => reagent.saveRows({ id: comparison.id, expectedVersion: comparison.edit_version, rows: [['1', '2']] }, admin));
   assertAtomic(db, ['reagent_tests'], 'reagent.remove', () => reagent.removeComparison({ id: comparison.id }, admin));
   assertAtomic(db, ['app_meta'], 'reagent.addQuickValue', () => reagent.addQuickListValue({ type: 'operator', value: 'KTV A' }, admin));
 
-  assertAtomic(db, ['period_locks'], 'report.lockPeriod', () => report.lockPeriod({ data: { ym: '2026-03', note: 'chốt kỳ', acknowledge: true } }, admin));
-  report.lockPeriod({ data: { ym: '2026-04', note: 'chốt kỳ', acknowledge: true } }, admin);
+  assertAtomic(db, ['period_locks'], 'report.lockPeriod', () => confirmLock(report, { ym: '2026-03', note: 'chốt kỳ' }, admin));
+  confirmLock(report, { ym: '2026-04', note: 'chốt kỳ' }, admin);
   assertAtomic(db, ['period_locks'], 'report.unlockPeriod', () => report.unlockPeriod({ data: { ym: '2026-04', note: 'mở lại để sửa' } }, admin));
 
   assertAtomic(db, ['lab'], 'settings.saveLabProfile', () => settings.saveLabProfile({ data: { name: 'Khoa Xét nghiệm', dept: '', address: '', brandTitle: 'QC Lab', brandSub: '' } }, admin));
@@ -169,7 +170,7 @@ test('lưu trữ nhật ký: xoá, dời anchor và ghi dòng giải thích là 
   const audit = createAuditHandlers(db);
   const insert = db.prepare("INSERT INTO activity(id,seq,ts,user,username,user_id,role,type,detail,target,client_id,prev_hash,hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)");
   for (let i = 1; i <= 3; i += 1) insert.run(`old-${i}`, i, '2020-01-0' + i + 'T00:00:00.000Z', 'x', 'x', 'x', 'admin', 'Cũ', '', '', 'c', '', '');
-  assertAtomic(db, ['app_meta'], 'audit.archive', () => audit.archive({ data: { months: 12 } }, admin));
+  assertAtomic(db, ['app_meta'], 'audit.archive', () => audit.archive({ data: { months: 12, previewId: audit.previewArchive({ data: { months: 12 } }, admin).data.previewId } }, admin));
 });
 
 test('chuyển lô: hồ sơ, cascade và nhật ký là một đơn vị', () => {

@@ -35,7 +35,8 @@
 .report-daily{container:daily-report / inline-size;}
 .report-filter-grid{
   display:grid;align-items:start;gap:var(--field-gap);
-  grid-template-columns:minmax(148px,1fr) minmax(156px,1.1fr) minmax(196px,1.5fr) minmax(240px,2fr) repeat(2,minmax(160px,1fr));
+  grid-template-columns:minmax(148px,1fr) minmax(156px,1.1fr) minmax(196px,1.5fr)
+    minmax(240px,2.44fr) repeat(2,minmax(150px,.78fr));
 }
 .report-filter-grid .search-select input:not(:focus),.report-filter-grid select{text-overflow:ellipsis;}
 @container daily-report (max-width:1170px){
@@ -129,7 +130,6 @@
    đứng đầu khung thì sát tiêu đề như mọi khung lọc khác. */
 .report-lock-controls:first-child{margin-top:0;}
 
-.monthly-review-print-choice{grid-column:1/-1;max-width:420px;}
 
 .report-lock-action{
   display:flex;
@@ -194,52 +194,113 @@
   .report-template-action{margin:0;}
 }
 /* Biên bản xem xét QC tháng (GV4 mục 2). */
-.monthly-review-followup{overflow:hidden;margin:var(--space-3) 0;border:1px solid var(--surface-border);border-radius:var(--radius-sm);}
-.monthly-review-followup>summary{background:var(--surface-section-header);display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2) var(--space-3);padding:var(--space-3);cursor:pointer;list-style:none;font-size:var(--title-sub);font-weight:var(--title-sub-weight);}
-.monthly-review-followup>summary::-webkit-details-marker{display:none;}
-.monthly-review-followup>summary::after{content:'+';margin-left:auto;color:var(--text-tertiary);font-size:var(--text-md);}
-.monthly-review-followup[open]>summary{border-bottom:1px solid var(--surface-divider);}
-.monthly-review-followup[open]>summary::after{content:'−';}
-.monthly-review-followup-meta{color:var(--text-tertiary);font-size:var(--text-sm);font-weight:var(--weight-normal);}
-.monthly-review-followup-body{padding:0 var(--space-3) var(--space-3);}
-.monthly-review-pending{margin:var(--space-3) 0 0;overflow-wrap:anywhere;color:var(--warning-text);font-size:var(--text-sm);line-height:var(--leading-body);}
-.monthly-review-nce-list{margin:0;padding:0;list-style:none;}
-.monthly-review-nce-list>li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,1fr);gap:var(--space-3);padding:var(--space-2) 0;font-size:var(--text-sm);overflow-wrap:anywhere;}
-.monthly-review-nce-list>li+li{border-top:1px solid var(--surface-divider);}
-.monthly-review-nce-list>li>span:last-child{color:var(--text-tertiary);text-align:right;}
-.monthly-review-table-wrap{container:qc-wide-table / inline-size;width:100%;overflow-x:auto;margin:var(--space-3) 0 var(--space-2);}
-.monthly-review-table{width:100%;}
-.monthly-review-table th{white-space:nowrap;}
-.monthly-review-table th,.monthly-review-table td{text-align:center;}
-.monthly-review-table tbody:not(:last-child) tr:last-child td{border-bottom:1px solid var(--surface-divider);}
-/* Ô gộp có thể chạm đáy bảng dù không nằm ở hàng cuối trong DOM.
-   Bỏ viền riêng của các ô này để không chồng lên viền ngoài bảng. */
-.monthly-review-table td[data-table-bottom]{border-bottom:none;}
-.monthly-review-table td.num{white-space:nowrap;}
-.monthly-review-table td.monthly-review-attention{background:var(--warning-surface);color:var(--warning-text);}
-/* Ưu tiên giữ tên máy và lô trên một dòng. Khi hẹp có thể ngắt tên dài,
-   vẫn giữ nguyên các cột số và chỉ cuộn bên trong bảng khi cần. */
-.monthly-review-table td[data-column="0"],.monthly-review-table td[data-column="2"],.monthly-review-table td[data-column="3"]{white-space:nowrap;}
-.monthly-review-table th:nth-child(2){min-width:200px;}
-@container qc-wide-table (max-width:1260px){
-  .monthly-review-table{min-width:960px;}
-  .monthly-review-table th{white-space:normal;}
-  .monthly-review-table th:nth-child(2){min-width:152px;}
-  .monthly-review-table th:nth-child(4){min-width:88px;}
-  .monthly-review-table td:is([data-column="0"],[data-column="1"],[data-column="3"]){white-space:normal;overflow-wrap:anywhere;}
+.panel-head.monthly-review-heading{justify-content:flex-start;}
+.monthly-review-controls{
+  background:var(--surface);display:flex;flex-wrap:wrap;align-items:end;gap:var(--field-gap);}
+.monthly-review-controls>.field{min-width:0;margin:0;}
+.monthly-review-controls>.field:first-child{width:clamp(124px,10vw,160px);}
+.monthly-review-controls>.field:nth-child(2){width:clamp(96px,8vw,128px);}
+.monthly-review-machine-filter{width:clamp(160px,17vw,280px);max-width:100%;}
+.monthly-review-controls>.hint{display:flex;align-items:center;min-height:var(--control-h);}
+.monthly-review-controls>.btn.ghost{width:var(--control-h);padding:0;}
+.monthly-review-actions{display:flex;flex-wrap:wrap;gap:var(--toolbar-gap);margin-left:auto;}
+.monthly-review-print-choice{flex-basis:100%;min-width:0;margin:0;}
+.monthly-review-print-choice select{max-width:420px;}
+.monthly-review-fold>summary{
+  display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2) var(--space-3);
+  padding:var(--space-3) var(--space-1);cursor:pointer;list-style:none;
+  font-size:var(--title-sub);font-weight:var(--title-sub-weight);
 }
-.monthly-review-sign{display:grid;gap:var(--space-3);margin-top:var(--space-4);padding-top:var(--space-4);border-top:1px solid var(--surface-divider);}
-.monthly-review-sign-heading{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:var(--space-2) var(--space-4);}
-.monthly-review-sign-heading h3{margin:0;font-size:var(--title-sub);font-weight:var(--title-sub-weight);}
-.monthly-review-status{margin:0;color:var(--text-secondary);font-size:var(--text-sm);}
-.monthly-review-signed-conclusion{margin:0;font-size:var(--text-base);line-height:var(--leading-body);overflow-wrap:anywhere;}
-.monthly-review-stale{margin:0;font-size:var(--text-base);line-height:var(--leading-body);overflow-wrap:anywhere;}
+.monthly-review-fold>summary::-webkit-details-marker{display:none;}
+.monthly-review-fold>summary::after{content:'+';color:var(--accent-text);font-size:var(--text-md);}
+.monthly-review-fold[open]>summary::after{content:'−';}
+.monthly-review-fold>summary>span:first-child{margin-right:auto;}
+.monthly-review-fold>summary:hover{color:var(--accent-text);}
+.monthly-review-followup-meta,.monthly-review-status{margin:0;color:var(--text-tertiary);font-size:var(--text-sm);font-weight:var(--weight-normal);}
+.monthly-review-followup>summary{background:var(--surface-section-header);}
+.monthly-review-followup[open]>summary{border-bottom:1px solid var(--surface-divider);}
+.monthly-review-followup-body{padding:0 var(--space-1) var(--space-3);}
+.monthly-review-pending:not(:last-child){padding-bottom:var(--space-2);border-bottom:1px solid var(--surface-divider);}
+.monthly-review-followup-title{
+  display:flex;align-items:center;gap:var(--space-2);margin:var(--space-3) 0 var(--space-1);
+  font-size:var(--title-sub);font-weight:var(--title-sub-weight);color:var(--text-primary);
+}
+.monthly-review-followup-title .monthly-review-attention{text-align:center;font-size:var(--text-sm);}
+.monthly-review-nce-list,.monthly-review-run-list{margin:0;padding:0;list-style:none;}
+.monthly-review-run-list>li,.monthly-review-nce-list>li{
+  display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,2fr) minmax(0,1fr) minmax(180px,1.5fr);
+  align-items:center;gap:var(--space-3);padding:var(--space-2) 0;
+  font-size:var(--text-sm);overflow-wrap:anywhere;font-variant-numeric:tabular-nums;
+}
+.monthly-review-nce-list>li>span:nth-child(2){grid-column:2/4;}
+:is(.monthly-review-run-list,.monthly-review-nce-list)>li+li{border-top:1px solid var(--surface-divider);}
+:is(.monthly-review-run-list,.monthly-review-nce-list)>li>span:last-child{color:var(--text-tertiary);text-align:right;}
+.monthly-review-run-list b{color:var(--text-secondary);font-weight:var(--weight-medium);}
+.monthly-review-table-wrap{container:qc-review / inline-size;margin:var(--space-3) 0 var(--space-2);}
+.monthly-review-machine{overflow:hidden;border:1px solid var(--surface-border);border-radius:var(--table-radius);}
+.monthly-review-machine+.monthly-review-machine{margin-top:var(--space-3);}
+.monthly-review-machine-heading{
+  display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);padding:var(--space-3);
+  border-bottom:1px solid var(--surface-divider);
+  color:var(--text-tertiary);font-size:var(--text-sm);overflow-wrap:anywhere;
+}
+.monthly-review-machine-heading strong{font-size:var(--text-base);font-weight:var(--weight-semibold);color:var(--text-primary);}
+.monthly-review-machine-heading svg{color:var(--accent-text);}
+.monthly-review-points{margin-left:auto;}
+.monthly-review-rejected{margin-left:var(--space-1);color:var(--warning-text);font-weight:var(--weight-semibold);}
+.monthly-review-table,.monthly-review-levels{width:100%;table-layout:fixed;}
+.monthly-review-table{border:none;border-radius:0;}
+:is(.monthly-review-table,.monthly-review-levels) :is(th,td.num){text-align:center;}
+:is(.monthly-review-table,.monthly-review-levels) :is(th,td){overflow-wrap:anywhere;}
+.monthly-review-table>thead th:first-child{width:36%;text-align:left;}
+.monthly-review-table>thead th:nth-child(2){width:15%;}
+.monthly-review-table>thead th:nth-child(3){width:18%;}
+.monthly-review-table>thead th:last-child{width:84px;}
+.monthly-review-summary>td:first-child{color:var(--text-primary);}
+.monthly-review-summary.is-selected>td{color:var(--accent-text);}
+.monthly-review-summary .row-action{margin:auto;}
+.monthly-review-attention{
+  display:inline-block;min-width:var(--space-6);padding:var(--space-0-5) var(--space-1);
+  border-radius:var(--radius-sm);color:var(--warning-text);background:var(--warning-surface);
+}
+.monthly-review-detail{container:qc-review-detail / inline-size;}
+.monthly-review-detail-summary{
+  display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2) var(--space-4);
+  margin-bottom:var(--space-3);color:var(--text-secondary);font-size:var(--text-base);
+}
+.monthly-review-levels th:first-child{width:28%;text-align:left;}
+.monthly-review-levels th:nth-child(2){width:15%;}
+.monthly-review-levels th:nth-child(5){width:12%;}
+.monthly-review-levels strong{margin-right:var(--space-1);color:var(--text-primary);}
+@container qc-review (max-width:720px){
+  .monthly-review-table>thead th:first-child{width:29%;}
+  .monthly-review-table>thead th:nth-child(2){width:17%;}
+  .monthly-review-table>thead th:nth-child(3){width:21%;}
+  .monthly-review-table>thead th:nth-child(4){width:74px;}
+  .monthly-review-table>thead th:last-child{width:76px;}
+}
+@container qc-review-detail (max-width:700px){
+  .monthly-review-levels thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}
+  .monthly-review-levels :is(tbody,tr,td){display:block;}
+  .monthly-review-levels tbody tr{display:grid;min-height:max-content;grid-template-columns:repeat(3,minmax(0,1fr));}
+  .monthly-review-levels tbody tr+tr>td:first-child{border-top:1px solid var(--surface-divider);}
+  .monthly-review-levels td{border:0;}
+  .monthly-review-levels td:first-child{grid-column:1/-1;}
+  .monthly-review-levels td:first-child .hint{display:inline;margin-left:var(--space-2);}
+  .monthly-review-levels td[data-label]::before{display:block;content:attr(data-label);color:var(--text-tertiary);font-weight:var(--weight-normal);}
+}
+.monthly-review-sign{border-top:1px solid var(--surface-divider);}
+.monthly-review-sign[open]{display:grid;gap:var(--space-3);}
+.monthly-review-signed-conclusion,.monthly-review-stale{margin:0;font-size:var(--text-base);line-height:var(--leading-body);overflow-wrap:anywhere;}
+.monthly-review-stale{margin-top:var(--space-2);color:var(--warning-text);}
 .monthly-review-sign-form{display:grid;grid-template-columns:minmax(200px,260px) minmax(0,1fr) max-content;align-items:start;gap:var(--field-gap);}
 .monthly-review-sign-form .field{margin:0;}
 @media (max-width:900px){
   .report-actions{justify-content:flex-start;}
   .monthly-review-sign-form{grid-template-columns:minmax(0,1fr);}
   .monthly-review-sign-form .report-lock-action{margin:0;}
-  .monthly-review-nce-list>li{grid-template-columns:1fr;gap:var(--space-1);}
-  .monthly-review-nce-list>li>span:last-child{text-align:left;}
+  .monthly-review-run-list>li,.monthly-review-nce-list>li{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--space-1) var(--space-2);}
+  .monthly-review-run-list>li>span:nth-child(2),.monthly-review-nce-list>li>span:nth-child(2){grid-area:1/1;font-weight:var(--weight-semibold);}
+  .monthly-review-run-list>li>time{text-align:right;}
+  .monthly-review-nce-list>li>span:last-child{grid-area:1/2;}
 }

@@ -115,7 +115,7 @@ export function UserEditorModal({ user, current = false, onClose }: { user?: Pub
     }
     const data = { name: name.trim(), role, ...access };
     const result = user
-      ? await update(user.id, { ...data, active: user.active })
+      ? await update(user.id, { ...data, active: user.active }, user.edit_version)
       : await create({ ...data, username: username.trim().toLowerCase(), password });
     if (!result.ok) { await reportFormError(formErrorFrom(result.error, USER_FIELD_ERRORS), setErr); return; }
     if (current) await refreshUser();

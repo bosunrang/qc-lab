@@ -1,3 +1,4 @@
+import { confirmLock } from './helpers/confirm-lock.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
@@ -110,7 +111,7 @@ test('LIS: lô song song hợp lệ nhận đúng lô và Mean/SD ứng viên', 
 
 test('LIS: kỳ khoá giữ nguyên hàng chờ, không tạo dấu vết nhận hoặc báo imported', async (t) => {
   const f = fixture(t);
-  must(createReportHandlers(f.db).lockPeriod({ data: { ym: '2026-08', note: 'Kiểm tra LIS', acknowledge: true } }, f.actor));
+  must(confirmLock(createReportHandlers(f.db), { ym: '2026-08', note: 'Kiểm tra LIS' }, f.actor));
   assert.equal((await f.receive(f.record())).error.code, 'period-locked');
   assert.equal(f.count('lis_imports'), 0); assert.equal(f.count('qc_points'), 0); assert.equal(f.state.calls.length, 0);
 });
@@ -177,7 +178,7 @@ test('LIS: retry không đổi lô sau khi cấu hình lô đã chuyển hoặc 
   const first = must(await f.receive(record));
   const lot = must(f.config.saveLot({ data: { lotNo: 'AFTER', level: 1 } }, f.actor));
   must(f.config.saveTestLevel({ testId: f.assay.id, data: { level: 1, mean: 200, sd: 3, qcLotId: lot.id } }, f.actor));
-  must(createReportHandlers(f.db).lockPeriod({ data: { ym: '2026-08', acknowledge: true } }, f.actor));
+  must(confirmLock(createReportHandlers(f.db), { ym: '2026-08' }, f.actor));
   f.state.ackFails = false;
   assert.equal(must(await f.lis.importResult({ data: { record } }, f.actor)).pointId, first.pointId);
   assert.equal(f.db.prepare('SELECT lot FROM qc_points WHERE id=?').get(first.pointId).lot, 'CURRENT');

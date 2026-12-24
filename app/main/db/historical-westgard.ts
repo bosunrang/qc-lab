@@ -79,12 +79,12 @@ export function createHistoricalWestgard(db: Db, cutoff?: string) {
     return rows.map(row => ({ ...row })).sort((a, b) => a.label.localeCompare(b.label, 'vi'));
   }
 
-  /** Phân tích Westgard cho một xét nghiệm trong nhóm lô đã dừng/lưu trữ.
-   * Kết quả được tính lại theo bộ luật đang bật, dùng Mean/SD đã chốt của
-   * đúng lô thay vì Mean/SD hiện hành có thể thuộc lô khác. */
-  function analyzeHistoricalLots(testId: string, lots: { id: string; lot_no: string; level: number }[]): ArchivedBlock[] {
+  /** Lô song song có dải ứng viên riêng. Với lô cũ, tra dải đã chốt của chính lô đó. */
+  function analyzeLotBlocks(testId: string, lots: {
+    id: string; lot_no: string; level: number; target?: { mean: number; sd: number };
+  }[], levelCount = new Set(lots.map(lot => lot.level)).size): ArchivedBlock[] {
     const archived = lots.flatMap((lot) => {
-      const target = lotMeanSd(testId, lot.level, lot.id);
+      const target = lot.target ?? lotMeanSd(testId, lot.level, lot.id);
       if (!target) return [];
       const rows = db.prepare(`SELECT id, date, run_id, val, qc_mean, qc_sd FROM qc_points WHERE test_id=? AND level=? AND lot=? AND voided=0${cutoff ? ' AND date<=?' : ''} ORDER BY date, run_id`)
         .all(testId, lot.level, lot.lot_no, ...(cutoff ? [cutoff] : [])) as { id: string; date: string; run_id: string; val: number; qc_mean: number | null; qc_sd: number | null }[];
@@ -98,7 +98,7 @@ export function createHistoricalWestgard(db: Db, cutoff?: string) {
     // tìm được Mean/SD để đánh giá. Nếu bỏ mức đó trước khi đếm, luật `both`
     // có thể bị đổi âm thầm thành `within` chỉ trên tab lịch sử.
     const historicalSets = archived.map(item => ({ level: item.lot.level, key: `${item.lot.level}:${item.lot.id}`, pts: item.points, mean: item.target.mean, sd: item.target.sd }));
-    const byPoint = evaluateQcSets(db, testId, historicalSets, new Set(lots.map(lot => lot.level)).size);
+    const byPoint = evaluateQcSets(db, testId, historicalSets, levelCount);
     const accepted = acceptedRunPoints(byPoint);
     // Lý do một điểm bị loại theo LẦN CHẠY, không chỉ cờ bị/không bị. Cùng
     // trường mà `entry:queryPoints` trả, để tab "Xem lô cũ" nói được y hệt
@@ -117,7 +117,7 @@ export function createHistoricalWestgard(db: Db, cutoff?: string) {
   }
 
   function listArchivedBlocks(testId: string, groupId: string): ArchivedBlock[] {
-    return analyzeHistoricalLots(testId, lotsOfArchivedGroup(groupId));
+    return analyzeLotBlocks(testId, lotsOfArchivedGroup(groupId));
   }
 
   /** Cùng bộ đánh giá lịch sử cho cả hai cách xem lô cũ. Nhóm snapshot lưu
@@ -133,13 +133,13 @@ export function createHistoricalWestgard(db: Db, cutoff?: string) {
       });
       const lot = db.prepare('SELECT group_id FROM qc_lots WHERE id=?').get(series.lotId) as { group_id: string | null } | undefined;
       const groupId = archivedGroup?.id || lot?.group_id;
-      if (!groupId) return analyzeHistoricalLots(testId, [{ id: series.lotId, lot_no: series.lot, level: series.level }]).map(block => ({ ...block, analysis: { ...block.analysis, evaluationNote: 'Không xác định được nhóm lô lịch sử; chưa đủ dữ liệu đối chiếu luật liên mức.' } }));
+      if (!groupId) return analyzeLotBlocks(testId, [{ id: series.lotId, lot_no: series.lot, level: series.level }]).map(block => ({ ...block, analysis: { ...block.analysis, evaluationNote: 'Không xác định được nhóm lô lịch sử; chưa đủ dữ liệu đối chiếu luật liên mức.' } }));
       if (!cache.has(groupId)) cache.set(groupId, listArchivedBlocks(testId, groupId));
       return cache.get(groupId)!.filter(block => block.lotId === series.lotId);
     });
   }
 
-  return { listArchivedBlocks, listArchivedGroupTests, listPreviousLotBlocks };
+  return { listArchivedBlocks, listArchivedGroupTests, listPreviousLotBlocks, analyzeLotBlocks };
 }
 
 

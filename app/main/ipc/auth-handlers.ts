@@ -14,7 +14,8 @@ import {
 import { pageById, roleLabel, roleOf } from '../domain/page-roles';
 import { parseUserCapabilities } from '../domain/capabilities';
 import { type Actor, type IpcResult, type PermissionDenied, writeAudit, withTransaction } from './shared';
-import { writeCommand, writeCommandAsync, type WriteTx } from './write-command';
+import { sha256Hex } from '../domain/sha256';
+import { checkEditVersion, writeCommand, writeCommandAsync, type WriteTx } from './write-command';
 import { LoginThrottle } from '../lan/login-throttle';
 
 /** Hash giả cùng số vòng với hash thật, dùng khi tên đăng nhập không tồn tại
@@ -63,6 +64,7 @@ function parsePagePerms(value: string | null): string[] | null {
 
 function toPublicUser(row: UserRow): PublicUser {
   return {
+    edit_version: sha256Hex(JSON.stringify([row.id, row.name, row.role, row.active, row.page_perms_json, row.capabilities_json])),
     id: row.id, username: row.username, name: row.name, initials: row.initials || '',
     // `users.role` trong SQLite là TEXT tự do; hợp đồng khai union 3 vai trò.
     // `roleOf()` đưa mọi giá trị lạ/rỗng về 'viewer' (hẹp nhất) thay vì ép
@@ -229,12 +231,13 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     return otherActiveAdmins === 0;
   }
 
-  const updateUser = writeCommand(db, 'updateUser', adminOnly, (w, input: { id: unknown; data: UserUpdateInput }): IpcResult<PublicUser> => {
+  const updateUser = writeCommand(db, 'updateUser', adminOnly, (w, input: { id: unknown; expectedVersion: unknown; data: UserUpdateInput }): IpcResult<PublicUser> => {
     const actor = w.actor;
     const id = String(input.id || '');
     const existing = db.prepare('SELECT * FROM users WHERE id=?').get(id) as UserRow | undefined;
     if (!existing) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy người dùng.' } };
-    const result = validateUserUpdate(input.data);
+    const toggleOnly = typeof input.data?.active === 'boolean' && Object.keys(input.data).length === 1;
+    const result = validateUserUpdate(toggleOnly ? { name: existing.name, role: existing.role, active: input.data.active } : input.data);
     if (!result.ok) return { ok: false, error: { code: result.code, message: result.message } };
     const { name, role, active, initials, pagePerms, capabilities } = result.data;
     if (wouldRemoveLastActiveAdmin(db, id, role, active)) {
@@ -247,10 +250,12 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     }
     const permsText = pagePerms !== undefined ? ` · ${pagePerms.length} thẻ` : '';
     w.commit((tx) => {
-      db.prepare('UPDATE users SET name=?, initials=?, role=?, active=? WHERE id=?').run(name, initials, role, active ? 1 : 0, id);
+      checkEditVersion(input.expectedVersion, getUser(id)?.edit_version);
+      if (toggleOnly) db.prepare('UPDATE users SET active=? WHERE id=?').run(active ? 1 : 0, id);
+      else db.prepare('UPDATE users SET name=?, initials=?, role=?, active=? WHERE id=?').run(name, initials, role, active ? 1 : 0, id);
       // `pagePerms` là field tuỳ chọn: thiếu field nghĩa là giữ nguyên, không phải xoá.
       if (pagePerms !== undefined) db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(pagePerms), id);
-      tx.audit('Sửa người dùng', `Cập nhật "${existing.username}": ${roleLabel(role)}${permsText}, ${active ? 'hoạt động' : 'đã khoá'}`, existing.username);
+      tx.audit('Sửa người dùng', `Cập nhật "${existing.username}": ${existing.name !== name ? existing.name + " → " + name + " · " : ""}${roleLabel(role)}${permsText}, ${active ? 'hoạt động' : 'đã khoá'}`, existing.username);
       if (capabilities !== undefined) {
         const before = parseUserCapabilities(existing.capabilities_json).sort();
         if (before.join() !== capabilities.join()) saveCapabilities(tx, id, existing.username, before, capabilities);

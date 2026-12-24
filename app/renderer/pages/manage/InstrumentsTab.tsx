@@ -40,7 +40,7 @@ export function InstrumentsTab({ createRequest = 0, onCreateRequestHandled }: { 
       section: String(fd.get('section') || ''), active: fd.get('active') === 'on',
     };
     const id = editing !== 'new' && editing ? editing.id : undefined;
-    const result = await saveInstrument(id, data);
+    const result = await saveInstrument(id, data, editing && editing !== 'new' ? editing.edit_version : undefined);
     if (!result.ok) { await reportFormError(formErrorFrom(result.error, INSTRUMENT_FIELD_ERRORS), setErr); return; }
     setEditing(null);
   }

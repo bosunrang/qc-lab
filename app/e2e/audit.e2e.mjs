@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
-import { bootstrapAndLogin, launchApp, openPage, todayIn } from './helpers.mjs';
+import { ADMIN, bootstrapAndLogin, launchApp, openPage, todayIn } from './helpers.mjs';
 import { checkExportIcons } from './export-icons.mjs';
 
 const { writeAudit } = createRequire(import.meta.url)('../../app-dist/main/ipc/shared.js');
@@ -114,6 +114,54 @@ test('Nhật ký dùng một bảng, lọc trước khi phân trang và luôn ki
     await openPage(page, 'Nhật ký hoạt động');
     await main.getByRole('alert').filter({ hasText: 'Nhật ký có dấu hiệu bị sửa' }).waitFor();
     assert.equal(await status.count(), 0);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
+});
+
+test('Lưu trữ chỉ gỡ nhật ký sau khi đọc đúng CSV đã lưu trên đĩa', { timeout: 90_000 }, async t => {
+  const { app, page, errors, userDataDir } = await launchApp();
+  const filename = path.join(userDataDir, 'Nhật ký tạm.csv');
+  try {
+    await page.locator('#bootstrap-username').waitFor();
+    const db = new DatabaseSync(path.join(userDataDir, 'qclab.sqlite'));
+    t.after(() => db.close());
+    // Đồng hồ giả chỉ ở tiến trình tạo dữ liệu thử, không đổi ngày trong ứng dụng.
+    t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2018, 0, 1) });
+    try {
+      writeAudit(db, { userId: 'old', username: 'old', name: 'Kỹ thuật viên', role: 'technician', clientId: 'test' },
+        'Nhập QC', 'Bản ghi thử từ năm 2018', 'Glucose');
+    } finally { t.mock.timers.reset(); }
+    const exists = () => !!db.prepare("SELECT 1 FROM activity WHERE detail='Bản ghi thử từ năm 2018'").get();
+    await bootstrapAndLogin(page);
+    await openPage(page, 'Nhật ký hoạt động');
+    const button = name => page.getByRole('button', { name, exact: true });
+    await button('Thêm thao tác').click();
+    await button('Lưu trữ nhật ký cũ').click();
+    await button('Xuất CSV').click();
+    await button('Lưu trữ').click();
+    await app.evaluate(({ session }, file) => {
+      globalThis.fileDone = new Promise(resolve => session.defaultSession.once('will-download', (_event, item) => {
+        item.setSavePath(file);
+        item.once('done', (_event, state) => resolve(state));
+      }));
+    }, filename);
+    await page.fill('#reauth-password', ADMIN.password);
+    await button('Xác thực').click();
+    const input = page.locator('#audit-archive-file');
+    await input.waitFor();
+    assert.equal(await app.evaluate(() => globalThis.fileDone), 'completed');
+    const remove = button('Đối chiếu và gỡ 1 dòng');
+    assert.ok(await remove.isDisabled());
+    await input.setInputFiles({ name: 'Thiếu dòng.csv', mimeType: 'text/csv', buffer: Buffer.from('thử') });
+    await remove.click();
+    await page.getByRole('alertdialog').getByText('Đã giữ nguyên nhật ký').waitFor();
+    assert.ok(exists());
+    await button('Đã hiểu').click();
+    await input.setInputFiles(filename);
+    await remove.click();
+    await input.waitFor({ state: 'detached' });
+    assert.equal(exists(), false);
+    await page.getByText('Chuỗi hash hợp lệ', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });

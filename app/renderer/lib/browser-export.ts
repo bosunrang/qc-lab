@@ -32,7 +32,7 @@ export async function exportTableXlsxInBrowser(input: ExportTableInput): Promise
   }
 }
 
-export function printHtmlToPdfInBrowser(html: string): Promise<IpcResult<{ path: string }>> {
+export function printHtmlToPdfInBrowser({ html, defaultFileName }: { html: string; defaultFileName: string }): Promise<IpcResult<{ path: string }>> {
   return new Promise((resolve) => {
     try {
       // Iframe giữ nguyên HTML trang in, không làm người dùng rời khỏi báo cáo.
@@ -44,8 +44,17 @@ export function printHtmlToPdfInBrowser(html: string): Promise<IpcResult<{ path:
         try {
           const target = frame.contentWindow;
           if (!target) throw new Error('Không tạo được tài liệu để in.');
+          // Trình duyệt có thể lấy tên PDF từ tiêu đề của trang chính hoặc khung in.
+          const originalTitle = document.title;
+          const title = defaultFileName.replace(/\.pdf$/i, '');
+          target.document.title = title;
           target.focus();
-          target.print();
+          try {
+            document.title = title;
+            target.print();
+          } finally {
+            document.title = originalTitle;
+          }
           // Trình duyệt quyết định nơi lưu, nên không có đường dẫn cục bộ để trả về.
           resolve({ ok: true, data: { path: '' } });
         } catch (cause) {

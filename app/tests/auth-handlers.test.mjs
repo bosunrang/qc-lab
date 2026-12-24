@@ -47,10 +47,10 @@ const dup = await auth.createUser({ data: { username: 'KTS1', name: 'Trung ten',
 assert.equal(dup.ok, false);
 assert.equal(dup.error.code, 'duplicate-username');
 
-const selfDemote = auth.updateUser({ id: adminActor.userId, data: { name: 'Quan tri vien', role: 'technician', active: true } }, adminActor);
+const selfDemote = auth.updateUser({ id: adminActor.userId, expectedVersion: auth.getUser(adminActor.userId).edit_version, data: { name: 'Quan tri vien', role: 'technician', active: true } }, adminActor);
 assert.equal(selfDemote.ok, false);
 assert.equal(selfDemote.error.code, 'last-admin');
-const selfLock = auth.updateUser({ id: adminActor.userId, data: { name: 'Quan tri vien', role: 'admin', active: false } }, adminActor);
+const selfLock = auth.updateUser({ id: adminActor.userId, expectedVersion: auth.getUser(adminActor.userId).edit_version, data: { name: 'Quan tri vien', role: 'admin', active: false } }, adminActor);
 assert.equal(selfLock.ok, false);
 assert.equal(selfLock.error.code, 'last-admin');
 
@@ -59,16 +59,19 @@ const secondAdmin = await auth.createUser({ data: { username: 'admin2', name: 'Q
 assert.equal(secondAdmin.ok, true);
 const secondAdminActor = { userId: secondAdmin.data.id, username: secondAdmin.data.username, name: secondAdmin.data.name, role: 'admin', clientId: 'test-client' };
 
-const selfPerms = auth.updateUser({ id: adminActor.userId, data: { name: 'Quan tri vien', role: 'technician', active: true } }, adminActor);
+const selfPerms = auth.updateUser({ id: adminActor.userId, expectedVersion: auth.getUser(adminActor.userId).edit_version, data: { name: 'Quan tri vien', role: 'technician', active: true } }, adminActor);
 assert.equal(selfPerms.ok, false, 'khong the tu ha quyen chinh minh du con admin khac');
 assert.equal(selfPerms.error.code, 'self-perms');
-const selfPagePerms = auth.updateUser({ id: adminActor.userId, data: { name: 'Quan tri vien', role: 'admin', active: true, pagePerms: ['dash'] } }, adminActor);
+const selfPagePerms = auth.updateUser({ id: adminActor.userId, expectedVersion: auth.getUser(adminActor.userId).edit_version, data: { name: 'Quan tri vien', role: 'admin', active: true, pagePerms: ['dash'] } }, adminActor);
 assert.equal(selfPagePerms.ok, false, 'khong the tu sua the duoc phep dung cua chinh minh');
 assert.equal(selfPagePerms.error.code, 'self-perms');
-const selfRename = auth.updateUser({ id: adminActor.userId, data: { name: 'Quan tri vien (doi ten)', role: 'admin', active: true } }, adminActor);
+const selfRename = auth.updateUser({ id: adminActor.userId, expectedVersion: auth.getUser(adminActor.userId).edit_version, data: { name: 'Quan tri vien (doi ten)', role: 'admin', active: true } }, adminActor);
 assert.equal(selfRename.ok, true, 'doi ten chinh minh khong phai sua quyen, phai duoc phep');
 
-const demoteOk = auth.updateUser({ id: adminActor.userId, data: { name: 'Quan tri vien', role: 'technician', active: true } }, secondAdminActor);
+const staleLock = auth.updateUser({ id: adminActor.userId, expectedVersion: 'cũ', data: { active: false } }, secondAdminActor);
+assert.equal(staleLock.error.code, 'stale');
+assert.equal(auth.getUser(adminActor.userId).name, selfRename.data.name);
+const demoteOk = auth.updateUser({ id: adminActor.userId, expectedVersion: auth.getUser(adminActor.userId).edit_version, data: { name: 'Quan tri vien', role: 'technician', active: true } }, secondAdminActor);
 assert.equal(demoteOk.ok, true, 'con admin thu 2 active thi duoc ha quyen admin dau tien');
 
 const reset = await auth.resetPassword({ id: created.data.id, data: { newPassword: 'mat-khau-moi-123' } }, secondAdminActor);
@@ -88,7 +91,7 @@ const loginAfterOwnChange = await auth.login({ data: { username: 'kts1', passwor
 assert.equal(loginAfterOwnChange.ok, true);
 assert.equal(loginAfterOwnChange.data.mustChangePassword, false);
 
-const lockKts1 = auth.updateUser({ id: created.data.id, data: { name: 'Nguyen Van A', role: 'technician', active: false } }, secondAdminActor);
+const lockKts1 = auth.updateUser({ id: created.data.id, expectedVersion: auth.getUser(created.data.id).edit_version, data: { name: 'Nguyen Van A', role: 'technician', active: false } }, secondAdminActor);
 assert.equal(lockKts1.ok, true);
 const lockedLogin = await auth.login({ data: { username: 'kts1', password: 'mat-khau-moi-456' } });
 assert.equal(lockedLogin.ok, false);
@@ -131,10 +134,10 @@ legacyAccount.run('["method"]', '[]', defaultPerms.data.id);
 assert.equal((await auth.login(credentials)).error.code, 'forbidden');
 legacyAccount.run(JSON.stringify(defaultPerms.data.pagePerms), '[]', defaultPerms.data.id);
 
-const narrowed = auth.updateUser({ id: withPerms.data.id, data: { name: 'Nguyen Thi Lan', role: 'technician', active: true, pagePerms: ['report'] } }, secondAdminActor);
+const narrowed = auth.updateUser({ id: withPerms.data.id, expectedVersion: auth.getUser(withPerms.data.id).edit_version, data: { name: 'Nguyen Thi Lan', role: 'technician', active: true, pagePerms: ['report'] } }, secondAdminActor);
 assert.equal(narrowed.ok, true);
 assert.deepEqual(narrowed.data.pagePerms, ['report']);
-const toggledOnly = auth.updateUser({ id: withPerms.data.id, data: { name: 'Nguyen Thi Lan', role: 'technician', active: false } }, secondAdminActor);
+const toggledOnly = auth.updateUser({ id: withPerms.data.id, expectedVersion: auth.getUser(withPerms.data.id).edit_version, data: { name: 'Nguyen Thi Lan', role: 'technician', active: false } }, secondAdminActor);
 assert.equal(toggledOnly.ok, true);
 assert.deepEqual(toggledOnly.data.pagePerms, ['report'], 'nut Khoa/Mo khoa khong duoc xoa quyen theo trang');
 assert.equal(toggledOnly.data.initials, 'NTL', 'cung khong duoc xoa ma viet tat');
@@ -180,10 +183,10 @@ assert.equal(createdWithCaps.ok, true);
 assert.deepEqual(createdWithCaps.data.capabilities, ['qc.config']);
 const accountId = createdWithCaps.data.id;
 const editAccount = { name: 'Hà Vân', role: 'technician', active: true, pagePerms: ['dash'] };
-const invalidEdit = auth.updateUser({ id: accountId, data: { ...editAccount, capabilities: ['qc.config', 'unknown'] } }, secondAdminActor);
+const invalidEdit = auth.updateUser({ id: accountId, expectedVersion: auth.getUser(accountId).edit_version, data: { ...editAccount, capabilities: ['qc.config', 'unknown'] } }, secondAdminActor);
 assert.equal(invalidEdit.error.code, 'invalid-capabilities');
 assert.deepEqual(auth.getUser(accountId), createdWithCaps.data);
-const changeRole = auth.updateUser({ id: accountId, data: { ...editAccount, role: 'viewer' } }, secondAdminActor);
+const changeRole = auth.updateUser({ id: accountId, expectedVersion: auth.getUser(accountId).edit_version, data: { ...editAccount, role: 'viewer' } }, secondAdminActor);
 assert.deepEqual(changeRole.data.capabilities, []);
 assert.deepEqual(changeRole.data.pagePerms, ['dash']);
 const grants = listActivity(db, 1000).filter(row => row.target === account.username && row.type === 'Phân quyền nghiệp vụ');

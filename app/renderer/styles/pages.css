@@ -14,10 +14,10 @@
 .dash-device-filters button.on,.nce-filters button.on{border-color:var(--accent);background:var(--filter-selected-bg);color:var(--filter-active-text);}
 
 /* Ô gộp thuộc hàng đầu trong DOM. Chỉ tô các ô thuộc riêng hàng đang trỏ,
-   kể cả khi React ghi rõ rowspan="1". Ô cảnh báo luôn giữ nền riêng. */
-:is(.monthly-review-table,.eqa-schedule-list) tbody tr:hover{background:var(--table-row-bg);}
-:is(.monthly-review-table,.eqa-schedule-list) tbody tr:has(>td:is(:not([rowspan]),[rowspan="1"]):hover)
-  >td:is(:not([rowspan]),[rowspan="1"]):not(.monthly-review-attention){background:var(--table-row-hover-bg);}
+   kể cả khi React ghi rõ rowspan="1". */
+.eqa-schedule-list tbody tr:hover{background:var(--table-row-bg);}
+.eqa-schedule-list tbody tr:has(>td:is(:not([rowspan]),[rowspan="1"]):hover)
+  >td:is(:not([rowspan]),[rowspan="1"]){background:var(--table-row-hover-bg);}
 
 .lot-table,.range-summary-panel > h3:first-child > span{min-width:0;}
 

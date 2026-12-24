@@ -5,9 +5,13 @@ import { cleanId, uid } from '../domain/text-utils';
 import { isValidYm, validateLockPeriod, validateUnlockPeriod, type LockPeriodInput, type UnlockPeriodInput } from '../domain/period-lock-validation';
 import { isPeriodLocked as isLocked } from '../db/period-locks';
 import { nceQueueRows } from '../db/nce-evaluation';
+import { sha256Hex } from '../domain/sha256';
 import { periodOpenItems, periodOpenItemsText, type PeriodReviewState } from '../domain/period-review';
 import { compareQcPointOrder } from '../domain/sort-order';
-import { REVIEW_CONCLUSIONS, REVIEW_CONCLUSION_LABELS, reviewDataFingerprint, reviewSnapshotKey, summarizeReviewGroup, validateReviewSignature, type ReviewPoint, type ReviewPointStatus } from '../domain/monthly-review';
+import {
+  REVIEW_CONCLUSIONS, REVIEW_CONCLUSION_LABELS, isReviewNceOpen, reviewDataFingerprint, reviewPointTotals,
+  reviewSnapshotKey, summarizeReviewGroup, validateReviewSignature, type ReviewPoint, type ReviewPointStatus,
+} from '../domain/monthly-review';
 import { isoLocalDate, validLocalDate } from '../domain/local-date';
 import { pointEvaluationsOf } from './point-evaluations';
 import { filterIqcLots, iqcLotScopes, iqcRunMatcher } from './iqc-report-lots';
@@ -38,7 +42,15 @@ function isMonthlyReviewRow(value: unknown): value is QcMonthlyReviewRow {
 
 function isMonthlyReviewNce(value: unknown): value is QcMonthlyReviewNce {
   const row = recordOf(value);
-  return !!row && ['nce_id', 'test_name', 'status', 'error_class', 'detected_at'].every((key) => typeof row[key] === 'string');
+  return !!row && (row.instrument_name === undefined || typeof row.instrument_name === 'string')
+    && ['nce_id', 'test_name', 'status', 'error_class', 'detected_at'].every((key) => typeof row[key] === 'string');
+}
+
+function isMachineSummaries(value: unknown): value is NonNullable<QcMonthlyReviewData['machine_summaries']> {
+  return Array.isArray(value) && value.every(item => {
+    const row = recordOf(item);
+    return row && typeof row.instrument_name === 'string' && isCount(row.rejected_runs) && typeof row.open_items === 'string';
+  });
 }
 
 function readReviewPrintIdentity(value: unknown): QcMonthlyReviewPrintIdentity | null {
@@ -68,7 +80,14 @@ function readSignedReviewSummary(summaryJson: string, ym: string): Omit<QcMonthl
   const hasPrintSnapshot = Object.hasOwn(summary, 'print_snapshot');
   const identity = hasPrintSnapshot ? readReviewPrintIdentity(summary.print_snapshot) : null;
   if (hasPrintSnapshot && !identity) return null;
-  return { data: { ym, rows, nce, totals: totals as QcMonthlyReviewData['totals'], open_items }, identity };
+  const { pending_runs } = summary;
+  if (pending_runs !== undefined && (!Array.isArray(pending_runs) || !pending_runs.every(item => {
+    const run = recordOf(item);
+    return run && ['test_id', 'test_name', 'instrument_id', 'instrument_name', 'date', 'run_id'].every(key => typeof run[key] === 'string');
+  }))) return null;
+  const data = { ym, rows, nce, ...(pending_runs ? { pending_runs } : {}), totals: totals as QcMonthlyReviewData['totals'], open_items };
+  const { machine_summaries } = summary;
+  return { data: isMachineSummaries(machine_summaries) ? { ...data, machine_summaries } : data, identity };
 }
 
 export function createReportHandlers(db: Db) {
@@ -130,8 +149,8 @@ export function createReportHandlers(db: Db) {
     const last = new Date(from + 'T00:00:00Z');
     last.setUTCMonth(last.getUTCMonth() + 1, 0);
     const to = last.toISOString().slice(0, 10);
-    const tests = new Map((db.prepare(`SELECT t.id, t.rowid AS creation_order, COALESCE(NULLIF(t.display_name,''), t.name) AS name, t.unit, t.decimal_places, COALESCE(i.name,'') AS instrument_name
-      FROM tests t LEFT JOIN instruments i ON i.id=t.instrument_id`).all() as { id: string; creation_order: number; name: string; unit: string; decimal_places: number; instrument_name: string }[]).map((t) => [t.id, t]));
+    const tests = new Map((db.prepare(`SELECT t.id, t.rowid AS creation_order, COALESCE(t.instrument_id,'') AS instrument_id, COALESCE(i.serial,'') AS instrument_serial, COALESCE(NULLIF(t.display_name,''), t.name) AS name, t.unit, t.decimal_places, COALESCE(i.name,'') AS instrument_name
+      FROM tests t LEFT JOIN instruments i ON i.id=t.instrument_id`).all() as { id: string; creation_order: number; instrument_id: string; instrument_serial: string; name: string; unit: string; decimal_places: number; instrument_name: string }[]).map((t) => [t.id, t]));
     const points = db.prepare(`SELECT id, test_id, level, date, run_id, lot, val, qc_mean, qc_sd FROM qc_points
       WHERE voided=0 AND date>=? AND date<=?`).all(from, to) as
       { id: string; test_id: string; level: number; date: string; run_id: string; lot: string; val: number; qc_mean: number | null; qc_sd: number | null }[];
@@ -143,7 +162,10 @@ export function createReportHandlers(db: Db) {
       if (!group) { group = { testId, level, lot, points: [], voided: 0, voidedRejected: 0 }; groups.set(key, group); }
       return group;
     };
-    const rejectedRuns = new Set<string>();
+    const machineOf = (testId: string) => tests.get(testId)?.instrument_name ?? '';
+    const machineIdOf = (testId: string) => tests.get(testId)?.instrument_id ?? '';
+    const serialOf = (testId: string) => tests.get(testId)?.instrument_serial ?? '';
+    const rejectedByMachine = new Map<string, number>();
     const rowsByTest = new Map<string, typeof points>();
     for (const point of points) {
       const list = rowsByTest.get(point.test_id);
@@ -151,12 +173,16 @@ export function createReportHandlers(db: Db) {
     }
     for (const [testId, testPoints] of rowsByTest) {
       const evaluations = pointEvaluationsOf(db, testId, testPoints);
+      // Các mức bị loại cùng lần chạy của một xét nghiệm chỉ tính một lần.
+      const rejectedRuns = new Set<string>();
       for (const point of testPoints) {
         const evaluation = evaluations.get(point.id);
         const status: ReviewPointStatus = !evaluation || evaluation.verdict === 'none' ? 'unevaluated' : evaluation.accepted ? 'accepted' : 'rejected';
-        if (status === 'rejected') rejectedRuns.add(JSON.stringify([testId, point.date, point.run_id]));
+        if (status === 'rejected') rejectedRuns.add(JSON.stringify([point.date, point.run_id]));
         groupOf(testId, point.level, point.lot).points.push({ date: point.date, val: point.val, qcMean: point.qc_mean, qcSd: point.qc_sd, status });
       }
+      const machine = machineIdOf(testId);
+      rejectedByMachine.set(machine, (rejectedByMachine.get(machine) ?? 0) + rejectedRuns.size);
     }
     const voided = db.prepare(`SELECT test_id, level, lot, COUNT(*) AS n, SUM(CASE WHEN void_rejection_json<>'' THEN 1 ELSE 0 END) AS rejected
       FROM qc_points WHERE voided=1 AND date>=? AND date<=? GROUP BY test_id, level, lot`).all(from, to) as { test_id: string; level: number; lot: string; n: number; rejected: number }[];
@@ -168,6 +194,7 @@ export function createReportHandlers(db: Db) {
       const test = tests.get(group.testId);
       const stats = summarizeReviewGroup(group.points);
       return {
+        instrument_id: machineIdOf(group.testId), instrument_serial: test?.instrument_serial ?? '',
         test_id: group.testId, test_name: test?.name || group.testId, instrument_name: test?.instrument_name || '', unit: test?.unit || '',
         decimal_places: Number(test?.decimal_places ?? 2), level: group.level, lot: group.lot,
         n: stats.n, accepted: stats.accepted, rejected: stats.rejected, unevaluated: stats.unevaluated,
@@ -181,26 +208,39 @@ export function createReportHandlers(db: Db) {
     rows.sort((a, b) => a.instrument_name.localeCompare(b.instrument_name, 'vi')
       || (tests.get(a.test_id)?.creation_order ?? Number.MAX_SAFE_INTEGER) - (tests.get(b.test_id)?.creation_order ?? Number.MAX_SAFE_INTEGER)
       || a.test_id.localeCompare(b.test_id) || a.level - b.level || a.lot.localeCompare(b.lot));
-    const records = db.prepare(`SELECT n.nce_id, n.status, n.error_class, n.detected_at, COALESCE(NULLIF(t.display_name,''), t.name, '') AS test_name,
+    const records = db.prepare(`SELECT n.nce_id, n.test_id, n.status, n.error_class, n.detected_at, COALESCE(NULLIF(t.display_name,''), t.name, '') AS test_name,
         GROUP_CONCAT(r.date) AS run_dates
       FROM nce_records n LEFT JOIN tests t ON t.id=n.test_id LEFT JOIN nce_runs r ON r.nce_record_id=n.id AND r.role<>'rerun'
-      GROUP BY n.id ORDER BY n.detected_at, n.nce_id`).all() as (QcMonthlyReviewNce & { run_dates: string | null })[];
+      GROUP BY n.id ORDER BY n.detected_at, n.nce_id`).all() as (QcMonthlyReviewNce & { test_id: string; run_dates: string | null })[];
     const nce = records.filter(row => inReportRange(row, from, to))
-      .map(({ run_dates: _runDates, ...row }) => row);
+      .map(({ run_dates: _runDates, test_id, ...row }) => ({ ...row, instrument_id: machineIdOf(test_id), instrument_serial: serialOf(test_id), instrument_name: machineOf(test_id) }));
     const open = periodOpenItems(ym, nceQueueRows(db), records
-      .filter(row => row.status !== 'closed' && row.status !== 'cancelled')
+      .filter(isReviewNceOpen)
       .map(row => ({ nceId: row.nce_id, detectedAt: row.detected_at, runDates: row.run_dates?.split(',') ?? [] })));
     const name = (id: string) => tests.get(id)?.name || id;
+    const nceMachine = new Map(nce.map(row => [row.nce_id, row.instrument_id]));
+    const machine_summaries = [...new Map(rows.map(row => [row.instrument_id ?? '', row]))].map(([instrument_id, row]) => ({
+      instrument_name: row.instrument_name, instrument_id, instrument_serial: row.instrument_serial,
+      rejected_runs: rejectedByMachine.get(instrument_id) ?? 0,
+      open_items: periodOpenItemsText({
+        ...open,
+        unreviewedRuns: open.unreviewedRuns.filter(run => machineIdOf(run.testId) === instrument_id),
+        openNceIds: open.openNceIds.filter(id => nceMachine.get(id) === instrument_id),
+      }, name),
+    }));
     const data: QcMonthlyReviewData = {
-      ym, rows, nce,
+      ym, rows, nce, machine_summaries,
+      pending_runs: open.unreviewedRuns.map(({ testId, date, runId }) => ({
+        test_id: testId, test_name: name(testId), instrument_id: machineIdOf(testId), instrument_name: machineOf(testId), date, run_id: runId,
+      })),
       totals: {
-        points: points.length, accepted: rows.reduce((sum, row) => sum + row.accepted, 0), rejected: rows.reduce((sum, row) => sum + row.rejected, 0),
-        rejected_runs: rejectedRuns.size, voided: rows.reduce((sum, row) => sum + row.voided, 0), voided_rejected: rows.reduce((sum, row) => sum + row.voided_rejected, 0),
+        ...reviewPointTotals(rows),
+        rejected_runs: machine_summaries.reduce((sum, row) => sum + row.rejected_runs, 0),
         nce: nce.length, nce_open: open.openNceIds.length,
       },
       open_items: periodOpenItemsText(open, name),
     };
-    return { data, open, name };
+    return { data, open, name, tests };
   }
 
   const signaturesOf = (ym: string) => db.prepare(`SELECT id, ym, conclusion, note, reviewer_name, reviewer_username, reviewed_at
@@ -276,18 +316,32 @@ export function createReportHandlers(db: Db) {
     // GV4 mục 3: kỳ còn lần chạy bị loại chưa có hồ sơ NCE, hồ sơ chưa đóng
     // hoặc chưa có biên bản xem xét tháng thì phải xác nhận mới khoá, và danh
     // sách đó vào nhật ký.
-    const { data, open, name } = monthlyReviewData(ym);
-    const state = reviewState(ym, data);
-    const openText = periodOpenItemsText({ ...open, reviewMissing: state === 'missing', reviewStale: state === 'stale' }, name);
-    if (openText && !acknowledge) {
-      return { ok: false, error: { code: 'period-open-items', message: `Kỳ ${ym} còn việc chưa xem xét: ${openText}. Vẫn khoá thì danh sách này được ghi vào nhật ký.` } };
-    }
     const id = uid();
-    w.commit((tx) => {
-      db.prepare('INSERT INTO period_locks(id,ym,locked_at,locked_by,note) VALUES (?,?,?,?,?)').run(id, ym, nowIso(), actor.username, note);
-      tx.audit('Khoá kỳ báo cáo', `Khoá kỳ ${ym}${note ? ': ' + note : ''}${openText ? ` · Khoá khi còn: ${openText}` : ''}`, ym);
-      tx.changed(['period_locks']);
-    });
+    const prompt = new Error('Cần kiểm tra lại việc còn tồn');
+    let message = '';
+    let reviewKey = '';
+    try {
+      w.commit(tx => {
+        const { data, open, name } = monthlyReviewData(ym);
+        const state = reviewState(ym, data);
+        const items = { ...open, reviewMissing: state === 'missing', reviewStale: state === 'stale' };
+        const openText = periodOpenItemsText(items, name, true);
+        // Bao gồm cả phần danh sách sau năm dòng đầu và lần ký mới nhất.
+        reviewKey = sha256Hex(JSON.stringify([actor.userId, note, items, reviewSnapshotKey(data, signaturesOf(ym).at(-1)?.id)]));
+        if ((openText && !acknowledge) || (acknowledge && input.data.reviewKey !== reviewKey)) {
+          message = (acknowledge ? 'Dữ liệu đã thay đổi. ' : '') + (openText
+            ? 'Kỳ ' + ym + ' còn việc chưa xem xét: ' + openText + '. Vẫn khoá thì danh sách này được ghi vào nhật ký.'
+            : 'Hãy kiểm tra lại kỳ trước khi khoá.');
+          throw prompt;
+        }
+        db.prepare('INSERT INTO period_locks(id,ym,locked_at,locked_by,note) VALUES (?,?,?,?,?)').run(id, ym, nowIso(), actor.username, note);
+        tx.audit('Khoá kỳ báo cáo', 'Khoá kỳ ' + ym + (note ? ': ' + note : '') + (openText ? ' · Khoá khi còn: ' + openText : ''), ym);
+        tx.changed(['period_locks']);
+      });
+    } catch (error) {
+      if (error !== prompt) throw error;
+      return { ok: false, error: { code: 'period-open-items', message, reviewKey } };
+    }
     return { ok: true, data: db.prepare('SELECT * FROM period_locks WHERE id=?').get(id) as unknown as PeriodLockRow };
   });
 

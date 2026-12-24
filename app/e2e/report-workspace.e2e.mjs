@@ -1,28 +1,14 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
-import ExcelJS from 'exceljs';
+import { downloadReportExcel } from './report-excel-helper.mjs';
 import { ADMIN, bootstrapAndLogin, launchApp, openPage, resizeAndWaitForLayout, seedOperationalTest, todayIn } from './helpers.mjs';
 
-async function exportDailyExcel(app, page, file) {
-  await app.evaluate(({ session }, filePath) => {
-    globalThis.savedReport = new Promise(resolve => {
-      session.defaultSession.once('will-download', (_event, item) => {
-        const name = item.getFilename();
-        item.setSavePath(filePath);
-        item.once('done', (_event, state) => resolve({ state, name }));
-      });
-    });
-  }, file);
-  await page.getByRole('button', { name: 'Xuất Excel', exact: true }).click();
-  const saved = await app.evaluate(() => globalThis.savedReport);
-  assert.equal(saved.state, 'completed');
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.readFile(file);
-  return { workbook, name: saved.name };
+function exportDailyExcel(app, page, file) {
+  return downloadReportExcel(app, page.getByRole('button', { name: 'Xuất Excel', exact: true }), file);
 }
 
-test('Excel tất cả xét nghiệm tách trang theo máy, cả khi trùng tên hoặc chưa có điểm', { timeout: 90_000 }, async () => {
+test('Excel chỉ xuất các xét nghiệm trên máy đã chọn, kể cả khi trùng tên hoặc chưa có điểm', { timeout: 90_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
   try {
     await bootstrapAndLogin(page);
@@ -43,18 +29,15 @@ test('Excel tất cả xét nghiệm tách trang theo máy, cả khi trùng tên
     await openPage(page, 'Báo cáo & Biểu mẫu');
     const input = page.locator('#rTest');
     const pdf = page.getByRole('button', { name: 'In PDF', exact: true });
+    assert.equal(await page.inputValue('#rMachineSelect'), seed.instrumentId);
     assert.equal(await input.inputValue(), 'Tất cả xét nghiệm');
     assert.ok(await pdf.isDisabled());
     const all = await exportDailyExcel(app, page, path.join(userDataDir, 'tat-ca.xlsx'));
     assert.match(all.name, /^Báo cáo nội kiểm - Tất cả xét nghiệm - /);
-    assert.deepEqual(all.workbook.worksheets.map(sheet => sheet.name).sort(),
-      ['Glucose E2E · Máy E2E', 'Glucose E2E · AU480', 'Điện giải'].sort());
-    const active = all.workbook.getWorksheet('Glucose E2E · Máy E2E');
+    assert.deepEqual(all.workbook.worksheets.map(sheet => sheet.name), ['Glucose E2E']);
+    const active = all.workbook.getWorksheet('Glucose E2E');
     assert.equal(active.getImages().length, 1);
     assert.match(active.getSheetValues().flat().join(' '), /E2E-1A.*Đang vận hành.*Phụ lục NCE/);
-    const empty = all.workbook.getWorksheet('Glucose E2E · AU480');
-    assert.equal(empty.getImages().length, 0);
-    assert.match(empty.getSheetValues().flat().join(' '), /Không có dữ liệu QC/);
 
     await page.locator('#rMachineSelect').selectOption({ label: 'AU480' });
     assert.equal(await page.locator('#reportTestCount').innerText(), '(2)');
@@ -63,6 +46,9 @@ test('Excel tất cả xét nghiệm tách trang theo máy, cả khi trùng tên
     const filtered = await exportDailyExcel(app, page, path.join(userDataDir, 'au480.xlsx'));
     assert.match(filtered.name, /Tất cả xét nghiệm - AU480/);
     assert.deepEqual(filtered.workbook.worksheets.map(sheet => sheet.name).sort(), ['Glucose E2E', 'Điện giải']);
+    const empty = filtered.workbook.getWorksheet('Glucose E2E');
+    assert.equal(empty.getImages().length, 0);
+    assert.match(empty.getSheetValues().flat().join(' '), /Không có dữ liệu QC/);
     for (const sheet of filtered.workbook.worksheets) {
       const text = sheet.getSheetValues().flat().join(' ');
       assert.match(text, /AU480.*Tất cả các lô/);
@@ -115,7 +101,7 @@ test('Tất cả xét nghiệm theo máy chỉ xuất nhóm đã chọn, kể c�
     await openPage(page, 'Báo cáo & Biểu mẫu');
     const machine = page.locator('#rMachineSelect'), group = page.locator('#rLotGroup');
     const panel = page.getByLabel('Panel QC', { exact: true });
-    assert.equal(await panel.inputValue(), '');
+    assert.equal(await panel.locator('option:checked').innerText(), 'Panel E2E');
     await machine.selectOption({ label: 'AU480' });
     assert.equal(await panel.inputValue(), '');
     assert.equal(await panel.locator('option').count(), 4);
@@ -168,14 +154,15 @@ test('Tất cả xét nghiệm theo máy chỉ xuất nhóm đã chọn, kể c�
     assert.doesNotMatch(await group.textContent(), /Sinh hoá/);
     await panel.selectOption('');
     assert.equal(await panel.inputValue(), '');
-    await machine.selectOption('');
+    await machine.selectOption({ label: 'AU480' });
     await panel.selectOption({ label: 'Ion' });
     await group.locator('option').filter({ hasText: 'Điện giải' }).waitFor({ state: 'attached' });
     assert.equal(await page.locator('#reportTestCount').innerText(), '(1)');
     assert.doesNotMatch(await group.textContent(), /Sinh hoá|E2E-1A/);
     await panel.selectOption('');
+    await group.locator('option').filter({ hasText: 'Sinh hoá' }).waitFor({ state: 'attached' });
     assert.equal(await group.inputValue(), 'default');
-    assert.equal(await group.locator('option').count(), 2);
+    assert.equal(await group.locator('option').count(), 4);
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });
@@ -203,13 +190,28 @@ test('Báo cáo: chọn kỳ, giữ nháp, lọc ngày, xuất Excel và khoá m
       await page.locator(id).blur();
     };
     await page.locator('.monthly-review-followup summary').click();
-    assert.match(await page.locator('.monthly-review-pending').innerText(), /chưa có hồ sơ NCE.*Glucose/);
+    const pending = page.locator('.monthly-review-pending');
+    assert.match(await pending.locator('h3').innerText(), /chưa có hồ sơ NCE/);
+    assert.equal(await pending.locator('.monthly-review-attention').innerText(), '1');
+    assert.deepEqual(await pending.locator('li > *').allTextContents(), [
+      today.split('-').reverse().join('/'), 'Glucose E2E', 'Máy E2E', 'Mã lần chạy 1',
+    ]);
     await page.locator('.report-template-summary').click();
-    for (const width of [800, 1024, 1100, 1366, 1600]) {
+    for (const width of [800, 1024, 1100, 1366, 1600, 1920]) {
       await resizeAndWaitForLayout(page, width, 900);
-      const overflow = await page.evaluate(() => [...document.querySelectorAll('.report-panel-body,.report-template-fields,.monthly-review-sign-form,.report-lock-controls,.report-filter-grid')]
+      const overflow = await page.evaluate(() => [...document.querySelectorAll('.report-panel-body,.report-template-fields,.monthly-review-sign-form,.report-lock-controls,.monthly-review-controls,.report-filter-grid')]
         .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [el.className, el.scrollWidth, el.clientWidth]));
       assert.deepEqual(overflow, [], 'Tràn khung ở ' + width);
+      const filters = page.locator('.report-filter-grid');
+      const [from, to] = await filters.locator('.datebox').evaluateAll(boxes => boxes.map(box => box.clientWidth));
+      assert.ok(Math.abs(from - to) <= 1, 'Hai ô ngày rộng bằng nhau ở ' + width);
+      const datesFit = await filters.locator('.date-text').evaluateAll(inputs =>
+        inputs.every(input => input.scrollWidth <= input.clientWidth + 1));
+      assert.ok(datesFit, 'Hiển thị đủ ngày, tháng và năm ở ' + width);
+      if (width === 1920) {
+        const lotWidth = await filters.locator('#rLotGroup').evaluate(el => el.clientWidth);
+        assert.ok(lotWidth >= 2.5 * from, 'Dành đủ chỗ cho tên nhóm lô dài trên màn hình rộng');
+      }
       await page.locator('#rTest').scrollIntoViewIfNeeded();
       await page.screenshot({ path: path.join(userDataDir, 'report-' + width + '.png') });
       await page.locator('.report-template-panel').screenshot({ path: path.join(userDataDir, 'templates-' + width + '.png') });
@@ -231,7 +233,8 @@ test('Báo cáo: chọn kỳ, giữ nháp, lọc ngày, xuất Excel và khoá m
     await page.waitForFunction(async () => (await window.qcApi.getReportTemplateSettings()).iqc.formCode === 'BM-NK-TEST');
     assert.equal(await page.inputValue('#reportFormCode-review'), 'NHAP-THANG');
     const { workbook, name } = await exportDailyExcel(app, page, path.join(userDataDir, 'bao-cao.xlsx'));
-    assert.equal(name, 'Báo cáo nội kiểm - Glucose E2E - ' + today.split('-').reverse().join('-') + '.xlsx');
+    assert.ok(name.startsWith('Báo cáo nội kiểm - Glucose E2E - Máy E2E - '), name);
+    assert.ok(name.endsWith(' - ' + today.split('-').reverse().join('-') + '.xlsx'), name);
     assert.equal(workbook.worksheets.length, 1);
     const [form] = workbook.worksheets;
     assert.equal(form.name, 'Báo cáo nội kiểm');
@@ -246,8 +249,9 @@ test('Báo cáo: chọn kỳ, giữ nháp, lọc ngày, xuất Excel và khoá m
     const rows = form.getSheetValues().filter(row => typeof row?.[4] === 'number');
     assert.equal(rows.length, 2);
     assert.equal(Number(rows[0][5]), 0);
+    await page.locator('.monthly-review-sign summary').click();
     await page.locator('#review-conclusion').selectOption('monitor');
-    await btn('Ký xem xét').click();
+    await btn('Xem lại trước khi ký').click();
     await page.locator('#review-note[aria-invalid=true]').waitFor();
     await page.fill('#review-note', 'Nháp giữ nguyên sau khi chuyển kỳ');
     const previous = String(Number(ym.slice(0, 4)) - 1);
@@ -262,6 +266,8 @@ test('Báo cáo: chọn kỳ, giữ nháp, lọc ngày, xuất Excel và khoá m
       data: { testId, date: today, level: 1, runId: '2', val: 5 },
     }), { testId, today });
     assert.equal(added.ok, true, JSON.stringify(added.error));
+    await page.locator('.monthly-review-sign summary').click();
+    await btn('Xem lại trước khi ký').click();
     await btn('Ký xem xét').click();
     await page.getByRole('alertdialog').filter({ hasText: 'Biên bản đã thay đổi' }).waitFor();
     await btn('Đã hiểu').click();

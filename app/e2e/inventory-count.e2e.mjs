@@ -82,6 +82,7 @@ test('kiểm kê · xuất bù, kỹ thuật viên đếm, quản trị chốt, 
     const file = join(userDataDir,'count.xlsx');
     await app.evaluate(({session}, path) => {
       globalThis.__countDownload = new Promise(resolve => session.defaultSession.once('will-download', (_event,item) => {
+        globalThis.__countExcelName = item.getFilename();
         item.setSavePath(path);
         item.once('done', (_event,state) => resolve(state));
       }));
@@ -97,7 +98,10 @@ test('kiểm kê · xuất bù, kỹ thuật viên đếm, quản trị chốt, 
     assert.deepEqual(sheet.getRow(4).values.slice(6),[8,7,-1,'Hư hỏng']);
     const pdf = join(userDataDir,'count.pdf');
     await app.evaluate(({dialog},filePath) => {
-      dialog.showSaveDialog = async () => ({canceled:false,filePath});
+      dialog.showSaveDialog = async (_win,options) => {
+        globalThis.__countPdfName = options.defaultPath;
+        return {canceled:false,filePath};
+      };
     },pdf);
     await click('Thêm thao tác');
     await click('In PDF');
@@ -105,6 +109,9 @@ test('kiểm kê · xuất bù, kỹ thuật viên đếm, quản trị chốt, 
       if (existsSync(pdf) && readFileSync(pdf).subarray(-16).toString().trimEnd().endsWith('%%EOF')) break;
       await page.waitForTimeout(100);
     }
+    const [excelName,pdfName] = await app.evaluate(() => [globalThis.__countExcelName,globalThis.__countPdfName]);
+    assert.match(pdfName,/^Phiếu kiểm kê - KK-000003 - \d{2}-\d{2}-\d{4}\.pdf$/);
+    assert.equal(pdfName,excelName.replace(/\.xlsx$/,'.pdf'));
     const {getDocument} = await import('pdfjs-dist/legacy/build/pdf.mjs');
     const task = getDocument({data:new Uint8Array(readFileSync(pdf)),useSystemFonts:true});
     try {

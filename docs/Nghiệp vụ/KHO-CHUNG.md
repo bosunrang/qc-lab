@@ -21,7 +21,7 @@ Mặt hàng đã có phiếu được giữ lại kể cả khi hết tồn. Đ�
 
 Để xuất tất cả mặt hàng sau lọc, kể cả các trang sau, chọn **Danh mục → ⋯ → Xuất Excel**.
 
-Tên tệp Excel trong kho gồm tên trang tính và ngày hoặc khoảng ngày theo dạng **ngày-tháng-năm**. Ví dụ, **Tồn kho theo lô - 01-12-2026 đến 23-12-2026.xlsx** có trang **Tồn kho theo lô**. Tên tệp **Thẻ kho** có thêm tên mặt hàng, còn **Phiếu kiểm kê** có thêm số phiếu hoặc chữ **Nháp**.
+Với cùng bộ lọc, tên tệp PDF và Excel trong kho chỉ khác đuôi **.pdf** và **.xlsx**. Tên báo cáo đi kèm ngày hoặc khoảng ngày theo dạng **ngày-tháng-năm**, ví dụ **Tồn kho theo lô - 01-12-2026 đến 23-12-2026.pdf**. Nếu chọn một ngày, tên tệp chỉ ghi ngày đó một lần. Tên tệp **Thẻ kho** có thêm tên mặt hàng, còn **Phiếu kiểm kê** có thêm số phiếu hoặc chữ **Nháp**.
 
 Khi nhập, nên đặt cột **Mã hàng** ở dạng văn bản để giữ nguyên mã, nhất là mã dài hơn 15 chữ số. Nếu ô là số nguyên và có định dạng như `00000`, kho giữ các số 0 ở đầu theo mẫu đó. Ví dụ, số 17 hiển thị thành `00017` sẽ được nhập là `00017`. Kho không thể khôi phục các chữ số mà Excel đã làm tròn.
 

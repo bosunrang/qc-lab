@@ -7,7 +7,7 @@ import { qcRunKey } from '../domain/sort-order';
 type Lot = { id: string; level: number; lot_no: string; group_id: string | null };
 const lotKey = (level: number, lot: string) => JSON.stringify([level, lot]);
 const runKey = (p: { date: string; run_id: string }) => qcRunKey({ date: p.date, runId: p.run_id });
-const pointKey = (p: ReportPointRow) => lotKey(p.level, p.lot);
+const pointKey = (p: Pick<ReportPointRow, 'level' | 'lot'>) => lotKey(p.level, p.lot);
 
 /** Tra cả mức đã thay lô, điểm đã huỷ và thành viên chụp lúc lưu trữ.
  * Không lấy lô dự kiến chưa từng dùng chỉ vì nó có trong danh mục. */
@@ -27,7 +27,7 @@ export function iqcLotScopes(db: Db, testId: string) {
     ORDER BY level,lot_no`).all(testId, testId, testId, JSON.stringify([...parallel])) as Lot[];
   const groups = db.prepare('SELECT id,name,active,status,archived_lot_ids_json FROM lot_groups ORDER BY rowid DESC').all() as
     { id: string; name: string; active: number; status: string; archived_lot_ids_json: string }[];
-  const scopes: { option: IqcReportLotGroup; keys: Set<string> }[] = [];
+  const scopes: { option: IqcReportLotGroup; keys: Set<string>; members: Lot[] }[] = [];
   function add(kind: 'current' | 'parallel' | 'history', name: string, status: string, members: Lot[], groupId = '') {
     if (!members.length) return;
     const numbers = members.map(l => l.lot_no).join(' / ');
@@ -35,7 +35,7 @@ export function iqcLotScopes(db: Db, testId: string) {
     const id = JSON.stringify([kind, groupId, ...members.map(l => l.id)]);
     const option: IqcReportLotGroup = { id, kind, label: `${title} (${status})` };
     if (groupId) option.group = { id: groupId, label: `${name} (${status})` };
-    scopes.push({ option, keys: new Set(members.map(l => lotKey(l.level, l.lot_no))) });
+    scopes.push({ option, members, keys: new Set(members.map(l => lotKey(l.level, l.lot_no))) });
   }
   for (const group of groups) {
     const live = lots.filter(l => l.group_id === group.id);
@@ -61,7 +61,7 @@ export function iqcLotScopes(db: Db, testId: string) {
   return scopes.sort((a, b) => order[a.option.kind] - order[b.option.kind]);
 }
 
-export function filterIqcLots(points: ReportPointRow[], scopes: ReturnType<typeof iqcLotScopes>, id: string) {
+export function filterIqcLots<T extends Pick<ReportPointRow, 'level' | 'lot' | 'date' | 'run_id'>>(points: T[], scopes: ReturnType<typeof iqcLotScopes>, id: string) {
   const chosen = scopes.find(scope => scope.option.id === id);
   if (!chosen) throw new Error('Nhóm lô QC đã thay đổi. Vui lòng chọn lại nhóm lô.');
   let selected = points.filter(point => chosen.keys.has(pointKey(point)));

@@ -202,7 +202,7 @@ for (const width of [1680, 1366, 1050]) {
     const exportCounts = {
       'Phân tích Westgard': { spreadsheet: 1, print: 1 },
       'Six Sigma & Sai số': { spreadsheet: 2, print: 2 },
-      'Báo cáo & Biểu mẫu': { spreadsheet: 1, print: 2 },
+      'Báo cáo & Biểu mẫu': { spreadsheet: 2, print: 2 },
     };
     const eqaViews = [
       ['Tổng quan', page.getByRole('heading', { name: /Bảng tổng hợp z-score/ })],
@@ -291,7 +291,8 @@ for (const width of [1680, 1366, 1050]) {
             for (const field of ['.search-select input:enabled', 'select:enabled', '.datebox:has(input:enabled)']) {
               await checkColors(page, '.report-filter-grid ' + field, { 'border-top-color': '--input-border' });
             }
-            assert.equal(await page.locator('.report-lock-controls:visible').count(), 2,
+            assert.equal(await page.locator('.monthly-review-controls:visible').count(), 1);
+            assert.equal(await page.locator('.report-lock-controls:visible').count(), 1,
               `${width}px cần đo cả biên bản tháng và khoá kỳ báo cáo`);
           }
           if (label === 'Cài đặt & Kết nối') await page.locator('.settings-unit-fields').waitFor();

@@ -27,7 +27,7 @@ export const panelContentSurfaces = {
   'Nhập QC & Biểu đồ': ['.tree-tools'],
   'So sánh hoá chất': ['.rc-toolbar-panel', '.rc-toolbar'],
   'Khắc phục sự cố': ['.nce-filters'],
-  'Báo cáo & Biểu mẫu': ['.report-export-bar', '.report-lock-controls'],
+  'Báo cáo & Biểu mẫu': ['.report-export-bar', '.monthly-review-controls', '.report-lock-controls'],
 };
 
 // Mốc đo từ mép dưới tiêu đề đến khối đầu tiên. Với phần đệm trong,
@@ -42,7 +42,6 @@ export const panelSpacing = [
   ['.report-panel-body', '--panel-padding', ':scope > :first-child'],
   ['.dash-list', '--panel-content-gap'],
   ['.settings-admin-panel > .alert', '--panel-content-gap'],
-  ['.wg-archive-view-mode', '--panel-content-gap'],
   ['.wg-test-picker', '--panel-content-gap'],
   ['.wg-panel-intro', '--panel-content-gap'],
   ['.sg-chart-grid', '--panel-content-gap'],

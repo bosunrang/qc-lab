@@ -1,4 +1,5 @@
 // Cài đặt: hồ sơ đơn vị, sao lưu/phục hồi, LIS Gateway và đồng bộ Firebase.
+import { backupStatusText } from '../lib/backup-status';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useSettingsStore } from '../store/settings-store';
@@ -316,11 +317,6 @@ export function SettingsPage() {
     if (!result.ok) await errorDialog(result.error.message);
   }
 
-  function backupStatusText(): string {
-    if (!backupInfo || !backupInfo.lastBackupAt) return 'Chưa sao lưu trên máy này.';
-    const days = Math.floor((Date.now() - new Date(backupInfo.lastBackupAt).getTime()) / 86400000);
-    return days <= 0 ? 'Sao lưu gần nhất: hôm nay.' : `Sao lưu gần nhất: ${days} ngày trước.`;
-  }
   function backupCapacityText(): string {
     return backupInfo?.lastBackupBytes ? `Bản sao lưu gần nhất ${formatMb(backupInfo.lastBackupBytes)}.` : '';
   }
@@ -416,7 +412,7 @@ export function SettingsPage() {
         <div className="admin-tools">
           <div className="admin-tool">
             <b>Xuất bản sao lưu</b>
-            <span>Lưu toàn bộ dữ liệu ra một tệp .sqlite. {backupStatusText()} {backupCapacityText()}</span>
+            <span>Lưu toàn bộ dữ liệu ra một tệp .sqlite. {backupStatusText(backupInfo?.lastBackupAt)} {backupCapacityText()}</span>
             <button className="btn ghost" onClick={exportBackupFile}>Xuất bản sao lưu</button>
           </div>
           <div className="admin-tool">
