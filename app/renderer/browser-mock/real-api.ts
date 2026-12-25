@@ -55,8 +55,10 @@ function notAvailable(): IpcResult<never> {
 }
 
 export async function createRealBrowserApi(): Promise<QcApi> {
-  const demo = import.meta.env.DEV && new URLSearchParams(location.search).get('demo') === 'qc';
-  const preview = await openPreviewDatabase(demo);
+  const selected = import.meta.env.DEV ? new URLSearchParams(location.search).get('demo') : null;
+  const demo = selected === 'qc';
+  const labSample = selected === 'lab';
+  const preview = await openPreviewDatabase(demo ? 'qc' : labSample ? 'lab' : 'preview');
   const db = preview.db;
   setBrowserDbSizeSource(() => db.export().length);
 
@@ -87,7 +89,8 @@ export async function createRealBrowserApi(): Promise<QcApi> {
   const eqa = createEqaHandlers(db);
   const auth = createAuthHandlers(db);
   const audit = createAuditHandlers(db);
-  const settings = createSettingsHandlers(db, demo ? 'Dữ liệu mẫu tạm thời trong bộ nhớ' : PREVIEW_DB_PATH);
+  const settings = createSettingsHandlers(db, demo ? 'Dữ liệu mẫu tạm thời trong bộ nhớ'
+    : labSample ? 'IndexedDB: qclab-lab-sample-2611 (phòng xét nghiệm mô phỏng)' : PREVIEW_DB_PATH);
   const report = createReportHandlers(db);
   // `lis-handlers.ts` không phụ thuộc `node:*` (đã kiểm) nên cấu hình LIS
   // chạy THẬT được ở đây; chỉ 3 hàm gọi HTTP ra ngoài là không, vì CSP
@@ -104,7 +107,7 @@ export async function createRealBrowserApi(): Promise<QcApi> {
   // màn hình đăng nhập — khác hẳn hành vi thật. Ghi id phiên vào
   // `sessionStorage` (sống qua F5, mất khi đóng tab) để khôi phục đúng như
   // Electron. Chỉ lưu ID, không lưu mật khẩu.
-  const SESSION_KEY = 'qclab-preview-session';
+  const SESSION_KEY = labSample ? 'qclab-lab-sample-2611-session' : 'qclab-preview-session';
   let sessionActor: Actor | null = null;
 
   function rememberSession(): void {
@@ -225,6 +228,16 @@ export async function createRealBrowserApi(): Promise<QcApi> {
     // chỉ so tên hàm.
   } satisfies QcApi;
 
+  if (import.meta.env.DEV && labSample) {
+    document.title = 'QC Lab · Phòng xét nghiệm mô phỏng';
+    // Lần đầu mở bộ mẫu dùng tài khoản minh hoạ. Tôn trọng đăng xuất và
+    // thay đổi mật khẩu ở các lần sau, không dùng phiên của bản xem trước.
+    if (preview.newLabSample) {
+      const result = await api.login({ data: { username: 'admin', password: 'Mau-QC-2611' } });
+      if (!result.ok) throw new Error('Không mở được tài khoản mô phỏng.');
+      await preview.flush();
+    }
+  }
   if (import.meta.env.DEV && demo) {
     document.title = 'QC Lab · Dữ liệu mẫu';
     const root = document.getElementById('root');

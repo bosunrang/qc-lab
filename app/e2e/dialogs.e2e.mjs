@@ -59,11 +59,19 @@ test('hộp thoại phân biệt xác nhận, lỗi, thông tin và cảnh báo 
     assert.equal(await blocked.getAttribute('data-icon'), 'error');
     await checkDialogWidth(blocked);
     assert.match(await blocked.innerText(), /1 xét nghiệm/);
-    await button('Đã hiểu').click();
+    assert.ok(await button('Đã hiểu').evaluate(el => el === document.activeElement));
+    await page.keyboard.press('Enter');
+    await blocked.waitFor({ state: 'detached' });
     await page.locator('#config-label-targets').click();
-    await page.getByRole('button', { name: 'Lưu Mean/SD mức này' }).click();
+    const save = page.getByRole('button', { name: 'Lưu Mean/SD mức này' });
+    await save.click();
     assert.equal(await box.getAttribute('data-icon'), 'info');
     await checkDialogWidth(box);
+    await box.locator('#dialog-message').click();
+    await page.keyboard.press('Enter');
+    await box.waitFor({ state: 'detached' });
+    await save.click();
+    await button('Đã hiểu').waitFor();
     await page.keyboard.press('Escape');
     await box.waitFor({ state: 'detached' });
 

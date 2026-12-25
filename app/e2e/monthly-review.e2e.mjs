@@ -181,13 +181,17 @@ test('in PDF theo từng lần ký, giữ đúng số liệu, NCE và biểu m�
       const add = async (run) => must(await api.addPoint({ data: { testId, level: 1, date, runId: `${date}-${run}`, val: 5 } }));
       await setForm('Đơn vị trước khi ký', 'BM-CU-01', '1.0');
       await add(1);
-      const first = must(await api.signQcMonthlyReview({ data: { ym, conclusion: 'ok', note: 'Nhận xét của lần ký đầu.' } }));
+      const currentKey = async () => {
+        const d = await api.getQcMonthlyReview(ym);
+        return JSON.stringify([ym, d.rows, d.totals, d.nce, d.open_items, d.pending_runs, d.machine_summaries, d.signatures.at(-1)?.id]);
+      };
+      const first = must(await api.signQcMonthlyReview({ data: { ym, expectedReview: await currentKey(), conclusion: 'ok', note: 'Nhận xét của lần ký đầu.' } }));
 
       await setForm('Đơn vị sau thay đổi', 'BM-MOI-02', '2.0');
       await add(2);
       const user = await api.currentUser();
       const nce = must(await api.createNce({ data: { source: 'instrument', testId, description: 'Sự cố thiết bị ghi nhận sau lần ký đầu', correction: 'Đã ghi lại sự cố và thông báo người phụ trách', holdResults: false, detectedAt: date, ownerUserId: user.id } }));
-      const second = must(await api.signQcMonthlyReview({ data: { ym, conclusion: 'monitor', note: 'Nhận xét của lần ký thứ hai.' } }));
+      const second = must(await api.signQcMonthlyReview({ data: { ym, expectedReview: await currentKey(), conclusion: 'monitor', note: 'Nhận xét của lần ký thứ hai.' } }));
       return { first, second, nceId: nce.record.nce_id };
     }, { testId, date, ym });
 

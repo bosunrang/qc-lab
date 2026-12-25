@@ -1,3 +1,7 @@
+import { validLocalDate } from './local-date';
+import { roleLabel } from './page-roles';
+import type { ActivityPage } from '../../shared/qc-api';
+
 /** Định dạng thời gian nhìn thấy trong nhật ký và CSV audit. Giữ một hàm
  * thuần dùng chung cho main/renderer để tìm kiếm, bảng và file xuất không
  * lệch nhau theo locale. */
@@ -13,17 +17,50 @@ export function formatAuditDateTimeVN(value: unknown): string {
   return `${TIME_VN.format(date)} ${DATE_VN.format(date)}`;
 }
 
-/** Đổi ngày ISO nằm trong phần mô tả audit sang định dạng người dùng Việt Nam.
- * Dùng lúc hiển thị để các log đã có cũng được chuẩn hoá, không sửa dữ liệu
- * hay chuỗi hash đã lưu. */
-export function formatAuditDetailVN(value: unknown): string {
-  return String(value || '').replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (_match, year, month, day) => `${day}/${month}/${year}`);
+/** Chỉ đổi trường ngày của mẫu ghi điểm đã biết. Tên máy, mã lô và nội
+ * dung tự do có thể chứa chuỗi giống ngày, kể cả một ngày hợp lệ. */
+export function formatAuditDetailVN(value: unknown, type = 'Nhập QC'): string {
+  const detail = String(value || '');
+  if (type !== 'Nhập QC' && type !== 'Huỷ điểm QC') return detail;
+  return detail.replace(/^(Điểm QC mức \d+, ngày )(\d{4}-\d{2}-\d{2})(?=, giá trị )/, (match, prefix, date) =>
+    validLocalDate(date) ? prefix + date.split('-').reverse().join('/') : match);
+}
+
+/** Nhãn nhật ký không dùng vai trò mặc định của cổng kiểm quyền. */
+export function auditRoleLabel(row: { role: string; username: string; type: string; clientId?: string; userId?: string }): string {
+  if (['admin', 'technician', 'viewer'].includes(row.role)) return roleLabel(row.role);
+  if (!row.userId && !row.role && row.username === 'activation' && row.type === 'Kích hoạt phần mềm' && row.clientId === 'app-desktop') return 'Hệ thống';
+  return 'Chưa xác định';
+}
+
+/** Nhận diện tài khoản theo cùng khoá với truy vấn, kể cả bản ghi cũ thiếu mã. */
+export function auditActorKey(row: { userId: string; username: string; user: string }): string {
+  return row.userId ? 'id:' + row.userId : row.username ? 'login:' + row.username : 'name:' + row.user;
+}
+
+export function auditActorLabels(actors: NonNullable<ActivityPage['actors']>) {
+  const labels = new Map<string, string>();
+  const counts = new Map<string, number>();
+  for (const actor of actors) {
+    const label = (actor.user || actor.username || 'Hệ thống') + (actor.user && actor.username ? ' · @' + actor.username : '');
+    labels.set(actor.actor_key, label);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  const codes = new Map<string, string>();
+  for (const [key, label] of labels) {
+    if (counts.get(label)! <= 1) continue;
+    const code = key.startsWith('id:') ? 'Mã ' + key.slice(3) : 'Thiếu mã tài khoản';
+    codes.set(key, code);
+    labels.set(key, `${label} · ${code}`);
+  }
+  return { labels, codes };
 }
 
 const inventoryActions: Record<string, string> = {
   'inventory.in': 'Nhập kho', 'inventory.out': 'Xuất kho', 'inventory.dispose': 'Xuất huỷ', 'inventory.item': 'Cập nhật mặt hàng',
   'inventory.deleteItem': 'Xoá mặt hàng', 'inventory.editMovement': 'Sửa phiếu', 'inventory.deleteMovement': 'Xoá phiếu',
   'inventory.opening': 'Chốt tồn đầu', 'inventory.count': 'Kiểm kê', 'inventory.import': 'Nhập Excel',
+  'inventory.resolveRequest': 'Xử lý đề nghị sửa phiếu', 'inventory.correctExpiry': 'Sửa hạn dùng', 'inventory.cancelCountDraft': 'Huỷ nháp kiểm kê',
   'inventory.countDraft': 'Lưu nháp kiểm kê', 'inventory.closeCount': 'Chốt kiểm kê', 'inventory.cancelCount': 'Huỷ chốt kiểm kê',
   'inventory.cancelDispose': 'Huỷ phiếu xuất huỷ',
   'inventory.usage': 'Ghi sổ sử dụng', 'inventory.request': 'Đề nghị sửa phiếu', 'inventory.reverse': 'Đảo phiếu',

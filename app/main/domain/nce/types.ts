@@ -62,19 +62,31 @@ export interface NceRunKey { date: string; runId: string }
  * điểm chụp; `none` = mức chưa có Mean/SD hợp lệ nên không đánh giá được. */
 export interface NceRunPoint {
   pointId: string; level: number; lot: string; voided: boolean;
+  /** Nhóm lô lúc nhập để không lấy nhiều luồng làm một lần xác minh.
+   * Ảnh chụp trước khi lưu thông tin luồng có thể thiếu trường này. */
+  runContext?: string;
+  /** Lô thuộc lần chạy đang xét. Điểm ngoài luồng vẫn lưu để đối chiếu. */
+  inScope?: boolean;
+  twoOfThreeRuns?: readonly string[];
   verdict: RuleVerdict | 'none'; rules: readonly string[];
   /** Luật thực sự gây loại sau ghi đè hành động; snapshot cũ có thể chưa lưu. */
   rejectRules?: readonly string[];
   val: number; mean: number | null; sd: number | null; z: number | null;
 }
 
-export interface NceRunSnapshot extends NceRunKey { testId: string; points: readonly NceRunPoint[] }
+export interface NceRunSnapshot extends NceRunKey {
+  testId: string; points: readonly NceRunPoint[];
+  lateEvidence?: boolean;
+  /** Thiết kế đầy đủ, kể cả các mức chưa nhập lúc xảy ra sự cố. */
+  design?: readonly Pick<NceRunPoint, 'level' | 'lot' | 'mean' | 'sd'>[];
+}
 
 export type NceRunRole = 'trigger' | 'repeat_reject' | 'rerun';
 
 export interface NceChecklistItem { status: NceCheckStatus | ''; note: string }
 
 export interface NceAction {
+  createdAt?: string;
   id: string; kind: NceActionKind; description: string; ownerUserId: string; dueDate: string;
   status: NceActionStatus; doneAt: string; doneByUserId: string; evidence: string; cancelReason: string;
 }
@@ -86,6 +98,7 @@ export interface NcePatientImpactCoverage {
 }
 
 export interface NcePatientImpact {
+  lateEvidenceCount?: number;
   outcome: NcePatientOutcome; description: string; resultCount: number | null;
   reference: string; notified: string; decidedAt: string; actorUserId: string;
   /** Không có ở quyết định ghi trước khi ràng buộc phạm vi: phải ghi lại. */
@@ -96,6 +109,7 @@ export interface NcePatientImpact {
  * dùng cùng đơn vị; kết quả so ngưỡng chỉ là tín hiệu kỹ thuật, không tự thay
  * quyết định ảnh hưởng lâm sàng của người có thẩm quyền. */
 export interface NceTechnicalAssessment {
+  lateEvidenceCount?: number;
   errorNature: NceTechnicalErrorNature;
   verificationMethod: string;
   correctiveEvidence: string;
@@ -130,6 +144,7 @@ export interface NceRelease {
 }
 
 export interface NceEffectivenessReview {
+  decidedAt?: string;
   result: NceEffectivenessResult; evidence: string; reviewedAt: string; reviewerUserId: string;
   residualSeverity: number; residualProbability: number; residualLevel: NceRiskLevel | ''; residualBasis: string;
   /** Nội dung thực sự được đánh giá; không lấy dấu vân tay do client gửi. */
@@ -139,6 +154,8 @@ export interface NceEffectivenessReview {
 /** Toàn bộ hồ sơ ở dạng miền: bản ghi chính + các tập nhiều dòng. Các mảng
  * quyết định xếp theo thời gian tăng dần; phần tử cuối là quyết định hiện hành. */
 export interface NceDossier {
+  lateEvidenceCount?: number;
+  containmentConfirmers?: readonly string[];
   /** Hồ sơ ngoại kiểm có kết quả nguồn và ảnh chụp, áp dụng checklist N-10. */
   eqaLinked?: boolean;
   status: NceStatus; source: NceSource; testId: string | null;

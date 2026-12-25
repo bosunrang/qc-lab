@@ -17,6 +17,24 @@ async function failNextSchedule(app) {
   });
 }
 
+function readDropdowns(dialog) {
+  return dialog.evaluate(async node => {
+    const [program, sample, assignee] = ['#eqa-s-program', '#eqa-s-sample', '#eqa-s-assignee'].map(id => node.querySelector(id));
+    // Ô người phụ trách chuyển màu viền khi danh sách tài khoản tải xong.
+    // Chờ các hiệu ứng kết thúc để so đúng kiểu hiển thị của ba ô.
+    await Promise.allSettled([program, sample, assignee].flatMap(select => select.getAnimations().map(animation => animation.finished)));
+    const read = select => {
+      const style = getComputedStyle(select), icon = getComputedStyle(select, '::picker-icon');
+      return {
+        border: style.borderColor, background: style.backgroundColor,
+        control: [style.appearance, style.fontFamily, style.fontSize, style.height, style.borderRadius,
+          icon.width, icon.height, icon.maskImage, icon.backgroundColor],
+      };
+    };
+    return { program: read(program), sample: read(sample), assignee: read(assignee) };
+  });
+}
+
 test('ngoại kiểm theo ngày máy chủ qua giao thừa và giữ ngày người dùng đã chọn', { timeout: 60_000 }, async () => {
   const { app, page, errors } = await launchApp();
   try {
@@ -101,6 +119,13 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
     await selected.getByRole('button', { name: 'Thêm đợt ngày này', exact: true }).click();
     const creation = page.getByRole('dialog', { name: 'Thêm đợt ngoại kiểm' });
     assert.equal(await creation.getByLabel('Ngày nhận mẫu', { exact: true }).count(), 0, 'biểu mẫu chỉ còn ngày chạy và hạn nộp');
+    await creation.locator('#eqa-s-assignee:enabled').waitFor();
+    // Bỏ viền lấy nét tự động của ô chương trình trước khi so kiểu thông thường.
+    await creation.locator('#eqa-s-note').focus();
+    await page.mouse.move(0, 0);
+    const dropdownStyles = await readDropdowns(creation);
+    assert.deepEqual(dropdownStyles.assignee, dropdownStyles.program, 'người phụ trách dùng cùng kiểu dropdown và mũi tên với chương trình');
+    assert.deepEqual(dropdownStyles.assignee, dropdownStyles.sample, 'người phụ trách dùng cùng kiểu dropdown và mũi tên với loại mẫu');
     const dateFields = await creation.evaluate(node => {
       const run = node.querySelector('#eqa-s-run').closest('.field').getBoundingClientRect();
       const due = node.querySelector('#eqa-s-due').closest('.field').getBoundingClientRect();
@@ -247,20 +272,16 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
     assert.equal(await assignee.inputValue(), '__saved_name__');
     assert.match(await assignee.locator('option:checked').textContent(), /KTV A.*đã lưu/);
     await assignee.selectOption(seed.assigneeId);
-    const dropdownStyles = await page.getByRole('dialog', { name: 'Sửa đợt ngoại kiểm' }).evaluate(async node => {
-      const [program, sample, assignee] = ['#eqa-s-program', '#eqa-s-sample', '#eqa-s-assignee'].map(id => node.querySelector(id));
-      // Ô người phụ trách chuyển màu viền khi danh sách tài khoản tải xong.
-      // Chờ các hiệu ứng kết thúc để so đúng kiểu hiển thị của ba ô.
-      await Promise.allSettled([program, sample, assignee].flatMap(select => select.getAnimations().map(animation => animation.finished)));
-      const read = select => {
-        const style = getComputedStyle(select), icon = getComputedStyle(select, '::picker-icon');
-        return [style.appearance, style.fontFamily, style.fontSize, style.height, style.borderRadius, style.borderColor,
-          style.backgroundColor, icon.width, icon.height, icon.maskImage, icon.backgroundColor];
-      };
-      return { program: read(program), sample: read(sample), assignee: read(assignee) };
-    });
-    assert.deepEqual(dropdownStyles.assignee, dropdownStyles.program, 'người phụ trách dùng cùng kiểu dropdown và mũi tên với chương trình');
-    assert.deepEqual(dropdownStyles.assignee, dropdownStyles.sample, 'người phụ trách dùng cùng kiểu dropdown và mũi tên với loại mẫu');
+    const scheduleEditor = page.getByRole('dialog', { name: 'Sửa đợt ngoại kiểm' });
+    assert.ok(await scheduleEditor.locator('#eqa-s-program').isDisabled(), 'khoá chương trình sau khi đã nộp một phần');
+    for (const field of ['round', 'year']) assert.ok(!await scheduleEditor.locator('#eqa-s-' + field).isEditable());
+    await scheduleEditor.locator('#eqa-s-note').focus();
+    await page.mouse.move(0, 0);
+    const lockedStyles = await readDropdowns(scheduleEditor);
+    assert.deepEqual(lockedStyles.assignee, lockedStyles.sample);
+    assert.notEqual(lockedStyles.program.border, lockedStyles.assignee.border, 'viền của ô khoá');
+    assert.notEqual(lockedStyles.program.background, lockedStyles.assignee.background, 'nền của ô khoá');
+    assert.deepEqual(lockedStyles.program.control, lockedStyles.assignee.control, 'ô khoá giữ nguyên kích thước và mũi tên');
     const assignmentLayout = await page.locator('#eqa-schedule-form').evaluate(node => {
       const rect = selector => node.querySelector(selector).getBoundingClientRect();
       const [person, note, sample, round, year] = ['assignee', 'note', 'sample', 'round', 'year'].map(id => rect('#eqa-s-' + id));

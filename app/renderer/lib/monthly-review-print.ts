@@ -14,7 +14,7 @@ import {
 export function reviewRowCells(row: QcMonthlyReviewRow): string[] {
   const d = row.decimal_places;
   return [
-    row.instrument_name, row.test_name, `M${row.level}`, (row.lot || '—') + (row.target_changed ? ' · Đã đổi đích' : ''), String(row.n), String(row.accepted), String(row.rejected),
+    row.instrument_name, row.unit ? `${row.test_name} (${row.unit})` : row.test_name, `M${row.level}`, (row.lot || '—') + (row.target_changed ? ' · Đã đổi đích' : ''), String(row.n), String(row.accepted), String(row.rejected),
     fixed(row.mean, d), fixed(row.sd, d + 1), fixed(row.cv, 2), `${fixed(row.target_mean, d)}${row.target_changed ? ' *' : ''}`, fixed(row.target_cv, 2),
     fixed(row.shift_sd, 2), fixed(row.bias_pct, 2), row.voided ? `${row.voided}${row.voided_rejected ? ` (${row.voided_rejected} lần chạy loại)` : ''}` : '0',
   ];
@@ -47,7 +47,7 @@ function reviewPrintBody(rows: QcMonthlyReviewRow[]): string {
 export function buildMonthlyReviewPrintHtml({ identity, data: review, signature }: MonthlyReviewDocument): string {
   const rows = reviewPrintBody(review.rows);
   const nce = review.nce.length
-    ? `<table><thead><tr><th>Hồ sơ</th><th>Xét nghiệm</th><th>Loại sai số</th><th>Trạng thái</th></tr></thead><tbody>${review.nce.map((row) => `<tr><td>${escapeHtml(row.nce_id)}</td><td>${escapeHtml(row.test_name)}</td><td>${escapeHtml(row.error_class || '—')}</td><td>${escapeHtml(nceStatusText(row.status))}</td></tr>`).join('')}</tbody></table>`
+    ? `<table><thead><tr><th>Hồ sơ</th><th>Xét nghiệm</th><th>Loại sai số</th><th>Trạng thái</th></tr></thead><tbody>${review.nce.map((row) => `<tr><td>${escapeHtml(row.nce_id)}</td><td>${escapeHtml([row.instrument_name, row.test_name].filter(Boolean).join(' · '))}</td><td>${escapeHtml(row.error_class || '—')}</td><td>${escapeHtml(nceStatusText(row.status))}</td></tr>`).join('')}</tbody></table>`
     : `<p class="meta">${NO_REVIEW_NCE}</p>`;
   const conclusion = signature
     ? `<p><b>Kết luận:</b> ${escapeHtml(REVIEW_CONCLUSION_LABELS[signature.conclusion])}${signature.note ? ` — ${escapeHtml(signature.note)}` : ''}</p><p class="meta">Người xem xét: ${escapeHtml(signature.reviewer_name)} · ${escapeHtml(dateTimeText(signature.reviewed_at))}</p>`
@@ -67,7 +67,7 @@ export function buildMonthlyReviewPrintHtml({ identity, data: review, signature 
   ${documentHeader(identity, REVIEW_TITLE, reviewSubtitle(review, !!signature), [totalsText(review)], { showPrintDate: !signature })}
   ${signature && !identity ? `<p class="meta">${MISSING_REVIEW_IDENTITY}</p>` : ''}
   ${review.open_items ? `<p><b>Việc còn tồn:</b> ${escapeHtml(review.open_items)}</p>` : ''}
-  ${(review.pending_runs?.length ?? 0) > 5 ? '<h2>Lần chạy chưa lập hồ sơ tại thời điểm xem xét</h2>' + pendingRunDetails(review).map(line => '<p>' + escapeHtml(line) + '</p>').join('') : ''}
+  ${(review.pending_runs?.length ?? 0) > 0 ? '<h2>Lần chạy chưa lập hồ sơ tại thời điểm xem xét</h2>' + pendingRunDetails(review).map(line => '<p>' + escapeHtml(line) + '</p>').join('') : ''}
   <h2>Số liệu theo xét nghiệm, mức và lô</h2>
   <table><thead><tr>${REVIEW_HEADERS.map((header) => `<th>${escapeHtml(header)}</th>`).join('')}</tr></thead>${rows || `<tbody><tr><td colspan="${REVIEW_HEADERS.length}">${NO_REVIEW_RESULTS}</td></tr></tbody>`}</table>
   <p class="meta">${REVIEW_NOTE}</p>

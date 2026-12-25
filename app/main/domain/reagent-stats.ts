@@ -7,28 +7,69 @@ export function reagentMax(values: readonly number[]): number | undefined {
 export function reagentMin(values: readonly number[]): number | undefined {
   return values.reduce((min, value) => (value < min ? value : min), values[0]);
 }
+// Cộng các số ở cùng thang thập phân. So ngưỡng bằng tích chéo trước khi
+// đổi sang số thực để đảo thứ tự các cặp không thể làm đổi kết luận.
+type DecimalInput = number | string;
+function decimalParts(value: DecimalInput) {
+  const [digits, power] = value.toString().trim().toLowerCase().split('e');
+  const [whole, fraction = ''] = digits.split('.');
+  const integer = BigInt(whole + fraction);
+  return { integer, power: integer === 0n ? 0 : Number(power ?? 0) - fraction.length };
+}
+
+function decimalSum(values: readonly DecimalInput[]) {
+  const parts = values.map(decimalParts);
+  const power = parts.reduce((min, part) => Math.min(min, part.power), 0);
+  const integer = parts.reduce((sum, part) => sum + part.integer * 10n ** BigInt(part.power - power), 0n);
+  return { integer, power };
+}
+
+function relativeBias(oldValues: readonly DecimalInput[], newValues: readonly DecimalInput[], limit: number) {
+  const x = decimalSum(oldValues), y = decimalSum(newValues);
+  const power = Math.min(x.power, y.power);
+  const left = x.integer * 10n ** BigInt(x.power - power);
+  const right = y.integer * 10n ** BigInt(y.power - power);
+  const base = left < 0n ? -left : left;
+  if (base === 0n) return { bias: null, passBias: false };
+  const change = (left > right ? left - right : right - left) * 100n;
+  const threshold = decimalParts(limit);
+  const passBias = change * 10n ** BigInt(Math.max(0, -threshold.power))
+    < base * threshold.integer * 10n ** BigInt(Math.max(0, threshold.power));
+  // Tránh tràn khi trong cùng một dãy có hai thang đo rất xa nhau.
+  const scale = Math.max(0, change.toString().length - 300, base.toString().length - 300);
+  const bias = Number(change + 'e-' + scale) / Number(base + 'e-' + scale);
+  return Number.isFinite(bias) ? { bias, passBias } : { bias: null, passBias: false };
+}
+
 export function reagentMean(values: readonly number[]): number {
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
+  if (values.some(v => !Number.isFinite(v))) return NaN;
+  if (values.every(v => v === values[0])) return values[0] ?? NaN;
+  const { integer, power } = decimalSum(values);
+  return Number(integer + 'e' + power) / values.length;
 }
 export function reagentVariance(values: readonly number[]): number {
   const mean = reagentMean(values);
   return values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (values.length - 1);
 }
-export function reagentPearson(x: readonly number[], y: readonly number[]): number {
-  const count = x.length;
-  let sx = 0, sy = 0, sxy = 0, sx2 = 0, sy2 = 0;
-  for (let index = 0; index < count; index++) {
-    sx += x[index]; sy += y[index]; sxy += x[index] * y[index]; sx2 += x[index] * x[index]; sy2 += y[index] * y[index];
-  }
-  const denominator = Math.sqrt((count * sx2 - sx * sx) * (count * sy2 - sy * sy));
-  return denominator === 0 ? 0 : (count * sxy - sx * sy) / denominator;
-}
 export function reagentOls(x: readonly number[], y: readonly number[]) {
-  const count = x.length, meanX = reagentMean(x), meanY = reagentMean(y);
-  let sumXY = 0, sumXX = 0;
-  for (let index = 0; index < count; index++) { sumXY += (x[index] - meanX) * (y[index] - meanY); sumXX += (x[index] - meanX) ** 2; }
-  const b = sumXX === 0 ? 0 : sumXY / sumXX, a = meanY - b * meanX, r = reagentPearson(x, y);
-  return { a, b, r2: r * r };
+  const meanX = reagentMean(x), meanY = reagentMean(y);
+  let xy = 0, xx = 0, yy = 0;
+  for (let i = 0; i < x.length; i++) {
+    const dx = x[i] - meanX, dy = y[i] - meanY;
+    xy += dx * dy;
+    xx += dx * dx;
+    yy += dy * dy;
+  }
+  const b = xx > 0 && Number.isFinite(xy / xx) ? xy / xx : null;
+  const a = b === null ? null : meanY - b * meanX;
+  const correlation = xy / Math.sqrt(xx) / Math.sqrt(yy);
+  const r = Number.isFinite(correlation) ? Math.max(-1, Math.min(1, correlation)) : null;
+  const squared = xy ** 2 / (xx * yy);
+  const r2 = r === null ? null : Math.min(1, Number.isFinite(squared) ? squared : r * r);
+  return { a, b, r, r2 };
+}
+export function reagentPearson(x: readonly number[], y: readonly number[]) {
+  return reagentOls(x, y).r;
 }
 export function reagentMedian(values: readonly number[]): number {
   const sorted = [...values].sort((left, right) => left - right), count = sorted.length;
@@ -36,21 +77,30 @@ export function reagentMedian(values: readonly number[]): number {
 }
 export function reagentPassingBablok(x: readonly number[], y: readonly number[]) {
   const slopes: number[] = [], count = x.length;
+  // Độ dốc bằng −1 khi hai tổng x+y bằng nhau. So sánh ở cùng thang
+  // thập phân trước phép chia để không sinh đường giả cho 0,8 và 2,6.
+  if (x.length !== y.length || x.some(v => !Number.isFinite(v)) || y.some(v => !Number.isFinite(v))) return null;
+  const sums = x.map((value, i) => decimalSum([value, y[i]]));
+  const power = sums.reduce((min, sum) => Math.min(min, sum.power), 0);
+  const scaled = sums.map(sum => sum.integer * 10n ** BigInt(sum.power - power));
+  let k = 0;
   for (let left = 0; left < count; left++) {
     for (let right = left + 1; right < count; right++) {
       const dx = x[right] - x[left], dy = y[right] - y[left];
-      if (dx === 0) continue;
-      const slope = dy / dx;
-      if (slope !== -1) slopes.push(slope);
+      if (dx === 0 || scaled[right] === scaled[left]) continue;
+      if ((scaled[right] < scaled[left]) === (dx > 0)) k++;
+      slopes.push(dy / dx);
     }
   }
-  if (!slopes.length) return { a: 0, b: 1 };
+  if (!slopes.length) return null;
   slopes.sort((left, right) => left - right);
-  const k = slopes.filter(slope => slope < -1).length, countSlopes = slopes.length;
+  const countSlopes = slopes.length;
+  if (Math.floor(countSlopes / 2) + k >= countSlopes) return null;
   const b = countSlopes % 2
     ? slopes[(countSlopes + 1) / 2 - 1 + k]
     : (slopes[countSlopes / 2 - 1 + k] + slopes[countSlopes / 2 + k]) / 2;
-  return { a: reagentMedian(x.map((value, index) => y[index] - b * value)), b };
+  const a = reagentMedian(x.map((value, index) => y[index] - b * value));
+  return Number.isFinite(a) && Number.isFinite(b) ? { a, b } : null;
 }
 
 export function reagentLogGamma(value: number): number {
@@ -94,8 +144,14 @@ export function reagentRegularizedBeta(a: number, b: number, x: number): number 
 export function reagentTwoSidedPValue(t: number, degreesOfFreedom: number): number {
   return reagentRegularizedBeta(degreesOfFreedom / 2, 0.5, degreesOfFreedom / (degreesOfFreedom + t * t));
 }
-export function reagentTCritical(degreesOfFreedom: number, alpha: number): number {
-  let low = 0, high = 1000;
+export function reagentTCritical(degreesOfFreedom: number, alpha: number): number | null {
+  if (!(alpha > 0 && alpha < 1 && degreesOfFreedom > 0)) return null;
+  let low = 0, high = 1;
+  while (reagentTwoSidedPValue(high, degreesOfFreedom) > alpha) {
+    low = high;
+    high *= 2;
+    if (!Number.isFinite(high)) return null;
+  }
   for (let iteration = 0; iteration < 200; iteration++) {
     const middle = (low + high) / 2;
     if (reagentTwoSidedPValue(middle, degreesOfFreedom) > alpha) low = middle; else high = middle;
@@ -103,22 +159,35 @@ export function reagentTCritical(degreesOfFreedom: number, alpha: number): numbe
   return (low + high) / 2;
 }
 
-export function reagentValidPairs(rows: readonly (readonly unknown[] | null | undefined)[] | null | undefined) {
+function collectPairs(rows: ReagentComparisonDataset['rows']) {
+  const oldRaw: DecimalInput[] = [], newRaw: DecimalInput[] = [];
   const o: number[] = [], n: number[] = [];
   (rows || []).forEach(row => {
     const oldValue = reagentFiniteCell(row?.[0]), newValue = reagentFiniteCell(row?.[1]);
-    if (oldValue != null && newValue != null) { o.push(oldValue); n.push(newValue); }
+    if (!row || oldValue == null || newValue == null) return;
+    o.push(oldValue);
+    n.push(newValue);
+    // Giữ chuỗi số đã nhập đến lúc so ngưỡng. Đổi sang số thực rồi
+    // chuyển lại thành chữ có thể mất chữ số cuối khi có nhiều chữ số.
+    oldRaw.push(typeof row[0] === 'string' ? row[0] : oldValue);
+    newRaw.push(typeof row[1] === 'string' ? row[1] : newValue);
   });
+  return { o, n, oldRaw, newRaw };
+}
+
+export function reagentValidPairs(rows: ReagentComparisonDataset['rows']) {
+  const { o, n } = collectPairs(rows);
   return { o, n };
 }
 
 /** Chỉ nhận một số hoàn chỉnh, hữu hạn. `parseFloat('12abc')` và
  * `parseFloat('Infinity')` từng biến dữ liệu lỗi thành cặp hợp lệ, làm sai
  * n, Bias và quyết định sàng lọc khi dữ liệu đến từ IPC/import thay vì ô số. */
-function reagentFiniteCell(value: unknown): number | null {
+export function reagentFiniteCell(value: unknown): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-  if (typeof value !== 'string' || !value.trim()) return null;
+  if (typeof value !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim())) return null;
   const number = Number(value);
+  if (number === 0 && /[1-9]/.test(value.split(/[eE]/)[0])) return null;
   return Number.isFinite(number) ? number : null;
 }
 
@@ -128,34 +197,40 @@ export type ReagentComparisonDataset = {
 };
 
 export function calculateReagentComparison(dataset: ReagentComparisonDataset | null | undefined, minimumPairs: number = RC_MIN_PAIRS) {
-  const { o, n } = reagentValidPairs(dataset?.rows);
+  const { o, n, oldRaw, newRaw } = collectPairs(dataset?.rows);
   if (o.length < minimumPairs) return null;
   const test = dataset?.test || {};
   const N = o.length, df = N - 1, d = o.map((value, index) => value - n[index]);
   const mO = reagentMean(o), mN = reagentMean(n), vO = reagentVariance(o), vN = reagentVariance(n);
   const md = reagentMean(d), sdd = Math.sqrt(reagentVariance(d));
+  if (![mO, mN, vO, vN, md, sdd].every(Number.isFinite)) return null;
   const dRange = reagentMax(d)! - reagentMin(d)!;
-  const degenerate = dRange < 1e-9 * (Math.abs(mO) + Math.abs(mN) + 1);
-  const tStat = degenerate ? (md === 0 ? 0 : md > 0 ? Infinity : -Infinity) : md / (sdd / Math.sqrt(N));
-  const r = reagentPearson(o, n);
+  const degenerate = dRange <= 8 * Number.EPSILON * Math.max(Math.abs(mO), Math.abs(mN), Math.abs(md));
+  const t = md / (sdd / Math.sqrt(N));
+  const tStat = degenerate || !Number.isFinite(t) ? null : t;
+  const fit = reagentOls(o, n), r = fit.r;
   const requestedAlpha = Number(test.alpha);
   // Cũng bảo vệ dữ liệu cũ/import trực tiếp chưa đi qua metadata validation.
   const alpha = Number.isFinite(requestedAlpha) && requestedAlpha > 0 && requestedAlpha < 0.5 ? requestedAlpha : 0.05;
-  const p2 = Number.isFinite(tStat) ? reagentTwoSidedPValue(tStat, df) : 0;
-  const bias = mO ? Math.abs((mO - mN) / Math.abs(mO)) * 100 : mN ? Infinity : 0;
-  const biasT = Number.parseFloat(String(test.biasTarget ?? '')) || 6;
-  const coverage = !!test.coverageConfirmed, enoughN = N >= 20;
-  const fit = reagentOls(o, n), pb = reagentPassingBablok(o, n);
+  const p2 = tStat === null ? null : reagentTwoSidedPValue(tStat, df);
+  const target = Number(test.biasTarget);
+  const biasT = Number.isFinite(target) && target > 0 ? target : 6;
+  const { bias, passBias } = relativeBias(oldRaw, newRaw, biasT);
+  const coverage = test.coverageConfirmed === true, enoughN = N >= 20;
+  const pb = reagentPassingBablok(o, n);
   const loaLower = md - 1.96 * sdd, loaUpper = md + 1.96 * sdd;
   const relPairs = o
     .map((value, index) => { const midpoint = (value + n[index]) / 2; return midpoint !== 0 ? Math.abs((value - n[index]) / midpoint) : null; })
-    .filter((value): value is number => value != null);
-  const mard = relPairs.length ? reagentMean(relPairs) * 100 : NaN;
-  const passP = p2 > alpha, passBias = bias < biasT, passR2 = fit.r2 > 0.95, passSlope = fit.b >= 0.9 && fit.b <= 1.1;
+    .filter((value): value is number => value != null && Number.isFinite(value));
+  const meanRelative = reagentMean(relPairs) * 100;
+  const mard = Number.isFinite(meanRelative) ? meanRelative : null;
+  const passP = p2 !== null && p2 > alpha;
+  const passR2 = fit.r2 !== null && fit.r2 >= 0.95;
+  const passSlope = fit.b !== null && fit.b >= 0.9 && fit.b <= 1.1;
   const passScreen = enoughN && coverage && passBias;
-  const level: 'ok' | 'mid' | 'no' = !passBias ? 'no' : passScreen ? 'ok' : 'mid';
+  const level: 'ok' | 'mid' | 'no' = bias === null ? 'mid' : !passBias ? 'no' : passScreen ? 'ok' : 'mid';
   return {
-    o, n, N, df, d, mO, mN, vO, vN, md, sdd, tStat, r, alpha, p2, p1: p2 / 2,
+    o, n, N, df, d, mO, mN, vO, vN, md, sdd, tStat, r, alpha, p2, p1: p2 === null ? null : p2 / 2,
     tc2: reagentTCritical(df, alpha), tc1: reagentTCritical(df, 2 * alpha),
     bias, biasT, fit, pb, loaLower, loaUpper, mard, passP, passBias, passR2, passSlope, coverage, enoughN, passScreen, level,
   };

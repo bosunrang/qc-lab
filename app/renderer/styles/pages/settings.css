@@ -110,6 +110,8 @@
 
 
 .firebase-sync-panel{overflow:hidden}
+.firebase-sync-panel .alert{overflow-wrap:anywhere}
+td.lis-measurement{white-space:pre-line;overflow-wrap:anywhere;line-height:var(--leading-body);font-size:var(--text-sm)}
 .firebase-body{display:grid;gap:var(--field-gap);margin:var(--panel-content-gap) var(--space-4) 0}
 .firebase-auth-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--field-gap)}
 .firebase-auth-grid > div:last-child{grid-column:1 / -1}

@@ -39,7 +39,7 @@ function scenario({ exp = '' } = {}) {
   db.prepare("INSERT INTO lot_groups(id,name,active,status) VALUES ('g1','Nhóm',1,'')").run();
   db.prepare("UPDATE qc_lots SET group_id='g1' WHERE id=?").run(lot.id);
   must(config.saveTestLevel({ testId: t.id, data: { level: 1, mean: 140, sd: 2, qcLotId: lot.id } }, actor), 'mức');
-  return { db, entry, testId: t.id, lotId: lot.id };
+  return { db, config, inst, entry, testId: t.id, lotId: lot.id };
 }
 const add = (entry, testId, date, val = 140) => entry.addPoint({ data: { testId, level: 1, date, runId: `${date}-1`, val } }, actor);
 
@@ -47,6 +47,26 @@ test('chặn ngày tương lai, nhận hôm nay', () => {
   const { entry, testId } = scenario();
   assert.equal(add(entry, testId, isoLocalDateAfter(1)).error?.code, 'future-date');
   assert.equal(add(entry, testId, isoLocalDate()).ok, true);
+});
+
+test('Ngừng máy chặn cả nhập hôm nay và nhập lùi ngày, giữ lịch sử và cho nhập khi bật lại', t => {
+  const { db, config, inst, entry, testId } = scenario();
+  t.after(() => db.close());
+  const old = must(add(entry, testId, isoLocalDateAfter(-2)), 'điểm trước khi ngừng');
+  const changeStatus = (machine, active) => must(config.saveInstrument({
+    id: machine.id, expectedVersion: machine.edit_version, data: { name: machine.name, active },
+  }, actor), 'đổi trạng thái máy');
+  const stopped = changeStatus(inst, false);
+  for (const date of [isoLocalDate(), isoLocalDateAfter(-1)]) {
+    const blocked = add(entry, testId, date);
+    assert.equal(blocked.error?.code, 'instrument-inactive');
+    assert.match(blocked.error.message, /Máy A/);
+  }
+  assert.deepEqual(entry.queryPoints(testId, 1).map(p => p.id), [old.id]);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM activity WHERE type='Nhập QC'").get().n, 1);
+  assert.match(db.prepare("SELECT detail FROM activity WHERE type='Sửa máy xét nghiệm'").get().detail, /Đang hoạt động → Ngừng hoạt động/);
+  changeStatus(stopped, true);
+  must(add(entry, testId, isoLocalDate()), 'nhập sau khi bật lại');
 });
 
 test('chặn kết quả chạy sau hạn dùng của lô', () => {

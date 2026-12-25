@@ -1,0 +1,172 @@
+{
+  "reproduce": {
+    "from": "Thư mục gốc QC Lab, sau khi đã có bản dựng app-dist. Mỗi ca tạo một hồ sơ Electron tạm riêng.",
+    "command": "node --input-type=module -e \"import {nceLateLevel} from './docs/Lịch sử/2026-12-25-mo-phong/khac-phuc.mjs'; console.log(JSON.stringify({normal:await nceLateLevel(),rejected:await nceLateLevel(17.1)},null,2))\"",
+    "steps": [
+      "Nhập Glucose hai mức mỗi ngày từ 20/10 đến 17/11/2026 với Mean và SD lần lượt bằng 5 và 0,2 cho mức 1, 15 và 0,5 cho mức 2.",
+      "Ngày 18/11, nhập mức 1 bằng 5,8 trong lần 1. Mở hồ sơ NCE khi mức 2 chưa được nhập.",
+      "Nhập lần 2 đủ hai mức bằng 5 và 15. Rà soát ảnh hưởng, xác minh kỹ thuật, cho hoạt động trở lại, nộp và duyệt độc lập.",
+      "Đọc hàng chờ NCE, biên bản tháng và nhóm Sigma. Nhập mức 2 của lần 1 bằng 15 ở ca normal hoặc 17,1 ở ca rejected. Đọc lại số liệu rồi thử lập hồ sơ bổ sung."
+    ]
+  },
+  "normal": {
+    "number": "NCE-20261225-01",
+    "trigger": {
+      "date": "2026-11-18",
+      "runId": "1"
+    },
+    "rerun": {
+      "date": "2026-11-18",
+      "runId": "2"
+    },
+    "before": {
+      "queue": [],
+      "monthly": {
+        "pending": 0,
+        "open": "",
+        "nce": [
+          "closed"
+        ]
+      },
+      "sigma": [
+        {
+          "level": 1,
+          "n": 30,
+          "excluded": 1,
+          "unresolved": 0,
+          "status": "eligible"
+        },
+        {
+          "level": 2,
+          "n": 30,
+          "excluded": 0,
+          "unresolved": 0,
+          "status": "eligible"
+        }
+      ],
+      "level2": null
+    },
+    "after": {
+      "queue": [],
+      "monthly": {
+        "pending": 0,
+        "open": "",
+        "nce": [
+          "closed"
+        ]
+      },
+      "sigma": [
+        {
+          "level": 1,
+          "n": 30,
+          "excluded": 1,
+          "unresolved": 0,
+          "status": "eligible"
+        },
+        {
+          "level": 2,
+          "n": 31,
+          "excluded": 0,
+          "unresolved": 1,
+          "status": "out-of-control"
+        }
+      ],
+      "level2": {
+        "val": 15,
+        "verdict": "ok",
+        "accepted": false,
+        "runRejectedBy": [
+          1
+        ]
+      }
+    },
+    "supplement": {
+      "code": "run-has-record",
+      "message": "Lần chạy này đã thuộc hồ sơ NCE-20261225-01."
+    }
+  },
+  "rejected": {
+    "number": "NCE-20261225-01",
+    "trigger": {
+      "date": "2026-11-18",
+      "runId": "1"
+    },
+    "rerun": {
+      "date": "2026-11-18",
+      "runId": "2"
+    },
+    "before": {
+      "queue": [],
+      "monthly": {
+        "pending": 0,
+        "open": "",
+        "nce": [
+          "closed"
+        ]
+      },
+      "sigma": [
+        {
+          "level": 1,
+          "n": 30,
+          "excluded": 1,
+          "unresolved": 0,
+          "status": "eligible"
+        },
+        {
+          "level": 2,
+          "n": 30,
+          "excluded": 0,
+          "unresolved": 0,
+          "status": "eligible"
+        }
+      ],
+      "level2": null
+    },
+    "after": {
+      "queue": [
+        {
+          "date": "2026-11-18",
+          "runId": "1",
+          "levels": [
+            2
+          ]
+        }
+      ],
+      "monthly": {
+        "pending": 1,
+        "open": "1 lần chạy bị loại chưa có hồ sơ NCE (Máy E2E · Glucose E2E 18/11/2026 lần 1)",
+        "nce": [
+          "closed"
+        ]
+      },
+      "sigma": [
+        {
+          "level": 1,
+          "n": 30,
+          "excluded": 1,
+          "unresolved": 0,
+          "status": "eligible"
+        },
+        {
+          "level": 2,
+          "n": 31,
+          "excluded": 0,
+          "unresolved": 1,
+          "status": "out-of-control"
+        }
+      ],
+      "level2": {
+        "val": 17.1,
+        "verdict": "rej",
+        "accepted": false,
+        "runRejectedBy": [
+          1,
+          2
+        ]
+      }
+    },
+    "supplement": {
+      "number": "NCE-20261225-02"
+    }
+  }
+}

@@ -1,5 +1,5 @@
 import type { InventoryAdminDraft, InventoryData, InventoryDraft, InventoryItem, InventoryLine, InventoryLineDraft, InventoryLot, InventoryUsage, InventoryVoucher } from '../../shared/qc-api';
-import { checkCountLock, checkStock, countLocks, InventoryError, itemCodeGenerator, stockAmount, stockDay, stockLedger } from '../domain/inventory';
+import { catalogNames, checkCountLock, checkStock, countLocks, expiryDependencies, InventoryError, itemCodeGenerator, stockAmount, stockDay, stockLedger } from '../domain/inventory';
 import { checkedCountLines, checkUndoCount } from '../domain/inventory-count';
 import { readCounts, recordDirectCount, saveCountDraft } from './inventory-counts';
 import { uid } from '../domain/text-utils';
@@ -9,7 +9,7 @@ export function inventoryRevision(db: Db): number {
   return db.prepare('SELECT COALESCE(MAX(seq),0) AS revision FROM inventory_commands').get().revision;
 }
 
-export const voucherColumns = `id,seq,number,day,kind,recipient,note,actor,created_at,reverse_of,replaces_id,correction,
+export const voucherColumns = `id,seq,number,day,kind,recipient,note,actor,created_at,reverse_of,replaces_id,correction,correction_result,
   row_version,source_id,source_row,batch_id,source_name`;
 
 export function readCatalogItems(db: Db): Pick<InventoryData,'revision' | 'items' | 'aliases'> {
@@ -55,28 +55,31 @@ function insertVoucher(db: Db, v: InventoryVoucher, lines: InventoryLine[]) {
   db.prepare(`INSERT INTO inventory_vouchers(id,seq,number,day,kind,recipient,note,actor,created_at,reverse_of,replaces_id)
     VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(v.id, v.seq, v.number, v.day, v.kind, v.recipient, v.note, v.actor,
     v.created_at, v.reverse_of, v.replaces_id);
-  const add = db.prepare('INSERT INTO inventory_lines(id,voucher_id,position,lot_id,item_name,delta) VALUES(?,?,?,?,?,?)');
-  for (const l of lines) add.run(l.id, l.voucher_id, l.position, l.lot_id, l.item_name, l.delta);
+  const add = db.prepare('INSERT INTO inventory_lines(id,voucher_id,position,lot_id,item_name,delta,expiry_snapshot) VALUES(?,?,?,?,?,?,?)');
+  for (const l of lines) add.run(l.id, l.voucher_id, l.position, l.lot_id, l.item_name, l.delta, l.expiry_snapshot ?? null);
 }
 
 function saveItem(db: Db, data: InventoryData, d: Extract<InventoryDraft, { kind: 'item' }>) {
   const old = data.items.find(i => i.id === d.id);
   checkStock(!d.id || old, 'Mặt hàng không tồn tại.');
   const code = old?.code || d.code?.trim() || itemCodeGenerator(data.items)();
-  const i: InventoryItem = { id: old?.id || uid(), code, name: d.name.trim(), source_code: d.sourceCode.trim(),
-    category: d.category.trim(), unit: d.unit.trim(), supplier: d.supplier?.trim() ?? old?.supplier ?? '',
+  const i: InventoryItem = { id: old?.id || uid(), code, name: d.name.trim().normalize('NFC'), source_code: d.sourceCode.trim(),
+    category: d.category.trim(), unit: d.unit.trim().normalize('NFC'), supplier: d.supplier?.trim() ?? old?.supplier ?? '',
     track_lot: +d.trackLot, track_expiry: +d.trackExpiry,
     decimals: d.decimals, active: +d.active, row_version: 1 };
   checkStock(!data.items.some(a => a.id !== i.id && a.code.toUpperCase() === i.code.toUpperCase()), 'Mã nội bộ đã có trong danh mục.');
-  checkStock(!data.items.some(a => a.id !== i.id && a.name === i.name)
-    && !data.aliases.some(a => a.item_id !== i.id && a.name === i.name), 'Tên mặt hàng đã có trong danh mục.', 'name');
+  const names = catalogNames(data);
+  const conflicts = (names.get(i.name) ?? []).filter(a => a.id !== i.id);
+  checkStock(!conflicts.length, 'Tên mặt hàng đã có trong danh mục. Kiểm tra mã ' + conflicts.map(a => a.code).join(', ') + '.', 'name');
   if (!old) insertItem(db, i);
   else {
     if (data.lots.some(l => l.item_id === i.id)) {
-      checkStock(i.unit === old.unit && i.track_lot === old.track_lot && i.track_expiry === old.track_expiry && i.decimals === old.decimals,
+      checkStock(i.unit === old.unit.normalize('NFC') && i.track_lot === old.track_lot && i.track_expiry === old.track_expiry && i.decimals === old.decimals,
         'Đã phát sinh phiếu, cần giữ đơn vị, độ chính xác và cách theo dõi lô, hạn.');
     }
-    if (old.name !== i.name && !data.aliases.some(a => a.name === old.name)) insertAlias(db, i.id, old.name);
+    const previous = old.name.normalize('NFC');
+    if (previous !== i.name && !data.aliases.some(a => a.name.normalize('NFC') === previous)
+      && names.get(previous)?.length === 1) insertAlias(db, i.id, previous);
     db.prepare(`UPDATE inventory_items SET code=?,name=?,source_code=?,category=?,unit=?,supplier=?,track_lot=?,track_expiry=?,
       decimals=?,active=?,row_version=row_version+1 WHERE id=?`).run(i.code,i.name,i.source_code,i.category,i.unit,i.supplier,i.track_lot,i.track_expiry,i.decimals,i.active,i.id);
   }
@@ -106,7 +109,22 @@ function saveUsage(db: Db, data: InventoryData, d: Extract<InventoryDraft, { kin
 function newVoucher(seq: number, actor: string, day: string, kind: InventoryVoucher['kind']): InventoryVoucher {
   const prefix = { in: 'NK', out: 'XK', dispose: 'XH', opening: 'TD', count: 'KK', reverse: 'DP', void: 'HP' }[kind];
   return { id: uid(), seq, actor, day, kind, number: `${prefix}-${String(seq).padStart(6, '0')}`, note: '', recipient: '',
-    created_at: new Date().toISOString(), reverse_of: null, replaces_id:null, correction: '', row_version: 1, source_id: null, source_row: 0, source_name: '', batch_id: '' };
+    created_at: new Date().toISOString(), reverse_of: null, replaces_id:null, correction: '', correction_result: '', row_version: 1, source_id: null, source_row: 0, source_name: '', batch_id: '' };
+}
+
+/** Không thay hạn các lô có chứng từ khác còn hiệu lực. Chụp lại hạn trước
+ * khi sửa cả cho các dòng lịch sử tạo từ phiên bản chưa có ảnh chụp. */
+function correctExpiry(db: Db, data: InventoryData, line: InventoryLineDraft, note: string, editedLineId?: string) {
+  const lot = data.lots.find(l => l.item_id === line.itemId && l.lot === line.lot.trim());
+  if (!lot || lot.expiry === line.expiry) return false;
+  const dependencies = expiryDependencies(data, lot.id, editedLineId);
+  checkStock(!dependencies.length, 'Không thể đổi hạn lô ' + lot.lot + ' đang có hạn ' + lot.expiry + '. Cần đối chiếu ' + dependencies.join(', ') + '.', 'expiry');
+  checkStock((line.expiryReason || note).trim(), 'Hãy nhập lý do sửa hạn dùng.', 'expiry');
+  db.prepare('UPDATE inventory_lines SET expiry_snapshot=? WHERE lot_id=? AND expiry_snapshot IS NULL').run(lot.expiry, lot.id);
+  for (const old of data.lines) if (old.lot_id === lot.id) old.expiry_snapshot ??= lot.expiry;
+  db.prepare('UPDATE inventory_lots SET expiry=? WHERE id=?').run(line.expiry, lot.id);
+  lot.expiry = line.expiry;
+  return true;
 }
 
 function prepareLine(db: Db, data: Pick<InventoryData, 'items' | 'lots'>, v: InventoryVoucher, line: InventoryLineDraft, position: number): InventoryLine {
@@ -133,7 +151,7 @@ function prepareLine(db: Db, data: Pick<InventoryData, 'items' | 'lots'>, v: Inv
     if (error instanceof InventoryError) throw new InventoryError(label + error.message, error.field);
     throw error;
   }
-  return { id:uid(), voucher_id:v.id, position, item_name:item.name, lot_id:lot.id, delta:v.kind === 'out' || v.kind === 'dispose' ? -amount : amount };
+  return { id:uid(), voucher_id:v.id, position, item_name:item.name, lot_id:lot.id, expiry_snapshot:lot.expiry, delta:v.kind === 'out' || v.kind === 'dispose' ? -amount : amount };
 }
 
 // Phiếu một dòng ghi cuối sổ không thể đổi số dư trước đó. Đọc riêng
@@ -154,6 +172,7 @@ export function appendLastMovement(db: Db, d: InventoryAdminDraft, actor: string
 
   const items = db.prepare('SELECT * FROM inventory_items WHERE id=?').all(draft.itemId);
   const lots = db.prepare('SELECT * FROM inventory_lots WHERE item_id=? AND lot=?').all(draft.itemId, draft.lot.trim());
+  if (v.kind === 'in' && lots.length && lots[0].expiry !== draft.expiry) return null;
   const line = prepareLine(db, { items, lots }, v, draft, 1);
   // Phiếu huỷ và phiếu gốc triệt tiêu nhau. Phiếu đảo cũ vẫn có hiệu lực vào ngày đảo.
   const balance = db.prepare('SELECT COALESCE(SUM(delta),0) AS total FROM inventory_lines WHERE lot_id=?').get(line.lot_id).total;
@@ -184,6 +203,7 @@ function reviseMovement(db: Db, data: InventoryData, original: InventoryVoucher,
   const locks = countLocks(data);
   checkCountLock(locks,target.lot_id,original.day);
   checkStock(!lines.some(l => data.usages.some(u => u.line_id === l.id)), 'Phiếu xuất đã ghi sổ sử dụng, không thể sửa hoặc xoá.');
+  const expiryChanged = d.kind === 'editMovement' && original.kind === 'in' && correctExpiry(db, data, d.line, d.note, target.id);
   const cancel = newVoucher(data.vouchers.length + 1,actor,data.today,'void');
   cancel.reverse_of = original.id;
   appendVoucher(db,data,cancel,lines.map(l => ({ ...l,id:uid(),voucher_id:cancel.id,delta:-l.delta })));
@@ -204,7 +224,7 @@ function reviseMovement(db: Db, data: InventoryData, original: InventoryVoucher,
       if (l.id !== target.id || d.kind !== 'editMovement') return { ...l,id:uid(),voucher_id:next.id,position:i+1 };
       const changed = prepareLine(db,data,next,d.line,i+1);
       checkCountLock(locks,changed.lot_id,next.day);
-      checkStock(changed.lot_id !== l.lot_id || changed.delta !== l.delta || next.day !== original.day || next.note !== original.note,
+      checkStock(expiryChanged || changed.lot_id !== l.lot_id || changed.delta !== l.delta || next.day !== original.day || next.note !== original.note,
         'Chưa có thay đổi nào để lưu.');
       return changed;
     });
@@ -215,8 +235,23 @@ function reviseMovement(db: Db, data: InventoryData, original: InventoryVoucher,
   return result;
 }
 
+function resolveCorrection(db: Db, original: InventoryVoucher, actor: string, decision: string) {
+  const history = [original.correction_result, original.correction + ' → ' + actor + ' · ' + decision].filter(Boolean).join('\n');
+  db.prepare("UPDATE inventory_vouchers SET correction='',correction_result=?,row_version=row_version+1 WHERE id=?")
+    .run(history, original.id);
+  original.correction_result = history;
+  original.correction = '';
+}
+
 export function applyInventory(db: Db, data: InventoryData, d: InventoryAdminDraft, actor: string) {
   if (d.kind === 'countDraft') return saveCountDraft(db,data,d,actor);
+  if (d.kind === 'cancelCountDraft') {
+    const count = data.counts.find(c => c.id === d.id);
+    checkStock(count && !count.voucher_id && !count.cancelled_at, 'Chỉ được huỷ phiếu kiểm kê đang lưu nháp.');
+    db.prepare('UPDATE inventory_counts SET cancelled_by=?,cancelled_at=?,cancel_reason=?,row_version=row_version+1 WHERE id=?')
+      .run(actor,new Date().toISOString(),d.reason.trim(),d.id);
+    return d.id;
+  }
   if (d.kind === 'closeCount') {
     const count = data.counts.find(c => c.id === d.id);
     checkStock(count, 'Không tìm thấy phiếu kiểm kê.');
@@ -243,15 +278,33 @@ export function applyInventory(db: Db, data: InventoryData, d: InventoryAdminDra
   let lines: InventoryLine[];
   if ('voucherId' in d) {
     const original = data.vouchers.find(a => a.id === d.voucherId);
+    if (d.kind === 'resolveRequest') {
+      checkStock(original?.correction, 'Phiếu không có đề nghị chờ xử lý.');
+      resolveCorrection(db,original,actor,(d.outcome === 'rejected' ? 'Từ chối' : 'Chuyển sang phiếu bù') + ' · ' + d.reason.trim());
+      return original.id;
+    }
     checkStock(original && !original.reverse_of && !data.vouchers.some(a => a.reverse_of === original.id), 'Phiếu đã đảo hoặc không hợp lệ.');
-    if (d.kind === 'editMovement' || d.kind === 'deleteMovement') return reviseMovement(db,data,original,actor,d);
+    if (d.kind === 'editMovement' || d.kind === 'deleteMovement') {
+      const result = reviseMovement(db,data,original,actor,d);
+      if (original.correction) resolveCorrection(db,original,actor,'Chấp nhận · ' +
+        (d.kind === 'editMovement' ? 'Sửa' : 'Xoá') + ' dòng · ' + data.vouchers.at(-1)!.number);
+      return result;
+    }
     if (d.kind === 'request') {
+      checkStock(['in','out','opening','dispose'].includes(original.kind),'Phiếu này không hỗ trợ đề nghị sửa.');
+      const locks = countLocks(data);
+      const used = new Set(data.usages.map(u => u.line_id));
+      for (const line of data.lines) if (line.voucher_id === original.id) {
+        checkCountLock(locks,line.lot_id,original.day);
+        checkStock(!used.has(line.id),'Phiếu xuất đã ghi sổ sử dụng, không thể đề nghị sửa.');
+      }
       checkStock(!original.correction, 'Phiếu đang chờ xử lý.');
       db.prepare('UPDATE inventory_vouchers SET correction=?,row_version=row_version+1 WHERE id=?')
         .run(actor + ' · ' + d.reason.trim(), original.id);
       return original.id;
     }
     checkStock(d.kind === 'reverse','Loại thao tác không hợp lệ.');
+    if (original.correction) resolveCorrection(db,original,actor,'Chấp nhận · Đảo hoặc huỷ phiếu · ' + d.reason.trim());
     // Huỷ chốt kiểm kê hoặc huỷ phiếu xuất huỷ bỏ biến động tại đúng ngày gốc.
     // Không để lại một lần nhập giả vào hôm nay.
     const cancelCount = original.kind === 'count';
@@ -274,6 +327,9 @@ export function applyInventory(db: Db, data: InventoryData, d: InventoryAdminDra
     const balances = d.kind === 'count' ? new Map(stockLedger(data, '', d.day).lots.map(l => [l.id, l.end])) : null;
     const counted = new Set<string>();
     const locks = countLocks(data);
+    // Xét hết hạn đề nghị trước khi lập các dòng để hai dòng cùng lô
+    // có hạn khác nhau vẫn bị từ chối và hoàn tác cả phiếu.
+    if (d.kind === 'in') for (const line of d.lines) correctExpiry(db, data, line, d.note);
     lines = d.lines.map((line, index) => {
       const entry = prepareLine(db,data,v,line,index+1);
       checkCountLock(locks,entry.lot_id,v.day);

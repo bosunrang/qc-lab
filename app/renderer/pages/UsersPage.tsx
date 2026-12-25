@@ -35,8 +35,12 @@ function UserActions({ user, current, onEdit, onReset }: {
   }
 
   async function removeUser() {
-    if (!(await confirmDialog('Nhật ký hoạt động của người này vẫn được giữ lại.', { title: `Xoá tài khoản “${user.username}”?`, intent: 'delete', danger: true, confirmLabel: 'Xoá tài khoản' }))) return;
-    const result = await remove(user.id);
+    if (user.open_assignments?.length) {
+      await errorDialog(`Cần bàn giao ${user.open_assignments.length} việc trước khi xoá tài khoản. ${user.open_assignments.map(item => item.label).join(' · ')}`);
+      return;
+    }
+    if (!(await confirmDialog('Cần bàn giao hồ sơ, hành động NCE và lịch ngoại kiểm còn mở trước khi xoá. Tên đã lưu trong hồ sơ và nhật ký hoạt động vẫn được giữ lại.', { title: `Xoá tài khoản “${user.username}”?`, intent: 'delete', danger: true, confirmLabel: 'Xoá tài khoản' }))) return;
+    const result = await remove(user.id, user.edit_version);
     if (!result.ok) await errorDialog(result.error.message);
   }
 
@@ -68,7 +72,7 @@ export function UsersPage() {
   const [resetFor, setResetFor] = useState<PublicUser | null>(null);
 
   useEffect(() => { load(); }, [load]);
-  useStoreInvalidation(['users'], undefined, load);
+  useStoreInvalidation(['users', 'nce_records', 'nce_actions', 'eqa_schedule', 'eqa_rounds'], undefined, load);
 
   if (loadState !== 'ready') return <LoadNotice state={loadState} what="danh sách tài khoản" error={loadError} onRetry={load} />;
   const pageCount = Math.max(1, Math.ceil(users.length / PAGE_SIZE));
@@ -109,8 +113,8 @@ export function UsersPage() {
                     <tr key={user.id}>
                       <td><b>{user.name || user.username}</b>{current && <div className="hint">Đang đăng nhập</div>}</td>
                       <td>{user.username}{user.initials && <div className="hint">{user.initials}</div>}</td>
-                      <td>{roleLabel(user.role)}{capabilities && <div className="hint">{capabilities}</div>}</td>
-                      <td>{pages}</td>
+                      <td>{roleLabel(user.role)}</td>
+                      <td>{pages}{capabilities && <div className="hint">{capabilities}</div>}</td>
                       <td>{user.active === false ? <span className="tag rej">Đã khoá</span> : <span className="tag ok">Đang hoạt động</span>}</td>
                       <td><div className="user-row-actions">
                         <UserActions user={user} current={current} onEdit={() => setEditor({ user })} onReset={() => setResetFor(user)} />

@@ -50,7 +50,7 @@ test('Mean/SD giữ giới hạn đã lưu, không dùng số cũ khi xoá SD v�
   await page.locator('.history-table').getByText('4.4123', { exact: true }).waitFor();
 });
 
-test('Một lần lưu hai xét nghiệm chỉ gửi một lệnh ghi bảng Mean/SD', async t => {
+test('Nhấn Enter để xác thực khi lưu hai xét nghiệm, chỉ ghi Mean/SD một lần nếu mật khẩu đúng', async t => {
   const { app, page, tab, instrumentId, testId } = await setup(t);
   const secondId = await page.evaluate(async ({ instrumentId, testId }) => {
     const api = window.qcApi;
@@ -69,13 +69,150 @@ test('Một lần lưu hai xét nghiệm chỉ gửi một lệnh ghi bảng Mea
   await rows.nth(1).locator('[data-target-field="mean"]').fill('10');
   await rows.nth(1).locator('[data-target-field="sd"]').fill('0.5');
   await page.getByRole('button', { name: 'Lưu Mean/SD mức này' }).click();
-  await page.fill('#reauth-password', ADMIN.password);
-  await page.getByRole('button', { name: 'Xác thực', exact: true }).click();
+  const password = page.locator('#reauth-password');
+  await password.fill('mat-khau-sai');
+  await password.press('Enter');
+  await page.locator('#reauth-password-error').waitFor();
+  assert.equal((await calls.read())['config:saveTargetMatrix'], 0);
+  assert.equal(await password.inputValue(), '');
+  assert.ok(await password.evaluate(el => el === document.activeElement));
+  await password.fill(ADMIN.password);
+  await password.press('Enter');
   await page.getByText('Đã lưu Mean/SD mức 1 cho 2 xét nghiệm.', { exact: true }).waitFor();
   assert.deepEqual(await calls.read(), { 'config:saveTargetMatrix': 1, 'config:saveTestLevel': 0, 'config:savePlannedTargets': 0 });
   const means = await page.evaluate(ids => Promise.all(ids.map(async id =>
     (await window.qcApi.listTestLevels(id)).find(level => level.level === 1).mean)), [testId, secondId]);
   assert.deepEqual(means, [6, 10]);
+});
+
+test('Dự kiến giữ nguyên lô hiện hành và chưa gán ngay xét nghiệm mới', async t => {
+  const { page, tab, testId, instrumentId } = await setup(t);
+  const secondId = await page.evaluate(async ({ testId, instrumentId }) => {
+    const api = window.qcApi;
+    const must = result => { if (!result.ok) throw new Error(result.error.message); return result.data; };
+    const second = must(await api.saveTest({ data: { name: 'Ure', instrumentId } }));
+    const [panel] = await api.listPanels();
+    must(await api.savePanel({ id: panel.id, data: { name: panel.name, instrumentId, testIds: [testId, second.id] } }));
+    const lotIds = [];
+    for (const level of [1, 2]) lotIds.push(must(await api.saveLot({ data: { lotNo: 'F' + level, level } })).id);
+    must(await api.saveLotGroup({ data: { lotIds, name: 'Nhóm mới' } }));
+    return second.id;
+  }, { testId, instrumentId });
+  await openPage(page, 'Cấu hình chung');
+  await tab('targets');
+  await page.locator('#target-lot-group').selectOption({ label: 'Nhóm mới' });
+  const row = id => page.locator(`.target-row[data-test="${id}"]`);
+  await row(testId).getByRole('checkbox').check();
+  await row(testId).locator('[data-target-field=mean]').fill('7');
+  await row(secondId).locator('[data-target-field=mean]').fill('11');
+  await row(secondId).locator('[data-target-field=sd]').fill('1');
+  await page.getByRole('button', { name: 'Lưu Mean/SD mức này' }).click();
+  await page.getByRole('button', { name: 'Dự kiến', exact: true }).click();
+  await page.getByText(/Lưu dự kiến 2 dòng.*Nhập lại mật khẩu/).waitFor();
+  await page.fill('#reauth-password', ADMIN.password);
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Đã hiểu' }).waitFor();
+  assert.match(await page.locator('#dialog-message').innerText(), /2 xét nghiệm/);
+  await page.keyboard.press('Enter');
+  const saved = await page.evaluate(async ids => {
+    const api = window.qcApi;
+    const plans = await api.listPlannedTargets();
+    return Promise.all(ids.map(async id => {
+      const live = (await api.listTestLevels(id))[0];
+      return [live.mean, !!live.qc_lot_id, plans.find(p => p.test_id === id)?.mean];
+    }));
+  }, [testId, secondId]);
+  assert.deepEqual(saved, [[5, true, 7], [null, false, 11]]);
+});
+
+test('Lịch sử giữ cả ba mốc khi Mean quay lại số cũ và dùng ngày hiệu lực đã lưu', async t => {
+  const { page, tab, testId } = await setup(t);
+  const date = await page.evaluate(async id => {
+    const api = window.qcApi;
+    const level = (await api.listTestLevels(id))[0];
+    const lot = await api.saveLot({ id: level.qc_lot_id, data: { level: 1, lotNo: 'E2E-1A', opened: '2020-01-01' } });
+    if (!lot.ok) throw new Error(lot.error.message);
+    for (const mean of [6, 5]) {
+      const save = await api.saveTestLevel({ testId: id, data: { level: 1, qcLotId: level.qc_lot_id, mean, sd: 0.2 } });
+      if (!save.ok) throw new Error(save.error.message);
+    }
+    return (await api.listTestLevels(id))[0].mean_sd_effective_from;
+  }, testId);
+  await openPage(page, 'Cấu hình chung');
+  await tab('history');
+  const rows = page.locator('.history-table tbody tr').filter({ hasText: 'E2E-1A' });
+  await rows.nth(2).waitFor();
+  assert.deepEqual(await rows.locator('td:nth-child(4)').allTextContents(), ['5.00', '6.00', '5.00']);
+  assert.ok((await rows.first().locator('td:nth-child(8)').innerText()).startsWith(date.split('-').reverse().join('/')));
+});
+
+test('Chọn đúng lô khi kích hoạt nhóm có hai lô cùng mức và giữ lại dự kiến khác', async t => {
+  const { page, tab, testId } = await setup(t);
+  const ids = await page.evaluate(async id => {
+    const api = window.qcApi;
+    const must = result => { if (!result.ok) throw new Error(result.error.message); return result.data; };
+    const lotIds = [];
+    for (const lotNo of ['M1-A', 'M1-B']) lotIds.push(must(await api.saveLot({ data: { lotNo, level: 1 } })).id);
+    must(await api.saveLotGroup({ data: { lotIds, name: 'Hai lô' } }));
+    must(await api.savePlannedTargets({ items: lotIds.map((qcLotId, i) => ({
+      testId: id, level: 1, qcLotId, mean: 10 + i, sd: 1, low: null, high: null,
+    })) }));
+    return lotIds;
+  }, testId);
+  await openPage(page, 'Cấu hình chung');
+  await tab('lots');
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('Thao tác với nhóm lô Hai lô').click();
+  await button('Kích hoạt nhóm lô').click();
+  await button('M1-B').click();
+  await button('Áp dụng').click();
+  await page.fill('#reauth-password', ADMIN.password);
+  await page.keyboard.press('Enter');
+  await page.getByText(/^Đã áp Mean\/SD cho 1 mức QC/).waitFor();
+  const result = await page.evaluate(async id => {
+    const [live] = await window.qcApi.listTestLevels(id);
+    const plans = await window.qcApi.listPlannedTargets();
+    return [live.qc_lot_id, live.mean, plans.map(p => p.qc_lot_id)];
+  }, testId);
+  assert.deepEqual(result, [ids[1], 11, [ids[0]]]);
+});
+
+test('Chặn ngày mở không có thật và hạn dùng trước ngày mở ngay trong biểu mẫu lô', async t => {
+  const { page, tab } = await setup(t);
+  await openPage(page, 'Cấu hình chung');
+  await tab('lots');
+  await page.getByRole('button', { name: '+ Thêm lô', exact: true }).click();
+  await page.fill('#lot-no', 'Sai ngày');
+  await page.fill('#lot-opened', '31/02/2026');
+  await page.locator('#lot-opened').press('Tab');
+  await page.locator('#lot-opened[aria-invalid=true]').waitFor();
+  await page.fill('#lot-opened', '10/03/2026');
+  await page.fill('#lot-exp', '09/03/2026');
+  await page.getByRole('button', { name: 'Thêm lô QC', exact: true }).click();
+  await page.locator('#lot-exp[aria-invalid=true]').waitFor();
+  assert.ok(!(await page.evaluate(() => window.qcApi.listLots())).some(lot => lot.lot_no === 'Sai ngày'));
+});
+
+test('Mean/SD báo số mới và giữ bản nháp nếu cấu hình cùng lô đổi trong khi xác thực', async t => {
+  const { page, tab, testId } = await setup(t);
+  await openPage(page, 'Cấu hình chung');
+  await tab('targets');
+  const mean = page.locator('.target-row [data-target-field=mean]');
+  await mean.fill('12');
+  await page.getByRole('button', { name: 'Lưu Mean/SD mức này' }).click();
+  await page.locator('#reauth-password').waitFor();
+  await page.evaluate(async id => {
+    const [live] = await window.qcApi.listTestLevels(id);
+    const saved = await window.qcApi.saveTestLevel({ testId: id, data: { level: 1, qcLotId: live.qc_lot_id, mean: 14, sd: 1 } });
+    if (!saved.ok) throw new Error(saved.error.message);
+  }, testId);
+  await page.fill('#reauth-password', ADMIN.password);
+  await page.keyboard.press('Enter');
+  await page.getByRole('alertdialog', { name: 'Mean/SD đã thay đổi' }).waitFor();
+  assert.match(await page.locator('#dialog-message').innerText(), /14\/1.*12\/0\.2/);
+  await page.keyboard.press('Enter');
+  assert.equal(await mean.inputValue(), '12');
+  assert.equal(await page.evaluate(async id => (await window.qcApi.listTestLevels(id))[0].mean, testId), 14);
 });
 
 test('Kéo thả Panel QC, đánh lại số và đồng bộ thứ tự sang Nhập QC', async t => {

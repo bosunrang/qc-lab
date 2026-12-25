@@ -3,7 +3,7 @@ import { checkCountLock, checkStock, countLocks, InventoryError, movementBalance
 
 // Giao diện và máy chủ cùng đối chiếu bản nháp với sổ tại ngày kiểm kê.
 export function checkedCountLines(data: InventoryData, count: InventoryCount) {
-  checkStock(!count.voucher_id && validDay(count.day) && count.day <= data.today && count.rows.length,
+  checkStock(!count.voucher_id && !count.cancelled_at && validDay(count.day) && count.day <= data.today && count.rows.length,
     'Phiếu kiểm kê không còn ở trạng thái có thể chốt.');
   const lots = new Map(stockLedger(data,'',count.day).lots.map(l => [l.id,l]));
   const locks = countLocks(data);
@@ -28,6 +28,14 @@ export function checkedCountLines(data: InventoryData, count: InventoryCount) {
 
 export function checkUndoCount(locks: ReturnType<typeof countLocks>, lotId: string, voucherId: string) {
   checkStock(locks.get(lotId)?.id === voucherId,'Cần huỷ chốt kiểm kê mới hơn của lô này trước.');
+}
+
+/** Chốt sẽ khoá nháp cũ. Nếu có chênh lệch, các nháp sau cùng lô
+ * cũng phải cập nhật lại số dư sổ trước khi chốt. */
+export function affectedCountDrafts(data: InventoryData, count: InventoryCount) {
+  const lots = new Map(count.rows.map(r => [r.lot_id, r.actual !== r.book]));
+  return data.counts.filter(c => c.id !== count.id && !c.voucher_id && !c.cancelled_at &&
+    c.rows.some(r => lots.has(r.lot_id) && (c.day <= count.day || lots.get(r.lot_id))));
 }
 
 // Báo trước khi xác nhận. Máy chủ vẫn tính lại toàn bộ sổ trong giao dịch ghi.

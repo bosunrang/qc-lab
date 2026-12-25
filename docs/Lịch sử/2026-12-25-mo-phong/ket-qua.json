@@ -1,0 +1,842 @@
+{
+  "errors": [],
+  "pages": [
+    {
+      "label": "Tổng quan",
+      "id": "dash",
+      "characters": 804
+    },
+    {
+      "label": "Nhập QC & Biểu đồ",
+      "id": "entry",
+      "characters": 67
+    },
+    {
+      "label": "Phân tích Westgard",
+      "id": "westgard",
+      "characters": 61
+    },
+    {
+      "label": "Six Sigma & Sai số",
+      "id": "sigma",
+      "characters": 2152
+    },
+    {
+      "label": "Kho vật tư & hoá chất",
+      "id": "inventory",
+      "characters": 1013
+    },
+    {
+      "label": "So sánh hoá chất",
+      "id": "reagent",
+      "characters": 3358
+    },
+    {
+      "label": "Phân tích ngoại kiểm",
+      "id": "eqa",
+      "characters": 1457
+    },
+    {
+      "label": "Khắc phục sự cố",
+      "id": "actions",
+      "characters": 377
+    },
+    {
+      "label": "Báo cáo & Biểu mẫu",
+      "id": "report",
+      "characters": 1520
+    },
+    {
+      "label": "Cấu hình chung",
+      "id": "manage",
+      "characters": 57
+    },
+    {
+      "label": "Người dùng",
+      "id": "users",
+      "characters": 53
+    },
+    {
+      "label": "Nhật ký hoạt động",
+      "id": "audit",
+      "characters": 60
+    },
+    {
+      "label": "Cài đặt & Kết nối",
+      "id": "settings",
+      "characters": 60
+    }
+  ],
+  "checks": [
+    {
+      "note": "Hai máy, hai nhóm lô, 16 bộ Mean/SD",
+      "value": 8
+    },
+    {
+      "note": "Tài khoản chỉ xem bị từ chối ghi",
+      "value": "forbidden"
+    },
+    {
+      "note": "Kỹ thuật viên không thể thêm máy",
+      "value": "forbidden"
+    },
+    {
+      "note": "Chặn nhập lặp cùng mức, ngày và lần chạy",
+      "value": "duplicate-run"
+    },
+    {
+      "note": "Ghi QC 2026-11 ngày 1 đến 18",
+      "value": 286
+    },
+    {
+      "note": "LIS nhận hai mức, tách sai đơn vị, thử nhận lặp",
+      "value": true
+    },
+    {
+      "note": "Loại cả lần chạy Glucose, mức 1",
+      "value": {
+        "z": 4,
+        "verdict": "rej",
+        "runRejectedBy": [
+          1
+        ],
+        "rules": [
+          "1-3s"
+        ]
+      }
+    },
+    {
+      "note": "Loại cả lần chạy Glucose, mức 2",
+      "value": {
+        "z": 0,
+        "verdict": "ok",
+        "runRejectedBy": [
+          1
+        ],
+        "rules": []
+      }
+    },
+    {
+      "note": "Đã đóng hồ sơ khắc phục",
+      "value": 8
+    },
+    {
+      "note": "Ghi QC 2026-11 ngày 19 đến 30",
+      "value": 192
+    },
+    {
+      "note": "Đối chiếu n, Mean, SD mẫu, CV của 16 dãy, báo cáo IQC và cảnh báo đơn lẻ",
+      "value": "warn"
+    },
+    {
+      "note": "Không cho ký khi dữ liệu đã thay đổi",
+      "value": "review-changed"
+    },
+    {
+      "note": "Ký, đọc lại bản ký, đối chiếu Excel và xuất PDF",
+      "value": "Biên bản xem xét QC tháng - Lần ký 1 - 11-2026.xlsx"
+    },
+    {
+      "note": "Chặn ghi vào kỳ đã khoá",
+      "value": "period-locked"
+    },
+    {
+      "note": "Chặn huỷ điểm đã khoá",
+      "value": "period-locked"
+    },
+    {
+      "note": "Ghi QC 2026-12 ngày 1 đến 25",
+      "value": 400
+    },
+    {
+      "note": "Mở và chụp từng thẻ qua thanh điều hướng",
+      "value": 13
+    },
+    {
+      "note": "Khôi phục trên hồ sơ Electron thứ hai, kiểm tra chữ ký, kỳ và nhật ký",
+      "value": 883
+    }
+  ],
+  "nce": {
+    "checks": [
+      "Hàng chờ và biên bản tháng cùng ghi nhận một lần Glucose bị loại, mức 1 vi phạm 1-3s.",
+      "Hồ sơ hồi cứu giữ cả hai mức, từ chối lập trùng và dùng lần bị loại làm bằng chứng xác minh.",
+      "Khi chỉ chạy lại mức 1, Tổng quan vẫn nhận diện mức 2 thuộc lần bị loại. Xem trước báo thiếu mức 2.",
+      "Hai mức đạt vẫn bị chặn nếu đánh giá ảnh hưởng chưa bao phủ lần 2. Rà soát lại 6 kết quả mới cho hoạt động trở lại.",
+      "Hồ sơ thiếu phân tầng chưa được nộp. Kỹ thuật viên có quyền duyệt vẫn không thể tự duyệt hồ sơ mình lập.",
+      "Quản trị viên đã duyệt độc lập trên giao diện, hồ sơ rời hàng chờ và bị khoá sửa.",
+      "Báo cáo ngày và Westgard giữ đủ 4 điểm. Cả hai mức lần 1 bị loại khỏi thống kê, cả hai mức lần 2 được tính.",
+      "Sau khi đóng hồ sơ, Sigma loại đúng một điểm của lần bị loại ở mỗi mức."
+    ],
+    "number": "NCE-20261225-01",
+    "status": "closed",
+    "detectedAt": "2026-11-18",
+    "createdAt": "2026-12-25T00:29:18.943Z",
+    "dueDate": "2026-11-25",
+    "tier": "low",
+    "decisions": [
+      {
+        "type": "patient_impact",
+        "by": "Lê Hải Linh",
+        "at": "2026-12-25T00:29:19.121Z"
+      },
+      {
+        "type": "technical_assessment",
+        "by": "Lê Hải Linh",
+        "at": "2026-12-25T00:29:19.286Z"
+      },
+      {
+        "type": "patient_impact",
+        "by": "Lê Hải Linh",
+        "at": "2026-12-25T00:29:19.339Z"
+      },
+      {
+        "type": "release",
+        "by": "Lê Hải Linh",
+        "at": "2026-12-25T00:29:19.384Z"
+      },
+      {
+        "type": "submit",
+        "by": "Lê Hải Linh",
+        "at": "2026-12-25T00:29:19.490Z"
+      },
+      {
+        "type": "approve",
+        "by": "Trần Minh An",
+        "at": "2026-12-25T00:29:21.286Z"
+      }
+    ],
+    "suspectWindow": {
+      "last_accepted": {
+        "date": "2026-11-17",
+        "runId": "1"
+      },
+      "onset": {
+        "date": "2026-11-18",
+        "runId": "1"
+      },
+      "onset_rules": [],
+      "trigger": {
+        "date": "2026-11-18",
+        "runId": "1"
+      },
+      "rerun": {
+        "date": "2026-11-18",
+        "runId": "2"
+      },
+      "runs": [
+        {
+          "date": "2026-11-18",
+          "runId": "1"
+        }
+      ]
+    },
+    "reviewed": [
+      {
+        "resultCount": 6,
+        "through": {
+          "date": "2026-11-18",
+          "runId": "1"
+        }
+      },
+      {
+        "resultCount": 6,
+        "through": {
+          "date": "2026-11-18",
+          "runId": "2"
+        }
+      }
+    ],
+    "queue": {
+      "initial": 1,
+      "pending": 1,
+      "closed": 0
+    },
+    "refusals": {
+      "duplicate": {
+        "code": "run-has-record",
+        "message": "Lần chạy này đã thuộc hồ sơ NCE-20261225-01."
+      },
+      "missingLevel": [
+        {
+          "code": "rerun-missing-level",
+          "message": "Lần chạy rerun thiếu mức M2 (điểm chưa nhập hoặc đã huỷ)."
+        }
+      ],
+      "shortReview": {
+        "code": "gate",
+        "message": "Chưa đủ điều kiện cho phép hoạt động trở lại: Quyết định ảnh hưởng bệnh nhân chỉ rà soát tới lần chạy 18/11/2026 · lần 1, chưa tới lần rerun 18/11/2026 · lần 2: ghi lại quyết định."
+      },
+      "selfApproval": {
+        "code": "not-independent",
+        "message": "Người duyệt phải độc lập; bạn là người báo cáo, người phụ trách, người cho chạy lại, người xác minh kỹ thuật, người đánh giá ảnh hưởng bệnh nhân của hồ sơ này."
+      }
+    },
+    "sigma": {
+      "before": [
+        {
+          "level": 1,
+          "n": 19,
+          "status": "out-of-control",
+          "unresolved": 1,
+          "resolved": 0
+        },
+        {
+          "level": 2,
+          "n": 19,
+          "status": "out-of-control",
+          "unresolved": 1,
+          "resolved": 0
+        }
+      ],
+      "after": [
+        {
+          "level": 1,
+          "n": 18,
+          "status": "insufficient",
+          "unresolved": 0,
+          "resolved": 1
+        },
+        {
+          "level": 2,
+          "n": 18,
+          "status": "insufficient",
+          "unresolved": 0,
+          "resolved": 1
+        }
+      ]
+    },
+    "report": [
+      {
+        "run_id": "1",
+        "level": 1,
+        "val": 5.8,
+        "verdict": "rej",
+        "accepted": false
+      },
+      {
+        "run_id": "1",
+        "level": 2,
+        "val": 15,
+        "verdict": "ok",
+        "accepted": false
+      },
+      {
+        "run_id": "2",
+        "level": 1,
+        "val": 5,
+        "verdict": "ok",
+        "accepted": true
+      },
+      {
+        "run_id": "2",
+        "level": 2,
+        "val": 15,
+        "verdict": "ok",
+        "accepted": true
+      }
+    ]
+  },
+  "stock": {
+    "checks": [
+      "Nhập 2 lô Glucose và 1 lô đầu côn. Gửi lại cùng mã chỉ ghi 1 phiếu. Từ chối phiên cũ, đổi ngày, xuất quá hạn và ghi lùi gây âm tồn.",
+      "Ghi sổ sử dụng qua IPC cho hai lô. Không thể mở quá số đã xuất hoặc xoá phiếu đã ghi sổ.",
+      "Chốt kiểm kê từ giao diện, điều chỉnh 8 xuống 7 hộp. Cả lô lệch và lô khớp đều bị khoá. Lô ngoài phiếu và ngày sau chốt vẫn ghi được.",
+      "Cảnh báo đúng lô quá hạn và lô còn 30 ngày, loại lô còn 31 ngày. Xuất huỷ hết lô cũ, đối chiếu từng cột và số dư của ba lô.",
+      "Dùng cùng hai mã lô Glucose cho 24 cặp. Bias khớp phép tính độc lập. Sửa một ô gỡ xác nhận, xác nhận lại mới đạt sàng lọc.",
+      "Bias đúng bằng ngưỡng 3% không đạt. Khi có xung đột, nút in bị khoá. Bỏ nháp và tải lại hiển thị đúng bản đã lưu.",
+      "Sau lỗi xoá dòng cuối, bấm “+ Thêm mẫu” để lưu được một dòng trống và thoát cảnh báo."
+    ],
+    "findings": [
+      {
+        "issue": "Có thể xác nhận độ bao phủ cho bản chưa đối chiếu khi còn xung đột số đo.",
+        "displayed": [
+          "7",
+          "5.02"
+        ],
+        "stored": [
+          "2.00",
+          "5.09"
+        ],
+        "draftBias": 4.972972972972973,
+        "savedBias": 0.5371428571428571,
+        "threshold": 3,
+        "coverage": 1,
+        "passScreen": true,
+        "warning": "Chưa lưu dữ liệu đo. Dữ liệu đã thay đổi ở phiên khác. Hãy đối chiếu với bản mới trước khi lưu lại.\nBỏ nháp và tải lại",
+        "image": "so-sanh-xung-dot.png"
+      },
+      {
+        "issue": "Xoá dòng cuối rồi thử lưu lại vẫn lỗi.",
+        "remaining": 0,
+        "persisted": [
+          [
+            "5.36",
+            "5.42"
+          ]
+        ],
+        "warning": "Chưa lưu dữ liệu đo. Mỗi mẫu cần hai ô kết quả dạng số hoặc để trống.\nThử lưu lại",
+        "image": "so-sanh-xoa-dong-cuoi.png"
+      }
+    ],
+    "refusals": {
+      "stale": {
+        "code": "inventory",
+        "message": "Kho vừa thay đổi. Hãy tải lại và kiểm tra số dư trước khi lưu."
+      },
+      "midnight": {
+        "code": "inventory.day",
+        "message": "Máy chủ đã sang ngày mới. Vui lòng kiểm tra lại ngày giao dịch."
+      },
+      "negativeLater": {
+        "code": "inventory",
+        "message": "XK-000004 · dòng 1 · Glucose · thuốc thử AU480-A · lô GLU-R-1026 không đủ tồn ngày 2026-11-03."
+      },
+      "expired": {
+        "code": "inventory.lot",
+        "message": "Dòng 1 · Lô đã hết hạn vào ngày xuất."
+      },
+      "openedTwice": {
+        "code": "inventory.quantity",
+        "message": "Tổng số lượng mở vượt số lượng đã xuất."
+      },
+      "deleteUsed": {
+        "code": "inventory",
+        "message": "Phiếu xuất đã ghi sổ sử dụng, không thể sửa hoặc xoá."
+      },
+      "lockedChanged": {
+        "code": "inventory.day",
+        "message": "Lô đã chốt kiểm kê ngày 30/11/2026 theo phiếu KK-000007. Hãy chọn ngày sau mốc chốt hoặc kiểm tra lại phiếu kiểm kê."
+      },
+      "lockedEqual": {
+        "code": "inventory.day",
+        "message": "Lô đã chốt kiểm kê ngày 30/11/2026 theo phiếu KK-000007. Hãy chọn ngày sau mốc chốt hoặc kiểm tra lại phiếu kiểm kê."
+      }
+    },
+    "balances": [
+      {
+        "lot": "GLU-R-1026",
+        "expiry": "2026-12-24",
+        "unit": "Hộp",
+        "incoming": 12,
+        "outgoing": 4,
+        "disposed": 7,
+        "adjustment": -1,
+        "end": 0
+      },
+      {
+        "lot": "GLU-R-1126",
+        "expiry": "2027-01-24",
+        "unit": "Hộp",
+        "incoming": 10,
+        "outgoing": 4,
+        "disposed": 0,
+        "adjustment": 0,
+        "end": 6
+      },
+      {
+        "lot": "001126",
+        "expiry": "2027-01-25",
+        "unit": "Cái",
+        "incoming": 1000,
+        "outgoing": 220,
+        "disposed": 0,
+        "adjustment": 0,
+        "end": 780
+      }
+    ],
+    "countDay": "2026-11-30",
+    "countNumber": "KK-000007",
+    "usageAmounts": [
+      1,
+      4
+    ],
+    "vouchers": [
+      {
+        "day": "2026-11-02",
+        "number": "NK-000001",
+        "kind": "in"
+      },
+      {
+        "day": "2026-11-02",
+        "number": "NK-000002",
+        "kind": "in"
+      },
+      {
+        "day": "2026-11-12",
+        "number": "NK-000003",
+        "kind": "in"
+      },
+      {
+        "day": "2026-11-03",
+        "number": "XK-000004",
+        "kind": "out"
+      },
+      {
+        "day": "2026-11-18",
+        "number": "XK-000005",
+        "kind": "out"
+      },
+      {
+        "day": "2026-11-18",
+        "number": "XK-000006",
+        "kind": "out"
+      },
+      {
+        "day": "2026-11-30",
+        "number": "KK-000007",
+        "kind": "count"
+      },
+      {
+        "day": "2026-11-30",
+        "number": "XK-000008",
+        "kind": "out"
+      },
+      {
+        "day": "2026-12-01",
+        "number": "XK-000009",
+        "kind": "out"
+      },
+      {
+        "day": "2026-12-25",
+        "number": "XH-000010",
+        "kind": "dispose"
+      }
+    ],
+    "comparison": {
+      "id": "b5yate2",
+      "old": "GLU-R-1026",
+      "new": "GLU-R-1126",
+      "before": {
+        "n": 24,
+        "oldTotal": 188.23,
+        "newTotal": 188.83,
+        "expectedBias": 0.3187589650958933,
+        "observedBias": 0.3187589650958933,
+        "threshold": 3,
+        "coverage": false,
+        "level": "mid",
+        "pass": false
+      },
+      "confirmed": {
+        "n": 24,
+        "oldTotal": 188.23,
+        "newTotal": 188.83,
+        "expectedBias": 0.3187589650958933,
+        "observedBias": 0.3187589650958933,
+        "threshold": 3,
+        "coverage": true,
+        "level": "ok",
+        "pass": true
+      },
+      "edited": {
+        "n": 24,
+        "oldTotal": 188.23,
+        "newTotal": 188.85,
+        "expectedBias": 0.3293842639324231,
+        "observedBias": 0.3293842639324231,
+        "threshold": 3,
+        "coverage": false,
+        "level": "mid",
+        "pass": false
+      },
+      "reconfirmed": {
+        "n": 24,
+        "oldTotal": 188.23,
+        "newTotal": 188.85,
+        "expectedBias": 0.3293842639324231,
+        "observedBias": 0.3293842639324231,
+        "threshold": 3,
+        "coverage": true,
+        "level": "ok",
+        "pass": true
+      }
+    }
+  },
+  "eqa": {
+    "rounds": [
+      {
+        "round": "ĐỢT 09",
+        "sample": "09-01",
+        "date": "2026-09-23",
+        "result": 5.1,
+        "assigned": 5,
+        "sigmaP": 0.2,
+        "z": 0.5,
+        "bias": 1.9999999999999927,
+        "acceptance": 100,
+        "resultId": "wahw5jg",
+        "signatures": 2
+      },
+      {
+        "round": "ĐỢT 10",
+        "sample": "10-01",
+        "date": "2026-10-23",
+        "result": 9.9,
+        "assigned": 10,
+        "sigmaP": 0.4,
+        "z": -0.25,
+        "bias": -0.9999999999999963,
+        "acceptance": 100,
+        "resultId": "ah5izo9",
+        "signatures": 2
+      },
+      {
+        "round": "ĐỢT 11",
+        "sample": "11-01",
+        "date": "2026-11-23",
+        "result": 15.3,
+        "assigned": 15,
+        "sigmaP": 0.6,
+        "z": 0.5,
+        "bias": 2.000000000000005,
+        "acceptance": 100,
+        "resultId": "h4ql5ib",
+        "signatures": 2
+      }
+    ],
+    "signed": 6,
+    "levels": [
+      {
+        "level": 1,
+        "lot": "BIO-2611-L1",
+        "n": 30,
+        "excluded": {
+          "voided": 1,
+          "invalidValue": 0,
+          "resolved": 1
+        },
+        "cohort": "eligible",
+        "cv": 3.1044340557607613,
+        "tea": 10,
+        "bias": 1,
+        "sigma": 2.8990791359536523,
+        "mean": 5,
+        "reviewed": true
+      },
+      {
+        "level": 2,
+        "lot": "BIO-2611-L2",
+        "n": 30,
+        "excluded": {
+          "voided": 0,
+          "invalidValue": 0,
+          "resolved": 1
+        },
+        "cohort": "eligible",
+        "cv": 2.5936366641698494,
+        "tea": 10,
+        "bias": 1,
+        "sigma": 3.470031143656989,
+        "mean": 15,
+        "reviewed": true
+      }
+    ],
+    "bias": {
+      "n": 3,
+      "mean": 1,
+      "rms": 1.7320508075688772,
+      "sem": 1
+    },
+    "checks": [
+      "Ba lịch có người phụ trách và dấu nộp theo máy. Sau nhập tệp, cả ba đều có báo cáo.",
+      "Nhập ba PDF VEQAS giả lập qua giao diện. Đối chiếu mã băm, mẫu, ngày, z, TEa và tỷ lệ chấp nhận 100%.",
+      "Ba cặp chữ ký sơ khởi và phân tích đúng người, đúng đợt. Không có hồ sơ ngoại kiểm cần điều tra.",
+      "Bộ lọc một tháng chỉ lấy mẫu tháng 11. Ba tháng có Bias trung bình 1%, RMS xấp xỉ 1,732% và sai số chuẩn 1%.",
+      "Áp dụng Bias chung từ giao diện cho hai mức. Khi đọc lại, từng mức giữ đúng lô, CV, ba mã kết quả và Sigma."
+    ]
+  },
+  "month": {
+    "totals": {
+      "points": 482,
+      "accepted": 480,
+      "rejected": 2,
+      "voided": 1,
+      "voided_rejected": 0,
+      "rejected_runs": 1,
+      "nce": 1,
+      "nce_open": 0
+    },
+    "rows": [
+      {
+        "name": "Glucose",
+        "lot": "BIO-2611-L1",
+        "level": 1,
+        "n": 30,
+        "mean": 4.994333333333334,
+        "sd": 0.15504578485821166,
+        "cv": 3.1044340557607617
+      },
+      {
+        "name": "Glucose",
+        "lot": "BIO-2611-L2",
+        "level": 2,
+        "n": 30,
+        "mean": 14.991000000000001,
+        "sd": 0.388812072325702,
+        "cv": 2.593636664169848
+      },
+      {
+        "name": "Creatinine",
+        "lot": "BIO-2611-L1",
+        "level": 1,
+        "n": 30,
+        "mean": 84.92533333333336,
+        "sd": 1.945257244460598,
+        "cv": 2.290550025662461
+      },
+      {
+        "name": "Creatinine",
+        "lot": "BIO-2611-L2",
+        "level": 2,
+        "n": 30,
+        "mean": 314.90133333333335,
+        "sd": 6.219370038690484,
+        "cv": 1.9750218180585086
+      },
+      {
+        "name": "Urea",
+        "lot": "BIO-2611-L1",
+        "level": 1,
+        "n": 30,
+        "mean": 5.3999999999999995,
+        "sd": 0.09606032587336223,
+        "cv": 1.7788949235807823
+      },
+      {
+        "name": "Urea",
+        "lot": "BIO-2611-L2",
+        "level": 2,
+        "n": 30,
+        "mean": 18.024999999999995,
+        "sd": 0.37864322211703766,
+        "cv": 2.100655878596603
+      },
+      {
+        "name": "ALT",
+        "lot": "BIO-2611-L1",
+        "level": 1,
+        "n": 30,
+        "mean": 26.035333333333334,
+        "sd": 0.8845132436322926,
+        "cv": 3.3973570927929706
+      },
+      {
+        "name": "ALT",
+        "lot": "BIO-2611-L2",
+        "level": 2,
+        "n": 30,
+        "mean": 125.056,
+        "sd": 3.2254629178588843,
+        "cv": 2.5792148460360838
+      },
+      {
+        "name": "AST",
+        "lot": "BIO-2611-L1",
+        "level": 1,
+        "n": 30,
+        "mean": 30.002333333333336,
+        "sd": 0.9484713048331795,
+        "cv": 3.161325135266744
+      },
+      {
+        "name": "AST",
+        "lot": "BIO-2611-L2",
+        "level": 2,
+        "n": 30,
+        "mean": 155.00666666666666,
+        "sd": 3.922765855110776,
+        "cv": 2.5307078330678956
+      },
+      {
+        "name": "Sodium",
+        "lot": "ION-2611-L1",
+        "level": 1,
+        "n": 30,
+        "mean": 139.955,
+        "sd": 1.1674810786327623,
+        "cv": 0.8341831864761975
+      },
+      {
+        "name": "Sodium",
+        "lot": "ION-2611-L2",
+        "level": 2,
+        "n": 30,
+        "mean": 157.9786666666666,
+        "sd": 1.320589558344753,
+        "cv": 0.8359290442241695
+      },
+      {
+        "name": "Potassium",
+        "lot": "ION-2611-L1",
+        "level": 1,
+        "n": 30,
+        "mean": 3.6996666666666673,
+        "sd": 0.1186848429835208,
+        "cv": 3.2079874668939756
+      },
+      {
+        "name": "Potassium",
+        "lot": "ION-2611-L2",
+        "level": 2,
+        "n": 30,
+        "mean": 6.499666666666667,
+        "sd": 0.09600586667897751,
+        "cv": 1.4770890816807658
+      },
+      {
+        "name": "Chloride",
+        "lot": "ION-2611-L1",
+        "level": 1,
+        "n": 30,
+        "mean": 102.041,
+        "sd": 1.0462028220319348,
+        "cv": 1.02527692009284
+      },
+      {
+        "name": "Chloride",
+        "lot": "ION-2611-L2",
+        "level": 2,
+        "n": 30,
+        "mean": 117.02099999999999,
+        "sd": 1.2095577704268625,
+        "cv": 1.0336245378409539
+      }
+    ]
+  },
+  "audit": {
+    "rows": 1014,
+    "chain": {
+      "ok": true,
+      "checked": 1014,
+      "unhashed": 0,
+      "brokenIndex": -1,
+      "reason": ""
+    },
+    "actors": 3
+  },
+  "restoreErrors": [],
+  "backup": {
+    "summary": {
+      "tables": 50,
+      "rows": 2048,
+      "points": 883,
+      "schemaVersion": 27,
+      "createdAt": "2026-12-25T00:30:15.651Z",
+      "bytes": 1470464,
+      "legacy": false,
+      "fileName": "ban-sao-thu.sqlite"
+    },
+    "chain": {
+      "rows": 1018,
+      "chain": {
+        "ok": true,
+        "checked": 1018,
+        "unhashed": 0,
+        "brokenIndex": -1,
+        "reason": ""
+      },
+      "actors": 4
+    }
+  }
+}

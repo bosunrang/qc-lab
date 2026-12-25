@@ -15,7 +15,7 @@ export function useDetectedAtCorrection(props: SectionProps): { button: ReactNod
   const update = useNceStore((s) => s.update);
   const [draft, setDraft] = useState<{ detectedAt: string; reason: string; version: number } | null>(null);
   const changed = useDossierForm(draft, 'identity');
-  const fieldError = useFormError({ 'invalid-detected': 'nceCorrectDetected', 'missing-date-correction-reason': 'nceCorrectReason', 'detected-before-run': 'nceCorrectDetected', 'detected-after-related-date': 'nceCorrectDetected' });
+  const fieldError = useFormError({ 'invalid-detected': 'nceCorrectDetected', 'missing-date-correction-reason': 'nceCorrectReason', 'detected-before-run': 'nceCorrectDetected', 'eqa-run-date': 'nceCorrectDetected', 'detected-after-related-date': 'nceCorrectDetected' });
   async function save() {
     if (!draft) return;
     if (!(await confirmDialog(`Đính chính ngày phát hiện từ ${dateText(record.detected_at)} thành ${dateText(draft.detectedAt)}? Chỉ ghi ngày thực tế có căn cứ, không lùi ngày để nhận QC cũ. Ngày lập hồ sơ, ngày QC và thời điểm quyết định không đổi.`, { title: 'Đính chính ngày phát hiện', confirmLabel: 'Lưu đính chính', cancelAsBack: true, danger: false }))) return;

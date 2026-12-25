@@ -1,5 +1,5 @@
 import type { InventoryItem, InventoryReview } from '../../shared/qc-api';
-import { checkStock, itemCodeGenerator } from '../domain/inventory';
+import { catalogNames, checkStock, itemCodeGenerator } from '../domain/inventory';
 import type { readCatalogWorkbook } from '../domain/inventory-workbook';
 import { uid } from '../domain/text-utils';
 import { insertItem, readCatalogItems } from './inventory';
@@ -8,19 +8,19 @@ import type { Db } from './sqlite-like';
 // Danh mục chỉ đối chiếu tên và đơn vị tính. Nhiều mặt hàng có thể dùng chung mã.
 export function prepareCatalogImport(db: Db, book: Awaited<ReturnType<typeof readCatalogWorkbook>>) {
   const { items, aliases, revision } = readCatalogItems(db);
-  const itemsById = new Map(items.map(i => [i.id, i]));
-  const names = new Map(items.map(i => [i.name, i]));
-  for (const a of aliases) names.set(a.name, itemsById.get(a.item_id)!);
+  const names = catalogNames({ items, aliases });
   const nextCode = itemCodeGenerator(items);
   const seen = new Set<string>();
   const additions: InventoryItem[] = [];
   const review: InventoryReview = { revision, catalog_rows: [], duplicates: 0, new_items: 0, ready: true };
   for (const { row, cells: [, name, unit, source_code, category] } of book.items) {
-    const old = names.get(name);
+    const matches = names.get(name) ?? [];
+    const old = matches[0];
     const error = !name ? 'Thiếu tên sản phẩm' : !unit ? 'Thiếu ĐVT' : !category ? 'Thiếu nhóm'
       : [name,unit,source_code,category].some(value => value.length > 250) ? 'Ô vượt quá 250 ký tự'
       : seen.has(name) ? 'Trùng tên trong tệp'
-      : old && old.unit !== unit ? 'Khác ĐVT trong kho (' + old.unit + ')' : '';
+      : matches.length > 1 ? 'Trùng tên trong kho, cần đối chiếu các mã ' + matches.map(item => item.code).join(', ')
+      : old && old.unit.normalize('NFC') !== unit ? 'Khác ĐVT trong kho (' + old.unit + ')' : '';
     review.catalog_rows.push({ row, name, unit, source_code, category, existing: !!old, error });
     seen.add(name);
     if (error) review.ready = false;

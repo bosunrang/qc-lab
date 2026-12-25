@@ -1,5 +1,5 @@
 import type { Db } from './sqlite-like';
-import { applySchema, seedInitialRows } from './schema';
+import { applySchema, readSchemaVersion, seedInitialRows } from './schema';
 import { withTransaction } from './transaction';
 import { quoteIdent, quoteIdents } from './sql-ident';
 import { auditEntryHash, verifyAuditChain } from '../domain/audit-chain';
@@ -36,6 +36,8 @@ export interface RestoreOptions {
   /** Khoá `app_meta` của riêng máy này, giữ giá trị hiện có thay vì lấy theo
    * bản sao lưu (kết nối Firebase, cấu hình LIS kèm token). */
   keepMetaKeys?: readonly string[];
+  /** Tài khoản gốc trước khi gộp Firebase, dùng để đọc đúng tên trên hồ sơ cũ. */
+  originalUsers?: TableData['users'];
 }
 
 export interface RestoreOutcome {
@@ -163,6 +165,25 @@ function recordRowsLost(db: Db, source: RestoreSource, table: string, version: s
   }).length;
 }
 
+/** Dấu nộp có thể nằm ở lịch chung hoặc trên từng máy. Không thay dấu đã
+ * ghi bằng dấu của người khác, kể cả khi lịch nguồn vừa được chỉnh sửa. */
+function scheduleRowsLost(db: Db, source: RestoreSource, table: string, sourceTables: Set<string>): number {
+  const perInstrument = table === 'eqa_schedule_instruments';
+  type Row = Record<string, unknown>;
+  const key = (r: Row) => perInstrument ? JSON.stringify([r.schedule_id, r.instrument_id]) : r.id;
+  const current = db.prepare(`SELECT * FROM main.${quoteIdent(table)}`).all() as Row[];
+  if (!current.length || !sourceTables.has(table)) return current.length;
+  const rows = source.kind === 'json' ? source.data[table] ?? []
+    : db.prepare(`SELECT * FROM backup_src.${quoteIdent(table)}`).all() as Row[];
+  const incoming = new Map(rows.map(row => [key(row), row]));
+  return current.filter(row => {
+    const other = incoming.get(key(row));
+    if (!other || String(other.updated_at ?? '') < String(row.updated_at ?? '')) return true;
+    return !!(row.submitted_at || row.submitted_by)
+      && (other.submitted_at !== row.submitted_at || other.submitted_by !== row.submitted_by);
+  }).length;
+}
+
 /** Mọi hồ sơ đang có sẽ mất nếu thay toàn bộ dữ liệu bằng `source` — điểm QC
  * (kể cả mất dấu huỷ) và các bảng hồ sơ ở `PROTECTED_RECORD_TABLES`. Chỉ
  * liệt kê bảng có mất mát. Với tệp SQLite phải gọi bên trong `withRestoreSource()`. */
@@ -172,6 +193,11 @@ export function recordsLostByRestore(db: Db, source: RestoreSource): RestoreLoss
   if (points > 0) out.push({ table: 'qc_points', label: 'điểm QC', count: points });
   const sourceTables = sourceTableNames(db, source);
   const localTables = new Set(listTableNames(db));
+  for (const [table, label] of [['eqa_schedule', 'lịch nộp ngoại kiểm'], ['eqa_schedule_instruments', 'lịch nộp ngoại kiểm theo máy']]) {
+    if (!localTables.has(table)) continue;
+    const count = scheduleRowsLost(db, source, table, sourceTables);
+    if (count > 0) out.push({ table, label, count });
+  }
   for (const { table, label, version } of PROTECTED_RECORD_TABLES) {
     if (!localTables.has(table)) continue;
     const count = recordRowsLost(db, source, table, version, sourceTables);
@@ -192,16 +218,20 @@ function copyTable(db: Db, source: RestoreSource, table: string, sourceTables: S
   }
   const rows = source.data[table];
   if (!rows || !rows.length) return;
-  // Chỉ chèn cột có trong dữ liệu: backup cũ chưa có các cột thêm sau, gán
-  // NULL tường minh sẽ vỡ ràng buộc NOT NULL (ví dụ `users.avatar`), còn bỏ
-  // qua thì cột nhận giá trị mặc định của schema hiện tại.
-  const cols = columnsOf(db, table).filter((c) => c in rows[0]);
-  if (!cols.length) return;
-  const placeholders = cols.map(() => '?').join(',');
-  const stmt = db.prepare(`INSERT INTO main.${quoteIdent(table)}(${quoteIdents(cols)}) VALUES (${placeholders})`);
+  // Tài khoản của máy và bản Firebase cũ có thể có các cột khác nhau.
+  // Cột vắng nhận mặc định của schema, còn NULL tường minh vẫn giữ nguyên.
+  const columns = columnsOf(db, table);
+  let cols: string[] = [];
+  let stmt: ReturnType<Db['prepare']> | undefined;
   for (const row of rows) {
-    const values = cols.map((c) => (row[c] === undefined ? null : row[c])) as (string | number | bigint | null)[];
-    stmt.run(...values);
+    const present = columns.filter(c => Object.hasOwn(row, c));
+    if (!present.length) continue;
+    if (!stmt || present.length !== cols.length || present.some((c, i) => c !== cols[i])) {
+      cols = present;
+      const placeholders = cols.map(() => '?').join(',');
+      stmt = db.prepare(`INSERT INTO main.${quoteIdent(table)}(${quoteIdents(cols)}) VALUES (${placeholders})`);
+    }
+    stmt.run(...cols.map(c => row[c] ?? null));
   }
 }
 
@@ -260,6 +290,28 @@ function firstBrokenAuditRow(db: Db, which: keyof typeof AUDIT_ROWS_SQL, anchor:
   return broken ? { id: broken.id, seq: broken.seq } : null;
 }
 
+/** Schema trước 26 chỉ lưu mã người nhận. Khi giữ hoặc gộp tài khoản,
+ * truy tên từ bản sao trước khi nâng cấp để không lấy tên ở máy đích. */
+function restoreLegacyOwners(db: Db, source: RestoreSource, originalUsers: TableData['users'], sourceTables: Set<string>) {
+  if (readSchemaVersion(db) >= 26 || !sourceTables.has('nce_records')) return;
+  let users: Record<string, unknown>[] = [];
+  if (source.kind === 'json') users = originalUsers ?? source.data.users ?? [];
+  else if (sourceTables.has('users')) {
+    const columns = db.prepare('PRAGMA backup_src.table_info(users)').all() as { name: string }[];
+    const name = columns.some(c => c.name === 'name') ? 'name' : "'' AS name";
+    users = db.prepare(`SELECT id,${name},username FROM backup_src.users`).all();
+  }
+  const names = new Map(users.map(row => [String(row.id), String(row.name || row.username || '')]));
+  for (const table of ['nce_records', 'nce_actions']) {
+    if (!sourceTables.has(table)) continue;
+    const ids = db.prepare(`SELECT DISTINCT owner_user_id FROM main.${quoteIdent(table)}
+      WHERE owner_user_id<>'' AND owner_name_snapshot=''`).all() as { owner_user_id: string }[];
+    const setName = db.prepare(`UPDATE main.${quoteIdent(table)} SET owner_name_snapshot=?
+      WHERE owner_user_id=? AND owner_name_snapshot=''`);
+    for (const { owner_user_id: id } of ids) setName.run(names.get(id) || `Mã ${id} · cần đối chiếu`, id);
+  }
+}
+
 /** Thay toàn bộ bảng bằng `source` trong MỘT transaction (lồng được vào
  * `w.commit()`), phải gọi bên trong `withRestoreSource()`. Nhật ký hoạt động
  * không bị thay mà được gộp: nhật ký của bản sao lưu cộng các dòng của máy
@@ -294,6 +346,7 @@ export function replaceAllTables(db: Db, source: RestoreSource, options: Restore
     // Dữ liệu phục hồi mang số phiên bản schema của lúc xuất: chạy các bước
     // migration còn thiếu ngay trong transaction này, để dữ liệu cũ được chuẩn
     // hoá luôn và một bản không nâng cấp được thì huỷ cả lần phục hồi.
+    if (keep.includes('users') || options.originalUsers) restoreLegacyOwners(db, source, options.originalUsers, sourceTables);
     applySchema(db);
     seedInitialRows(db);
     let keptActivity = 0, sourceBroken: { id: string; seq: number } | null = null;

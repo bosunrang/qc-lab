@@ -117,10 +117,14 @@ const {
   assert.equal(missing.ok, false);
   assert.equal(missing.code, 'missing-lot-no');
 
-  const ok = validateLot({ lotNo: 'LOT-001', level: 9, exp: 'not-a-date' });
+  const ok = validateLot({ lotNo: 'LOT-001', level: 9 });
   assert.equal(ok.ok, true);
   assert.equal(ok.data.level, 6, 'level phải bị kẹp về tối đa 6');
-  assert.equal(ok.data.exp, '', 'ngày sai định dạng phải bị bỏ qua, không lưu chuỗi rác');
+  assert.equal(ok.data.exp, '');
+  assert.equal(validateLot({ lotNo: 'A', exp: 'not-a-date' }).code, 'invalid-exp');
+  assert.equal(validateLot({ lotNo: 'A', opened: '2026-02-29' }).code, 'invalid-opened');
+  assert.equal(validateLot({ lotNo: 'A', opened: '2026-03-01', exp: '2026-02-28' }).code, 'invalid-exp');
+  assert.ok(validateLot({ lotNo: 'A', opened: '2028-02-29', exp: '2028-02-29' }).ok);
 }
 
 // validateLotGroup — bắt buộc ít nhất 2 lô

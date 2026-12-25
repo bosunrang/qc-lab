@@ -8,20 +8,22 @@ import type {
   EqaAttentionRow, EqaDecisionRow, EqaImportInput, EqaImportPreview, EqaInstrumentGridRow, EqaInstrumentSummary, EqaResultRow, EqaRoundRow,
   EqaRoundView, EqaSeriesView, EqaProgramOption, EqaScheduleInstrument, EqaScheduleRow, EqaAssigneeOption, EqaWorkload, EqaReportScope,
 } from '../../shared/qc-api';
-import { daysBetween, eqaScheduleStatus, needsLoginReminder, validateEqaSchedule } from '../domain/eqa/schedule';
+import { daysBetween, eqaScheduleLocked, eqaScheduleStatus, eqaSubmittedDate, needsLoginReminder, validateEqaSchedule } from '../domain/eqa/schedule';
 import { isAdminRole } from '../domain/page-roles';
 import { isoLocalDate, viDate } from '../domain/local-date';
 import { cleanId, uid } from '../domain/text-utils';
+import { sha256Hex } from '../domain/sha256';
 import {
-  EQA_CLASS_LABEL, EQA_DEFAULT_CONFIG, eqaCounts, eqaNormalize, eqaPeerComparison, eqaRoundNumber, eqaWithinTea,
+  EQA_CLASS_LABEL, EQA_DEFAULT_CONFIG, canonicalEqaRound, eqaCounts, eqaNormalize, eqaPeerComparison, eqaRoundNumber, eqaWithinTea,
   type EqaCatalogTest, type EqaClass, type EqaConfig, type EqaPeer,
 } from '../domain/eqa/evaluation';
 import { checkEqaImport, eqaPairKey, type EqaImportCheck } from '../domain/eqa/import';
 import { eqaMissingInstruments } from '../domain/eqa/overview';
-import { EQA_SOURCE_TYPES, importSources, slotKey, sourceIndex } from '../domain/eqa/report-source';
+import { EQA_SOURCE_TYPES, eqaPdfKey, eqaSampleRenames, importSources, repeatedEqaPdfFile, slotKey, sourceIndex, type EqaSampleRename, type SampleSource } from '../domain/eqa/report-source';
 import { eqaAssignedUncertainty, eqaSeries, EQA_SERIES_DEFAULTS, EQA_SIGNAL_ORDER, type EqaSeriesResult } from '../domain/eqa/series';
 import { type IpcResult, nowIso } from './shared';
 import { writeCommand } from './write-command';
+import { eqaNceSourceKey } from '../domain/eqa/source-key';
 import { operationalTeaResolver } from '../db/operational-tea';
 import { createEqaReportHandlers, roundReviewState } from './eqa-report-handlers';
 
@@ -35,6 +37,23 @@ function resultChecks(row: Pick<EqaResultRow, 'result' | 'assigned' | 'sigma_p' 
   const check = eqaAssignedUncertainty(row.result, row.assigned, row.sigma_p, peer);
   return { provider_check: row.provider_check, warnings,
     assigned_check: check ? { level: check.level, n: check.n, u: check.u, ratio: check.ratio, uncertain: check.uncertain, z_prime: check.zPrime } : null };
+}
+
+/** Chỉ đổi thang nồng độ mol khi danh mục của chính xét nghiệm quy định
+ * giới hạn cùng đơn vị. Số liệu PDF và điểm nhà cung cấp luôn giữ nguyên. */
+function eqaTea(teaOf: ReturnType<typeof operationalTeaResolver>, testId: string, assigned: number, unit: string) {
+  const resolved = teaOf(testId, assigned);
+  const detail = resolved?.criterionDetail;
+  const result = (tea_pct: number | null, tea_note = '') => ({ tea_pct, tea_note });
+  if (!detail || detail.rule === 'percent' || !detail.absolute) return result(resolved?.value ?? null);
+  const key = (s: string) => s.trim().replace(/[μµ]/g, 'u').replace(/l$/, 'L');
+  const from = key(unit), to = key(detail.unit);
+  if (from && from === to && detail.absoluteUsable) return result(resolved!.value);
+  const known = detail.absoluteUsable && resolved?.catalog?.cliaAbsoluteUnit && key(resolved.catalog.cliaAbsoluteUnit) === to;
+  const factor = from === 'umol/L' && to === 'mmol/L' ? 0.001 : from === 'mmol/L' && to === 'umol/L' ? 1000 : null;
+  if (known && factor) return result(teaOf(testId, assigned * factor)?.value ?? null,
+    `Đã quy đổi giá trị ấn định từ ${unit} sang ${detail.unit} để đối chiếu TEa tuyệt đối.`);
+  return result(null, `Không đánh giá được TEa tuyệt đối. Đơn vị báo cáo (${unit || 'trống'}) chưa quy đổi được theo giới hạn ${detail.unit || 'chưa rõ đơn vị'}.`);
 }
 
 /** Các bảng một lần ghi ngoại kiểm có thể đổi; renderer nghe `eqa_rounds`. */
@@ -70,7 +89,7 @@ export function createEqaHandlers(db: Db) {
 
   /** Ưu tiên đúng cặp mã chương trình và đơn vị. Lịch lập trước khi có PDF
    * có thể thiếu mã, chỉ ghép theo tên nếu các mã đã biết không mâu thuẫn. */
-  function matchingPrograms(round: Record<string, unknown>): { id: string }[] {
+  function matchingPrograms(round: Record<string, unknown>) {
     const rows = db.prepare('SELECT id, name, provider, program_code, unit_code FROM eqa_programs').all() as { id: string; name: string; provider: string; program_code: string; unit_code: string }[];
     const code = eqaNormalize(round.programCode), unit = eqaNormalize(round.unitCode);
     if (code && unit) {
@@ -78,9 +97,14 @@ export function createEqaHandlers(db: Db) {
       if (exact.length) return exact;
     }
     const name = eqaNormalize(round.program), provider = eqaNormalize(round.provider);
-    return rows.filter((row) => eqaNormalize(row.name) === name && eqaNormalize(row.provider) === provider
+    const named = rows.filter((row) => eqaNormalize(row.name) === name
       && (!code || !row.program_code || eqaNormalize(row.program_code) === code)
       && (!unit || !row.unit_code || eqaNormalize(row.unit_code) === unit));
+    // Đơn vị tổ chức không bắt buộc khi lên lịch. Nếu chưa rõ đơn vị,
+    // trả đủ ứng viên để chặn trường hợp nhập nhằng, không chọn dòng đầu.
+    if (!provider) return named;
+    const sameProvider = named.filter(row => eqaNormalize(row.provider) === provider);
+    return sameProvider.length ? sameProvider : named.filter(row => !row.provider.trim());
   }
 
   /** Khoá thay kết quả trong một kỳ: máy + mẫu (R02 rà soát 10/11/2026). Một
@@ -102,25 +126,62 @@ export function createEqaHandlers(db: Db) {
     return new Map(rows.map((row) => [row.instrument_id, row.name]));
   }
 
-  function findRound(programId: string | undefined, year: number | null, round: string): RoundRecord | undefined {
-    if (!programId || year === null) return undefined;
+  function matchingRounds(programId: string | undefined, year: number | null, round: string): RoundRecord[] {
+    if (!programId || year === null) return [];
     const rows = db.prepare('SELECT id, program_id, year, round, status, version, row_version, report_code, report_date, assigned_level FROM eqa_rounds WHERE program_id=? AND year=?').all(programId, year) as unknown as RoundRecord[];
-    return rows.find((row) => eqaNormalize(row.round) === eqaNormalize(round));
+    const matches = rows.filter((row) => eqaNormalize(canonicalEqaRound(row.round)) === eqaNormalize(round));
+    const active = matches.filter(r => r.status === 'open');
+    return active.length ? active : matches;
+  }
+
+  function sourceHistory(roundId: string) {
+    return sourceIndex(db.prepare(`SELECT payload_json FROM eqa_decisions WHERE round_id=? AND type IN ('import','append','reimport')
+      ORDER BY decided_at DESC, rowid DESC`).all(roundId) as { payload_json: string }[]);
+  }
+
+  /** Nguồn của các mẫu còn kết quả hiện hành. Lịch sử vẫn giữ mã mẫu đã được thay. */
+  function liveSources(index: ReturnType<typeof sourceIndex>, slots: ReadonlyMap<string, string>) {
+    return new Map([...index.slots].filter(([slot]) => slots.has(slot)));
+  }
+
+  /** Nơi các tệp này đang được dùng ở đợt khác chưa huỷ, theo máy và mã băm. Năm
+   * và đợt do người nhập sửa được nên không dựa vào chúng để nhận ra bản trùng. */
+  function pdfInOtherRounds(sources: Iterable<SampleSource>, exceptRoundId = ''): Map<string, string> {
+    const wanted = new Set<string>(), hashes = new Set<string>();
+    for (const row of sources) {
+      const key = eqaPdfKey(row);
+      if (key) { wanted.add(key); hashes.add(row.sha256!.toLowerCase()); }
+    }
+    const found = new Map<string, string>();
+    const find = db.prepare(`SELECT DISTINCT d.round_id AS id FROM eqa_decisions d JOIN eqa_rounds r ON r.id=d.round_id
+      WHERE r.status='open' AND r.id<>? AND d.type IN ('import','append','reimport') AND instr(lower(d.payload_json), ?)>0`);
+    const ids = new Set([...hashes].flatMap(hash => (find.all(exceptRoundId, hash) as { id: string }[]).map(row => row.id)));
+    for (const id of ids) {
+      const round = db.prepare('SELECT r.*, p.name AS program_name FROM eqa_rounds r JOIN eqa_programs p ON p.id=r.program_id WHERE r.id=?').get(id) as unknown as RoundRecord & { program_name: string };
+      for (const row of liveSources(sourceHistory(id), currentSlots(round)).values()) {
+        const key = eqaPdfKey(row);
+        if (wanted.has(key)) found.set(key, `${round.program_name} · ${round.round}/${round.year}${row.sample ? ` (mẫu ${row.sample})` : ''}`);
+      }
+    }
+    return found;
   }
 
   /** Ánh xạ đã lưu của chương trình, đè bằng lựa chọn của lần nhập này. */
-  function mappingFor(programId: string | undefined, input: EqaImportInput): Map<string, string> {
-    const map = new Map<string, string>();
-    if (programId) for (const row of db.prepare('SELECT pair_key, test_id FROM eqa_test_map WHERE program_id=?').all(programId) as { pair_key: string; test_id: string }[]) map.set(row.pair_key, row.test_id);
+  function mappingFor(programId: string | undefined, input: EqaImportInput) {
+    const saved = new Map<string, string>();
+    if (programId) for (const row of db.prepare('SELECT pair_key, test_id FROM eqa_test_map WHERE program_id=?').all(programId) as { pair_key: string; test_id: string }[]) saved.set(row.pair_key, row.test_id);
+    const draft = new Map<string, string>();
     for (const item of Array.isArray(input.mappings) ? input.mappings : []) {
       const m = objectInput(item), testId = cleanId(m.testId);
       // Kiểm cả lựa chọn không còn hợp lệ, tránh âm thầm quay về ánh xạ đã lưu.
-      map.set(eqaPairKey(text(m.code, 80), text(m.instrument, 120)), testId);
+      draft.set(eqaPairKey(text(m.code, 80), text(m.instrument, 120)), testId);
     }
-    return map;
+    return { saved, draft, mapping: new Map([...saved, ...draft]) };
   }
 
   interface Prepared {
+    mappingFingerprint: string; usesSavedMapping: boolean;
+    completeProvider: boolean;
     input: EqaImportInput; check: EqaImportCheck; programId: string | undefined; existing: RoundRecord | undefined;
     /** Máy đang có kết quả hiện hành trong kỳ (id → tên) và nhãn máy + mẫu mà lần nhập này thay kết quả. */
     present: Map<string, string>; replaces: string[];
@@ -130,6 +191,12 @@ export function createEqaHandlers(db: Db) {
     sampleSources: ReturnType<typeof importSources>;
     changedRows: EqaImportCheck['rows'];
     incomingInstruments: string[];
+    /** Tệp đã nhập trong đợt nay mang mã mẫu khác. */
+    renames: EqaSampleRename[];
+    /** Mẫu cũ không chuyển sang phiên bản mới: đã đổi mã, hoặc tệp đang dùng ở đợt khác. */
+    leaving: Set<string>;
+    /** Nhãn các mẫu bỏ lại vì tệp đang dùng ở đợt khác. */
+    dropped: string[];
     /** Đợt đang dùng và mọi dòng nhập trùng khớp kết quả hiện hành: lưu lại không tạo phiên bản mới. */
     unchanged: boolean;
   }
@@ -141,13 +208,29 @@ export function createEqaHandlers(db: Db) {
     const input = objectInput(objectInput(raw).data) as unknown as EqaImportInput;
     const tests = catalogTests();
     const programs = matchingPrograms(objectInput(input.round));
-    const programId = programs.length === 1 ? programs[0].id : undefined;
-    const check = checkEqaImport({ round: input.round, rows: input.rows }, { tests, mapping: mappingFor(programId, input), config: readEqaConfig(db) });
+    const program = programs.length === 1 ? programs[0] : undefined;
+    const programId = program?.id;
+    const { saved, draft, mapping } = mappingFor(programId, input);
+    const check = checkEqaImport({ round: input.round, rows: input.rows }, { tests, mapping, config: readEqaConfig(db) });
+    // Cả lựa chọn hiển thị và ánh xạ gốc đều phải còn đúng. Đổi mã của máy
+    // không thuộc lần nhập này không làm mất hiệu lực bản xem trước.
+    const pairs = check.pairs.map(p => {
+      const key = eqaPairKey(p.code, p.instrument);
+      return [key, p.instrumentId, p.testId, saved.get(key) ?? null] as const;
+    });
+    const completeProvider = !!program && !program.provider.trim() && !!check.round.provider;
+    const mappingFingerprint = sha256Hex(JSON.stringify([programId, pairs]));
+    const usesSavedMapping = pairs.some(([key]) => !draft.has(key));
     if (programs.length > 1) {
-      check.roundErrors.push('Báo cáo khớp với nhiều chương trình ngoại kiểm. Kiểm tra mã chương trình và mã đơn vị trên PDF trước khi nhập.');
+      check.roundErrors.push('Báo cáo khớp với nhiều chương trình ngoại kiểm. Đối chiếu đơn vị tổ chức, mã chương trình và mã đơn vị trước khi nhập.');
       check.blocking++;
     }
-    const existing = findRound(programId, check.round.year, check.round.round);
+    const matches = matchingRounds(programId, check.round.year, check.round.round);
+    if (matches.length > 1) {
+      check.roundErrors.push(`Có nhiều đợt trùng định danh (${matches.map(r => r.round).join(', ')}). Kiểm tra các báo cáo cũ trước khi nhập.`);
+      check.blocking++;
+    }
+    const existing = matches[0];
     // Một kỳ gom kết quả của nhiều máy và nhiều mẫu (báo cáo PDF: mỗi máy, mỗi
     // mẫu một file). Nhập máy hoặc mẫu mới là bổ sung; chỉ kết quả của đúng
     // máy + mẫu đã có mới bị thay. Mở lại đợt đã huỷ cũng giữ kết quả các máy
@@ -169,11 +252,38 @@ export function createEqaHandlers(db: Db) {
     }
     const sampleSources = importSources(input.sourceFiles, targets, check.round, text(input.sourceName, 200));
     const incoming = new Set(targets.keys());
+    // Kiểm cả khi toàn bộ mã mẫu đều mới. Khi mở lại đợt đã huỷ, các
+    // mẫu cũ vẫn được chuyển tiếp sang phiên bản mới nên cũng cần đối chiếu.
+    const index = existing && sampleSources && !check.blocking ? sourceHistory(existing.id) : sourceIndex([]);
+    const renames: EqaSampleRename[] = [], leaving = new Set<string>(), dropped: string[] = [];
+    if (sampleSources && !check.blocking) {
+      const current = liveSources(index, slots);
+      const matched = eqaSampleRenames(sampleSources, current);
+      // Tệp đang nằm đúng mẫu trong đợt còn mở thì không phải nhập thêm. Mở lại
+      // đợt đã huỷ làm mọi mẫu của đợt có hiệu lực trở lại nên phải xét cả.
+      const entering = [...sampleSources].filter(([slot, row]) => existing?.status !== 'open' || !current.has(slot) || eqaPdfKey(current.get(slot)!) !== eqaPdfKey(row)).map(([, row]) => row);
+      const carried = existing && existing.status !== 'open' ? [...current].filter(([slot]) => !sampleSources.has(slot)) : [];
+      const elsewhere = pdfInOtherRounds([...entering, ...carried.map(([, row]) => row)], existing?.id);
+      const used = entering.find(row => elsewhere.has(eqaPdfKey(row)));
+      const conflict = repeatedEqaPdfFile(input.sourceFiles) ?? matched.conflict ?? (used
+        ? `Tệp PDF ${used.sourceName} đã được nhập cho máy này ở ${elsewhere.get(eqaPdfKey(used))}. Kiểm tra lại năm và đợt. Nếu đợt kia nhập sai, huỷ đợt đó trước rồi nhập lại để tránh tính trùng.` : null);
+      if (conflict) {
+        check.roundErrors.push(conflict);
+        check.blocking++;
+      } else {
+        renames.push(...matched.renames);
+        for (const { from } of renames) for (const { slot } of from) if (!incoming.has(slot)) leaving.add(slot);
+        for (const [slot, row] of carried) {
+          const place = elsewhere.get(eqaPdfKey(row));
+          if (!place || leaving.has(slot)) continue;
+          leaving.add(slot);
+          dropped.push(`${slots.get(slot)}: tệp đang dùng ở ${place}`);
+        }
+      }
+    }
+    const renamedSlots = new Set(renames.flatMap(({ to }) => to.map(({ slot }) => slot)));
     // Khi nhập nhiều tệp, loại riêng từng mẫu trùng khớp. Không làm mất hiệu lực phiếu của máy không đổi.
     if (existing?.status === 'open' && sampleSources && !check.blocking && [...incoming].some(key => slots.has(key))) {
-      const history = db.prepare(`SELECT payload_json FROM eqa_decisions WHERE round_id=? AND type IN ('import','append','reimport')
-        ORDER BY decided_at DESC, rowid DESC`).all(existing.id) as { payload_json: string }[];
-      const index = sourceIndex(history);
       const stored = new Map<string, string[]>();
       const rows = db.prepare(`SELECT e.test_id,e.code,e.instrument_label,e.sample,e.unit,e.result,e.assigned,e.sigma_p,e.z_provider,e.method,e.peer_group,e.peer_json,t.instrument_id
         FROM eqa_results e JOIN tests t ON t.id=e.test_id WHERE e.round_id=? AND e.version=?`).all(existing.id, existing.version) as Record<string, unknown>[];
@@ -184,6 +294,8 @@ export function createEqaHandlers(db: Db) {
         stored.set(key, values);
       }
       for (const [key, source] of sampleSources) {
+        // Mẫu nhận tệp của mã khác luôn là thay đổi, dù số liệu tình cờ giống nhau.
+        if (renamedSlots.has(key)) continue;
         const old = index.slots.get(key) ?? index.machines.get(source.instrumentId);
         if ((old?.reportCode ?? existing.report_code) !== source.reportCode || (old?.reportDate ?? existing.report_date) !== source.reportDate
           || (old?.assignedLevel ?? existing.assigned_level) !== source.assignedLevel) continue;
@@ -196,14 +308,43 @@ export function createEqaHandlers(db: Db) {
     const incomingInstruments = [...new Set([...incoming].map(key => targets.get(key)!.instrumentId))].sort();
     const replaces = [...slots].filter(([key]) => incoming.has(key)).map(([, label]) => label);
     const unchanged = !!existing && !check.blocking && !!sampleSources && targets.size > 0 && !incoming.size;
-    return { input, check, programId, existing, present, replaces, incoming, incomingInstruments, sampleSources, changedRows, unchanged };
+    return { input, check, programId, completeProvider, existing, present, replaces, incoming, incomingInstruments, renames, leaving, dropped, sampleSources, changedRows, unchanged, mappingFingerprint, usesSavedMapping };
   }
 
   /** Nhập vào kỳ đã có cần lý do khi thay kết quả của máy đã có hoặc mở lại kỳ đã huỷ. */
   // Chỉ thay số liệu của máy + mẫu đã có hoặc mở lại đợt đã huỷ mới cần lý do.
   // Bổ sung máy/mẫu mới vào đợt đã ký không sửa số liệu đã xem xét (N-08, kế
   // hoạch 2c, chốt 17/11/2026): bản ký riêng từng máy giữ hiệu lực.
-  const needsReason = (p: Prepared) => !!p.existing && !p.unchanged && (p.existing.status !== 'open' || p.replaces.length > 0);
+  const needsReason = (p: Prepared) => !!p.existing && !p.unchanged && (p.existing.status !== 'open' || p.replaces.length > 0 || p.renames.length > 0);
+
+  const renameLabels = (p: Prepared) => p.renames.map(({ instrumentId, from, to }) => {
+    const names = (items: readonly { sample: string }[]) => items.map(({ sample }) => sample || '(trống)').join(', ');
+    return { instrument: p.present.get(instrumentId) ?? '', from: names(from), to: names(to) };
+  });
+
+  /** Hồ sơ NCE nhận ra kết quả ngoại kiểm qua khoá có mã mẫu. Khi chỉ sửa mã mẫu,
+   * chuyển khoá sang kết quả mới để không đòi lập hồ sơ thứ hai và Bias vẫn
+   * theo kết luận điều tra. Ảnh chụp căn cứ trong hồ sơ giữ nguyên. */
+  function moveNceSourceKeys(roundId: string, renames: readonly EqaSampleRename[]): boolean {
+    const view = getEqaRound(roundId)!;
+    const moves: { id: string; key: string }[] = [];
+    for (const { from, to } of renames) for (const result of view.results) {
+      if (!to.some(({ slot }) => slot === slotKey(result.instrument_id, result.sample))) continue;
+      for (const { sample } of from) {
+        const record = db.prepare("SELECT id FROM nce_records WHERE eqa_source_key=? AND status<>'cancelled'")
+          .get(eqaNceSourceKey({ round: view.round, result: { ...result, sample } })) as { id: string } | undefined;
+        if (record) moves.push({ id: record.id, key: eqaNceSourceKey({ round: view.round, result }) });
+      }
+    }
+    const taken = db.prepare("SELECT 1 FROM nce_records WHERE eqa_source_key=? AND status<>'cancelled'");
+    let moved = false;
+    for (const { id, key } of moves) {
+      if (taken.get(key)) continue;
+      db.prepare('UPDATE nce_records SET eqa_source_key=? WHERE id=?').run(key, id);
+      moved = true;
+    }
+    return moved;
+  }
 
   /** Đợt đang có phiếu sơ khởi/phân tích "Tất cả máy" ký trên phiên bản hiện hành:
    * bổ sung máy làm phiếu đó cần ký lại để bao gồm máy mới. */
@@ -219,14 +360,23 @@ export function createEqaHandlers(db: Db) {
     const { check, existing } = prepared;
     if (!check.blocking && !prepared.sampleSources) return fail('source-files', 'Dấu vết tệp PDF không khớp với máy và mẫu. Chọn lại tệp trước khi nhập.');
     const counts = eqaCounts(check.rows.filter((row) => row.cls).map((row) => row.cls as EqaClass));
+    const teaOf = operationalTeaResolver(db);
+    for (const row of check.rows) if (row.testId && row.assigned !== null) {
+      const { tea_note } = eqaTea(teaOf, row.testId, row.assigned, row.unit);
+      if (tea_note) row.warnings.push(tea_note);
+    }
     return { ok: true, data: {
       round: check.round, round_errors: check.roundErrors, rows: check.rows, blocking: check.blocking,
+      complete_provider: prepared.completeProvider && !prepared.unchanged,
+      mapping_fingerprint: prepared.mappingFingerprint,
       pairs: check.pairs.map((p) => ({ code: p.code, instrument: p.instrument, instrument_id: p.instrumentId,
         test_id: p.testId, mappingIssue: p.mappingIssue, suggestions: p.suggestions, rows: p.rows })),
       counts: { total: counts.total, ok: counts.ok, warn: counts.warn, rej: counts.rej, accept_pct: counts.acceptPct },
       existing: existing ? {
         id: existing.id, version: existing.version, row_version: existing.row_version, status: existing.status,
         instruments: [...prepared.present.values()].sort((a, b) => a.localeCompare(b, 'vi')), replaces: prepared.replaces, needs_reason: needsReason(prepared), unchanged: prepared.unchanged,
+        updated_instruments: prepared.incomingInstruments.flatMap(id => prepared.present.has(id) ? [prepared.present.get(id)!] : []),
+        renamed: renameLabels(prepared), dropped: prepared.dropped,
         reviewed_all: !prepared.unchanged && reviewedAllMachines(prepared),
       } : null,
     } };
@@ -237,6 +387,8 @@ export function createEqaHandlers(db: Db) {
     const { input, check, programId, existing } = prepared;
     if (check.blocking) return fail('blocking', `Còn ${check.blocking} lỗi chặn trong dữ liệu nhập. Xem trước để sửa trước khi ghi.`);
     if (!prepared.sampleSources) return fail('source-files', 'Dấu vết tệp PDF không khớp với máy và mẫu. Chọn lại tệp trước khi nhập.');
+    if (input.expectedMappingFingerprint !== undefined && input.expectedMappingFingerprint !== prepared.mappingFingerprint)
+      return fail('stale-mapping', 'Ánh xạ xét nghiệm đã thay đổi. Xem trước lại các cặp mã và máy trước khi ghi.');
     const sampleSources = [...prepared.sampleSources].filter(([key]) => prepared.incoming.has(key)).map(([, item]) => item);
     const sourceFiles = input.sourceFiles?.map((f) => ({ fileName: f.fileName.trim(), sha256: f.sha256.toLowerCase(), creationDate: f.creationDate }));
     // Nhập lại đúng số liệu đang lưu: không tạo phiên bản mới, không làm chữ ký mất hiệu lực.
@@ -251,12 +403,15 @@ export function createEqaHandlers(db: Db) {
       }
       if (input.expectedVersion !== undefined && Number(input.expectedVersion) !== existing.row_version) return fail('stale', 'Kỳ ngoại kiểm vừa được người khác cập nhật, hãy xem trước lại.');
     }
+    if (prepared.usesSavedMapping && !input.expectedMappingFingerprint)
+      return fail('stale-mapping', 'Thiếu xác nhận ánh xạ xét nghiệm đã lưu. Xem trước lại trước khi ghi.');
     const source = 'pdf';
     const sourceName = text(input.sourceName, 200);
     const round = check.round;
     const counts = eqaCounts(prepared.changedRows.map((row) => row.cls as EqaClass));
     const roundId = existing?.id ?? uid();
     const version = existing ? existing.version + 1 : 1;
+    const renamed = renameLabels(prepared);
     w.commit((tx) => {
       const now = nowIso();
       let pid = programId;
@@ -265,8 +420,10 @@ export function createEqaHandlers(db: Db) {
         db.prepare('INSERT INTO eqa_programs(id,name,provider,program_code,unit_code,created_at) VALUES (?,?,?,?,?,?)')
           .run(pid, round.program, round.provider, round.programCode, round.unitCode, now);
       } else {
-        db.prepare("UPDATE eqa_programs SET program_code=CASE WHEN program_code='' THEN ? ELSE program_code END, unit_code=CASE WHEN unit_code='' THEN ? ELSE unit_code END WHERE id=?")
-          .run(round.programCode, round.unitCode, pid);
+        db.prepare(`UPDATE eqa_programs SET program_code=CASE WHEN program_code='' THEN ? ELSE program_code END,
+          unit_code=CASE WHEN unit_code='' THEN ? ELSE unit_code END,
+          provider=CASE WHEN trim(provider)='' THEN ? ELSE provider END WHERE id=?`)
+          .run(round.programCode, round.unitCode, round.provider, pid);
       }
       const upsertMap = db.prepare(`INSERT INTO eqa_test_map(id,program_id,pair_key,code,instrument_label,test_id) VALUES (?,?,?,?,?,?)
         ON CONFLICT(program_id,pair_key) DO UPDATE SET test_id=excluded.test_id, code=excluded.code, instrument_label=excluded.instrument_label`);
@@ -288,7 +445,8 @@ export function createEqaHandlers(db: Db) {
         const previous = db.prepare('SELECT e.*, t.instrument_id FROM eqa_results e JOIN tests t ON t.id=e.test_id WHERE e.round_id=? AND e.version=?')
           .all(existing.id, existing.version) as Record<string, unknown>[];
         for (const old of previous) {
-          if (prepared.incoming.has(slotKey(String(old.instrument_id), old.sample))) continue;
+          const slot = slotKey(String(old.instrument_id), old.sample);
+          if (prepared.incoming.has(slot) || prepared.leaving.has(slot)) continue;
           insert.run(uid(), roundId, version, old.test_id, old.code, old.instrument_label, old.sample, old.unit, old.result, old.assigned, old.sigma_p,
             old.z, old.z_provider, old.z_official, old.pct, old.class, old.provider_check, old.method, old.peer_group, old.peer_json, old.warnings_json);
         }
@@ -304,13 +462,14 @@ export function createEqaHandlers(db: Db) {
       // nguồn của đúng máy đó, không lấy báo cáo của máy nhập sau.
       decide.run(uid(), roundId, kind, JSON.stringify({
         source, sourceName, sourceFiles, sampleSources, version, rows: counts.total, ok: counts.ok, warn: counts.warn, rej: counts.rej,
-        replaces: prepared.replaces, reason: replacing ? replaceReason : '',
+        replaces: prepared.replaces, renamed, dropped: prepared.dropped, reason: replacing ? replaceReason : '',
         instrumentIds: prepared.incomingInstruments, reportCode: round.reportCode, reportDate: round.reportDate,
       }), w.actor.userId, actorName, now);
       const label = `${round.program} · ${round.round}/${round.year}`;
       tx.audit(kind === 'import' ? 'Nhập kỳ ngoại kiểm' : kind === 'append' ? 'Bổ sung kết quả vào kỳ ngoại kiểm' : 'Nhập lại kỳ ngoại kiểm',
-        `${label} · ${counts.total} kết quả (${counts.ok} ${EQA_CLASS_LABEL.ok.toLowerCase()}, ${counts.warn} cảnh báo, ${counts.rej} không chấp nhận)${existing ? ` · phiên bản ${version}` : ''}${replacing ? `: ${replaceReason}` : ''}`, label);
-      tx.changed(EQA_TABLES);
+        `${label} · ${counts.total} kết quả (${counts.ok} ${EQA_CLASS_LABEL.ok.toLowerCase()}, ${counts.warn} cảnh báo, ${counts.rej} không chấp nhận)${existing ? ` · phiên bản ${version}` : ''}${prepared.completeProvider ? ` · bổ sung đơn vị tổ chức ${round.provider}` : ''}${renamed.map(r => ` · đổi mã mẫu ${r.from} → ${r.to} trên ${r.instrument}`).join('')}${prepared.dropped.map(d => ` · không giữ lại ${d}`).join('')}${replacing ? `: ${replaceReason}` : ''}`, label);
+      const nceMoved = renamed.length > 0 && moveNceSourceKeys(roundId, prepared.renames);
+      tx.changed(nceMoved ? [...EQA_TABLES, 'nce_records'] : EQA_TABLES);
     });
     return { ok: true, data: getEqaRound(roundId)! };
   });
@@ -344,7 +503,7 @@ export function createEqaHandlers(db: Db) {
     FROM eqa_rounds r JOIN eqa_programs p ON p.id=r.program_id`;
 
   /** Chuỗi z của một xét nghiệm qua các đợt đang dùng (phiên bản hiện hành). */
-  type SeriesMeta = { round_id: string; report_date: string; pct: number | null; result: number; assigned: number; program_id: string; program_name: string };
+  type SeriesMeta = { round_id: string; report_date: string; pct: number | null; result: number; assigned: number; unit: string; program_id: string; program_name: string };
   type SeriesWithMeta = EqaSeriesResult & { meta: Map<string, SeriesMeta> };
   type SeriesDbRow = { id: string; test_id: string; z_official: number; sample: string; year: number; round: string; round_no: number } & SeriesMeta;
 
@@ -352,7 +511,7 @@ export function createEqaHandlers(db: Db) {
     const result = eqaSeries(rows.map((r) => ({ id: r.id, year: r.year, roundNo: r.round_no, round: r.round, sample: r.sample,
       z: r.z_official, roundId: r.round_id, programId: r.program_id, reportDate: r.report_date })), config);
     return { ...result, meta: new Map(rows.map((r) => [r.id, { round_id: r.round_id, report_date: r.report_date,
-      pct: r.pct, result: r.result, assigned: r.assigned, program_id: r.program_id, program_name: r.program_name }])) };
+      pct: r.pct, result: r.result, assigned: r.assigned, unit: r.unit, program_id: r.program_id, program_name: r.program_name }])) };
   }
 
   /** Đọc các chuỗi bằng một truy vấn. Trang chi tiết kỳ và danh sách cần chú
@@ -361,7 +520,7 @@ export function createEqaHandlers(db: Db) {
     const ids = [...new Set(testIds)].filter(Boolean);
     if (!ids.length) return new Map();
     const placeholders = ids.map(() => '?').join(',');
-    const rows = db.prepare(`SELECT e.id, e.test_id, e.z_official, e.sample, e.pct, e.result, e.assigned, r.id AS round_id, r.program_id, r.year, r.round, r.round_no, r.report_date, p.name AS program_name
+    const rows = db.prepare(`SELECT e.id, e.test_id, e.z_official, e.sample, e.pct, e.result, e.assigned, e.unit, r.id AS round_id, r.program_id, r.year, r.round, r.round_no, r.report_date, p.name AS program_name
       FROM eqa_results e JOIN eqa_rounds r ON r.id=e.round_id AND e.version=r.version JOIN eqa_programs p ON p.id=r.program_id
       WHERE r.status='open' AND e.test_id IN (${placeholders})`).all(...ids) as SeriesDbRow[];
     const grouped = new Map<string, SeriesDbRow[]>();
@@ -393,10 +552,10 @@ export function createEqaHandlers(db: Db) {
       // TEa vận hành (hồ sơ TEa PXN trước, TEa chung vì mẫu ngoại kiểm không
       // ứng với mức QC nào), quy đổi giới hạn tuyệt đối tại giá trị ấn định
       // của mẫu. Thiếu TEa thì để trống, không báo "Vượt TEa".
-      const tea = teaOf(row.test_id, row.assigned)?.value ?? null;
+      const tea = eqaTea(teaOf, row.test_id, row.assigned, row.unit);
       return {
         ...row, peer: eqaPeerComparison(row.result, peer), ...resultChecks(row, peer, parseJson<string[]>(warnings_json, [])),
-        tea_pct: tea, within_tea: eqaWithinTea(row.pct, tea),
+        ...tea, within_tea: eqaWithinTea(row.pct, tea.tea_pct),
         // `enough` theo chương trình của chính kết quả này (N-07).
         trend: point ? { signals: point.signals, unsuccessful: point.unsuccessful, j: point.j,
           enough: series.get(row.test_id)!.programs.find((p) => p.programId === point.programId)?.enough ?? false } : null,
@@ -443,12 +602,12 @@ export function createEqaHandlers(db: Db) {
       points: series.points.map((p) => {
         const meta = series.meta.get(p.id)!;
         // TEa vận hành quy đổi tại giá trị ấn định của từng mẫu, như bảng kết quả kỳ.
-        const tea = teaOf(test.id, meta.assigned)?.value ?? null;
+        const tea = eqaTea(teaOf, test.id, meta.assigned, meta.unit);
         return { result_id: p.id, round_id: meta.round_id, program_id: meta.program_id, program_name: meta.program_name, year: p.year, round: p.round, sample: p.sample,
           report_date: dates.get(meta.round_id)?.slots.get(slotKey(test.instrument_id, p.sample))?.reportDate
             ?? dates.get(meta.round_id)?.machines.get(test.instrument_id)?.reportDate ?? meta.report_date,
-          result: meta.result, assigned: meta.assigned, z: p.z, class: p.cls, pct: meta.pct, tea_pct: tea, ...checks.get(p.id)!,
-          within_tea: eqaWithinTea(meta.pct, tea), j: p.j, signals: p.signals, unsuccessful: p.unsuccessful };
+          result: meta.result, assigned: meta.assigned, unit: meta.unit, z: p.z, class: p.cls, pct: meta.pct, ...tea, ...checks.get(p.id)!,
+          within_tea: eqaWithinTea(meta.pct, tea.tea_pct), j: p.j, signals: p.signals, unsuccessful: p.unsuccessful };
       }),
     };
   }
@@ -617,8 +776,8 @@ export function createEqaHandlers(db: Db) {
   const SCHEDULE_SQL = `SELECT s.*, p.name AS program_name, p.provider,
       (SELECT r.id FROM eqa_rounds r WHERE r.program_id=s.program_id AND r.year=s.year AND r.round_no=s.round_no AND r.status='open' LIMIT 1) AS round_id
     FROM eqa_schedule s JOIN eqa_programs p ON p.id=s.program_id`;
-  type ScheduleDbRow = Omit<EqaScheduleRow, 'status' | 'days_left' | 'instruments'>;
-  type ScheduleInstrumentDbRow = Omit<EqaScheduleInstrument, 'reported'> & { schedule_id: string };
+  type ScheduleDbRow = Omit<EqaScheduleRow, 'status' | 'days_left' | 'instruments' | 'submitted_date'>;
+  type ScheduleInstrumentDbRow = Omit<EqaScheduleInstrument, 'reported' | 'submitted_date'> & { schedule_id: string };
 
   /** Máy khai cho các đợt trong lịch (id đợt lịch → máy); `scheduleId` để đọc một đợt. */
   function scheduleInstruments(scheduleId?: string): Map<string, ScheduleInstrumentDbRow[]> {
@@ -645,7 +804,7 @@ export function createEqaHandlers(db: Db) {
   function toScheduleRow(row: ScheduleDbRow, machines: readonly ScheduleInstrumentDbRow[], reported: ReadonlyMap<string, ReadonlySet<string>>, today: string): EqaScheduleRow {
     const roundId = row.round_id || null;
     const present = roundId ? reported.get(roundId) : undefined;
-    const instruments = machines.map(({ schedule_id: _scheduleId, ...m }) => ({ ...m, reported: !!present?.has(m.instrument_id) }));
+    const instruments = machines.map(({ schedule_id: _scheduleId, ...m }) => ({ ...m, submitted_date: eqaSubmittedDate(m.submitted_at), reported: !!present?.has(m.instrument_id) }));
     let { submitted_at, submitted_by } = row;
     if (instruments.length) {
       const done = instruments.every((m) => m.submitted_at || m.reported);
@@ -655,7 +814,7 @@ export function createEqaHandlers(db: Db) {
     }
     const fullyReported = !!roundId && instruments.every((m) => m.reported);
     return {
-      ...row, submitted_at, submitted_by, instruments, round_id: roundId, days_left: daysBetween(today, row.due_date),
+      ...row, submitted_at, submitted_date: eqaSubmittedDate(submitted_at), submitted_by, instruments, round_id: roundId, days_left: daysBetween(today, row.due_date),
       status: eqaScheduleStatus({ due_date: row.due_date, submitted_at, reported: fullyReported }, today),
     };
   }
@@ -759,7 +918,7 @@ export function createEqaHandlers(db: Db) {
     if (programId && !db.prepare('SELECT 1 FROM eqa_programs WHERE id=?').get(programId)) return fail('not-found', 'Không tìm thấy chương trình ngoại kiểm.');
     if (!programId) {
       const programs = matchingPrograms({ program: d.programName, provider: d.provider });
-      if (programs.length > 1) return fail('ambiguous-program', 'Có nhiều chương trình cùng tên và đơn vị tổ chức. Chọn chương trình có sẵn để lập lịch.');
+      if (programs.length > 1) return fail('ambiguous-program', 'Có nhiều chương trình cùng tên. Chọn đúng chương trình có sẵn để lập lịch.');
       programId = programs[0]?.id ?? '';
     }
     const known = new Set((db.prepare('SELECT id FROM instruments').all() as { id: string }[]).map((r) => r.id));
@@ -776,13 +935,17 @@ export function createEqaHandlers(db: Db) {
     }
     const before = id ? db.prepare('SELECT instrument_id, submitted_at, submitted_by FROM eqa_schedule_instruments WHERE schedule_id=?').all(id) as { instrument_id: string; submitted_at: string; submitted_by: string }[] : [];
     // Dấu nộp/báo cáo thuộc đúng máy của lịch; không được gỡ để làm mất hồ sơ.
-    const removedRecorded = (id ? scheduleById(id)!.instruments : []).filter((m) => (m.submitted_at || m.reported) && !d.instrumentIds.includes(m.instrument_id));
+    const current = id ? scheduleById(id) : null;
+    const removedRecorded = (current?.instruments ?? []).filter((m) => (m.submitted_at || m.reported) && !d.instrumentIds.includes(m.instrument_id));
     if (removedRecorded.length) return fail('locked', `${instrumentNames(removedRecorded.map((m) => m.instrument_id)).join(', ')} đã nộp hoặc có báo cáo; không thể gỡ máy khỏi lịch này.`);
     // Dấu nộp gắn với đúng chương trình–năm–đợt của lịch (EQA-REVIEW mục 5): không
     // chuyển lịch đã có dấu nộp/báo cáo sang đợt khác, vì dấu nộp sẽ đi theo sai đợt.
-    const recorded = !!existing && (!!existing.submitted_at || scheduleById(id)!.instruments.some((m) => m.submitted_at || m.reported));
-    if (recorded && (existing!.program_id !== programId || existing!.year !== d.year || existing!.round_no !== d.roundNo)) {
+    if (current && eqaScheduleLocked(current) && (current.program_id !== programId || current.year !== d.year || current.round_no !== d.roundNo)) {
       return fail('locked', 'Lịch đã có dấu nộp hoặc báo cáo; không thể chuyển sang chương trình, năm hoặc đợt khác. Thêm lịch mới cho đợt đó.');
+    }
+    if (current?.round_id && !before.length && d.instrumentIds.length) {
+      const recorded = reportedInstruments(current.round_id).get(current.round_id);
+      if (recorded && [...recorded].some(iid => !d.instrumentIds.includes(iid))) return fail('locked', 'Lịch chung đã có báo cáo. Cần giữ đủ các máy đã có kết quả trong đợt.');
     }
     const sameInstruments = before.length === d.instrumentIds.length && before.every((m) => d.instrumentIds.includes(m.instrument_id));
     const fields = [d.year, d.round, d.roundNo, d.sampleType, d.receiveDate, d.runDate, d.dueDate, d.assignee, d.assigneeId, d.note];
@@ -812,17 +975,21 @@ export function createEqaHandlers(db: Db) {
       for (const iid of d.instrumentIds) {
         if (!before.some((m) => m.instrument_id === iid)) db.prepare('INSERT INTO eqa_schedule_instruments(schedule_id,instrument_id,submitted_at,submitted_by) VALUES (?,?,?,?)').run(savedId, iid, ...inherited);
       }
+      // Khi gỡ máy cuối không khôi phục dấu chung đã chuyển xuống từng máy,
+      // kể cả lịch cũ còn đồng thời cả hai dấu.
+      if (existing?.submitted_at && (before.length || d.instrumentIds.length)) {
+        db.prepare("UPDATE eqa_schedule SET submitted_at='', submitted_by='' WHERE id=?").run(savedId);
+      }
       const name = (db.prepare('SELECT name FROM eqa_programs WHERE id=?').get(programId) as { name: string }).name;
       const parts = [name, `${d.round}/${d.year}`, d.sampleType, `hạn nộp ${viDate(d.dueDate)}`,
         d.instrumentIds.length ? `máy: ${instrumentNames(d.instrumentIds).join(', ')}` : '', d.assignee ? `phụ trách ${d.assignee}` : ''];
       tx.audit(existing ? 'Sửa lịch ngoại kiểm' : 'Thêm lịch ngoại kiểm', parts.filter(Boolean).join(' · '), name);
-      tx.changed(['eqa_schedule', 'eqa_programs']);
+      tx.changed(['eqa_schedule', 'eqa_schedule_instruments', 'eqa_programs']);
     });
     return { ok: true, data: scheduleById(savedId)! };
   });
 
-  /** Đánh dấu đã nộp kết quả cho trung tâm (hoặc bỏ đánh dấu khi bấm nhầm).
-   * Đợt có khai máy ghi theo từng máy: `instrumentIds` là các máy đã nộp. */
+  /** Chỉ sửa máy người dùng đã đổi, kiểm lại dấu nộp của chính máy đó. */
   const markEqaSubmitted = writeCommand(db, 'markEqaSubmitted', 'write', (w, raw: unknown): IpcResult<EqaScheduleRow> => {
     const input = objectInput(objectInput(raw).data);
     const id = cleanId(input.id), submitted = input.submitted === true;
@@ -831,7 +998,10 @@ export function createEqaHandlers(db: Db) {
     const actor = w.actor.name || w.actor.username;
     const late = row.days_left < 0 ? ` · nộp trễ ${-row.days_left} ngày` : '';
     const where = `${row.program_name} · ${row.round}/${row.year}`;
+    const stale = () => fail<EqaScheduleRow>('stale', 'Tình trạng nộp hoặc danh sách máy đã thay đổi. Mở lại lịch để kiểm tra trước khi ghi.');
     if (!row.instruments.length) {
+      if (typeof input.submitted !== 'boolean' || input.changes !== undefined || input.instrumentIds !== undefined ||
+        (input.expectedSubmittedAt !== undefined && input.expectedSubmittedAt !== row.submitted_at)) return stale();
       if (!!row.submitted_at === submitted) return w.noChange(row);
       w.commit((tx) => {
         db.prepare('UPDATE eqa_schedule SET submitted_at=?, submitted_by=?, updated_at=? WHERE id=?')
@@ -842,21 +1012,40 @@ export function createEqaHandlers(db: Db) {
       });
       return { ok: true, data: scheduleById(id)! };
     }
-    const ids = Array.isArray(input.instrumentIds) ? new Set(input.instrumentIds.map((v) => cleanId(v))) : null;
-    if (ids && [...ids].some((iid) => !row.instruments.some((m) => m.instrument_id === iid))) return fail('invalid-instrument', 'Máy không thuộc đợt này.');
-    const want = (iid: string) => (ids ? ids.has(iid) : submitted);
-    const marking = row.instruments.filter((m) => !m.submitted_at && want(m.instrument_id));
-    const clearing = row.instruments.filter((m) => m.submitted_at && !want(m.instrument_id));
+    const changes = new Map<string, boolean>();
+    const machines = new Map(row.instruments.map(m => [m.instrument_id, m]));
+    if (Array.isArray(input.changes)) {
+      if (input.instrumentIds !== undefined || input.submitted !== undefined) return stale();
+      for (const item of input.changes) {
+        const change = objectInput(item), iid = cleanId(change.instrumentId);
+        const m = machines.get(iid);
+        if (!m || m.reported || change.expectedSubmittedAt !== m.submitted_at) return stale();
+        if (changes.has(iid) || typeof change.submitted !== 'boolean') return fail('invalid-instrument', 'Thay đổi dấu nộp theo máy không hợp lệ.');
+        changes.set(iid, change.submitted);
+      }
+    } else {
+      // Máy trạm cũ chỉ được bổ sung dấu. Máy ngoài danh sách không đồng nghĩa
+      // với yêu cầu bỏ nộp và không được tự xoá dấu của người khác.
+      if (input.changes !== undefined || input.expectedSubmittedAt !== undefined || input.submitted === false) return stale();
+      const ids = Array.isArray(input.instrumentIds) ? input.instrumentIds.map(v => cleanId(v)) : submitted ? [...machines.keys()] : [];
+      if (!ids.length) return stale();
+      for (const iid of ids) {
+        if (!machines.has(iid)) return fail('invalid-instrument', 'Máy không thuộc đợt này.');
+        if (!machines.get(iid)!.reported) changes.set(iid, true);
+      }
+    }
+    const marking = row.instruments.filter(m => !m.submitted_at && changes.get(m.instrument_id) === true);
+    const clearing = row.instruments.filter(m => m.submitted_at && changes.get(m.instrument_id) === false);
     if (!marking.length && !clearing.length) return w.noChange(row);
     w.commit((tx) => {
       const now = nowIso();
       const set = db.prepare('UPDATE eqa_schedule_instruments SET submitted_at=?, submitted_by=? WHERE schedule_id=? AND instrument_id=?');
       for (const m of marking) set.run(now, actor, id, m.instrument_id);
       for (const m of clearing) set.run('', '', id, m.instrument_id);
-      db.prepare('UPDATE eqa_schedule SET updated_at=? WHERE id=?').run(now, id);
+      db.prepare("UPDATE eqa_schedule SET submitted_at='', submitted_by='', updated_at=? WHERE id=?").run(now, id);
       if (marking.length) tx.audit('Đã nộp kết quả ngoại kiểm', `${where} · máy: ${marking.map((m) => m.instrument_name).join(', ')} · hạn nộp ${viDate(row.due_date)}${late}`, row.program_name);
       if (clearing.length) tx.audit('Bỏ đánh dấu đã nộp ngoại kiểm', `${where} · máy: ${clearing.map((m) => m.instrument_name).join(', ')}`, row.program_name);
-      tx.changed(['eqa_schedule']);
+      tx.changed(['eqa_schedule', 'eqa_schedule_instruments']);
     });
     return { ok: true, data: scheduleById(id)! };
   });
@@ -867,7 +1056,7 @@ export function createEqaHandlers(db: Db) {
     const id = cleanId(objectInput(objectInput(raw).data).id);
     const row = scheduleById(id);
     if (!row) return fail('not-found', 'Không tìm thấy đợt trong lịch.');
-    if (row.status === 'submitted' || row.status === 'reported' || row.instruments.some((m) => m.submitted_at || m.reported)) {
+    if (eqaScheduleLocked(row)) {
       return fail('locked', 'Đợt đã nộp hoặc đã có báo cáo là hồ sơ, không xoá được.');
     }
     w.commit((tx) => {

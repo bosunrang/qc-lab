@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
 import { readSigmaPageSources } from './helpers/page-source.mjs';
+import { createSigmaEditQueue } from '../renderer/pages/sigma/sigma-edit-queue.ts';
 const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { applySchema } = require('../../app-dist/main/db/schema.js');
@@ -101,6 +102,28 @@ test('SG01c: nạp CV theo lô xác nhận rà soát bằng hộp trung tâm và
   assert.match(cohort, /onSubmit\(selected, true\)/);
   assert.match(page, /onSubmit=\{async \(choices, cohortReviewed\) =>/);
   assert.match(page, /refreshCohort: true, cohortReviewed, cohortFingerprint/);
+});
+
+test('S04: hàng đợi chỉ dùng biên nhận của chính cửa sổ và đúng kỳ, kể cả khi chuyển ô liên tục', async () => {
+  const begin = createSigmaEditQueue();
+  const snap = { id: 'A', revision: 'A1', cv: 2, bias: .5 };
+  const first = Promise.withResolvers();
+  const saveCv = begin(snap)(() => first.promise);
+  const saveBias = begin(snap)(async base => {
+    assert.deepEqual(base, { ...snap, revision: 'A2', cv: 2.5 });
+    return { ...base, revision: 'A3', bias: 1.5 };
+  });
+  const third = begin(snap);
+  const other = { id: 'B', revision: 'B1' };
+  assert.equal(await begin(other)(async base => base), other);
+  first.resolve({ ...snap, revision: 'A2', cv: 2.5 });
+  await saveCv;
+  const saved = await saveBias;
+  assert.equal(await third(async base => base), saved);
+  const failed = begin(saved)(async () => 'conflict');
+  const retry = begin(saved);
+  assert.equal(await failed, 'conflict');
+  assert.equal(await retry(async base => base), saved, 'không mượn phiên bản mới từ máy khác');
 });
 
 test('SG02/11: actual blur handlers preserve unchanged values; switching test rejects stale writes', async t => {

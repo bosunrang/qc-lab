@@ -29,6 +29,15 @@ export function nceUserNames(db: Db): Map<string, string> {
   return new Map(rows.map((row) => [row.id, row.name || row.username]));
 }
 
+export function nceOwnerName(db: Db, id: string): string {
+  const user = db.prepare("SELECT COALESCE(NULLIF(name,''),username) AS name FROM users WHERE id=?").get(id) as { name: string } | undefined;
+  return user?.name ?? '';
+}
+
+function assignedName(row: { owner_name_snapshot: string; owner_user_id: string }, users: Map<string, string>): string {
+  return row.owner_name_snapshot || users.get(row.owner_user_id) || (row.owner_user_id ? `Mã ${row.owner_user_id} · cần đối chiếu` : '');
+}
+
 function testNames(db: Db): Map<string, string> {
   return new Map((db.prepare('SELECT id, name FROM tests').all() as { id: string; name: string }[]).map((row) => [row.id, row.name]));
 }
@@ -52,10 +61,11 @@ function decorate(row: RecordColumns, users: Map<string, string>, tests: Map<str
   return {
     ...row,
     test_name: row.test_id ? tests.get(row.test_id) ?? '(đã xoá)' : '',
-    owner_name: users.get(row.owner_user_id) ?? '',
+    owner_name: assignedName(row, users),
     overdue_days: nceRecordOverdueDays({ status: row.status, dueDate: row.due_date }, today),
     next_step: NEXT_STEP[row.status] ?? null,
-    open_actions: counts?.open ?? 0, overdue_actions: counts?.overdue ?? 0,
+    open_actions: row.status === 'cancelled' ? 0 : counts?.open ?? 0,
+    overdue_actions: row.status === 'cancelled' ? 0 : counts?.overdue ?? 0,
   };
 }
 
@@ -70,18 +80,28 @@ export function loadNce(db: Db, id: string, today: string, recurrenceWindowDays:
   const users = nceUserNames(db), tests = testNames(db);
   const runs = db.prepare('SELECT * FROM nce_runs WHERE nce_record_id=? ORDER BY date, run_id').all(id) as unknown as NceRunRow[];
   const actions = (db.prepare('SELECT * FROM nce_actions WHERE nce_record_id=? ORDER BY created_at, id').all(id) as unknown as Omit<NceActionRow, 'owner_name' | 'overdue_days'>[])
-    .map((action) => ({ ...action, owner_name: users.get(action.owner_user_id) ?? '', overdue_days: nceActionOverdueDays({ status: action.status, dueDate: action.due_date }, today) }));
+    .map((action) => ({ ...action, owner_name: assignedName(action, users), overdue_days: base.status === 'cancelled' ? 0 : nceActionOverdueDays({ status: action.status, dueDate: action.due_date }, today) }));
   const decisions = db.prepare('SELECT * FROM nce_decisions WHERE nce_record_id=? ORDER BY decided_at, rowid').all(id) as unknown as NceDecisionRow[];
   const revisions = db.prepare('SELECT * FROM nce_revisions WHERE nce_record_id=? ORDER BY at, rowid').all(id) as unknown as NceRevisionRow[];
   const counts = { open: actions.filter((a) => a.status === 'open').length, overdue: actions.filter((a) => a.overdue_days > 0).length };
   const row = decorate(base, users, tests, counts, today);
   const recurrence = recurrenceOf(db, row, runs, recurrenceWindowDays);
-  return { row, runs, actions, decisions, revisions, dossier: toDossier(row, runs, actions, decisions, recurrence) };
+  const dossier = toDossier(row, runs, actions, decisions, recurrence);
+  dossier.lateEvidenceCount = dossier.runs.filter(r => r.snapshot.lateEvidence).length;
+  dossier.containmentConfirmers = revisions.filter(r => parseJson<Record<string, unknown>>(r.changes_json, {}).confirmContainment).map(r => r.actor_user_id);
+  return { row, runs, actions, decisions, revisions, dossier };
 }
 
 function recurrenceOf(db: Db, row: RecordColumns, runs: readonly NceRunRow[], windowDays: number): boolean {
   if (!row.test_id) return false;
-  const others = db.prepare('SELECT id, test_id, source, error_class, detected_at, status FROM nce_records WHERE test_id=? AND id<>?').all(row.test_id, row.id) as
+  // Hai hồ sơ cùng lần khởi đầu là bằng chứng bổ sung cho một sự cố.
+  // Các lần chạy khác vẫn được đối chiếu, kể cả khi cùng ngày phát hiện.
+  const trigger = runs.find(run => run.role === 'trigger');
+  const others = db.prepare(`SELECT id, test_id, source, error_class, detected_at, status FROM nce_records n
+    WHERE n.test_id=? AND n.id<>? AND NOT EXISTS (
+      SELECT 1 FROM nce_runs r WHERE r.nce_record_id=n.id AND r.role='trigger'
+        AND r.test_id=n.test_id AND r.date=? AND r.run_id=?
+    )`).all(row.test_id, row.id, trigger?.date ?? null, trigger?.run_id ?? null) as
     { id: string; test_id: string; source: NceDossier['source']; error_class: string; detected_at: string; status: string }[];
   const errorClass = row.error_class || nceErrorClass(runs.map((run) => ({ role: run.role, snapshot: parseJson<NceRunSnapshot>(run.snapshot_json, emptySnapshot(run)) })));
   return nceIsRecurrence(
@@ -97,7 +117,8 @@ function emptySnapshot(run: Pick<NceRunRow, 'test_id' | 'date' | 'run_id'>): Nce
 
 export function runSnapshotOf(run: NceRunRow): NceRunSnapshot {
   const snapshot = parseJson<Partial<NceRunSnapshot>>(run.snapshot_json, {});
-  return { testId: run.test_id, date: run.date, runId: run.run_id, points: Array.isArray(snapshot.points) ? snapshot.points : [] };
+  return { testId: run.test_id, date: run.date, runId: run.run_id, points: Array.isArray(snapshot.points) ? snapshot.points : [],
+    design: Array.isArray(snapshot.design) ? snapshot.design : undefined, lateEvidence: snapshot.lateEvidence === true };
 }
 
 /** Dựng hồ sơ dạng miền từ các dòng đã đọc. */
@@ -111,7 +132,7 @@ export function toDossier(row: RecordColumns, runs: readonly NceRunRow[], action
   const lastRelease = releases.at(-1);
   const release: NceRelease | null = lastRelease ? { ...lastRelease.payload, decidedAt: lastRelease.decision.decided_at, actorUserId: lastRelease.decision.actor_user_id } : null;
   const effectivenessReviews: NceEffectivenessReview[] = of<Omit<NceEffectivenessReview, 'reviewerUserId'>>('effectiveness')
-    .map(({ decision, payload }) => ({ ...payload, reviewerUserId: decision.actor_user_id }));
+    .map(({ decision, payload }) => ({ ...payload, reviewerUserId: decision.actor_user_id, decidedAt: decision.decided_at }));
   return {
     status: row.status, source: row.source, testId: row.test_id, eqaLinked: !!row.eqa_result_id,
     reportedByUserId: row.reported_by_user_id, ownerUserId: row.owner_user_id, detectedAt: row.detected_at, dueDate: row.due_date,
@@ -124,7 +145,7 @@ export function toDossier(row: RecordColumns, runs: readonly NceRunRow[], action
     effectivenessCriteria: row.effectiveness_criteria, effectivenessReviewDue: row.effectiveness_review_due,
     runs: runs.map((run) => ({ role: run.role as NceRunRole, snapshot: runSnapshotOf(run) })),
     actions: actions.map((a): NceAction => ({
-      id: a.id, kind: a.kind, description: a.description, ownerUserId: a.owner_user_id, dueDate: a.due_date,
+      id: a.id, kind: a.kind, description: a.description, ownerUserId: a.owner_user_id, dueDate: a.due_date, createdAt: a.created_at,
       status: a.status, doneAt: a.done_at, doneByUserId: a.done_by_user_id, evidence: a.evidence, cancelReason: a.cancel_reason,
     })),
     patientImpacts, technicalAssessments, release, effectivenessReviews, recurrence,
@@ -193,10 +214,10 @@ export interface NceNewRecord {
 
 export function insertNceRecord(db: Db, record: NceNewRecord, actor: NceActorRef, now: string): void {
   db.prepare(`INSERT INTO nce_records(id,nce_id,source,phase,test_id,detected_at,description,correction,hold_results,status,checklist_json,
-      owner_user_id,due_date,reported_by_user_id,reported_by_name,error_class,created_at,updated_at,row_version,protocol_version)
-    VALUES (?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?,?,?,?,1,4)`)
+      owner_user_id,owner_name_snapshot,due_date,reported_by_user_id,reported_by_name,error_class,created_at,updated_at,row_version,protocol_version)
+    VALUES (?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?,?,?,?,?,1,4)`)
     .run(record.id, record.nceId, record.source, record.phase, record.testId, record.detectedAt, record.description, record.correction,
-      record.holdResults === null ? null : record.holdResults ? 1 : 0, record.checklistJson, record.ownerUserId, record.dueDate,
+      record.holdResults === null ? null : record.holdResults ? 1 : 0, record.checklistJson, record.ownerUserId, nceOwnerName(db, record.ownerUserId), record.dueDate,
       actor.userId, actor.name || actor.username, record.errorClass, now, now);
 }
 
@@ -207,11 +228,28 @@ export function openRecordOfRun(db: Db, testId: string, date: string, runId: str
     ORDER BY n.created_at DESC LIMIT 1`).get(testId, date, runId) as { id: string; nce_id: string; status: string } | undefined;
 }
 
-/** Hồ sơ không huỷ (kể cả đã đóng) đang chứa một lần chạy hỏng. */
-export function recordOfRun(db: Db, testId: string, date: string, runId: string): { id: string; nce_id: string; status: string } | undefined {
-  return db.prepare(`SELECT n.id, n.nce_id, n.status FROM nce_runs r JOIN nce_records n ON n.id=r.nce_record_id
+/** Chỉ hồ sơ cũ không có danh sách điểm mới đối chiếu theo khoá lần chạy. */
+export function evaluatedPointIds(json: string): Set<string> | null {
+  const snapshot = parseJson<Partial<NceRunSnapshot> & { legacy?: boolean }>(json, {});
+  return !snapshot.legacy && Array.isArray(snapshot.points) && snapshot.points.length
+    ? new Set(snapshot.points.filter(point => ['ok', 'warn', 'rej'].includes(point?.verdict)).map(point => point.pointId))
+    : null;
+}
+
+/** Không lấy hồ sơ đã đóng để che điểm nhập sau lần ký. */
+export function recordOfRun(db: Db, testId: string, date: string, runId: string, rejectedIds: readonly string[] = []): { id: string; nce_id: string; status: string } | undefined {
+  const records = db.prepare(`SELECT n.id, n.nce_id, n.status, r.snapshot_json FROM nce_runs r JOIN nce_records n ON n.id=r.nce_record_id
     WHERE r.test_id=? AND r.date=? AND r.run_id=? AND r.role<>'rerun' AND n.status<>'cancelled'
-    ORDER BY n.created_at DESC LIMIT 1`).get(testId, date, runId) as { id: string; nce_id: string; status: string } | undefined;
+    ORDER BY n.status='closed', n.created_at DESC`).all(testId, date, runId) as { id: string; nce_id: string; status: string; snapshot_json: string }[];
+  const remaining = new Set(rejectedIds);
+  for (const { snapshot_json, ...record } of records) {
+    if (record.status !== 'closed' || !remaining.size) return record;
+    const covered = evaluatedPointIds(snapshot_json);
+    if (!covered) return record;
+    for (const id of covered) remaining.delete(id);
+    if (!remaining.size) return record;
+  }
+  return undefined;
 }
 
 /** Id điểm của lần chạy bị loại đã được xử lý trọn vẹn (Sigma, D-11). */
@@ -225,14 +263,10 @@ export function nceResolvedPointIds(db: Db, testId: string): string[] {
   const resolved = new Set<string>();
   for (const row of rows) {
     if (!byRun.has(row.nce_run_id)) {
-      const snapshot = parseJson<Partial<NceRunSnapshot> & { legacy?: boolean }>(row.snapshot_json, {});
       // Ảnh chụp có cả lô song song trùng ngày/mã lần chạy, nhưng những điểm
       // ngoài nhóm vận hành mang kết luận `none`. Giữ mọi mức đã đánh giá
       // trong nhóm bị loại. Hồ sơ cũ chưa chụp đủ kết luận vẫn theo khoá lần chạy.
-      const evaluatedIds = !snapshot.legacy && Array.isArray(snapshot.points) && snapshot.points.length
-        ? new Set(snapshot.points.filter(point => ['ok', 'warn', 'rej'].includes(point?.verdict)).map(point => point.pointId))
-        : null;
-      byRun.set(row.nce_run_id, evaluatedIds);
+      byRun.set(row.nce_run_id, evaluatedPointIds(row.snapshot_json));
     }
     const evaluatedIds = byRun.get(row.nce_run_id);
     if (evaluatedIds === null || evaluatedIds?.has(row.id)) resolved.add(row.id);

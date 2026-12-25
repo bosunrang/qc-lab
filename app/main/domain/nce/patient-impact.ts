@@ -6,17 +6,29 @@
 // nhiên hợp lệ, nên phải có một quyết định có người chịu trách nhiệm.
 import type { NceMissing, NcePatientImpact, NcePatientImpactCoverage, NceRunKey, NceSource, NceValidation } from './types';
 import { isOneOf, NCE_PATIENT_OUTCOMES } from './types';
-import { compareRun, runLabel } from './format';
+import { compareRun, runKeyOf, runLabel } from './format';
 
 /** Luật Westgard đã đánh dấu trên một mức của lần chạy: luật nổ tại điểm đó
  * và luật mà điểm đó là bằng chứng (điểm trước trong cùng chuỗi đếm). */
-export interface NceRunMark { level: number; rules: readonly string[] }
+export interface NceRunMark { level: number; rules: readonly string[]; twoOfThreeRuns?: readonly string[] }
 
-export interface NceRunOutcome extends NceRunKey { rejected: boolean; complete: boolean; marks?: readonly NceRunMark[] }
+export interface NceRunOutcome extends NceRunKey {
+  rejected: boolean; complete: boolean; marks?: readonly NceRunMark[];
+  rejectedPointIds?: readonly string[];
+}
 
 /** Luật LOẠI BỎ của lần chạy khởi đầu và các mức mang luật đó — dùng để lần
  * ngược chuỗi đếm nhiều lần chạy (10x, 4-1s, 2-2s…) về lần chạy đầu tiên. */
-export interface NceSuspectChain { rules: readonly string[]; levels: readonly number[] }
+export interface NceSuspectChain {
+  rules: readonly string[]; levels: readonly number[];
+  twoOfThree?: readonly { level: number; runs: readonly string[] }[];
+}
+
+/** Chỉ lấy bằng chứng của chính lần bị loại, tránh ghép dấu của cửa sổ khác. */
+export function twoOfThreeEvidence(runs: readonly NceRunOutcome[], trigger: NceRunKey, level: number, saved: readonly string[] = []) {
+  const current = runs.find(run => runKeyOf(run) === runKeyOf(trigger));
+  return new Set([...saved, ...(current?.marks ?? []).filter(mark => mark.level === level).flatMap(mark => mark.twoOfThreeRuns ?? [])]);
+}
 
 export interface NceSuspectWindow {
   /** Lần chạy đạt cuối cùng trước khi sai số bắt đầu; `null` khi không có lần đạt nào trước đó. */
@@ -47,10 +59,25 @@ function chainOnset(sorted: readonly NceRunOutcome[], trigger: NceRunKey, chain:
   let onset = keyOf(trigger);
   const used = new Set<string>();
   const before = sorted.filter((run) => compareRun(run, trigger) < 0);
+  if (chain.twoOfThree?.length) {
+    chainRules.delete('2of3-2s');
+    for (const item of chain.twoOfThree) {
+      const evidence = twoOfThreeEvidence(sorted, trigger, item.level, item.runs);
+      const first = before.find(run => evidence.has(runKeyOf(run)));
+      if (first) {
+        if (compareRun(first, onset) < 0) onset = keyOf(first);
+        used.add('2of3-2s');
+      }
+    }
+  }
   for (let i = before.length - 1; i >= 0; i--) {
     const marks = before[i].marks ?? [];
     const hits = marks.flatMap((mark) => mark.rules.filter((rule) => chainRules.has(rule)));
-    if (hits.length) { onset = keyOf(before[i]); hits.forEach((rule) => used.add(rule)); continue; }
+    if (hits.length) {
+      if (compareRun(before[i], onset) < 0) onset = keyOf(before[i]);
+      hits.forEach((rule) => used.add(rule));
+      continue;
+    }
     if (marks.some((mark) => chainLevels.has(mark.level))) break;
   }
   return { onset, rules: [...used].sort() };
@@ -118,13 +145,14 @@ export function validateNcePatientImpact(raw: unknown, source: NceSource, contex
   let resultCount: number | null = null;
   if (input.resultCount !== undefined && input.resultCount !== null && input.resultCount !== '') {
     const n = Number(input.resultCount);
-    if (!Number.isInteger(n) || n < 0) return { ok: false, code: 'invalid-count', message: 'Số kết quả cần rà soát phải là số nguyên không âm.' };
+    if (!['number', 'string'].includes(typeof input.resultCount) || !String(input.resultCount).trim() || !Number.isSafeInteger(n) || n < 0) return { ok: false, code: 'invalid-count', message: 'Số kết quả cần rà soát phải là số nguyên không âm.' };
     resultCount = n;
   }
   if (source === 'iqc' && resultCount === null) return { ok: false, code: 'missing-count', message: 'Ghi số kết quả bệnh nhân đã rà soát trong khoảng nghi ngờ.' };
   if (context?.eqaLinked && input.outcome !== 'not_applicable' && resultCount === null) return { ok: false, code: 'missing-count', message: 'Ghi số kết quả bệnh nhân đã rà soát đối với sự cố ngoại kiểm.' };
   const reference = String(input.reference ?? '').trim().slice(0, 200);
   const notified = String(input.notified ?? '').trim().slice(0, 1000);
+  if (input.outcome === 'reported_no_impact' && !resultCount) return { ok: false, code: 'invalid-count', message: 'Khi đã trả kết quả, số kết quả đã rà soát phải lớn hơn 0. Nếu chưa trả kết quả nào, chọn kết luận tương ứng.' };
   if (input.outcome === 'reported_corrected') {
     if (!resultCount) return { ok: false, code: 'missing-affected-count', message: 'Kết luận có sửa báo cáo phải ghi số kết quả bị ảnh hưởng lớn hơn 0.' };
     if (reference.length < 2) return { ok: false, code: 'missing-reference', message: 'Ghi mã phiếu sửa báo cáo / tham chiếu kết quả đã sửa.' };

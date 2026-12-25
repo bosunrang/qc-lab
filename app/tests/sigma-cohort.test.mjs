@@ -1,7 +1,7 @@
 // Kiểm thử luồng "Nạp CV lô": chỉ gom IQC theo cùng mức/cùng lô, loại
 // điểm huỷ, chặn nhóm đổi Mean/SD và áp ngưỡng 20/30 điểm.
 import assert from 'node:assert/strict';
-import { buildSigmaCohorts, periodCutoff } from '../main/domain/sigma-cohort.ts';
+import { buildSigmaCohorts, periodCutoff } from '../../app-dist/main/domain/sigma-cohort.js';
 
 assert.equal(periodCutoff('2026-02', '2026-09-07'), '2026-02-28');
 assert.equal(periodCutoff('2026-09', '2026-09-07'), '2026-09-07');
@@ -46,7 +46,9 @@ assert.ok(unstable.issues.includes('Mean mục tiêu thay đổi'));
     { level: 1, lot: 'L', date: '2026-08-01', val: 0.2, qc_mean: 0, qc_sd: 0.5, runStatus: 'accepted' },
     { level: 1, lot: 'L', date: '2026-08-02', val: -0.3, qc_mean: 0, qc_sd: 0.5, runStatus: 'accepted' },
   ], '2026-08', [1], '2026-09-07');
-  assert.deepEqual(zero[0].issues, [], 'Mean muc tieu 0 that khong duoc bao lech');
+  assert.equal(zero[0].cv, null);
+  assert.match(zero[0].issues.join(' '), /Mean mục tiêu bằng 0/);
+  assert.ok(!zero[0].issues.includes('Mean mục tiêu thay đổi'));
   assert.equal(zero[0].targetMean, 0);
 }
 

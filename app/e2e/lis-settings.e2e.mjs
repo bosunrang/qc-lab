@@ -12,6 +12,8 @@ test('tick LIS chưa lưu thì chưa hỏi Gateway', { timeout: 120_000 }, async
     const counter = await countIpcCalls(app, ['lis:pullQueue']);
     await openPage(page, 'Cài đặt & Kết nối');
     const status = page.locator('#lisGatewayStatus');
+    // KN16 · Phạm vi hẹn giờ được nêu rõ bên cạnh ô bật tính năng.
+    await page.getByLabel('Tự động kiểm tra hàng chờ mỗi 5 phút khi mở Cài đặt', { exact: true }).waitFor();
     await status.waitFor();
     await page.locator('#lisGatewayEnabled').check();
     await page.getByRole('button', { name: 'Xem hàng chờ QC', exact: true }).click();

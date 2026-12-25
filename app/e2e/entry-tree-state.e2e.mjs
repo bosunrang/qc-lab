@@ -1,6 +1,43 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ADMIN, bootstrapAndLogin, launchApp, login, openPage, resizeAndWaitForLayout, seedOperationalTest } from './helpers.mjs';
+import { ADMIN, bootstrapAndLogin, enterValue, entryCell, launchApp, login, openPage, resizeAndWaitForLayout, seedOperationalTest, selectSeededTest } from './helpers.mjs';
+
+test('Ngừng máy khi đang nhập QC ẩn ô nhập và nút Thêm, vẫn xem được điểm cũ và nhập lại khi bật máy', { timeout: 60_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const { instrumentId, testId } = await seedOperationalTest(page);
+    const { today } = await page.evaluate(() => window.qcApi.getBusinessClock());
+    const setActive = active => page.evaluate(async ({ id, active }) => {
+      const machine = (await window.qcApi.listInstruments()).find(i => i.id === id);
+      const saved = await window.qcApi.saveInstrument({ id, expectedVersion: machine.edit_version, data: { name: machine.name, active } });
+      if (!saved.ok) throw new Error(saved.error.message);
+    }, { id: instrumentId, active });
+    await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
+    const sheet = page.locator('.qc-sheet');
+    const row = sheet.locator('tr.today');
+    await enterValue(page, today, 1, 5);
+    await row.locator('.qc-add-run-btn').waitFor();
+    await entryCell(page, today, 2).fill('15.1');
+    await setActive(false);
+    await page.getByRole('status').filter({ hasText: 'đã ngừng hoạt động' }).waitFor();
+    await page.locator('.tn-machine').getByText('Đã ngừng').waitFor();
+    assert.equal(await sheet.locator('.qc-inline-input, .qc-add-run-btn').count(), 0);
+    assert.equal(await row.locator('.qc-value-cell').count(), 1);
+    const blocked = await page.evaluate(data => window.qcApi.addPoint({ data }), { testId, level: 2, date: today, val: 15.1 });
+    assert.equal(blocked.error?.code, 'instrument-inactive');
+    await setActive(true);
+    await row.locator('.qc-add-run-btn').waitFor();
+    assert.equal(await entryCell(page, today, 2).inputValue(), '');
+    await enterValue(page, today, 2, 15);
+    await row.locator('.qc-value-cell').nth(1).waitFor();
+    assert.equal(await page.locator('.qc-instrument-notice').count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await app.close();
+  }
+});
 
 async function checkEntryLayout(page) {
   const layout = await page.locator('.entrygrid').evaluate(grid => {

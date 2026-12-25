@@ -12,7 +12,7 @@ function directRows(data: Ledger, voucher: InventoryVoucher, lines: InventoryLin
     const lot = lots.get(l.lot_id)!;
     const item = items.get(lot.item_id)!;
     const actual = stockAmount(input[l.position-1].quantity,item.decimals,true);
-    return {lot_id:lot.id,item_name:l.item_name,lot:lot.lot,expiry:lot.expiry,unit:item.unit,
+    return {lot_id:lot.id,item_name:l.item_name,lot:lot.lot,expiry:l.expiry_snapshot ?? lot.expiry,unit:item.unit,
       book:actual-l.delta,actual,note:voucher.note};
   });
 }
@@ -24,7 +24,7 @@ export function recordDirectCount(db: Db, data: Ledger, v: InventoryVoucher, lin
 }
 
 export function readCounts(db: Db, data: Ledger): InventoryCount[] {
-  const rows = db.prepare('SELECT id,day,created_by,created_at,updated_by,updated_at,voucher_id,row_version,lines_json FROM inventory_counts ORDER BY updated_at DESC').all();
+  const rows = db.prepare('SELECT id,day,created_by,created_at,updated_by,updated_at,voucher_id,row_version,lines_json,cancelled_by,cancelled_at,cancel_reason FROM inventory_counts ORDER BY updated_at DESC').all();
   const counts: InventoryCount[] = rows.map(({lines_json,...record}) => ({...record,rows:JSON.parse(lines_json)} as InventoryCount));
   // Phiếu cũ ghi số đếm trong lệnh gốc. Không suy ngược từ số dư hiện tại vì lịch sử có thể đã thay đổi.
   const linked = new Set(counts.map(c => c.voucher_id));
@@ -37,14 +37,14 @@ export function readCounts(db: Db, data: Ledger): InventoryCount[] {
     if (draft?.kind !== 'count') continue;
     const lines = directRows(data,v,data.lines.filter(l => l.voucher_id === v.id),draft.lines);
     counts.push({id:v.id,day:v.day,voucher_id:v.id,created_at:v.created_at,created_by:v.actor,
-      updated_at:v.created_at,updated_by:v.actor,row_version:1,rows:lines});
+      updated_at:v.created_at,updated_by:v.actor,cancelled_by:'',cancelled_at:'',cancel_reason:'',row_version:1,rows:lines});
   }
   return counts;
 }
 
 export function saveCountDraft(db: Db, data: InventoryData, draft: CountDraft, actor: string) {
   const old = data.counts.find(c => c.id === draft.id);
-  checkStock(!draft.id || (old && !old.voucher_id), 'Chỉ có thể sửa phiếu kiểm kê đang lưu nháp.');
+  checkStock(!draft.id || (old && !old.voucher_id && !old.cancelled_at), 'Chỉ có thể sửa phiếu kiểm kê đang lưu nháp.');
   checkStock(!old || old.day === draft.day, 'Không được đổi ngày của phiếu đã lưu nháp. Hãy lập phiếu mới.');
   const lots = new Map(stockLedger(data,'',draft.day).lots.map(l => [l.id,l]));
   const locks = countLocks(data);

@@ -39,7 +39,7 @@ const EMPTY_TECHNICAL: NceTechnicalAssessmentInput = {
   meanResetDecision: 'not_applicable', meanResetReason: '', meanResetEvidence: '',
 };
 
-const numberText = (value: number | null | undefined) => value == null ? '—' : String(value);
+const numberText = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) ? String(Number(value.toPrecision(10))) : '—';
 const metricNumber = (value: string): number | null => value === '' ? null : Number(value);
 
 // Chỉ định vị lỗi main trả về, không lặp lại phép tính hay điều kiện nghiệp vụ.
@@ -266,6 +266,8 @@ export function PatientImpactSection(props: SectionProps) {
   const impacts = decisions.filter((d) => d.type === 'patient_impact');
   const [draftForm, setForm] = useState<ImpactPayload | null>(null);
   const form = can.patient_impact ? draftForm : null;
+  const reported = form?.outcome === 'reported_no_impact' || form?.outcome === 'reported_corrected';
+  const countRequired = reported || record.source === 'iqc' || (!!record.eqa_result_id && form?.outcome !== 'not_applicable');
   const changed = useDossierForm(draftForm, 'impact');
   const [draftVersion, setDraftVersion] = useState(0);
   const formRoot = useRef<HTMLDivElement>(null);
@@ -343,7 +345,7 @@ export function PatientImpactSection(props: SectionProps) {
             {props.versionFor(draftVersion) !== record.row_version && <p className="nce-editor-warning">Hồ sơ đã được cập nhật ở nơi khác</p>}
             <div className="nce-form-grid nce-impact-form-grid">
               <Field label="Kết luận" htmlFor="impOutcome" required><OptionSelect id="impOutcome" required value={form.outcome} options={outcomes} placeholder="— Chọn kết luận —" onChange={(v) => set('outcome', v)} /></Field>
-              <Field label={form.outcome === 'reported_corrected' ? 'Số kết quả bị ảnh hưởng' : 'Số kết quả đã rà soát'} htmlFor="impCount" required={record.source === 'iqc' || form.outcome === 'reported_corrected' || (!!record.eqa_result_id && form.outcome !== 'not_applicable')}><input id="impCount" aria-required={record.source === 'iqc' || form.outcome === 'reported_corrected' || (!!record.eqa_result_id && form.outcome !== 'not_applicable')} type="number" min={0} value={form.resultCount ?? ''} onChange={(e) => set('resultCount', e.target.value === '' ? null : Number(e.target.value))} /></Field>
+              <Field label={form.outcome === 'reported_corrected' ? 'Số kết quả bị ảnh hưởng' : 'Số kết quả đã rà soát'} htmlFor="impCount" required={countRequired}><input id="impCount" aria-required={countRequired} type="number" min={reported ? 1 : 0} step={1} value={form.resultCount ?? ''} onChange={(e) => set('resultCount', e.target.value === '' ? null : Number(e.target.value))} /></Field>
               <Field label="Căn cứ / cách rà soát" htmlFor="impDesc" required wide><textarea id="impDesc" aria-required="true" rows={3} value={form.description} onChange={(e) => set('description', e.target.value)} /></Field>
               {form.outcome === 'reported_corrected' && <>
                 <Field label="Mã phiếu sửa báo cáo / tham chiếu" htmlFor="impRef" required wide><input id="impRef" aria-required="true" value={form.reference} onChange={(e) => set('reference', e.target.value)} /></Field>
@@ -609,6 +611,7 @@ export function EffectivenessSection(props: SectionProps) {
   const changed = useDossierForm(draftForm, 'capa');
   const [draftVersion, setDraftVersion] = useState(0);
   const reviewError = useFormError({
+    'review-before-previous': 'revDate', 'review-new-action': 'revResult',
     'invalid-result': 'revResult', 'invalid-review-date': 'revDate', 'review-before-action': 'revDate',
     'missing-evidence': 'revEvidence', 'missing-residual': ['revS', 'revP', 'revL', 'revB'],
     'residual-above-initial': ['revS', 'revP'],
@@ -626,6 +629,7 @@ export function EffectivenessSection(props: SectionProps) {
     : null;
   return (
     <Section group="effectiveness" title="Đánh giá hiệu lực và nguy cơ còn lại" actions={<>{editor.actions(can.edit)}{reviews.length > 0 && reviewAction}</>} disclosure={props.disclosure} headingLevel={props.headingLevel}>
+      {props.dossier.capa_triggers.some(t => t.code === 'ineffective') && <div className="alert warn">Hoàn thành hành động khắc phục bổ sung rồi ghi đánh giá mới. Ngày đánh giá phải từ ngày đánh giá trước và ngày hoàn thành hành động trở đi.</div>}
       {props.dossier.missing.some((item) => item.code === 'effectiveness-basis-changed') && <div className="alert warn">Đánh giá cũ vẫn lưu trong lịch sử nhưng không còn khớp nội dung hiện tại. Rà soát tiêu chí, nguy cơ, hành động rồi ghi đánh giá mới.</div>}
       {d ? (
         <div className="nce-capa-form" ref={editor.formRoot}>

@@ -1,3 +1,4 @@
+import { reagentFiniteCell } from '../../main/domain/reagent-stats';
 import REAGENT_REPORT_CSS from '../print/reagent.css?raw';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReagentComparisonView } from '../../shared/qc-api';
@@ -27,8 +28,8 @@ export function buildReagentReport(comparison: ReagentComparisonView, identity: 
       <table className="rc-print-pairs">
         <thead><tr><th>Mẫu</th><th>Lô cũ: {comparison.lot_old || '—'}</th><th>Lô mới: {comparison.lot_new || '—'}</th><th>Trung bình</th><th>Hiệu số (cũ − mới)</th></tr></thead>
         <tbody>{comparison.rows.map(([oldValue, newValue], index) => {
-          const oldNumber = Number(oldValue), newNumber = Number(newValue);
-          const complete = oldValue.trim() !== '' && newValue.trim() !== '' && Number.isFinite(oldNumber) && Number.isFinite(newNumber);
+          const oldNumber = reagentFiniteCell(oldValue), newNumber = reagentFiniteCell(newValue);
+          const complete = oldNumber !== null && newNumber !== null;
           return <tr key={index}><td>{index + 1}</td><td>{oldValue || '—'}</td><td>{newValue || '—'}</td>
             <td>{complete ? fmtFixed((oldNumber + newNumber) / 2) : '—'}</td><td>{complete ? fmtFixed(oldNumber - newNumber) : '—'}</td></tr>;
         })}</tbody>

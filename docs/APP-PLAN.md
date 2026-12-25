@@ -7,6 +7,20 @@ nhập điểm QC, đánh giá Westgard, theo dõi Six Sigma, quản lý sai l�
 báo cáo. Tài liệu này mô tả **ứng dụng hiện tại** và là căn cứ chung khi mở
 rộng hoặc chỉnh sửa mã nguồn.
 
+### Các thay đổi sau rà soát ngày 24/12/2026
+
+- Khi xét nghiệm đã có Mean/SD, đích dự kiến, tiêu chí chuyển lô, dữ liệu QC, Sigma, ngoại kiểm hoặc NCE, việc thay đơn vị hoặc chuyển máy cần mã xét nghiệm mới. Biên bản tháng dùng độ chính xác đã ghi theo điểm, lấy số chữ số lớn nhất trong nhóm. Có thể đổi tên máy, giữ nguyên mã máy.
+- Khi ký biên bản tháng, máy chủ đối chiếu cả dữ liệu đã xem và mã lần ký gần nhất. Trước khi khoá kỳ, máy chủ kiểm tra khả năng đọc lại bản đã ký. Thống kê lần bị loại phân biệt phạm vi lô chính và song song.
+- Tổng quan bỏ máy đã ngừng khỏi danh sách theo dõi trong ca. Khi một mức chưa chạy lại sau lần bị loại, thẻ máy vẫn cảnh báo. Dấu vết gốc của từng điểm được giữ lại.
+- Ở So sánh hoá chất, đối chiếu Bias với ngưỡng trước khi làm tròn. Trung bình lô gốc bằng 0 không đủ điều kiện sàng lọc. Hệ số hoặc kiểm định không xác định được trả về bằng `null`.
+- Ngoại kiểm dùng ngày của từng mẫu cho Bias, kiểm tra ánh xạ trước khi ghi và giữ quan hệ giữa các bước ký. Khi đối chiếu hiệu lực hành động, kiểm tra ngày phát hành báo cáo của từng mẫu.
+- Một tệp PDF ngoại kiểm chỉ được tính một lần cho mỗi máy, nhận ra bằng mã băm trên mọi đợt chưa huỷ. Nhập lại tệp trong cùng đợt với mã mẫu khác là sửa mã mẫu: cần lý do, mã mới thay mã cũ, phiếu của máy đó cần ký lại, hồ sơ NCE đã lập vẫn gắn với kết quả. Tệp đang dùng ở đợt hoặc năm khác bị chặn cho tới khi huỷ đợt nhập sai. Mở lại đợt đã huỷ không đưa lại mẫu có tệp đang dùng ở đợt khác.
+- Ngày nhận báo cáo không được trước ngày phát hành ghi trên báo cáo. Báo cáo không ghi ngày phát hành (VEQAS, hoặc RIQAS thiếu Issue Date) chỉ có ngày tạo tệp PDF, nên khi ngày nhận sớm hơn, ứng dụng hỏi lại trước khi ký và không chặn.
+- Lược đồ 26 giữ tên người nhận việc NCE theo mã tài khoản. Lược đồ 27 giữ hạn dùng cũ của dòng kho, thông tin huỷ nháp kiểm kê và lịch sử xử lý yêu cầu sửa phiếu. Tài khoản phải bàn giao việc đang mở trước khi xoá.
+- Gateway và QC Lab cùng phiên bản hỗ trợ giữ bản tin LIS trong lúc nhận. Bản gộp Firebase đã phục hồi nhưng chưa đẩy lên có thể thử lại riêng bước đẩy. Mã máy nhận LIS và mốc sao lưu thuộc máy cục bộ.
+
+Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026-12-24-kiem-tra/sau-khi-sua.md>).
+
 ## 2. Kiến trúc đang dùng
 
 - Mã nguồn sản phẩm chỉ nằm trong `app/`.
@@ -45,6 +59,10 @@ rộng hoặc chỉnh sửa mã nguồn.
   Bảng nhập và biểu đồ chỉ hiện khi chọn xét nghiệm. Quay lại từ menu trong
   cùng phiên giữ lựa chọn và các nhánh đã mở. Liên kết từ Tổng quan mở đúng
   máy, nhóm lô và xét nghiệm đích.
+- Máy ngừng hoạt động vẫn hiện trong danh mục để xem điểm QC và biểu đồ.
+  Bảng ẩn ô nhập và nút thêm lần chạy. Khi lưu, ứng dụng kiểm tra trạng thái
+  máy của xét nghiệm, chặn cả nhập lùi ngày, lô song song và kết quả từ LIS
+  nếu máy đã ngừng. Bật lại máy cho phép nhập theo các điều kiện QC hiện có.
 - Tìm theo tên xét nghiệm hoặc máy trong danh mục sẽ tạm mở các máy và nhóm
   lô có kết quả, trong phạm vi bộ lọc máy. Xoá từ khoá khôi phục các nhánh
   đã mở trước lúc tìm và giữ xét nghiệm vừa chọn trên bảng nhập.
@@ -177,8 +195,37 @@ rộng hoặc chỉnh sửa mã nguồn.
   tự thành căn cứ. Thiếu căn cứ thì báo rõ, không tự điền loại hoặc lý do huỷ.
 - Kỳ đã khoá không được sửa dữ liệu QC liên quan. Mọi thay đổi có ảnh hưởng
   đánh giá phải tôn trọng cổng khoá kỳ.
+- Schema 25 lưu luồng, nhóm lô và số mức lúc nhập trong `qc_points.run_context`
+  và `run_level_count`. Các mức bổ sung vào cùng lần chạy dùng thiết kế ban
+  đầu. Kênh liên mức chỉ ghép điểm trong cùng luồng và nhóm lô. Kênh trong
+  mức theo chuỗi của chính lô đó. Khi thay lô, đọc đủ mức của lần gốc trước
+  khi lọc điểm hiển thị. Giữ riêng luồng song song kể cả sau khi duyệt.
+  Kiểm tra hồi tố trước và sau nhập hoặc huỷ trong cùng giao dịch, bao gồm
+  cả lô cũ, lô song song và điểm đóng cửa sổ 2of3-2s.
+- Luật tại điểm phát tín hiệu quyết định kết luận và các điểm làm bằng chứng,
+  kể cả khi thay cấu hình giữa chuỗi. So sánh Z trước khi định dạng. Phân
+  biệt ngưỡng Westgard cần vượt với ngưỡng tích luỹ CUSUM cần đạt.
+- Thống kê dải dùng SD mẫu khi có ít nhất hai kết quả. Mean bằng 0 thì CV
+  chưa xác định. Chuỗi hằng có SD bằng 0, không dùng lập dải hay tính Sigma
+  từ IQC. Dải PXN đang áp chỉ được thay hoặc hoàn ở Nhập QC & Biểu đồ.
 - Danh mục xét nghiệm, máy, lô QC và mức QC là nguồn dữ liệu chung. Các trang
   Nhập QC, Westgard, Six Sigma và Báo cáo không tự tạo danh mục theo dõi riêng.
+- Thêm xét nghiệm cho máy mới giữ thông số riêng của từng máy đã gán.
+  Nếu đã có xét nghiệm trên máy được chọn, người dùng phải mở thao tác sửa.
+- Bảng Mean/SD đối chiếu phiên bản từng mức và bản dự kiến trước khi ghi
+  cả đợt. Lưu dự kiến chỉ ghi số cho lô đích, kể cả mức chưa từng được gán.
+  Nhóm đang chạy có thể áp riêng các bản dự kiến. Khi một nhóm có nhiều lô
+  cùng mức, người dùng chọn lô cần áp cho mức đó trước khi xác thực.
+- Hồ sơ chuyển tiếp chỉ áp cho đúng tập xét nghiệm đã kiểm tra trong Panel.
+  Chỉ cho một hồ sơ chạy song song trên cùng xét nghiệm và mức. Thẩm định
+  lại đúng lô đích theo Mean/SD xin duyệt. Bảng, biểu đồ và lịch sử vẫn dùng
+  Mean/SD đã chốt trên từng điểm.
+  Nếu ngoài Panel còn xét nghiệm dùng lô cũ thì chưa được lưu trữ lô.
+  Chuyển lô giữ mốc NSX riêng theo lô, dọn đúng bản dự kiến đã áp và giữ
+  các mốc lịch sử kể cả khi Mean/SD quay về giá trị từng dùng.
+- Nhóm lưu trữ chỉ cho đổi tên. Số lô và mức có điểm QC được bảo vệ khỏi
+  xoá hoặc tái sử dụng, kể cả khi điểm đã huỷ. Đổi nhãn chính lô đang có
+  vẫn theo quy trình đếm và xác nhận các điểm bị ảnh hưởng.
 - Kết luận Westgard, Sigma, TEa, Bias, CV và độ không đảm bảo đo phải do main
   process tính hoặc xác thực; renderer chỉ trình bày kết quả.
   Khi sửa, đổi tháng hoặc xoá kỳ Sigma, thao tác mang dấu phiên bản của dữ
@@ -198,6 +245,12 @@ rộng hoặc chỉnh sửa mã nguồn.
   Số tháng được chụp cùng căn cứ khi áp dụng và khôi phục khi mở lại; sửa
   CV/MU không đổi khoảng đã lưu. Đổi số tháng yêu cầu lấy lại mẫu trước khi
   áp dụng, không dùng danh sách của khoảng cũ.
+- Giữ đủ mẫu ngoại kiểm đã chốt cho từng mức khi sửa kỳ Sigma. Muốn thay
+  mẫu phải lấy lại bộ hợp lệ hoặc xác nhận chuyển sang tay. Không đổi tháng
+  của kỳ đã chốt mẫu ngoại kiểm hay dữ liệu lô IQC. Mức Mean mục tiêu bằng
+  0 không ngăn tạo kỳ cho các mức hợp lệ, nhưng chưa có Sigma phần trăm
+  và chưa đủ căn cứ để gợi ý thiết kế chung. Thay đổi liên tiếp trên một
+  cửa sổ chỉ kế thừa phiên bản mà chính cửa sổ đó vừa lưu thành công.
 - Hai ô tại Sigma và danh mục đều là Nguồn TEa vận hành, dùng cùng tên nguồn
   của Sigma và đồng bộ hai chiều cho đúng cặp xét nghiệm–máy. Nguồn chung
   lưu ở `tests.operational_tea_source`, đồng thời ghi `tests.tea_source` để

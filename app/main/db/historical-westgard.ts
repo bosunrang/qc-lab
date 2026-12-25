@@ -1,7 +1,7 @@
 import type { Db } from './sqlite-like';
 import type { ArchivedBlock, ArchivedGroupTest } from '../../shared/qc-api';
 import { listPreviousLotMetadata, type PreviousLotMetadata } from './lot-lineage';
-import { evaluateQcSets } from './westgard-evaluation';
+import { evaluateInContext } from './run-context';
 import { acceptedRunPoints, rejectedLevelsByRun, pointTarget } from '../domain/westgard-engine';
 import { errorTypeDetail } from '../domain/westgard-rules';
 import { compareQcPointOrder, qcRunKey } from '../domain/sort-order';
@@ -86,7 +86,7 @@ export function createHistoricalWestgard(db: Db, cutoff?: string) {
     const archived = lots.flatMap((lot) => {
       const target = lot.target ?? lotMeanSd(testId, lot.level, lot.id);
       if (!target) return [];
-      const rows = db.prepare(`SELECT id, date, run_id, val, qc_mean, qc_sd FROM qc_points WHERE test_id=? AND level=? AND lot=? AND voided=0${cutoff ? ' AND date<=?' : ''} ORDER BY date, run_id`)
+      const rows = db.prepare(`SELECT id, date, run_id, val, qc_mean, qc_sd, run_context, run_level_count FROM qc_points WHERE test_id=? AND level=? AND lot=? AND voided=0${cutoff ? ' AND date<=?' : ''} ORDER BY date, run_id`)
         .all(testId, lot.level, lot.lot_no, ...(cutoff ? [cutoff] : [])) as { id: string; date: string; run_id: string; val: number; qc_mean: number | null; qc_sd: number | null }[];
       const points = rows.map(row => ({ ...row, runId: row.run_id, qcMean: row.qc_mean, qcSd: row.qc_sd })).sort(compareQcPointOrder);
       return [{ lot, target, points }];
@@ -98,7 +98,7 @@ export function createHistoricalWestgard(db: Db, cutoff?: string) {
     // tìm được Mean/SD để đánh giá. Nếu bỏ mức đó trước khi đếm, luật `both`
     // có thể bị đổi âm thầm thành `within` chỉ trên tab lịch sử.
     const historicalSets = archived.map(item => ({ level: item.lot.level, key: `${item.lot.level}:${item.lot.id}`, pts: item.points, mean: item.target.mean, sd: item.target.sd }));
-    const byPoint = evaluateQcSets(db, testId, historicalSets, levelCount);
+    const byPoint = evaluateInContext(db, testId, historicalSets, levelCount, cutoff);
     const accepted = acceptedRunPoints(byPoint);
     // Lý do một điểm bị loại theo LẦN CHẠY, không chỉ cờ bị/không bị. Cùng
     // trường mà `entry:queryPoints` trả, để tab "Xem lô cũ" nói được y hệt
@@ -108,7 +108,7 @@ export function createHistoricalWestgard(db: Db, cutoff?: string) {
       const points = item.points.map((point) => {
         const flag = byPoint.get(point)!;
         const detail = errorTypeDetail(flag.rules);
-        return { id: point.id, date: point.date, runId: point.run_id, val: point.val, z: flag.z, verdict: flag.level, rules: flag.rules, cusumSignal: null, supportRules: flag.supportRules, accepted: accepted.has(point), runRejected: !accepted.has(point), runRejectedBy: rejectedBy.get(qcRunKey(point)) || [], targetMean: pointTarget(point, item.target.mean, item.target.sd).mean, targetSd: pointTarget(point, item.target.mean, item.target.sd).sd, errorType: detail.type, errorDesc: detail.desc };
+        return { id: point.id, date: point.date, runId: point.run_id, val: point.val, z: flag.z, verdict: flag.level, rules: flag.rules, cusumSignal: null, supportRules: flag.supportRules, accepted: accepted.has(point), runRejected: !accepted.has(point), runRejectedBy: flag.runRejectedBy ?? rejectedBy.get(qcRunKey(point)) ?? [], targetMean: pointTarget(point, item.target.mean, item.target.sd).mean, targetSd: pointTarget(point, item.target.mean, item.target.sd).sd, errorType: detail.type, errorDesc: detail.desc };
       });
       return { level: item.lot.level, lotId: item.lot.id, lotNo: item.lot.lot_no, mean: item.target.mean, sd: item.target.sd, analysis: { points, cusum: { cPos: [], cNeg: [], flags: [], k: 0.5, h: 4, ma: [] }, cusumOn: false } };
     });

@@ -82,7 +82,7 @@ for (const invalid of [undefined, {}, [['12']], [['1', 'NaN']], [['Infinity', '2
 const changeLot = reagent.saveMetadata({ id: created.data.id, expectedVersion: version(), data: { lotNew: 'L3' } }, actor);
 assert.equal(changeLot.data.coverage_confirmed, 0);
 assert.equal(changeLot.data.result.passScreen, false);
-const removedFirst = reagent.removeComparison({ id: firstId }, actor);
+const removedFirst = reagent.removeComparison({ id: firstId, expectedVersion: reagent.listComparisons().find(row => row.id === firstId).edit_version }, actor);
 assert.equal(removedFirst.ok, true);
 assert.equal(reagent.listComparisons().length, 1);
 const removedLast = reagent.removeComparison({ id: created.data.id }, actor);
@@ -131,7 +131,7 @@ assert.equal(addedEmpty.error.code, 'empty-value');
 
 const addedOp2 = reagent.addQuickListValue({ type: 'operator', value: 'Trần Thị B' }, actor);
 assert.deepEqual(addedOp2.data.items, ['Nguyễn Văn A', 'Trần Thị B']);
-const removedOp = reagent.removeQuickListValue({ type: 'operator', index: 0 }, actor);
+const removedOp = reagent.removeQuickListValue({ type: 'operator', index: 0, value: 'Nguyễn Văn A' }, actor);
 assert.equal(removedOp.ok, true);
 assert.deepEqual(removedOp.data.items, ['Trần Thị B'], 'xoa dung vi tri, giu lai dung nguoi con lai');
 const removedBadIndex = reagent.removeQuickListValue({ type: 'operator', index: 99 }, actor);

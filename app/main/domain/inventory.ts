@@ -1,4 +1,23 @@
-import type { InventoryAdminDraft, InventoryData, InventoryLineDraft, InventoryRequest, InventoryVoucher, StockKind } from '../../shared/qc-api';
+import type { InventoryAdminDraft, InventoryData, InventoryItem, InventoryLineDraft, InventoryRequest, InventoryVoucher, StockKind } from '../../shared/qc-api';
+
+/** So tên hiện hành và bí danh bằng NFC. Giữ đủ các mã trùng trong dữ liệu
+ * cũ để người nhập đối soát, không tự hợp nhất tồn hoặc đổi mã hàng. */
+export function catalogNames(data: Pick<InventoryData, 'items' | 'aliases'>) {
+  const names = new Map<string, InventoryItem[]>();
+  const items = new Map(data.items.map(i => [i.id, i]));
+  function add(name: string, item: InventoryItem) {
+    const key = name.trim().normalize('NFC');
+    const matches = names.get(key) ?? [];
+    if (!matches.includes(item)) matches.push(item);
+    names.set(key, matches);
+  }
+  for (const item of data.items) add(item.name, item);
+  for (const alias of data.aliases) {
+    const item = items.get(alias.item_id);
+    if (item) add(alias.name, item);
+  }
+  return names;
+}
 
 export const JOURNAL_PAGE_SIZE = 50;
 
@@ -31,8 +50,9 @@ export function daysLeft(expiry: string, day: string) {
 }
 
 /** Số dư có thể xuất tại ngày chốt. Hàng ngừng dùng và lô chưa đủ thông tin vẫn nằm trên sổ. */
-export function availableStock(lot: { end: number; expiry: string; item: { active: number; track_expiry: number } }, day: string) {
-  return lot.item.active && (lot.expiry ? lot.expiry >= day : !lot.item.track_expiry) ? lot.end : 0;
+export function availableStock(lot: { end: number; expiry: string; lockedUntil?: string; futureMinimum?: number; item: { active: number; track_expiry: number } }, day: string) {
+  if (lot.lockedUntil && day <= lot.lockedUntil) return 0;
+  return lot.item.active && (lot.expiry ? lot.expiry >= day : !lot.item.track_expiry) ? Math.max(0, lot.end + (lot.futureMinimum ?? 0)) : 0;
 }
 
 export class InventoryError extends Error {
@@ -70,6 +90,7 @@ function validateLine(line: InventoryLineDraft, allowZero = false) {
   checkStock(line && typeof line === 'object', 'Thiếu dòng phiếu.');
   stockText(line.itemId, 'Mặt hàng', true, 250, 'itemId');
   stockText(line.lot, 'Số lô', false, 250, 'lot');
+  if (line.expiryReason !== undefined) stockText(line.expiryReason,'Lý do sửa hạn dùng',true,1000,'expiry');
   checkStock(line.expiry === '' || validDay(line.expiry), 'Hạn dùng không hợp lệ.', 'expiry');
   stockAmount(line.quantity, 3, allowZero);
 }
@@ -91,6 +112,10 @@ export function validateDraft(d: InventoryAdminDraft, today: string) {
       }
       break;
     }
+    case 'cancelCountDraft':
+      stockText(d.id, 'Mã phiếu kiểm kê', true);
+      stockText(d.reason, 'Lý do huỷ nháp', true, 1000, 'reason');
+      break;
     case 'closeCount':
       stockText(d.id, 'Mã phiếu kiểm kê', true);
       break;
@@ -117,7 +142,8 @@ export function validateDraft(d: InventoryAdminDraft, today: string) {
         validateLine(d.line);
       }
       break;
-    case 'request': case 'reverse':
+    case 'request': case 'reverse': case 'resolveRequest':
+      if (d.kind === 'resolveRequest') checkStock(d.outcome === 'rejected' || d.outcome === 'adjustment', 'Kết quả xử lý không hợp lệ.');
       stockText(d.voucherId, 'Phiếu', true);
       stockText(d.reason, 'Lý do', true, 1000, 'reason');
       break;
@@ -180,6 +206,21 @@ export function checkCountLock(locks: ReturnType<typeof countLocks>, lotId: stri
     ' theo phiếu ' + last.number + '. Hãy chọn ngày sau mốc chốt hoặc kiểm tra lại phiếu kiểm kê.', 'day');
 }
 
+/** Khi sửa hạn, chỉ bỏ qua chính dòng nhập đang sửa và phiếu đã huỷ
+ * tại ngày gốc. Phiếu đảo vẫn có ảnh hưởng tới lịch sử trước ngày đảo. */
+export function expiryDependencies(data: InventoryData, lotId: string, editedLineId?: string): string[] {
+  const voided = new Set(data.vouchers.filter(v => v.kind === 'void').map(v => v.reverse_of));
+  const lines = data.lines.filter(l => l.lot_id === lotId && l.id !== editedLineId && !voided.has(l.voucher_id));
+  const ids = new Set(lines.map(l => l.voucher_id));
+  const usageIds = new Set(data.usages.map(u => u.line_id));
+  const used = new Set(lines.filter(l => usageIds.has(l.id)).map(l => l.voucher_id));
+  const dependencies = data.vouchers.filter(v => ids.has(v.id) && v.kind !== 'void')
+    .map(v => v.number + (used.has(v.id) ? ' (đã ghi sổ sử dụng)' : ''));
+  for (const c of data.counts) if (!c.voucher_id && !c.cancelled_at && c.rows.some(r => r.lot_id === lotId))
+    dependencies.push('nháp kiểm kê ngày ' + c.day);
+  return dependencies;
+}
+
 // Ô tồn hiển thị số cuối ngày đã ghi sổ. Để thử thay một dòng, bỏ biến động
 // cũ và tìm số dư thấp nhất từ vị trí ghi mới đến hết sổ, kể cả trong ngày.
 export function movementBalances(ledger: ReturnType<typeof stockLedger>, day: string, lineId?: string) {
@@ -200,6 +241,21 @@ export function movementBalances(ledger: ReturnType<typeof stockLedger>, day: st
     }
   }
   return balances;
+}
+
+/** Số dư đã loại trừ dòng đang sửa và số lượng cần cho các phiếu sau ngày chọn. */
+export function outgoingLots(ledger: ReturnType<typeof stockLedger>, balances: ReturnType<typeof movementBalances>,
+  itemId: string, day: string, disposal: boolean) {
+  return ledger.lots.filter(l => {
+    if (l.item_id !== itemId || day <= l.lockedUntil) return false;
+    const end = balances.get(l.id)!.minimum;
+    return (disposal ? end : availableStock({ ...l, end, futureMinimum: 0 }, day)) > 0;
+  });
+}
+
+// null cho phép gợi ý lô đầu. Chuỗi rỗng buộc chọn lại lô đã mất điều kiện.
+export function selectedLotOnDay(lot: string | null, choices: {lot: string}[]) {
+  return lot === null || choices.some(l => l.lot === lot) ? lot : '';
 }
 
 // SQLite trả phiếu theo thứ tự ghi sổ, kể cả khi đọc riêng một trang nhật ký.
@@ -223,17 +279,29 @@ export function stockLedger(data: InventoryData, from: string, to: string) {
   const items = new Map(data.items.map(i => [i.id, i]));
   const { vouchers, origins, order } = indexVouchers(data.vouchers);
   const voided = new Set(data.vouchers.filter(v => v.kind === 'void').map(v => v.reverse_of));
-  const lots = new Map(data.lots.map(l => [l.id, { ...l, ...stockTotals(), item: items.get(l.item_id)!, seen: false }]));
+  const locks = countLocks(data);
+  const lots = new Map(data.lots.map(l => [l.id, { ...l, ...stockTotals(), item: items.get(l.item_id)!, seen: false,
+    lockedUntil: locks.get(l.id)?.day ?? '', futureMinimum: 0 }]));
+  const future = new Map<string, number>();
   const entries = data.lines.map(line => ({ line, voucher: vouchers.get(line.voucher_id)!, lot: lots.get(line.lot_id)! }))
-    .filter(e => e.voucher.day <= to && e.voucher.kind !== 'void')
+    .filter(e => e.voucher.kind !== 'void')
     .sort((a, b) => a.voucher.day < b.voucher.day ? -1 : a.voucher.day > b.voucher.day ? 1
       : order.get(a.voucher.id)! - order.get(b.voucher.id)! || a.line.position - b.line.position);
   const movements = [];
   const archived = [];
   for (const e of entries) {
     const { line, voucher, lot } = e;
+    // Phiếu sau ngày xem không cộng vào tồn cuối kỳ. Mức giảm lớn nhất
+    // sau ngày đó giới hạn số có thể xuất lùi ngày, như trên phiếu xuất.
+    if (voucher.day > to) {
+      if (voided.has(voucher.id) || voucher.day > data.today) continue;
+      const delta = (future.get(lot.id) ?? 0) + line.delta;
+      future.set(lot.id, delta);
+      lot.futureMinimum = Math.min(lot.futureMinimum, delta);
+      continue;
+    }
     if (voided.has(voucher.id)) {
-      if (voucher.day >= from) archived.push(e);
+      if (voucher.day >= from) archived.push(line.expiry_snapshot == null ? e : { ...e, lot: { ...lot, expiry: line.expiry_snapshot } });
       continue;
     }
     lot.seen = true;

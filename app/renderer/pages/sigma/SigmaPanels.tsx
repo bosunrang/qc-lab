@@ -29,7 +29,7 @@ export function SigmaStatusPanel({ period, testName, teaText, writable, filtered
                     <div className="sub">
                       {lv.sigma
                         ? <>CV IQC {lv.cv != null ? lv.cv.toFixed(2) : '—'}% · Bias EQA/EQC {lv.biasEqa != null ? lv.biasEqa.toFixed(2) : '—'}%<br />DPMO {formatDpmo(lv.sigma.dpmo)} · Yield {lv.sigma.yieldPercent.toFixed(4)}%</>
-                        : `Chưa tính được Sigma — còn thiếu ${missingSigmaInputs(lv).join(', ')}`}
+                        : lv.cvIssue ?? `Chưa tính được Sigma — còn thiếu ${missingSigmaInputs(lv).join(', ')}`}
                     </div>
                   </div>
                 );
@@ -54,7 +54,7 @@ export function SigmaQcDesignPanel({ period, governingLevel, hasSingleOperationa
             const eligible = sigmaDesignEligible(lv);
             const design = eligible ? lv.qualityDesign : null;
             return <tr key={lv.level}><td className="table-emphasis">Mức {lv.level}</td><td className="num" style={{ color: sigmaZone(lv.sigma?.sigma).c }}>{formatSigma(lv.sigma?.sigma)}</td>
-              {!lv.sigma ? <><td>—</td><td>Thiếu {missingSigmaInputs(lv).join(', ')}</td><td>Chưa đánh giá</td></>
+              {!lv.sigma ? <><td>—</td><td>{lv.cvIssue ?? `Thiếu ${missingSigmaInputs(lv).join(', ')}`}</td><td>Chưa đánh giá</td></>
                 : hasSingleOperationalLevel ? <><td><span className="hint">Chưa áp dụng</span></td><td>Cần tối thiểu 2 mức QC đang vận hành</td><td>Không đưa gợi ý Sigma Rules</td></>
                 : !eligible ? <><td><span className="hint">Chưa đủ điều kiện</span></td><td>{designBlockedReason(lv)}</td><td>Không dùng để đề xuất QC</td></>
                   : !design ? <><td>—</td><td>—</td><td>—</td></>

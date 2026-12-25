@@ -29,6 +29,10 @@ Các hồ sơ dưới đây ghi nhận kết quả tại thời điểm kiểm t
 
 | Thời điểm | Hồ sơ |
 | --- | --- |
+| 24/12/2026 | [Kết quả sau khi sửa 91 mục](<Lịch sử/2026-12-24-kiem-tra/sau-khi-sua.md>) · [Tra cứu từng sửa đổi và kiểm thử](<Lịch sử/2026-12-24-kiem-tra/ket-qua.html>) |
+| 24/12/2026 | [Rà soát nghiệp vụ 9 thẻ còn lại](<Lịch sử/2026-12-24-kiem-tra/README.md>) · [Tra cứu 91 phát hiện theo thẻ và mức ưu tiên](<Lịch sử/2026-12-24-kiem-tra/tra-cuu.html>) |
+| 24/12/2026 | [Nhập QC, Westgard và Six Sigma · 21 tình huống và kết quả kiểm tra sau sửa](<Lịch sử/2026-12-24 - Nhập QC, Westgard và Six Sigma.md>) |
+| 24/12/2026 | [Cấu hình chung · 13 phát hiện, cách tái hiện và kết quả khắc phục](<Lịch sử/2026-12-24 - Rà soát Cấu hình chung.md>) |
 | 23–24/12/2026 | [QC Lab 1.1.9 · Kết quả khắc phục và kiểm tra 16 mục](<Lịch sử/2026-12-24 - Rà soát QC Lab 1.1.9.md>) |
 | 10/11/2026 | [Các tình huống R01–R06 và kết quả kiểm tra lại](<Lịch sử/APP-REVIEW-2026-11-10.md>) |
 | 31/10/2026 | [Đánh giá tổng thể](<Lịch sử/APP-REVIEW-2026-10-31.md>) · [Các đợt khắc phục và quyết định GV2 về lịch sử kết luận QC](<Lịch sử/APP-REMEDIATION-PLAN-2026-10-31.md>) |

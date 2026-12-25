@@ -23,10 +23,19 @@ test('tính đúng ΔSEcrit, ΔREcrit, SEobs và REobs', () => {
   const checked = validateNceTechnicalAssessment(calculated(), dossier());
   assert.equal(checked.ok, true, checked.message);
   assert.equal(checked.data.deltaSeCrit, 2.85);
-  assert.equal(checked.data.deltaReCrit, 2.7273);
+  assert.equal(checked.data.deltaReCrit, 9 / (1.65 * 2));
   assert.equal(checked.data.seObs, 2);
   assert.equal(checked.data.reObs, 1);
   assert.equal(checked.data.technicalSignal, 'below_threshold');
+});
+
+test('N06: so sánh SE và RE ngay dưới, bằng và trên ngưỡng trước khi làm tròn', () => {
+  for (const offset of [-0.00002, 0, 0.00002]) {
+    const se = validateNceTechnicalAssessment(calculated({ stableBias: 0, incidentBias: 6.7 + offset }), dossier()).data;
+    const re = validateNceTechnicalAssessment(calculated({ stableBias: 0, incidentBias: 0, observedDispersion: 10 / 1.65 + offset }), dossier()).data;
+    assert.equal(se.seObs, (6.7 + offset) / 2);
+    for (const result of [se, re]) assert.equal(result.technicalSignal, offset < 0 ? 'below_threshold' : 'exceeds_threshold');
+  }
 });
 
 test('SEobs đo dịch chuyển so với Bias ổn định; Bias sau khắc phục không chặn release', () => {

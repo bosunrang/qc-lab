@@ -1,0 +1,120 @@
+{
+  "number": "NCE-20261225-01",
+  "trigger": {
+    "date": "2026-11-18",
+    "runId": "1"
+  },
+  "rerun": {
+    "date": "2026-11-18",
+    "runId": "2"
+  },
+  "before": {
+    "queue": [],
+    "monthly": {
+      "pending": 0,
+      "open": "",
+      "nce": [
+        "closed"
+      ]
+    },
+    "sigma": [
+      {
+        "level": 1,
+        "n": 30,
+        "excluded": 1,
+        "unresolved": 0,
+        "status": "eligible"
+      },
+      {
+        "level": 2,
+        "n": 30,
+        "excluded": 0,
+        "unresolved": 0,
+        "status": "eligible"
+      }
+    ],
+    "level2": null
+  },
+  "after": {
+    "queue": [
+      {
+        "date": "2026-11-18",
+        "runId": "1",
+        "levels": [
+          2
+        ]
+      }
+    ],
+    "monthly": {
+      "pending": 1,
+      "open": "1 lần chạy bị loại chưa có hồ sơ NCE (Máy E2E · Glucose E2E 18/11/2026 lần 1)",
+      "nce": [
+        "closed"
+      ]
+    },
+    "sigma": [
+      {
+        "level": 1,
+        "n": 30,
+        "excluded": 1,
+        "unresolved": 0,
+        "status": "eligible"
+      },
+      {
+        "level": 2,
+        "n": 31,
+        "excluded": 0,
+        "unresolved": 1,
+        "status": "out-of-control"
+      }
+    ],
+    "level2": {
+      "val": 15,
+      "verdict": "ok",
+      "accepted": false,
+      "runRejectedBy": [
+        1
+      ]
+    }
+  },
+  "label": "M2 bổ sung (loại theo M1)",
+  "supplement": {
+    "number": "NCE-20261225-02",
+    "status": "closed"
+  },
+  "reviewed": {
+    "queue": [],
+    "monthly": {
+      "pending": 0,
+      "open": "",
+      "nce": [
+        "closed",
+        "closed"
+      ]
+    },
+    "sigma": [
+      {
+        "level": 1,
+        "n": 30,
+        "excluded": 1,
+        "unresolved": 0,
+        "status": "eligible"
+      },
+      {
+        "level": 2,
+        "n": 30,
+        "excluded": 1,
+        "unresolved": 0,
+        "status": "eligible"
+      }
+    ],
+    "level2": {
+      "val": 15,
+      "verdict": "ok",
+      "accepted": false,
+      "runRejectedBy": [
+        1
+      ]
+    }
+  }
+}

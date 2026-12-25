@@ -314,7 +314,7 @@ export function WestgardPage() {
             </div>
           </>
         )}
-        {group.selected?.kind === 'history' && <p className="hint wg-archive-note">Dùng Mean/SD đã chốt của lô. Kết luận được đánh giá lại theo luật Westgard đang bật.</p>}
+        {group.selected?.kind === 'history' && <p className="hint wg-archive-note">Dùng Mean/SD đã chốt của lô và bộ luật Westgard có hiệu lực khi nhập từng lần chạy.</p>}
         {group.selected?.kind === 'parallel' && <p className="hint wg-archive-note">Dùng Mean/SD của lô chạy song song, đánh giá độc lập với lô đang vận hành.</p>}
       </div>
 

@@ -9,7 +9,7 @@ interface ReagentState {
   create: (name: string, unit: string) => Promise<IpcResult<ReagentComparisonView>>;
   saveMetadata: (id: string, data: Record<string, unknown>, expectedVersion: string) => Promise<IpcResult<ReagentComparisonView>>;
   saveRows: (id: string, rows: [string, string][], expectedVersion: string) => Promise<IpcResult<ReagentComparisonView>>;
-  remove: (id: string) => Promise<IpcResult<{ id: string }>>;
+  remove: (id: string, expectedVersion: string) => Promise<IpcResult<{ id: string }>>;
 }
 
 let readVersion = 0;
@@ -41,8 +41,10 @@ export const useReagentStore = create<ReagentState>((set, get) => ({
     if (result.ok) set(state => ({ comparisons: state.comparisons.map(item => item.id === id ? result.data : item) }));
     return result;
   },
-  remove: async (id) => {
-    const result = await window.qcApi.removeReagentComparison({ id });
+  remove: async (id, expectedVersion) => {
+    const result = await window.qcApi.removeReagentComparison({ id, expectedVersion });
+    if (result.ok) set(state => ({ comparisons: state.comparisons.filter(item => item.id !== id) }));
+    else if (result.error.code === 'stale') await get().load();
     return result;
   },
 }));

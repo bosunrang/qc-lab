@@ -5,6 +5,7 @@ import { WG_RUN_RULES, defaultRuleAction, wgScanRuns } from './westgard-rules';
 import type { RuleAction } from './rule-config';
 import { compareQcRunKey, qcRunKey } from './sort-order';
 import { qcEpochOf, type QcCut } from './qc-cuts';
+import { sampleMoments } from './stable-stats';
 
 export interface StatsResult { n: number; m: number; sd: number; cv: number }
 
@@ -12,26 +13,67 @@ export function stats(values: readonly unknown[]): StatsResult | null {
   const vals = (values || []).map(Number).filter(Number.isFinite);
   const n = vals.length;
   if (!n) return null;
-  const m = vals.reduce((a, b) => a + b, 0) / n;
-  const sd = n > 1 ? Math.sqrt(vals.reduce((a, b) => a + (b - m) ** 2, 0) / (n - 1)) : 0;
+  const moments = sampleMoments(vals);
+  const m = moments.mean, sd = moments.sd ?? 0;
   return { n, m, sd, cv: m ? (sd / Math.abs(m)) * 100 : 0 };
 }
 
-export interface QcPointLike { val: unknown; qcMean?: unknown; qcSd?: unknown; runId?: unknown; date?: unknown; trendTarget?: unknown }
+export interface QcPointLike { val: unknown; qcMean?: unknown; qcSd?: unknown; runId?: unknown; date?: unknown; trendTarget?: unknown; run_level_count?: number; run_context?: string }
 
 export interface PointTarget { mean: number; sd: number; key: string; z: number }
 
 const KEY_SEP = String.fromCharCode(0);
 
+/** SQLite dùng NULL khi chưa có dải. Chỉ số 0 nhập thật mới là Mean 0. */
+function qcNumber(value: unknown): number {
+  if (typeof value === 'number') return value;
+  return typeof value === 'string' && value.trim() ? Number(value) : NaN;
+}
+
+/** Điểm cũ chỉ lưu Mean/SD. Thử khôi phục hai giới hạn nhập tay đến 6 số lẻ.
+ * Chỉ nhận biên khi phép tính cũ tái tạo CHÍNH XÁC cả hai số đã chốt và
+ * phép tính thập phân cho điểm đúng biên. Không nới ngưỡng bằng dung sai. */
+function legacyBoundaryZ(value: number, mean: number, sd: number): number | null {
+  const scale = 1e6;
+  const low = Math.round((mean - 2 * sd) * scale);
+  const high = Math.round((mean + 2 * sd) * scale);
+  if (low >= high || !Number.isSafeInteger(low) || !Number.isSafeInteger(high)) return null;
+  const lo = low / scale, hi = high / scale;
+  if ((lo + hi) / 2 !== mean || (hi - lo) / 4 !== sd) return null;
+  const z = Math.round((value - mean) / sd);
+  if (Math.abs(z) < 1 || Math.abs(z) > 3) return null;
+  const numerator = 2 * (low + high) + z * (high - low);
+  return Number.isSafeInteger(numerator) && numerator / (4 * scale) === value ? z : null;
+}
+
+/** Phép trừ trên cùng thang số nguyên tránh làm Z tại ±1/2/3 SD nhảy
+ * qua biên. Chỉ dùng nếu khôi phục đúng cả ba số đầu vào, không làm tròn
+ * kết quả theo số chữ số hiển thị của xét nghiệm. */
+export function qcZScore(value: number, mean: number, sd: number): number {
+  if (!Number.isFinite(value) || !Number.isFinite(mean) || !Number.isFinite(sd) || sd <= 0) return NaN;
+  if (mean === 0 && sd === 1) return value;
+  // Tối đa 6 số lẻ khi nhập tay. Dải tính từ dữ liệu có thể chính xác hơn.
+  for (const scale of [1e6, 1e9, 1e12, 1e15]) {
+    const v = Math.round(value * scale), m = Math.round(mean * scale), s = Math.round(sd * scale);
+    if (!Number.isSafeInteger(v) || !Number.isSafeInteger(m) || !Number.isSafeInteger(s)) break;
+    if (v / scale === value && m / scale === mean && s / scale === sd) return (v - m) / s;
+    if (scale === 1e6 && (m / scale !== mean || s / scale !== sd)) {
+      const boundary = legacyBoundaryZ(value, mean, sd);
+      if (boundary !== null) return boundary;
+    }
+  }
+  return (value - mean) / sd;
+}
+
 export function pointTarget(point: QcPointLike | null | undefined, fallbackMean: unknown, fallbackSd: unknown): PointTarget {
-  const savedMean = Number(point && point.qcMean);
-  const savedSd = Number(point && point.qcSd);
+  const savedMean = qcNumber(point?.qcMean);
+  const savedSd = qcNumber(point?.qcSd);
   const hasSnapshot = Number.isFinite(savedMean) && Number.isFinite(savedSd) && savedSd > 0;
-  const mean = hasSnapshot ? savedMean : Number(fallbackMean);
-  const sd = hasSnapshot ? savedSd : Number(fallbackSd);
+  const mean = hasSnapshot ? savedMean : qcNumber(fallbackMean);
+  const sd = hasSnapshot ? savedSd : qcNumber(fallbackSd);
   const valid = Number.isFinite(mean) && Number.isFinite(sd) && sd > 0;
   const key = valid ? (String(mean) + KEY_SEP + String(sd)) : '';
-  const z = key ? (Number(point && point.val) - mean) / sd : NaN;
+  const z = key ? qcZScore(qcNumber(point?.val), mean, sd) : NaN;
   return { mean, sd, key, z };
 }
 
@@ -46,25 +88,38 @@ function sameTrendTarget(points: readonly QcPointLike[], start: number, end: num
 }
 
 export type RuleVerdict = 'ok' | 'warn' | 'rej';
-export interface PointFlag { level: RuleVerdict; rules: string[]; supportRules: string[] }
+export interface PointFlag {
+  level: RuleVerdict; rules: string[]; supportRules: string[];
+  /** Chỉ số các điểm vượt ngưỡng cùng phía với điểm mang kết luận 2of3-2s. */
+  twoOfThreeIndices?: number[];
+}
 export interface WestgardResult { F: PointFlag[]; zs: number[] }
+
+/** Bộ luật của lần chạy mang kết luận. Điểm làm bằng chứng có thể đã
+ * được nhập khi cấu hình khác hoặc khi số mức đang vận hành khác. */
+export interface RuleFunctions {
+  actionOf: (rule: string) => RuleAction;
+  within: (rule: string) => boolean;
+  across: (rule: string) => boolean;
+}
 
 export function westgard(
   points: readonly QcPointLike[], mean: unknown, sd: unknown,
   isOn: (rule: string) => boolean = () => true,
   actionOf?: (rule: string) => RuleAction,
+  at?: (index: number) => RuleFunctions,
 ): WestgardResult {
-  const meanN = Number(mean);
-  const sdN = Number(sd);
+  const meanN = qcNumber(mean);
+  const sdN = qcNumber(sd);
   if (!Number.isFinite(meanN) || !Number.isFinite(sdN) || sdN <= 0) {
     return { F: (points || []).map(() => ({ level: 'ok', rules: [], supportRules: [] })), zs: (points || []).map(() => NaN) };
   }
-  const zs = (points || []).map(p => (Number(p.val) - meanN) / sdN);
+  const zs = (points || []).map(p => qcZScore(qcNumber(p.val), meanN, sdN));
   const F: PointFlag[] = zs.map(() => ({ level: 'ok', rules: [], supportRules: [] }));
   const order: Record<RuleVerdict, number> = { ok: 0, warn: 1, rej: 2 };
   const set = (i: number, l: RuleVerdict, r: string) => {
     if (i < 0 || i >= F.length) return;
-    const action = actionOf?.(r);
+    const action = (at?.(i).actionOf ?? actionOf)?.(r);
     if (action === 'inactive') return;
     const resolved: RuleVerdict = action === 'alert' ? 'warn' : action === 'reject' ? 'rej' : l;
     if (!F[i].rules.includes(r)) F[i].rules.push(r);
@@ -75,16 +130,18 @@ export function westgard(
     if (!F[i].supportRules.includes(r)) F[i].supportRules.push(r);
   };
   for (let i = 0; i < zs.length; i++) {
+    const current = at?.(i);
+    const enabled = current?.within ?? isOn;
     const a = Math.abs(zs[i]);
-    if (isOn('1-3s') && a > 3) set(i, 'rej', '1-3s');
+    if (enabled('1-3s') && a > 3) set(i, 'rej', '1-3s');
     // Giữ nhãn 1-3s gọn ở cấu hình thường, nhưng không để nó che một
     // hành động 1-2s nghiêm ngặt hơn do xét nghiệm ghi đè.
-    if (isOn('1-2s') && a > 2 && (!F[i].rules.includes('1-3s') || (actionOf?.('1-2s') === 'reject' && F[i].level !== 'rej'))) set(i, 'warn', '1-2s');
+    if (enabled('1-2s') && a > 2 && (!F[i].rules.includes('1-3s') || ((current?.actionOf ?? actionOf)?.('1-2s') === 'reject' && F[i].level !== 'rej'))) set(i, 'warn', '1-2s');
     // 2of3-2s: "2 trong 3 kết quả cùng vượt một phía ±2SD" — quét CẢ cửa sổ
     // [i-2..i], KHÔNG đòi điểm hiện tại phải là một trong hai điểm vượt.
     // Cửa sổ được xét toàn bộ: không đòi điểm hiện tại phải là một trong hai
     // điểm vượt ngưỡng, nên [+2,1; +2,2; 0] vẫn được phát hiện.
-    if (isOn('2of3-2s') && i >= 2 && sameTrendTarget(points, i - 2, i)) {
+    if ((at || isOn('2of3-2s')) && i >= 2 && sameTrendTarget(points, i - 2, i)) {
       const pos: number[] = [];
       const neg: number[] = [];
       for (let k = i - 2; k <= i; k++) { if (zs[k] > 2) pos.push(k); if (zs[k] < -2) neg.push(k); }
@@ -100,14 +157,18 @@ export function westgard(
       // `@deprecated` và chỉ còn test tham chiếu.
       const flag = (hits: readonly number[]) => {
         if (hits.length < 2) return;
-        set(hits[hits.length - 1], 'rej', '2of3-2s');
+        const trigger = hits[hits.length - 1];
+        if (at && !at(trigger).within('2of3-2s')) return;
+        set(trigger, 'rej', '2of3-2s');
+        const evidence = F[trigger].twoOfThreeIndices ??= [];
+        for (const k of hits.slice(0, -1)) if (!evidence.includes(k)) evidence.push(k);
         hits.slice(0, -1).forEach(k => support(k, '2of3-2s'));
       };
       flag(pos);
       flag(neg);
     }
     // 7T là bảy phép đo QC cùng chiều, tương ứng sáu bước liên tiếp.
-    if (isOn('7T') && i >= 6 && sameTrendTarget(points, i - 6, i)) {
+    if (enabled('7T') && i >= 6 && sameTrendTarget(points, i - 6, i)) {
       let inc = true;
       let dec = true;
       for (let k = i - 5; k <= i; k++) { if (!(zs[k] > zs[k - 1])) inc = false; if (!(zs[k] < zs[k - 1])) dec = false; }
@@ -128,7 +189,7 @@ export function westgard(
       const indices = idx.map(index => index + start), trigger = indices.at(-1)!;
       set(trigger, 'rej', rule);
       indices.slice(0, -1).forEach(k => support(k, rule));
-    });
+    }, at && ((index, rule) => at(index + start).within(rule)));
     start = end;
   }
   return { F, zs };
@@ -181,12 +242,13 @@ export function westgardByPoint(
   points: readonly QcPointLike[], mean: unknown, sd: unknown,
   isOn: (rule: string) => boolean = () => true,
   actionOf?: (rule: string) => RuleAction,
+  at?: (index: number) => RuleFunctions,
 ): WestgardResult {
   const normalized = (points || []).map(p => {
     const target = pointTarget(p, mean, sd);
     return { val: target.z, trendTarget: target.key };
   });
-  return westgard(normalized, 0, 1, isOn, actionOf);
+  return westgard(normalized, 0, 1, isOn, actionOf, at);
 }
 
 export interface MultiLevelSet<T extends QcPointLike = QcPointLike> {
@@ -201,10 +263,39 @@ export interface MultiWestgardResult<T extends QcPointLike = QcPointLike> extend
 
 /** Luật Westgard liên mức. Mỗi điểm dùng snapshot Mean/SD của chính nó; Map giữ tham chiếu điểm gốc để
  * caller ghép kết quả đơn mức và liên mức mà không dựa vào index toàn cục. */
-export function westgardMultiByPoint<T extends QcPointLike>(levelSets: readonly MultiLevelSet<T>[], isOn: (rule: string) => boolean = () => true): MultiWestgardResult<T> {
-  type Item = { p: T; z: number; level: number; run: string; targetKey: string };
+export function westgardMultiByPoint<T extends QcPointLike>(
+  levelSets: readonly MultiLevelSet<T>[], isOn: (rule: string) => boolean = () => true,
+  at?: (point: T) => RuleFunctions,
+): MultiWestgardResult<T> {
+  // Tách riêng luồng chính và chạy song song, kể cả sau duyệt chuyển lô.
+  // Kênh từng mức ở trên vẫn theo trọn lịch sử của lô còn được sử dụng.
+  const contexts = new Map<string, MultiLevelSet<T>[]>();
+  for (const set of levelSets) {
+    const parts = new Map<string, T[]>();
+    for (const point of set.pts) {
+      const key = point.run_context ?? '';
+      let part = parts.get(key);
+      if (!part) { part = []; parts.set(key, part); }
+      part.push(point);
+    }
+    for (const [key, pts] of parts) {
+      const group = contexts.get(key) ?? [];
+      group.push({ ...set, pts });
+      contexts.set(key, group);
+    }
+  }
   const flags = new Map<T, string[]>() as MultiWestgardResult<T>;
-  const support = new Map<T, string[]>(); flags.support = support;
+  flags.support = new Map();
+  for (const group of contexts.values()) evaluateAcross(group, flags, isOn, at);
+  return flags;
+}
+
+function evaluateAcross<T extends QcPointLike>(
+  levelSets: readonly MultiLevelSet<T>[], flags: MultiWestgardResult<T>,
+  isOn: (rule: string) => boolean, at?: (point: T) => RuleFunctions,
+): void {
+  type Item = { p: T; z: number; level: number; run: string; targetKey: string };
+  const support = flags.support;
   // Key theo material/lô, không chỉ số mức: nhóm lô lịch sử có thể chứa hai
   // lô M1. Đè một điểm bằng điểm sau làm mất bằng chứng liên mức.
   const runs = new Map<string, Map<string, Item>>();
@@ -221,15 +312,16 @@ export function westgardMultiByPoint<T extends QcPointLike>(levelSets: readonly 
   for (const byMaterial of runs.values()) {
     if (byMaterial.size < 2) continue;
     const items = [...byMaterial.values()];
+    const enabled = at?.(items[0].p).across ?? isOn;
     const pos2 = items.filter((item) => item.z > 2), neg2 = items.filter((item) => item.z < -2);
-    if (isOn('R4s')) {
+    if (enabled('R4s')) {
       const lo = items.reduce((a, b) => b.z < a.z ? b : a), hi = items.reduce((a, b) => b.z > a.z ? b : a);
       if (hi.z > 2 && lo.z < -2 && hi.z - lo.z > 4) add([lo, hi], 'R4s');
     }
-    if (isOn('2-2s')) { if (pos2.length >= 2) add(pos2, '2-2s'); if (neg2.length >= 2) add(neg2, '2-2s'); }
+    if (enabled('2-2s')) { if (pos2.length >= 2) add(pos2, '2-2s'); if (neg2.length >= 2) add(neg2, '2-2s'); }
     if (new Set(items.map(item => item.level)).size >= 3) {
-      if (isOn('2of3-2s')) { if (pos2.length >= 2) add(pos2, '2of3-2s'); if (neg2.length >= 2) add(neg2, '2of3-2s'); }
-      if (isOn('3-1s')) { const pos1 = items.filter((item) => item.z > 1), neg1 = items.filter((item) => item.z < -1); if (pos1.length >= 3) add(pos1, '3-1s'); if (neg1.length >= 3) add(neg1, '3-1s'); }
+      if (enabled('2of3-2s')) { if (pos2.length >= 2) add(pos2, '2of3-2s'); if (neg2.length >= 2) add(neg2, '2of3-2s'); }
+      if (enabled('3-1s')) { const pos1 = items.filter((item) => item.z > 1), neg1 = items.filter((item) => item.z < -1); if (pos1.length >= 3) add(pos1, '3-1s'); if (neg1.length >= 3) add(neg1, '3-1s'); }
     }
   }
   let epoch = 0;
@@ -251,16 +343,20 @@ export function westgardMultiByPoint<T extends QcPointLike>(levelSets: readonly 
     let end = start + 1;
     while (end < seq.length && seq[end].epoch === currentEpoch) end++;
     wgScanRuns(seq.slice(start, end).map(item => item.z), WG_RUN_RULES.filter(([rule]) => rule !== '2-2s'), isOn, (indices, rule) => {
-      const items = indices.map(index => seq[index + start]), triggerRun = items.at(-1)?.run;
-      for (const item of items) addRule(item.run === triggerRun ? flags : support, item.p, rule);
-    });
+      const items = indices.map(index => seq[index + start]), trigger = items.at(-1)!;
+      for (const item of items) addRule(item.run === trigger.run ? flags : support, item.p, rule);
+    }, at && ((index, rule) => at(seq[index + start].p).across(rule)));
     start = end;
   }
-  return flags;
 }
 
 export interface CombinedPointFlag extends PointFlag {
+  /** Khoá lần chạy của bằng chứng trong mức, kể cả khi có điểm đạt xen giữa. */
+  twoOfThreeRuns?: string[];
   z: number;
+  /** Các mức bị loại trong chính luồng của điểm. Mảng rỗng là lần chạy
+   * được chấp nhận, kể cả khi luồng khác trùng ngày và mã lần chạy. */
+  runRejectedBy?: number[];
   /** Phần luật đến TỪ đánh giá liên mức (một lần chạy). Tách riêng khỏi
    * `rules` vì `acceptedPoints()` chỉ quét được luật từng mức — caller cần
    * biết luật nào nằm ngoài tầm nhìn đó để loại điểm cho đúng. */
@@ -282,6 +378,7 @@ export function combinedWestgardByPoint<T extends QcPointLike>(
   levelSets: readonly MultiLevelSet<T>[], within: (rule: string) => boolean, across: (rule: string) => boolean,
   actionOf?: (rule: string) => RuleAction,
   cuts: readonly QcCut[] = [],
+  at?: (point: T) => RuleFunctions,
 ): Map<T, CombinedPointFlag> {
   // Mốc cắt sau sự cố (`qc-cuts.ts`): không ghép bằng chứng qua ranh giới,
   // và không thay đổi kết luận của giai đoạn trước mốc.
@@ -298,11 +395,13 @@ export function combinedWestgardByPoint<T extends QcPointLike>(
       }
     }
     const merged = new Map<T, CombinedPointFlag>();
-    for (const sets of epochs.values()) for (const [point, flag] of combinedWestgardByPoint(sets, within, across, actionOf)) merged.set(point, flag);
+    for (const sets of epochs.values()) for (const [point, flag] of combinedWestgardByPoint(sets, within, across, actionOf, [], at)) merged.set(point, flag);
     return merged;
   }
-  const singles = levelSets.map((set) => ({ set, result: westgardByPoint(set.pts, set.mean, set.sd, within, actionOf) }));
-  const cross = westgardMultiByPoint(levelSets, across);
+  const singles = levelSets.map((set) => ({
+    set, result: westgardByPoint(set.pts, set.mean, set.sd, within, actionOf, at && (index => at(set.pts[index]))),
+  }));
+  const cross = westgardMultiByPoint(levelSets, across, at);
   const out = new Map<T, CombinedPointFlag>();
   for (const { set, result } of singles) set.pts.forEach((point, index) => {
     const one = result.F[index] || { level: 'ok' as const, rules: [], supportRules: [] };
@@ -314,8 +413,10 @@ export function combinedWestgardByPoint<T extends QcPointLike>(
     }
     const rules = [...new Set([...one.rules, ...crossRules])];
     const supportRules = [...new Set([...one.supportRules, ...(cross.support.get(point) || [])])].filter((rule) => !rules.includes(rule));
-    const level: RuleVerdict = rejectingRules(rules, actionOf).length ? 'rej' : rules.length ? 'warn' : 'ok';
-    out.set(point, { level, rules, supportRules, crossRules: [...crossRules], z: result.zs[index] });
+    const level: RuleVerdict = rejectingRules(rules, at?.(point).actionOf ?? actionOf).length ? 'rej' : rules.length ? 'warn' : 'ok';
+    const combined: CombinedPointFlag = { level, rules, supportRules, crossRules: [...crossRules], z: result.zs[index] };
+    if (one.twoOfThreeIndices) combined.twoOfThreeRuns = one.twoOfThreeIndices.map(i => qcRunKey(set.pts[i]));
+    out.set(point, combined);
   });
   return out;
 }
@@ -338,10 +439,12 @@ export function rejectedLevelsByRun<T extends QcPointLike>(
   // nhưng nhiều nơi chỉ SELECT những cột cần vẽ, và chính `levelSets` mới là
   // thứ đã sinh ra `byPoint` — lấy cùng một nguồn thì không có đường lệch.
   for (const set of levelSets || []) for (const point of set.pts || []) {
-    if (byPoint.get(point)?.level !== 'rej') continue;
+    const flag = byPoint.get(point);
+    const rejected = flag?.runRejectedBy ?? (flag?.level === 'rej' ? [set.level] : []);
+    if (!rejected.length) continue;
     const key = qcRunKey(point);
     const levels = out.get(key) || [];
-    if (!levels.includes(set.level)) levels.push(set.level);
+    for (const level of rejected) if (!levels.includes(level)) levels.push(level);
     out.set(key, levels);
   }
   for (const levels of out.values()) levels.sort((a, b) => a - b);
@@ -352,15 +455,35 @@ export function rejectedLevelsByRun<T extends QcPointLike>(
  * Không tự tính lại luật trên một chuỗi đã lọc để nhận lại điểm bị reject. */
 export function acceptedRunPoints<T extends QcPointLike>(byPoint: ReadonlyMap<T, CombinedPointFlag>): Set<T> {
   const excludedRuns = new Set<string>();
-  for (const [point, flag] of byPoint) if (flag.level === 'rej') excludedRuns.add(qcRunKey(point));
+  for (const [point, flag] of byPoint) if (!flag.runRejectedBy && flag.level === 'rej') excludedRuns.add(qcRunKey(point));
   const accepted = new Set<T>();
   for (const [point, flag] of byPoint) {
-    if (Number.isFinite(flag.z) && (!excludedRuns.size || !excludedRuns.has(qcRunKey(point)))) accepted.add(point);
+    const rejected = flag.runRejectedBy ? flag.runRejectedBy.length > 0 : excludedRuns.size && excludedRuns.has(qcRunKey(point));
+    if (Number.isFinite(flag.z) && !rejected) accepted.add(point);
   }
   return accepted;
 }
 
 export interface CusumResult { cPos: number[]; cNeg: number[]; flags: RuleVerdict[]; k: number; h: number; ma?: number[] }
+
+/** Cộng có bù sai số từng phía để các bước nhỏ không bị mất dần trên
+ * chuỗi dài. Khi tổng quay về 0 phải bỏ cả phần bù của chuỗi trước. */
+function cusumSide() {
+  let total = 0, error = 0;
+  return {
+    reset() { total = 0; error = 0; },
+    step(delta: number, h: number) {
+      const increment = delta - error;
+      const next = total + increment;
+      error = (next - total) - increment;
+      total = Math.max(0, next);
+      if (!total) error = 0;
+      // CUSUM báo tại h (khác với luật Westgard chỉ báo khi vượt).
+      // Chỉ chuẩn hoá giá trị trả về, giữ nguyên tổng cho bước kế tiếp.
+      return Math.abs(total - h) <= 4 * Number.EPSILON * h ? h : total;
+    },
+  };
+}
 
 export function cusumScan(
   points: readonly QcPointLike[], mean: unknown, sd: unknown, k = 0.5, h = 4, maWindow = 0,
@@ -375,8 +498,8 @@ export function cusumScan(
    * xong vẫn đỏ mãi" mà trang Tổng quan đã tránh có chủ đích. */
   resetBefore?: (point: QcPointLike, index: number) => boolean,
 ): CusumResult {
-  const meanN = Number(mean);
-  const sdN = Number(sd);
+  const meanN = qcNumber(mean);
+  const sdN = qcNumber(sd);
   const kAbs = Math.abs(Number(k));
   const kFinal = Number.isFinite(kAbs) && kAbs > 0 ? kAbs : 0.5;
   const hAbs = Math.abs(Number(h));
@@ -384,6 +507,7 @@ export function cusumScan(
   const window = maWindow ? Math.max(1, Math.round(Number(maWindow)) || 5) : 0;
   let cPos = 0;
   let cNeg = 0;
+  const positive = cusumSide(), negative = cusumSide();
   let maSum = 0;
   let maCount = 0;
   const cPosArr: number[] = [];
@@ -394,16 +518,19 @@ export function cusumScan(
   let targetKey = '';
   (points || []).forEach((p, index) => {
     const target = pointTarget(p, meanN, sdN);
-    if (resetBefore?.(p, index)) { cPos = 0; cNeg = 0; maSum = 0; maCount = 0; queue.length = 0; }
     // CUSUM chỉ có ý nghĩa trong một baseline ổn định. Điểm QC lưu snapshot
     // Mean/SD để bảo toàn lịch sử, nhưng không được phép mang phần cộng dồn
     // của dải CŨ sang dải MỚI (kể cả vẫn cùng lô QC). Reset cả C+/C− và MA.
-    if (target.key !== targetKey) {
+    if (resetBefore?.(p, index) || target.key !== targetKey) {
+      positive.reset(); negative.reset();
       cPos = 0; cNeg = 0; maSum = 0; maCount = 0; queue.length = 0;
       targetKey = target.key;
     }
     const z = target.z;
-    if (Number.isFinite(z)) { cPos = Math.max(0, cPos + z - kFinal); cNeg = Math.min(0, cNeg + z + kFinal); }
+    if (Number.isFinite(z)) {
+      cPos = positive.step(z - kFinal, hFinal);
+      cNeg = -negative.step(-z - kFinal, hFinal) || 0;
+    }
     cPosArr.push(cPos);
     cNegArr.push(cNeg);
     flags.push(Number.isFinite(z) && (cPos >= hFinal || cNeg <= -hFinal) ? 'rej' : 'ok');

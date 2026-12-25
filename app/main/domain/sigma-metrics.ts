@@ -81,12 +81,33 @@ export function sigmaQualityDesign(value: unknown, levelCount?: unknown): SigmaQ
   return { ...base, capable: false, tier: '<3', rules: ['1-3s', '2-2s', 'R4s', '4-1s', '8x'], n: 4, r: 2, alternatives: [{ n: 2, r: 4 }], risk: 'Rất cao', plan: 'Không dùng Sigma để hợp thức hoá vận hành; phải khắc phục phương pháp.' };
 }
 
+/** Đưa các số thập phân về cùng đơn vị trước khi trừ, ví dụ 5,2 − 5
+ * thành 52 − 50. Chỉ đổi khi có thể khôi phục chính xác từng số đã nhập. */
+function decimalScale(...values: number[]): number {
+  const digits = Math.max(0, ...values.map(value => {
+    const [mantissa, exponent = '0'] = String(value).split('e');
+    return (mantissa.split('.')[1]?.length ?? 0) - Number(exponent);
+  }));
+  const scale = 10 ** digits;
+  return values.every(value => {
+    const units = Math.round(value * scale);
+    return Number.isSafeInteger(units) && units / scale === value;
+  }) ? scale : 1;
+}
+
 export function sigmaMetric(tea: unknown, bias: unknown, cv: unknown): SigmaMetricResult | null {
   const teaN = Number(tea);
   const biasN = Number(bias);
   const cvN = Number(cv);
   if (!Number.isFinite(teaN) || teaN <= 0 || !Number.isFinite(biasN) || !Number.isFinite(cvN) || cvN <= 0) return null;
-  const sigma = (teaN - Math.abs(biasN)) / cvN;
+  const scale = decimalScale(teaN, biasN, cvN);
+  const raw = scale === 1 ? (teaN - Math.abs(biasN)) / cvN
+    : (Math.round(teaN * scale) - Math.abs(Math.round(biasN * scale))) / Math.round(cvN * scale);
+  if (!Number.isFinite(raw)) return null;
+  // CV từ SD mẫu và Bias nhiều vòng vẫn có thể lệch vài đơn vị ở chữ
+  // số cuối. Chuẩn hoá một lần trước khi tính DPMO, phân bậc và xuất.
+  const edge = Math.round(raw);
+  const sigma = edge >= 3 && edge <= 6 && Math.abs(raw - edge) <= 4 * Number.EPSILON * edge ? edge : raw;
   const dpmo = dpmoFromSigma(sigma);
   return { tea: teaN, bias: biasN, cv: cvN, sigma, dpmo, yieldPercent: 100 - dpmo / 1e4 };
 }
@@ -117,13 +138,30 @@ export function sigmaImprovement(tea: number, bias: number, cv: number, targetSi
   // theo bảng công bố, QGI bằng đúng 0,8 hoặc 1,2 thuộc nhóm "cả hai".
   const EPS = 1e-9;
   const driver: SigmaErrorDriver = qgi == null ? 'both' : qgi < 0.8 - EPS ? 'imprecision' : qgi > 1.2 + EPS ? 'inaccuracy' : 'both';
-  return { cvTarget: (tea - absBias) / targetSigma, biasTarget: tea - targetSigma * cv, qgi, driver };
+  const scale = decimalScale(tea, absBias, cv);
+  const units = (value: number) => scale === 1 ? value : Math.round(value * scale);
+  return {
+    cvTarget: (units(tea) - units(absBias)) / targetSigma / scale,
+    biasTarget: (units(tea) - targetSigma * units(cv)) / scale,
+    qgi, driver,
+  };
+}
+
+/** Giới hạn trên phải đạt được khi nhập lại số đã hiển thị. Với ngưỡng
+ * nhỏ hơn độ phân giải hiển thị, giữ nguyên số thay vì chỉ dẫn CV ≤ 0. */
+const limitOptions = { useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 6, roundingMode: 'floor' } as const;
+const limitFormat = new Intl.NumberFormat('en-US', limitOptions);
+export function formatImprovementLimit(limit: number): string {
+  return limit > 0 && limit < 1e-6 ? String(limit) : limitFormat.format(limit);
 }
 
 /** Bias% của một vòng EQA/EQC: (KQ PXN − giá trị đích) / |giá trị đích| × 100.
  * Dùng chung cho lúc lưu (main) và phần xem trước trong hộp nhập (renderer). */
 export function eqaRoundBias(lab: number, target: number): number {
-  return (lab - target) / Math.abs(target) * 100;
+  const scale = decimalScale(lab, target);
+  const measured = scale === 1 ? lab : Math.round(lab * scale);
+  const assigned = scale === 1 ? target : Math.round(target * scale);
+  return (measured - assigned) * 100 / Math.abs(assigned);
 }
 
 export interface EqaRoundsStats { rms: number; mean: number; n: number; biasSem: number | null; mixedSigns: boolean }

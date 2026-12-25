@@ -15,7 +15,7 @@
 //   - trang tổng hợp: mỗi thông số một dòng (mã, đơn vị, kết quả, giá trị ấn
 //     định, σp, z) — dùng để đối chiếu, lệch trang chi tiết là lỗi chặn.
 // Báo cáo không ghi năm: lấy theo ngày tạo file PDF và cho người dùng sửa.
-import { eqaAssignedLevel, eqaFold, eqaSameValue, type EqaPeer, type EqaPeerLevel, type EqaPeerStats } from './evaluation';
+import { canonicalEqaRound, eqaAssignedLevel, eqaFold, eqaSameValue, type EqaPeer, type EqaPeerLevel, type EqaPeerStats } from './evaluation';
 import type { EqaParsedSource, EqaRowInput } from './import';
 
 export interface EqaPdfTextItem { str: string; x: number; y: number }
@@ -177,17 +177,18 @@ function parseDetailPage(lines: readonly Line[], page: number, instrumentGroup: 
   return { page, name, code, unit, result, assigned, sigmaP, z, peer, methodGroup, level: eqaAssignedLevel(peer, assigned) };
 }
 
-/** Bảng tổng hợp: mã → [kết quả, giá trị ấn định, σp, z]. */
-function parseSummary(lines: readonly Line[]): Map<string, number[]> | null {
+/** Đọc đủ các dòng để phát hiện cùng mã xuất hiện hai lần trong bảng tổng hợp. */
+function parseSummary(lines: readonly Line[]) {
   const head = lines.findIndex((l) => { const t = fold(l.text); return t.startsWith('thong so') && t.includes('don vi do') && t.includes('z-score'); });
-  if (head < 0) return null;
-  const out = new Map<string, number[]>();
+  if (head < 0) return [];
+  const out: { key: string; unit: string; nums: number[] }[] = [];
   for (const line of lines.slice(head + 1)) {
     // Mã, đơn vị đo, kết quả, giá trị ấn định, σp, z: đơn vị là từ cuối của phần nhãn.
     const { label, nums } = splitTrailingNumbers(line.text, 4);
     if (nums.length < 4 || !label) continue;
-    const code = label.split(/\s+/).slice(0, -1).join(' ') || label;
-    out.set(fold(code).replace(/[^a-z0-9]/g, ''), nums);
+    const tokens = label.split(/\s+/);
+    const unit = tokens.length > 1 ? tokens.pop()! : '';
+    out.push({ key: fold(tokens.join(' ')).replace(/[^a-z0-9]/g, ''), unit, nums });
   }
   return out;
 }
@@ -224,21 +225,31 @@ export function parseVeqasReport(doc: EqaPdfDocument): EqaPdfReport {
   if (!details.length) errors.push(`${doc.fileName}: không tìm thấy trang thông số nào — file không phải bản phân tích kết quả ngoại kiểm của TTKCXN TP.HCM.`);
 
   // Đối chiếu trang tổng hợp: lệch là lỗi chặn (đọc nhầm cột hoặc báo cáo sai).
-  const summary = pages.map(parseSummary).find((s) => s && s.size) ?? null;
-  if (!summary) warnings.push(`${doc.fileName}: không có trang tổng hợp để đối chiếu.`);
+  const summary = pages.flatMap(parseSummary);
+  const recovered = new Set<number>();
+  if (!summary.length) {
+    warnings.push(`${doc.fileName}: không có trang tổng hợp để đối chiếu.`);
+    for (const row of details) if (row.z === null) errors.push(`${doc.fileName}: thiếu z-score của ${row.code} ở cả chi tiết và tổng hợp.`);
+  }
   else {
     const seen = new Set<string>();
     for (const row of details) {
       const key = fold(row.code).replace(/[^a-z0-9]/g, '');
       seen.add(key);
-      const values = summary.get(key);
-      if (!values) { errors.push(`${doc.fileName}: thông số ${row.code} (trang ${row.page}) không có trong trang tổng hợp.`); continue; }
-      const [result, assigned, sigmaP, z] = values;
-      if (!eqaSameValue(row.result, result) || !eqaSameValue(row.assigned, assigned) || !eqaSameValue(row.sigmaP, sigmaP) || (row.z !== null && !eqaSameValue(row.z, z))) {
+      const values = summary.filter(s => s.key === key);
+      if (!values.length) { errors.push(`${doc.fileName}: thông số ${row.code} (trang ${row.page}) không có trong trang tổng hợp.`); continue; }
+      if (values.length > 1) { errors.push(`${doc.fileName}: thông số ${row.code} có nhiều dòng trong trang tổng hợp. Kiểm tra báo cáo gốc.`); continue; }
+      const [result, assigned, sigmaP, z] = values[0].nums;
+      if (!row.unit || row.unit.normalize('NFKC') !== values[0].unit.normalize('NFKC') ||
+        !eqaSameValue(row.result, result) || !eqaSameValue(row.assigned, assigned) || !eqaSameValue(row.sigmaP, sigmaP) || (row.z !== null && !eqaSameValue(row.z, z))) {
         errors.push(`${doc.fileName}: thông số ${row.code} — số liệu trang ${row.page} khác trang tổng hợp.`);
+      } else if (row.z === null) {
+        row.z = z;
+        recovered.add(row.page);
+        warnings.push(`${doc.fileName}: ${row.code} thiếu z-score ở trang ${row.page}, dùng z-score từ bảng tổng hợp.`);
       }
     }
-    for (const key of summary.keys()) if (!seen.has(key)) errors.push(`${doc.fileName}: trang tổng hợp có thông số "${key}" nhưng không có trang chi tiết.`);
+    for (const { key } of summary) if (!seen.has(key)) errors.push(`${doc.fileName}: trang tổng hợp có thông số "${key}" nhưng không có trang chi tiết.`);
   }
 
   const levels = new Set(details.map((row) => row.level));
@@ -251,11 +262,12 @@ export function parseVeqasReport(doc: EqaPdfDocument): EqaPdfReport {
 
   const rows: EqaRowInput[] = details.map((row) => ({
     ref: `${doc.fileName} · trang ${row.page}`, code: row.code, instrument: instrumentGroup, sample, unit: row.unit,
+    ...(recovered.has(row.page) && { zFromSummary: true }),
     result: row.result, assigned: row.assigned, sigmaP: row.sigmaP, zProvider: row.z,
     method: row.methodGroup, peerGroup: instrumentGroup, peer: row.peer,
   }));
   return {
-    fileName: doc.fileName, instrumentGroup, samplePerFile: true,
+    fileName: doc.fileName, instrumentGroup, samplePerFile: true, reportDateFromFile: true,
     round: {
       program, provider, programCode, unitCode, year: year && year >= 2000 ? year : null, round: roundNo ? `ĐỢT ${roundNo.padStart(2, '0')}` : '',
       reportCode, reportDate: doc.creationDate, assignedLevel,
@@ -313,14 +325,16 @@ function parseRiqasDetailPage(lines: readonly Line[], page: number): RiqasDetail
   const instrumentRows = stats.filter((row) => row !== allRow && row !== methodRow);
   const instrumentRow = [...instrumentRows].reverse().find((row) => eqaSameValue(row.nums[1], assigned)) ?? instrumentRows.at(-1);
   const peer: EqaPeer = { all: toPeer(allRow), method: toPeer(methodRow), instrument: toPeer(instrumentRow) };
-  const sigmaP = peer.instrument?.sd ?? null;
-  if (sigmaP === null) return { page, error: `trang ${page} (${code}): không xác định được SDPA của nhóm so sánh` };
+  const level = eqaAssignedLevel(peer, assigned);
+  const comparison = level === 'all' ? allRow : level === 'method' ? methodRow : level === 'instrument' ? instrumentRow : undefined;
+  const sigmaP = comparison?.nums[4];
+  if (!comparison || !sigmaP || sigmaP <= 0) return { page, error: `trang ${page} (${code}): không xác định được SDPA của nhóm so sánh` };
 
   return {
     page, name, code, unit, result, assigned, sigmaP, z, peer,
     methodGroup: methodRow?.label ?? '',
     // Randox cắt mất ký tự cuối của nhãn dài ngay trong lớp chữ của PDF.
-    peerGroup: (instrumentRow?.label ?? '').replace(/\binstrumen$/i, 'instrument'), level: 'instrument',
+    peerGroup: comparison.label.replace(/\binstrumen$/i, 'instrument'), level,
   };
 }
 
@@ -395,6 +409,8 @@ export function parseRiqasReport(doc: EqaPdfDocument): EqaPdfReport {
   if (!reportDate) errors.push(`${doc.fileName}: không xác định được ngày báo cáo.`);
   if (!labRef) errors.push(`${doc.fileName}: không đọc được mã đơn vị (Laboratory Ref. No.).`);
   if (!cycle || !sample) errors.push(`${doc.fileName}: không đọc được Cycle hoặc Sample.`);
+  const levels = new Set(details.map(row => row.level));
+  const assignedLevel = levels.size === 1 && details[0]?.level ? ASSIGNED_LEVEL_TEXT[details[0].level] : 'Theo từng thông số';
 
   // Mỗi sample RIQAS là một lần đánh giá riêng (một đợt, N-16): kỳ mang cả
   // cycle lẫn sample, và báo cáo chỉ có một mẫu nên không ghi lại tên mẫu.
@@ -404,11 +420,11 @@ export function parseRiqasReport(doc: EqaPdfDocument): EqaPdfReport {
     method: row.methodGroup, peerGroup: row.peerGroup, peer: row.peer,
   }));
   return {
-    fileName: doc.fileName, instrumentGroup,
+    fileName: doc.fileName, instrumentGroup, reportDateFromFile: !issueDate,
     round: {
       program, provider: 'RIQAS - Randox Laboratories', programCode, unitCode: labRef,
-      year: reportDate ? Number(reportDate.slice(0, 4)) : null, round: cycle && sample ? `CYCLE ${cycle} SAMPLE ${sample}` : '',
-      reportCode: labRef && cycle && sample ? `${labRef}-${cycle}-${sample}` : '', reportDate, assignedLevel: 'Nhóm thiết bị',
+      year: reportDate ? Number(reportDate.slice(0, 4)) : null, round: cycle && sample ? canonicalEqaRound(`CYCLE ${cycle} SAMPLE ${sample}`) : '',
+      reportCode: labRef && cycle && sample ? `${labRef}-${cycle}-${sample}` : '', reportDate, assignedLevel,
     },
     rows, errors, warnings,
   };

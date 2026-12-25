@@ -15,7 +15,7 @@ import {
 import { isoLocalDate, validLocalDate } from '../domain/local-date';
 import { pointEvaluationsOf } from './point-evaluations';
 import { filterIqcLots, iqcLotScopes, iqcRunMatcher } from './iqc-report-lots';
-import { REPORT_FORM_LABELS, validateReportTemplate, type ReportTemplateInput } from '../domain/report-template-validation';
+import { REPORT_FORM_KINDS, REPORT_FORM_LABELS, validateReportTemplate, type ReportTemplateInput } from '../domain/report-template-validation';
 import { readReportTemplateSettings, REPORT_TEMPLATE_META_KEY } from '../db/report-templates';
 import { type IpcResult, nowIso, requireQcConfig } from './shared';
 import { writeCommand } from './write-command';
@@ -87,7 +87,8 @@ function readSignedReviewSummary(summaryJson: string, ym: string): Omit<QcMonthl
   }))) return null;
   const data = { ym, rows, nce, ...(pending_runs ? { pending_runs } : {}), totals: totals as QcMonthlyReviewData['totals'], open_items };
   const { machine_summaries } = summary;
-  return { data: isMachineSummaries(machine_summaries) ? { ...data, machine_summaries } : data, identity };
+  if (machine_summaries === undefined) return { data, identity };
+  return isMachineSummaries(machine_summaries) ? { data: { ...data, machine_summaries }, identity } : null;
 }
 
 export function createReportHandlers(db: Db) {
@@ -100,6 +101,11 @@ export function createReportHandlers(db: Db) {
     if (!result.ok) return { ok: false, error: { code: result.code, message: result.message } };
     const { kind, form } = result.data;
     const current = getReportTemplateSettings();
+    const normalizeCode = (code: string) => code.trim().normalize('NFC').toUpperCase();
+    const duplicate = REPORT_FORM_KINDS.find(key => key !== kind && normalizeCode(current[key].formCode) === normalizeCode(form.formCode));
+    if (duplicate) {
+      return { ok: false, error: { code: 'duplicate-form-code', message: `Mã này đang được dùng cho biểu mẫu “${REPORT_FORM_LABELS[duplicate]}”.` } };
+    }
     const before = current[kind];
     if (before.formCode === form.formCode && before.version === form.version && before.effectiveDate === form.effectiveDate) return w.noChange(current);
     const next = { ...current, [kind]: form };
@@ -127,14 +133,10 @@ export function createReportHandlers(db: Db) {
    * 10/11/2026): chữ ký xác nhận đúng số liệu lúc ký, đã lưu trong
    * `summary_json`. Số liệu đổi sau đó thì chữ ký không còn dùng để khoá kỳ. */
   function reviewState(ym: string, current: { rows: readonly QcMonthlyReviewRow[]; totals: { rejected_runs: number } }): PeriodReviewState {
-    const latest = db.prepare('SELECT summary_json FROM qc_month_reviews WHERE ym=? ORDER BY reviewed_at DESC, rowid DESC LIMIT 1').get(ym) as { summary_json: string } | undefined;
+    const latest = db.prepare('SELECT id FROM qc_month_reviews WHERE ym=? ORDER BY reviewed_at DESC, rowid DESC LIMIT 1').get(ym) as { id: string } | undefined;
     if (!latest) return 'missing';
-    try {
-      const signed = JSON.parse(latest.summary_json) as Parameters<typeof reviewDataFingerprint>[0];
-      if (Array.isArray(signed?.rows) && signed.rows.every(row => recordOf(row) !== null)
-        && reviewDataFingerprint(signed) === reviewDataFingerprint(current)) return 'current';
-    } catch { /* Ảnh chụp hỏng: coi như số liệu đã đổi. */ }
-    return 'stale';
+    const copy = getQcMonthlyReviewSignedCopy(ym, latest.id);
+    return copy.ok && reviewDataFingerprint(copy.data.data) === reviewDataFingerprint(current) ? 'current' : 'stale';
   }
 
   /** Chỉ dùng ngày phát hiện khi không có lần chạy gốc hoặc lần bị loại tiếp theo. */
@@ -151,18 +153,34 @@ export function createReportHandlers(db: Db) {
     const to = last.toISOString().slice(0, 10);
     const tests = new Map((db.prepare(`SELECT t.id, t.rowid AS creation_order, COALESCE(t.instrument_id,'') AS instrument_id, COALESCE(i.serial,'') AS instrument_serial, COALESCE(NULLIF(t.display_name,''), t.name) AS name, t.unit, t.decimal_places, COALESCE(i.name,'') AS instrument_name
       FROM tests t LEFT JOIN instruments i ON i.id=t.instrument_id`).all() as { id: string; creation_order: number; instrument_id: string; instrument_serial: string; name: string; unit: string; decimal_places: number; instrument_name: string }[]).map((t) => [t.id, t]));
-    const points = db.prepare(`SELECT id, test_id, level, date, run_id, lot, val, qc_mean, qc_sd FROM qc_points
+    const points = db.prepare(`SELECT id, test_id, level, date, run_id, run_context, lot, val, value_decimals, qc_mean, qc_sd FROM qc_points
       WHERE voided=0 AND date>=? AND date<=?`).all(from, to) as
-      { id: string; test_id: string; level: number; date: string; run_id: string; lot: string; val: number; qc_mean: number | null; qc_sd: number | null }[];
+      { id: string; test_id: string; level: number; date: string; run_id: string; run_context: string; value_decimals: number; lot: string; val: number; qc_mean: number | null; qc_sd: number | null }[];
     points.sort(compareQcPointOrder);
-    const groups = new Map<string, { testId: string; level: number; lot: string; points: ReviewPoint[]; voided: number; voidedRejected: number }>();
+    const groups = new Map<string, { testId: string; level: number; lot: string; points: ReviewPoint[]; precision?: number; voided: number; voidedRejected: number }>();
     const groupOf = (testId: string, level: number, lot: string) => {
       const key = `${testId}\u0000${level}\u0000${lot}`;
       let group = groups.get(key);
       if (!group) { group = { testId, level, lot, points: [], voided: 0, voidedRejected: 0 }; groups.set(key, group); }
       return group;
     };
-    const machineOf = (testId: string) => tests.get(testId)?.instrument_name ?? '';
+    // Các máy cùng tên vẫn cần phân biệt được trên bản in và danh sách việc tồn.
+    const instrumentNames = new Map<string, Set<string>>();
+    const serialOwners = new Map<string, string | null>();
+    for (const { instrument_name, instrument_id, instrument_serial } of tests.values()) {
+      const owner = serialOwners.get(instrument_serial);
+      serialOwners.set(instrument_serial, owner === undefined || owner === instrument_id ? instrument_id : null);
+      const ids = instrumentNames.get(instrument_name) ?? new Set<string>();
+      ids.add(instrument_id);
+      instrumentNames.set(instrument_name, ids);
+    }
+    const machineOf = (testId: string) => {
+      const test = tests.get(testId);
+      if (!test) return '';
+      const { instrument_name: name, instrument_id: id, instrument_serial: serial } = test;
+      if ((instrumentNames.get(name)?.size ?? 0) < 2) return name;
+      return `${name} (${serial && serialOwners.get(serial) === id ? serial : id})`;
+    };
     const machineIdOf = (testId: string) => tests.get(testId)?.instrument_id ?? '';
     const serialOf = (testId: string) => tests.get(testId)?.instrument_serial ?? '';
     const rejectedByMachine = new Map<string, number>();
@@ -178,8 +196,10 @@ export function createReportHandlers(db: Db) {
       for (const point of testPoints) {
         const evaluation = evaluations.get(point.id);
         const status: ReviewPointStatus = !evaluation || evaluation.verdict === 'none' ? 'unevaluated' : evaluation.accepted ? 'accepted' : 'rejected';
-        if (status === 'rejected') rejectedRuns.add(JSON.stringify([point.date, point.run_id]));
-        groupOf(testId, point.level, point.lot).points.push({ date: point.date, val: point.val, qcMean: point.qc_mean, qcSd: point.qc_sd, status });
+        if (status === 'rejected') rejectedRuns.add(JSON.stringify([point.date, point.run_id, point.run_context]));
+        const group = groupOf(testId, point.level, point.lot);
+        group.precision = Math.max(group.precision ?? 0, Math.min(6, point.value_decimals));
+        group.points.push({ date: point.date, val: point.val, qcMean: point.qc_mean, qcSd: point.qc_sd, status });
       }
       const machine = machineIdOf(testId);
       rejectedByMachine.set(machine, (rejectedByMachine.get(machine) ?? 0) + rejectedRuns.size);
@@ -195,8 +215,8 @@ export function createReportHandlers(db: Db) {
       const stats = summarizeReviewGroup(group.points);
       return {
         instrument_id: machineIdOf(group.testId), instrument_serial: test?.instrument_serial ?? '',
-        test_id: group.testId, test_name: test?.name || group.testId, instrument_name: test?.instrument_name || '', unit: test?.unit || '',
-        decimal_places: Number(test?.decimal_places ?? 2), level: group.level, lot: group.lot,
+        test_id: group.testId, test_name: test?.name || group.testId, instrument_name: machineOf(group.testId), unit: test?.unit || '',
+        decimal_places: group.precision ?? Number(test?.decimal_places ?? 2), level: group.level, lot: group.lot,
         n: stats.n, accepted: stats.accepted, rejected: stats.rejected, unevaluated: stats.unevaluated,
         mean: stats.mean, sd: stats.sd, cv: stats.cv, target_mean: stats.targetMean, target_sd: stats.targetSd, target_cv: stats.targetCv,
         target_changed: stats.targetChanged, shift_sd: stats.shiftSd, bias_pct: stats.biasPct,
@@ -217,10 +237,17 @@ export function createReportHandlers(db: Db) {
     const open = periodOpenItems(ym, nceQueueRows(db), records
       .filter(isReviewNceOpen)
       .map(row => ({ nceId: row.nce_id, detectedAt: row.detected_at, runDates: row.run_dates?.split(',') ?? [] })));
-    const name = (id: string) => tests.get(id)?.name || id;
+    const testName = (id: string) => tests.get(id)?.name || id;
+    const name = (id: string) => [machineOf(id), testName(id)].filter(Boolean).join(' · ');
     const nceMachine = new Map(nce.map(row => [row.nce_id, row.instrument_id]));
-    const machine_summaries = [...new Map(rows.map(row => [row.instrument_id ?? '', row]))].map(([instrument_id, row]) => ({
-      instrument_name: row.instrument_name, instrument_id, instrument_serial: row.instrument_serial,
+    const machines = new Map<string, string>();
+    for (const row of rows) machines.set(machineIdOf(row.test_id), row.test_id);
+    for (const run of open.unreviewedRuns) machines.set(machineIdOf(run.testId), run.testId);
+    for (const record of records) {
+      if (inReportRange(record, from, to)) machines.set(machineIdOf(record.test_id), record.test_id);
+    }
+    const machine_summaries = [...machines].map(([instrument_id, testId]) => ({
+      instrument_name: machineOf(testId), instrument_id, instrument_serial: serialOf(testId),
       rejected_runs: rejectedByMachine.get(instrument_id) ?? 0,
       open_items: periodOpenItemsText({
         ...open,
@@ -231,7 +258,7 @@ export function createReportHandlers(db: Db) {
     const data: QcMonthlyReviewData = {
       ym, rows, nce, machine_summaries,
       pending_runs: open.unreviewedRuns.map(({ testId, date, runId }) => ({
-        test_id: testId, test_name: name(testId), instrument_id: machineIdOf(testId), instrument_name: machineOf(testId), date, run_id: runId,
+        test_id: testId, test_name: testName(testId), instrument_id: machineIdOf(testId), instrument_name: machineOf(testId), date, run_id: runId,
       })),
       totals: {
         ...reviewPointTotals(rows),
@@ -284,7 +311,7 @@ export function createReportHandlers(db: Db) {
       w.commit((tx) => {
         const { data: summary } = monthlyReviewData(ym);
         const expected = input.data.expectedReview;
-        if (expected !== undefined && expected !== reviewSnapshotKey(summary, signaturesOf(ym).at(-1)?.id)) throw changed;
+        if (expected !== reviewSnapshotKey(summary, signaturesOf(ym).at(-1)?.id)) throw changed;
         const at = nowIso();
         const reviewer = (db.prepare('SELECT name FROM users WHERE id=?').get(w.actor.userId) as { name: string } | undefined)?.name || w.actor.name || w.actor.username;
         const lab = db.prepare('SELECT name, dept, address, logo_data FROM lab WHERE id=1').get() as { name: string; dept: string; address: string; logo_data: string } | undefined;

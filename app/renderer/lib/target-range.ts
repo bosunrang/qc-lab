@@ -6,6 +6,15 @@ export function targetFromLimits(low: unknown, high: unknown, k = 2): TargetFrom
   if (low == null || high == null || String(low).trim() === '' || String(high).trim() === '') return null;
   const lo = Number(low), hi = Number(high), kk = Number(k);
   if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo || !Number.isFinite(kk) || kk <= 0) return null;
+  // Cộng, trừ trên cùng thang số nguyên trước khi chia. Ví dụ 3,40–4,00
+  // cho SD = 60/400, tránh lưu phần dư nhị phân của phép trừ 4 - 3,4.
+  // Chỉ dùng thang khôi phục đúng cả hai giới hạn, độc lập số lẻ hiển thị.
+  for (let scale = 1; scale <= 1e15; scale *= 10) {
+    const a = Math.round(lo * scale), b = Math.round(hi * scale);
+    if (!Number.isSafeInteger(a + b) || !Number.isSafeInteger(b - a)) break;
+    if (a / scale !== lo || b / scale !== hi) continue;
+    return { low: lo, high: hi, mean: (a + b) / (2 * scale), sd: (b - a) / (2 * kk * scale), k: kk };
+  }
   return { low: lo, high: hi, mean: (lo + hi) / 2, sd: (hi - lo) / (2 * kk), k: kk };
 }
 
@@ -57,9 +66,6 @@ export function normalizeTargetPick(input: {
   if (sdRaw !== '' && (sd == null || !Number.isFinite(sd) || sd <= 0)) {
     return { error: 'invalid-sd', message: 'Độ lệch chuẩn phải là số lớn hơn 0.' };
   }
-  if ((sd == null || !Number.isFinite(sd)) && low != null && high != null && Number.isFinite(low) && Number.isFinite(high)) {
-    sd = (high - low) / (2 * k);
-  }
   if (sd == null || !Number.isFinite(sd) || sd <= 0) {
     return { error: 'missing-sd', message: 'Các xét nghiệm được chọn cần có SD, hoặc có đủ giới hạn dưới/trên để suy ra SD.' };
   }
@@ -67,15 +73,14 @@ export function normalizeTargetPick(input: {
 }
 
 
-/** Giá trị Mean/SD ĐÃ LƯU hiện trong ô nhập: thêm số 0 cho đủ `decimals` chữ số
- * thập phân như giới hạn dưới/trên (1.2 → "1.20" cạnh "1.10"), nhưng KHÔNG
- * làm tròn giá trị có nhiều chữ số hơn — ô này được lưu lại nguyên văn. */
+/** Bỏ đuôi sai số dấu phẩy động khi số khớp với độ chính xác đã cấu hình.
+ * Giữ các chữ số có nghĩa vượt cấu hình, nhất là khi SD rất nhỏ. */
 export function targetInputText(value: number | null | undefined, decimals: number): string {
   if (value == null || !Number.isFinite(value)) return '';
   const text = String(value);
   if (/e/i.test(text)) return text;
-  const places = (text.split('.')[1] || '').length;
-  return places >= decimals ? text : Number(value).toFixed(decimals);
+  const fixed = value.toFixed(decimals);
+  return Math.abs(value - Number(fixed)) <= Number.EPSILON * Math.abs(value) ? fixed : text;
 }
 
 
@@ -86,9 +91,13 @@ export function targetFieldSelector(field: TargetNumberField | 'use'): string {
 }
 
 /** Chỉ lấy dữ liệu từ cặp ô vừa chỉnh. Các ô tính tự động có thể đã làm tròn. */
-export function readTarget(row: HTMLElement): NormalizedTargetPick | TargetPickError | null {
-  const read = (field: TargetNumberField) => row.querySelector<HTMLInputElement>(targetFieldSelector(field))?.value.trim() || '';
+export function readTarget(row: HTMLElement, saved?: Partial<Record<TargetNumberField, number | null>>): NormalizedTargetPick | TargetPickError | null {
   const source = row.dataset.source;
+  const read = (field: TargetNumberField) => {
+    // Dòng chưa chỉnh giữ nguyên giá trị gốc khi lưu các dòng khác hoặc chuyển lô.
+    if (!source && saved?.[field] != null) return String(saved[field]);
+    return row.querySelector<HTMLInputElement>(targetFieldSelector(field))?.value.trim() || '';
+  };
   const meanRaw = source === 'limits' ? '' : read('mean');
   const sdRaw = source === 'limits' ? '' : read('sd');
   const lowRaw = source === 'target' ? '' : read('low');

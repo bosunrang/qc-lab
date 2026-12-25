@@ -1,9 +1,9 @@
 import { textKey } from './text-utils';
-import { roleLabel } from './page-roles';
-import { auditActionLabel, formatAuditDateTimeVN, formatAuditDetailVN } from './audit-format';
+import { auditActionLabel, auditRoleLabel, formatAuditDateTimeVN, formatAuditDetailVN } from './audit-format';
 import { isoLocalDate, validLocalDate } from './local-date';
 
 export interface ActivityLike {
+  userId?: string; clientId?: string;
   seq: number; ts: string; user: string; username: string; role: string;
   type: string; detail: string; target: string; prevHash: string; hash: string;
 }
@@ -28,19 +28,26 @@ function dateKeyOf(activity: ActivityLike): string {
 }
 
 /** Các trường tìm kiếm của một dòng nhật ký — cột cần có để so khớp. */
-export type ActivitySearchFields = Pick<ActivityLike, 'seq' | 'ts' | 'user' | 'username' | 'role' | 'type' | 'target' | 'detail'>;
+export type ActivitySearchFields = Pick<ActivityLike, 'seq' | 'ts' | 'user' | 'username' | 'role' | 'type' | 'target' | 'detail' | 'userId' | 'clientId'>;
 
 /** Chuỗi đem so khớp, đúng các giá trị người dùng thấy ở bảng Nhật ký (giờ
  * Việt Nam, nhãn vai trò), bỏ dấu. Main (`audit.query`) và hàm lọc thuần bên
  * dưới dùng chung để hai nơi không lệch nhau. */
 export function activitySearchText(activity: ActivitySearchFields, targetLabel = ''): string {
   const action = auditActionLabel(activity.type);
-  const detail = formatAuditDetailVN(activity.detail);
+  const detail = formatAuditDetailVN(activity.detail, activity.type);
   return textKey([
     activity.seq, formatAuditDateTimeVN(activity.ts), activity.user, activity.username,
-    roleLabel(activity.role), activity.type, activity.target, activity.detail,
+    auditRoleLabel(activity), activity.type, activity.target, activity.detail, activity.userId,
     action !== activity.type ? action : '', targetLabel, detail !== activity.detail ? detail : '',
   ].join(' '));
+}
+
+/** Tìm chính xác khi sao chép số dòng hoặc tên đăng nhập đã có tiền tố. */
+export function activityMatches(activity: ActivitySearchFields, text: string, targetLabel = ''): boolean {
+  if (/^#\d+$/.test(text)) return '#' + activity.seq === text;
+  if (text.startsWith('@') && text.length > 1) return textKey(activity.username) === text.slice(1);
+  return activitySearchText(activity, targetLabel).includes(text);
 }
 
 export function filterActivity(items: ActivityLike[], query: string, from: string, to: string): ActivityLike[] {
@@ -52,7 +59,7 @@ export function filterActivity(items: ActivityLike[], query: string, from: strin
     if (start && (!date || date < start)) return false;
     if (end && (!date || date > end)) return false;
     if (!text) return true;
-    return activitySearchText(activity).includes(text);
+    return activityMatches(activity, text);
   }).slice().reverse();
 }
 

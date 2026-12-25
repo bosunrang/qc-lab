@@ -11,7 +11,8 @@ import {
   validateUserCreate, validateUserUpdate, validateCapabilities, validateNewPassword, validateLoginInput, validateSetAvatar,
   type UserCreateInput, type UserUpdateInput, type LoginInput,
 } from '../domain/auth-validation';
-import { pageById, roleLabel, roleOf } from '../domain/page-roles';
+import { pageById, roleLabel, roleOf, userPageIds } from '../domain/page-roles';
+import { createEqaHandlers } from './eqa-handlers';
 import { parseUserCapabilities } from '../domain/capabilities';
 import { type Actor, type IpcResult, type PermissionDenied, writeAudit, withTransaction } from './shared';
 import { sha256Hex } from '../domain/sha256';
@@ -61,6 +62,13 @@ function parsePagePerms(value: string | null): string[] | null {
     return Array.isArray(parsed) ? parsed.map(String).filter(id => pageById(id)) : null;
   } catch { return null; }
 }
+
+function pageAssignment(role: string, pagePerms: string[] | null) {
+  const ids = userPageIds({ role, pagePerms });
+  return `${roleLabel(role)} · ${pagePerms === null ? 'mặc định theo vai trò' : 'chọn đích danh'} [${ids.join(', ')}]`;
+}
+
+class PendingAssignments extends Error {}
 
 function toPublicUser(row: UserRow): PublicUser {
   return {
@@ -112,7 +120,27 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
   function listUsers(actor: Actor): IpcResult<PublicUser[]> {
     if (actor.role !== 'admin') return forbidden();
     const rows = db.prepare('SELECT * FROM users ORDER BY username').all() as unknown as UserRow[];
-    return { ok: true, data: rows.map(toPublicUser) };
+    const assignments = pendingAssignments();
+    return { ok: true, data: rows.map(row => ({ ...toPublicUser(row), open_assignments: assignments.get(row.id) ?? [] })) };
+  }
+
+  /** Chỉ tên việc cần bàn giao, không trả nội dung hồ sơ cho thẻ Người dùng. */
+  function pendingAssignments() {
+    const byOwner = new Map<string, NonNullable<PublicUser['open_assignments']>>();
+    const add = (id: string, type: 'nce' | 'eqa', label: string) => {
+      if (!id) return;
+      const work = byOwner.get(id) ?? [];
+      work.push({ type, label });
+      byOwner.set(id, work);
+    };
+    const rows = db.prepare(`SELECT owner_user_id, nce_id, 0 AS action FROM nce_records WHERE status NOT IN ('closed','cancelled')
+      UNION ALL SELECT a.owner_user_id, n.nce_id, 1 FROM nce_actions a JOIN nce_records n ON n.id=a.nce_record_id
+      WHERE a.status='open' AND n.status NOT IN ('closed','cancelled') ORDER BY nce_id, action`).all() as { owner_user_id: string; nce_id: string; action: number }[];
+    for (const row of rows) add(row.owner_user_id, 'nce', `${row.action ? 'Hành động' : 'Hồ sơ'} ${row.nce_id}`);
+    for (const schedule of createEqaHandlers(db).listEqaSchedule()) {
+      if (schedule.status === 'planned' || schedule.status === 'overdue') add(schedule.assignee_id, 'eqa', `Ngoại kiểm ${schedule.program_name} · ${schedule.round}/${schedule.year}`);
+    }
+    return byOwner;
   }
 
   /** Chỉ dùng đúng 1 lần khi bảng `users` còn rỗng — tạo tài khoản quản trị
@@ -197,7 +225,7 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
   function saveCapabilities(tx: WriteTx, id: string, username: string, before: string[], after: string[]) {
     db.prepare('UPDATE users SET capabilities_json=? WHERE id=?').run(JSON.stringify(after), id);
     const list = (items: string[]) => (items.length ? items.join(', ') : 'không có quyền riêng');
-    tx.audit('Phân quyền nghiệp vụ', `"${username}": ${list(before)} → ${list(after)}`, username);
+    tx.audit('Phân quyền nghiệp vụ', `"${username}" (${id}) · ${list(before)} → ${list(after)}`, username);
   }
 
   const createUser = writeCommandAsync(db, 'createUser', adminOnly, async (w, input: { data: UserCreateInput }): Promise<IpcResult<PublicUser>> => {
@@ -213,7 +241,7 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     w.commit((tx) => {
       db.prepare('INSERT INTO users(id,username,name,initials,role,page_perms_json,pass_hash,active,must_change_password) VALUES (?,?,?,?,?,?,?,1,1)')
         .run(id, username, name, initials, role, JSON.stringify(pagePerms), passHash);
-      tx.audit('Thêm người dùng', `Tạo tài khoản "${username}": ${roleLabel(role)} · ${pagePerms.length} thẻ · yêu cầu đổi mật khẩu`, username);
+      tx.audit('Thêm người dùng', `Tạo tài khoản "${username}" (${id}) · ${pageAssignment(role, input.data.pagePerms == null ? null : pagePerms)} · yêu cầu đổi mật khẩu`, username);
       if (capabilities.length) saveCapabilities(tx, id, username, [], capabilities);
       tx.changed(['users']);
     });
@@ -248,18 +276,24 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     if (id === actor.userId && (pagePerms !== undefined || capabilities !== undefined || role !== existing.role)) {
       return { ok: false, error: { code: 'self-perms', message: 'Không thể tự sửa quyền của tài khoản đang đăng nhập. Hãy dùng tài khoản quản trị khác nếu cần thay đổi.' } };
     }
-    const permsText = pagePerms !== undefined ? ` · ${pagePerms.length} thẻ` : '';
+    const current = toPublicUser(existing);
+    checkEditVersion(input.expectedVersion, current.edit_version);
+    const beforePages = current.pagePerms;
+    const pagesChanged = pagePerms !== undefined && (beforePages === null || beforePages.length !== pagePerms.length || pagePerms.some(p => !beforePages.includes(p)));
+    const beforeCapabilities = [...current.capabilities].sort();
+    const capabilitiesChanged = capabilities !== undefined && beforeCapabilities.join() !== capabilities.join();
+    if (current.active === active && (toggleOnly || (name === existing.name && role === existing.role && !pagesChanged && !capabilitiesChanged))) return w.noChange(current);
+    const permsText = pagesChanged || role !== existing.role
+      ? `${pageAssignment(existing.role, beforePages)} → ${pageAssignment(role, pagesChanged ? pagePerms : beforePages)}`
+      : roleLabel(role);
     w.commit((tx) => {
       checkEditVersion(input.expectedVersion, getUser(id)?.edit_version);
       if (toggleOnly) db.prepare('UPDATE users SET active=? WHERE id=?').run(active ? 1 : 0, id);
       else db.prepare('UPDATE users SET name=?, initials=?, role=?, active=? WHERE id=?').run(name, initials, role, active ? 1 : 0, id);
       // `pagePerms` là field tuỳ chọn: thiếu field nghĩa là giữ nguyên, không phải xoá.
-      if (pagePerms !== undefined) db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(pagePerms), id);
-      tx.audit('Sửa người dùng', `Cập nhật "${existing.username}": ${existing.name !== name ? existing.name + " → " + name + " · " : ""}${roleLabel(role)}${permsText}, ${active ? 'hoạt động' : 'đã khoá'}`, existing.username);
-      if (capabilities !== undefined) {
-        const before = parseUserCapabilities(existing.capabilities_json).sort();
-        if (before.join() !== capabilities.join()) saveCapabilities(tx, id, existing.username, before, capabilities);
-      }
+      if (pagesChanged) db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(pagePerms), id);
+      tx.audit('Sửa người dùng', `Cập nhật "${existing.username}" (${id}) · ${existing.name !== name ? existing.name + " → " + name + " · " : ""}${permsText}, ${active ? 'hoạt động' : 'đã khoá'}`, existing.username);
+      if (capabilitiesChanged) saveCapabilities(tx, id, existing.username, beforeCapabilities, capabilities);
       tx.changed(['users']);
     });
     return { ok: true, data: toPublicUser(db.prepare('SELECT * FROM users WHERE id=?').get(id) as unknown as UserRow) };
@@ -371,7 +405,7 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
   });
 
 
-  const deleteUser = writeCommand(db, 'deleteUser', adminOnly, (w, input: { id: unknown }): IpcResult<{ id: string }> => {
+  const deleteUser = writeCommand(db, 'deleteUser', adminOnly, (w, input: { id: unknown; expectedVersion: unknown }): IpcResult<{ id: string }> => {
     const actor = w.actor;
     const id = String(input.id || '');
     const existing = db.prepare('SELECT * FROM users WHERE id=?').get(id) as UserRow | undefined;
@@ -382,11 +416,20 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     if (wouldRemoveLastActiveAdmin(db, id, 'viewer', false)) {
       return { ok: false, error: { code: 'last-admin', message: 'Phải còn ít nhất 1 quản trị viên đang hoạt động.' } };
     }
-    w.commit((tx) => {
-      db.prepare('DELETE FROM users WHERE id=?').run(id);
-      tx.audit('Xoá người dùng', `Xoá tài khoản "${existing.username}" (${roleLabel(existing.role)})`, existing.username);
-      tx.changed(['users']);
-    });
+    try {
+      w.commit((tx) => {
+        checkEditVersion(input.expectedVersion, getUser(id)?.edit_version);
+        // Việc được giao có thể đổi dù phiên bản tài khoản vẫn khớp.
+        const pending = pendingAssignments().get(id);
+        if (pending?.length) throw new PendingAssignments(`Cần bàn giao ${pending.length} việc trước khi xoá tài khoản. ${pending.map(item => item.label).join(' · ')}`);
+        db.prepare('DELETE FROM users WHERE id=?').run(id);
+        tx.audit('Xoá người dùng', `Xoá tài khoản "${existing.username}" (${id}) · ${roleLabel(existing.role)}`, existing.username);
+        tx.changed(['users']);
+      });
+    } catch (error) {
+      if (error instanceof PendingAssignments) return { ok: false, error: { code: 'pending-assignments', message: error.message } };
+      throw error;
+    }
     return { ok: true, data: { id } };
   });
 

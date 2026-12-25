@@ -3,6 +3,7 @@ import { confirmLock } from './helpers/confirm-lock.mjs';
 // (`docs/Lịch sử/APP-REVIEW-2026-11-10.md`, R01–R06). Các ca này giữ hành vi
 // đã chốt sau khi tái hiện lỗi và khắc phục.
 import assert from 'node:assert/strict';
+import { currentReviewKey } from './helpers/review-key.mjs';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
@@ -106,7 +107,7 @@ test('RC02: đổi một mức không đổi kết luận hay chữ ký của k�
   const f = qc(t);
   f.add(1, '2026-10-01', 105); f.add(2, '2026-10-01', 190);
   createIqcNce(createNceHandlers(f.db), admin, f.assay.id, { date: '2026-10-01', runId: '2026-10-01-1' });
-  must(f.report.signQcMonthlyReview({ data: { ym: '2026-10', conclusion: 'action', note: 'Cần khắc phục sự cố QC đã bị loại' } }, admin));
+  must(f.report.signQcMonthlyReview({ data: { ym: '2026-10', expectedReview: currentReviewKey(f.report, '2026-10'), conclusion: 'action', note: 'Cần khắc phục sự cố QC đã bị loại' } }, admin));
   must(confirmLock(f.report, { ym: '2026-10' }, admin));
   const before = f.report.getQcMonthlyReview('2026-10');
   const pointsBefore = f.report.queryReport({ testId: f.assay.id, from: '2026-10-01', to: '2026-10-01' });
@@ -209,14 +210,14 @@ test('R03: Panel không còn việc tồn thì tắt bình thường', (t) => {
 test('R04: số liệu đổi sau khi ký thì chữ ký cũ không còn dùng để khoá kỳ', (t) => {
   const f = qc(t);
   f.add(1, '2026-10-01', 100); f.add(2, '2026-10-01', 200);
-  must(f.report.signQcMonthlyReview({ data: { ym: '2026-10', conclusion: 'ok', note: '' } }, admin));
+  must(f.report.signQcMonthlyReview({ data: { ym: '2026-10', expectedReview: currentReviewKey(f.report, '2026-10'), conclusion: 'ok', note: '' } }, admin));
   assert.equal(f.report.getQcMonthlyReview('2026-10').signature_stale, false);
   f.add(1, '2026-10-02', 101); f.add(2, '2026-10-02', 201);
   assert.equal(f.report.getQcMonthlyReview('2026-10').signature_stale, true);
   const lock = f.report.lockPeriod({ data: { ym: '2026-10' } }, admin);
   assert.equal(lock.ok, false); assert.equal(lock.error.code, 'period-open-items');
   assert.match(lock.error.message, /cần ký lại/);
-  must(f.report.signQcMonthlyReview({ data: { ym: '2026-10', conclusion: 'ok', note: '' } }, admin));
+  must(f.report.signQcMonthlyReview({ data: { ym: '2026-10', expectedReview: currentReviewKey(f.report, '2026-10'), conclusion: 'ok', note: '' } }, admin));
   assert.equal(f.report.getQcMonthlyReview('2026-10').signature_stale, false);
   must(f.report.lockPeriod({ data: { ym: '2026-10' } }, admin));
 });

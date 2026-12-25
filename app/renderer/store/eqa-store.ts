@@ -2,7 +2,7 @@
 // để form hiện đúng lỗi của chính nó; không tự nạp lại sau khi ghi — main báo
 // `eqa_rounds` sau commit và trang nạp lại qua `useStoreInvalidation`.
 import { create } from 'zustand';
-import type { EqaImportInput, EqaInstrumentGridRow, EqaImportPreview, EqaProgramOption, EqaRoundRow, EqaRoundView, EqaScheduleInput, EqaScheduleRow, EqaSeriesView, IpcResult } from '../../shared/qc-api';
+import type { EqaImportInput, EqaInstrumentGridRow, EqaImportPreview, EqaProgramOption, EqaRoundRow, EqaRoundView, EqaScheduleInput, EqaScheduleRow, EqaSubmissionChange, EqaSeriesView, IpcResult } from '../../shared/qc-api';
 
 interface EqaState {
   rounds: EqaRoundRow[];
@@ -29,8 +29,8 @@ interface EqaState {
   importRound: (data: EqaImportInput) => Promise<IpcResult<EqaRoundView>>;
   cancel: (id: string, expectedVersion: number, reason: string) => Promise<IpcResult<EqaRoundView>>;
   saveSchedule: (data: EqaScheduleInput, id?: string) => Promise<IpcResult<EqaScheduleRow>>;
-  /** `true`/`false` cho cả đợt; danh sách máy = các máy đã nộp của đợt có khai máy. */
-  markSubmitted: (id: string, submitted: boolean | string[]) => Promise<IpcResult<EqaScheduleRow>>;
+  /** Lịch có máy chỉ gửi trạng thái đã thay đổi của từng máy. */
+  markSubmitted: (row: EqaScheduleRow, submitted: boolean | EqaSubmissionChange[]) => Promise<IpcResult<EqaScheduleRow>>;
   removeSchedule: (id: string) => Promise<IpcResult<{ id: string }>>;
 }
 
@@ -68,6 +68,7 @@ export const useEqaStore = create<EqaState>((set) => ({
   importRound: (data) => window.qcApi.importEqaRound({ data }),
   cancel: (id, expectedVersion, reason) => window.qcApi.cancelEqaRound({ data: { id, expectedVersion, reason } }),
   saveSchedule: (data, id) => window.qcApi.saveEqaSchedule({ ...(id ? { id } : {}), data }),
-  markSubmitted: (id, submitted) => window.qcApi.markEqaSubmitted({ data: Array.isArray(submitted) ? { id, instrumentIds: submitted } : { id, submitted } }),
+  markSubmitted: (row, submitted) => window.qcApi.markEqaSubmitted({ data: Array.isArray(submitted)
+    ? { id: row.id, changes: submitted } : { id: row.id, submitted, expectedSubmittedAt: row.submitted_at } }),
   removeSchedule: (id) => window.qcApi.removeEqaSchedule({ data: { id } }),
 }));

@@ -82,8 +82,11 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
     await editor.getByRole('button', { name: 'Sơ khởi', exact: true }).click();
     assert.equal(await editor.locator('[name=conclusion]').inputValue(), preliminaryText);
     await page.selectOption('#eqa-report-round', seed.other.id);
+    // Đợi đúng phiếu từ IPC trước khi kiểm tra nội dung nháp của từng đợt.
+    await paper.getByText(/ĐỢT 02/).first().waitFor();
     assert.equal(await editor.locator('[name=conclusion]').inputValue(), '');
     await page.selectOption('#eqa-report-round', seed.round.id);
+    await paper.getByText(/ĐỢT 01/).first().waitFor();
     assert.equal(await editor.locator('[name=conclusion]').inputValue(), preliminaryText);
     await page.getByRole('button', { name: 'Lịch', exact: true }).click();
     await page.getByRole('button', { name: 'Báo cáo', exact: true }).click();
@@ -150,6 +153,15 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
     assert.equal(await historyEditor.getByRole('button', { name: 'Ký xem xét', exact: true }).count(), 0);
     await preview.getByRole('button', { name: 'Trở về bản đang sửa', exact: true }).click();
     await editor.getByRole('button', { name: 'Phân tích', exact: true }).click();
+    assert.equal(await editor.locator('[name=conclusion]').inputValue(), analysisText);
+    // Phần phân tích được soạn khi sơ khởi chưa ký. Phải đối chiếu với
+    // chính lần ký vừa có trước khi ký tiếp hoặc xuất bản nháp.
+    const staleDraft = reports.getByRole('alert').filter({ hasText: 'Dữ liệu nguồn hoặc chữ ký đã thay đổi' });
+    await staleDraft.waitFor();
+    assert.ok(await editor.getByRole('button', { name: 'Ký xem xét', exact: true }).isDisabled());
+    for (const name of ['In / PDF', 'Xuất Word']) assert.ok(await preview.getByRole('button', { name, exact: true }).isDisabled());
+    await staleDraft.getByRole('button', { name: 'Giữ nội dung, dùng số liệu mới', exact: true }).click();
+    await staleDraft.waitFor({ state: 'hidden' });
     assert.equal(await editor.locator('[name=conclusion]').inputValue(), analysisText);
     await editor.getByLabel('Ngày nhận báo cáo', { exact: true }).fill(seed.today);
     await editor.getByLabel('Ngày nhận báo cáo', { exact: true }).press('Tab');
@@ -272,7 +284,7 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
         rows: input.rows.map((r, i) => i ? r : { ...r, result: 7.8, zProvider: 2.8 }) } });
       if (!result.ok) throw new Error(result.error.message);
     }, seed);
-    await reports.getByRole('alert').filter({ hasText: 'Dữ liệu nguồn đã thay đổi' }).waitFor();
+    await staleDraft.waitFor();
     assert.equal(await history.getByText('Căn cứ cũ', { exact: true }).count(), 2);
     await history.getByRole('button', { name: 'Xem xét phân tích', exact: true }).click();
     await preview.getByRole('status').getByText(/Căn cứ cũ/).waitFor();
@@ -303,12 +315,12 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
     await preview.getByRole('status').getByText('Chưa ký xem xét', { exact: true }).waitFor();
     assert.equal(await preview.getByRole('button', { name: 'Trở về bản đang sửa', exact: true }).count(), 0);
     await page.selectOption('#eqa-report-machine', seed.instrument.id);
-    await reports.getByRole('alert').filter({ hasText: 'Dữ liệu nguồn đã thay đổi' }).waitFor();
+    await staleDraft.waitFor();
     assert.equal(await editor.locator('[name=conclusion]').inputValue(), 'Nội dung cần giữ khi nguồn báo cáo được cập nhật.');
     assert(await editor.getByRole('button', { name: 'Ký xem xét', exact: true }).isDisabled());
     assert(await preview.getByRole('button', { name: 'In / PDF', exact: true }).isDisabled());
     await reports.getByRole('button', { name: 'Giữ nội dung, dùng số liệu mới', exact: true }).click();
-    await reports.getByRole('alert').filter({ hasText: 'Dữ liệu nguồn đã thay đổi' }).waitFor({ state: 'hidden' });
+    await staleDraft.waitFor({ state: 'hidden' });
     await editor.getByRole('button', { name: 'Bỏ thay đổi', exact: true }).click();
     await page.getByRole('dialog', { name: 'Bỏ bản nháp', exact: true }).getByRole('button', { name: 'Bỏ thay đổi', exact: true }).click();
     await preview.getByText('Cần xem xét lại', { exact: true }).waitFor();

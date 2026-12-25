@@ -81,6 +81,7 @@ export function reviewSnapshotKey(data: QcMonthlyReviewData, latestId?: string):
 
 /** Các trường của một dòng biên bản mà chữ ký xác nhận. */
 interface FingerprintRow {
+  instrument_id?: unknown; unit?: unknown; target_changed?: unknown;
   test_id?: unknown; level?: unknown; lot?: unknown; n?: unknown; accepted?: unknown; rejected?: unknown; unevaluated?: unknown;
   mean?: unknown; sd?: unknown; target_mean?: unknown; target_sd?: unknown; voided?: unknown; voided_rejected?: unknown;
 }
@@ -94,6 +95,7 @@ interface FingerprintRow {
 export function reviewDataFingerprint(summary: { rows?: readonly FingerprintRow[]; totals?: { rejected_runs?: unknown } } | null | undefined): string {
   const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? Number(value.toPrecision(12)) : null);
   const rows = (summary?.rows ?? []).map((row) => [
+    String(row.instrument_id ?? ''), String(row.unit ?? '').normalize('NFC'), !!row.target_changed,
     String(row.test_id ?? ''), num(row.level), String(row.lot ?? ''), num(row.n), num(row.accepted), num(row.rejected), num(row.unevaluated),
     num(row.mean), num(row.sd), num(row.target_mean), num(row.target_sd), num(row.voided), num(row.voided_rejected),
   ]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));

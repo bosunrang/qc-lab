@@ -9,7 +9,7 @@ import { initialsFromName } from '../../../main/domain/name-initials';
 import { handleSheetKeyDown } from '../../lib/entry-sheet-navigation';
 import { nextSharedRunId } from '../../lib/entry-run-id';
 import { VERDICT_LABEL, formatQcValue, pad2, runExcludedNote, vnDate, zText, type EntryColumn } from './shared';
-import type { PreviousLotSeries, QcPointView } from '../../../shared/qc-api';
+import type { Instrument, PreviousLotSeries, QcPointView } from '../../../shared/qc-api';
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
 
@@ -39,12 +39,13 @@ function indexByDay(points: QcPointView[]) {
 export type SheetJump = { testId: string; date?: string; level?: number; pointId?: string };
 
 export const EntrySheet = memo(function EntrySheet({
-  testId, testName, entryColumns, previousLotSeries, decimals, writable,
+  testId, testName, instrument, entryColumns, previousLotSeries, decimals, writable,
   jump, onJumpHandled,
   todayStr, viewYear, viewMonth, onPeriod, onCommitRun, onSaveNote,
 }: {
   testId: string;
   testName: string;
+  instrument: Instrument | undefined;
   entryColumns: EntryColumn[];
   previousLotSeries: PreviousLotSeries[];
   decimals: number;
@@ -59,6 +60,8 @@ export const EntrySheet = memo(function EntrySheet({
   onCommitRun: (column: EntryColumn, date: string, runId: string, raw: string) => Promise<{ saved: boolean; fieldError?: string }>;
   onSaveNote: (date: string, note: string) => void;
 }) {
+  // Ngừng máy chỉ chặn thêm kết quả, giữ quyền xem và ghi chú điểm cũ.
+  const canAddPoint = writable && instrument?.active === 1;
   // Ngày đã có điểm chỉ mở lần chạy bổ sung khi người dùng bấm "＋ Thêm".
   // Trạng thái mở này thuần UI,
   // khoá theo `mức|ngày`, không lưu xuống DB.
@@ -140,6 +143,9 @@ export const EntrySheet = memo(function EntrySheet({
           </div>
         </div>
       </div>
+      {instrument?.active !== 1 && <div className="alert warn qc-instrument-notice" role="status">
+        {instrument ? `Máy “${instrument.name}” đã ngừng hoạt động.` : 'Chưa xác định được máy xét nghiệm.'} Không thể nhập thêm kết quả QC.
+      </div>}
       <div className="qc-sheet-wrap" ref={sheetRef}>
         <table className="qc-sheet">
           <thead>
@@ -187,8 +193,8 @@ export const EntrySheet = memo(function EntrySheet({
                     // Mean/SD, nên không mở ô vô hạn cho mức đó.
                     const autoOpen = !!lastRun && (lastRun.runRejectedBy?.length ?? 0) > 0;
                     const extraOpen = extraRuns.has(slotKey) || autoOpen;
-                    const showInput = writable && (!runs.length || extraOpen);
-                    const showAddBtn = writable && runs.length > 0 && !extraOpen;
+                    const showInput = canAddPoint && (!runs.length || extraOpen);
+                    const showAddBtn = canAddPoint && runs.length > 0 && !extraOpen;
                     return (
                       <td key={column.key} ref={isTarget ? targetCell : null}
                         className={`num qc-run-cell${column.parallel ? ' qc-parallel-cell' : ''}`} data-has-qc={runs.length > 0 || undefined}>

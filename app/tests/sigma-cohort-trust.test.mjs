@@ -137,6 +137,38 @@ const savedLevel = (sigma, test) => sigma.listPeriods(test.id).find((p) => p.per
   assert.equal(savedLevel(sigma, test).cv, cohort.cv, 'CV phải tính lại từ nhóm thật');
 }
 
+// S01/S03: không tin CV dương gửi từ bảng cũ khi nhóm không có SD mẫu hợp lệ.
+for (const [value, n] of [[1.17, 30], [5.2, 30], [5.2, 1]]) {
+  const { db, sigma, test } = scenario(n);
+  db.prepare('UPDATE qc_points SET val=?, qc_mean=?, qc_sd=0.1').run(value, value);
+  const [cohort] = sigma.listCohorts(test.id, PERIOD, [1]);
+  assert.equal(cohort.cv, null);
+  assert.notEqual(cohort.status, 'eligible');
+  assert.match(cohort.issues[0], n === 1 ? /ít nhất 2 điểm/ : /không có biến thiên/);
+  const level = { level: 1, cv: 7.72e-14, biasEqa: 0, cvSource: 'iqc-cohort', sourceLot: 'L1',
+    cohortN: n, cohortStatus: 'eligible', cohortReviewed: true, cohortFingerprint: cohort.fingerprint };
+  assert.equal(save(sigma, test, level).error.code, 'cohort-cv-unavailable');
+  assert.deepEqual(sigma.listPeriods(test.id), []);
+  // Mô phỏng kỳ trên phiên bản cũ. Đọc cả hai chế độ không được tự sửa bản gốc.
+  const snapshot = JSON.stringify([{ ...level, cohortReview: { by: 'PXN', fingerprint: cohort.fingerprint } }]);
+  db.prepare('INSERT INTO sigma_data(id,test_id,period,tea,tea_source,lv_json) VALUES (?,?,?,10,?,?)')
+    .run(test.id + ':' + PERIOD, test.id, PERIOD, 'eflm', snapshot);
+  for (const mode of ['stored', 'operational']) {
+    const result = sigma.listPeriods(test.id, mode)[0].levels[0];
+    assert.equal(result.cvIssue, cohort.issues[0]);
+    assert.equal(result.cv, null);
+    assert.equal(result.sigma, null);
+    assert.equal(result.qualityDesign, null);
+  }
+  assert.equal(db.prepare('SELECT lv_json FROM sigma_data').get().lv_json, snapshot);
+  db.close();
+}
+{
+  const { db, sigma, test } = scenario(30);
+  db.prepare('UPDATE qc_points SET val=CASE id WHEN \'p1\' THEN 1.170000000001 ELSE 1.17 END, qc_mean=1.17, qc_sd=0.1').run();
+  assert.ok(sigma.listCohorts(test.id, PERIOD, [1])[0].cv > 0, 'không xoá biến thiên thật rất nhỏ');
+  db.close();
+}
 console.log('app: main tự dựng lại cohort IQC, không tin payload — tests passed');
 
 

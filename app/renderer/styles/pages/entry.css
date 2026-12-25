@@ -73,6 +73,7 @@ button.entry-tree-expand svg{transform:rotate(180deg);}
 
 /* ---- Bảng nhập QC (worksheet theo lịch tháng) ---- */
 .qc-sheet-panel{border:1px solid var(--surface-border);border-radius:var(--radius-md);background:var(--surface);overflow:hidden;}
+.qc-sheet-panel .qc-instrument-notice{margin:var(--panel-content-gap) var(--panel-padding);}
 .qc-sheet-heading{background:var(--table-title-bg);border-bottom:1px solid var(--surface-divider);color:var(--text-primary);display:grid;align-items:center;justify-content:space-between;gap:var(--toolbar-gap);min-height:var(--toolbar-h);padding:var(--panel-header-py) var(--panel-header-px);position:sticky;top:0;z-index:var(--z-sticky-head);grid-template-columns:minmax(180px,1fr) minmax(0,max-content);}
 .qc-sheet-title{display:flex;gap:var(--space-0-5);min-width:0;align-items:baseline;flex-wrap:wrap;column-gap:var(--space-2);row-gap:var(--space-0-5);}
 .qc-sheet-title span,.qc-sheet-title strong{font-size:var(--title-panel);font-weight:var(--title-panel-weight);}

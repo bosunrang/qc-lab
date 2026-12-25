@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { InventoryData, InventoryLineDraft } from '../../../shared/qc-api';
-import { availableStock, countLocks, movementBalances, stockAmount, stockKinds, stockLedger, validDay } from '../../../main/domain/inventory';
+import { countLocks, expiryDependencies, movementBalances, outgoingLots, selectedLotOnDay, stockAmount, stockKinds, stockLedger, validDay } from '../../../main/domain/inventory';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
 import { formError, type FormError } from '../../lib/field-error';
 import type { indexCatalog } from './catalog';
@@ -9,7 +9,7 @@ import { useAsyncAction } from '../../components/AsyncButton';
 import { DateField } from '../../components/DateField';
 import { Modal } from '../../components/Modal';
 import { SearchSelect, SuggestionField } from '../../components/SearchSelect';
-import { confirmDialog } from '../../state/dialog-store';
+import { confirmDialog, reasonDialog } from '../../state/dialog-store';
 import { date, qty } from './Shared';
 
 export type MovementStart = {
@@ -32,7 +32,7 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
   const [openedOn] = useState(data.today);
   const [itemId,setItemId] = useState(initial.line?.itemId || '');
   const [lot,setLot] = useState(initial.line?.lot ?? null);
-  const [expiry,setExpiry] = useState(initial.line?.expiry || '');
+  const [expiry,setExpiry] = useState<string | null>(null);
   const [quantity,setQuantity] = useState(initial.line?.quantity || '');
   const [note,setNote] = useState(initial.note || '');
   const { form, report, stale, review, requestId, revision } = useInventoryForm(data.revision);
@@ -52,9 +52,8 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
     }));
   },[disposal,products,ledger,data.items]);
   const balances = useMemo(() => valid ? movementBalances(ledger,day,edit?.lineId) : undefined,[ledger,day,valid,edit]);
-  const available = useMemo(() => outgoing && balances ? ledger.lots.filter(l => l.item_id === itemId &&
-    day > (locks.get(l.id)?.day ?? '') && (disposal ? balances.get(l.id)!.minimum : availableStock({ ...l,end:balances.get(l.id)!.minimum },day)) > 0)
-    : [],[outgoing,disposal,balances,ledger,itemId,day,locks]);
+  const available = useMemo(() => outgoing && balances ? outgoingLots(ledger,balances,itemId,day,disposal)
+    : [],[outgoing,disposal,balances,ledger,itemId,day]);
   // null là chưa chọn lô. Chuỗi rỗng là lô thực của mặt hàng không quản lý theo lô.
   const code = item?.track_lot ? (lot?.trim() ?? (outgoing ? available[0]?.lot : '')) || '' : '';
   const existing = data.lots.find(l => l.item_id === itemId && l.lot === code);
@@ -63,7 +62,10 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
   const balance = existing && balances?.get(existing.id);
   const { onHand = 0, before = 0, minimum = 0 } = balance ?? {};
   const allowed = available.some(l => l.lot === code);
-  const due = existing?.expiry ?? (item?.track_expiry && !outgoing ? expiry : '');
+  const dependencies = useMemo(() => !outgoing && existing && item?.track_expiry
+    ? expiryDependencies(data,existing.id,edit?.lineId) : [],[outgoing,existing,item,data,edit]);
+  const expiryLocked = outgoing || !item?.track_expiry || !!dependencies.length;
+  const due = (expiryLocked ? null : expiry) ?? existing?.expiry ?? '';
   const showStock = item && valid && (!item.track_lot || code);
   let amount = 0;
   let problem: FormError | null = null;
@@ -78,7 +80,7 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
       : formError(disposal ? 'Không còn lô có tồn để huỷ vào ngày đã chọn. Kiểm tra tồn và mốc kiểm kê.'
         : 'Không còn lô đủ điều kiện xuất vào ngày đã chọn. Kiểm tra tồn, hạn dùng và mốc kiểm kê.', 'stock-move-item');
   } else if (item && !outgoing && valid && due && due < day) {
-    problem = formError('Hạn dùng phải từ ngày nhập trở đi.', existing ? 'lot' : 'expiry');
+    problem = formError('Hạn dùng phải từ ngày nhập trở đi.', expiryLocked ? 'lot' : 'expiry');
   } else if (item && quantity.trim()) {
     try { amount = stockAmount(quantity, item.decimals); }
     catch (e) { problem = formError((e as Error).message, 'quantity'); }
@@ -90,7 +92,7 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
         (available.length > 1 ? '. Hãy giảm số lượng hoặc chọn lô khác.' : '.'), 'quantity');
   }
   function choose(id: string) {
-    setItemId(id); setLot(null); setExpiry(''); setQuantity(''); form.clear();
+    setItemId(id); setLot(null); setExpiry(null); setQuantity(''); form.clear();
     if (!id) return;
     const enterLot = !outgoing && data.items.find(i => i.id === id)?.track_lot;
     requestAnimationFrame(() => (enterLot ? lotInput : qtyInput).current?.focus());
@@ -124,7 +126,14 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
         });
         if (!keep) return;
       }
-      const line = {itemId,lot:code,expiry:due,quantity};
+      const line: InventoryLineDraft = {itemId,lot:code,expiry:due,quantity};
+      if (!outgoing && existing && due !== existing.expiry) {
+        const reason = await reasonDialog({title:'Xác nhận sửa hạn dùng',label:'Lý do sửa hạn dùng',minLength:1,
+          message:'Đổi hạn dùng lô ' + code + ' từ ' + date(existing.expiry) + ' sang ' + date(due) +
+            '? Lịch sử giữ lại hạn cũ và người sửa.',confirmLabel:'Sửa hạn và lưu'});
+        if (!reason) return;
+        line.expiryReason = reason;
+      }
       const result = edit ? await window.qcApi.saveInventoryAdmin({requestId,revision,
         draft:{kind:'editMovement',voucherId:edit.voucherId,lineId:edit.lineId,day,note,line},
       }) : await (disposal ? window.qcApi.saveInventoryAdmin : window.qcApi.saveInventory)({requestId,revision,expectedToday,
@@ -161,7 +170,10 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
           clearOnEdit value={itemId} options={options} onChange={choose} />
       </div>
       <DateField name="day" label="Ngày" value={day} disabled={edit?.multiple} onChange={value => {
-        if (day !== value && outgoing && !edit) setLot(null);
+        if (day !== value && outgoing && lot !== null && item?.track_lot && validDay(value) && value <= data.today) {
+          const nextBalances = movementBalances(ledger,value,edit?.lineId);
+          setLot(selectedLotOnDay(lot,outgoingLots(ledger,nextBalances,itemId,value,disposal)));
+        }
         setDay(value); form.clear();
       }} />
       {outgoing ? <label className="field">Số lô
@@ -171,8 +183,8 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
         </select>
       </label> : <SuggestionField name="lot" inputRef={lotInput} label="Số lô" disabled={!item?.track_lot}
         value={lot ?? ''} choices={lotChoices} placeholder={item && !item.track_lot ? 'Không chia lô' : 'Nhập hoặc chọn lô'}
-        onChange={next => { setLot(next); setExpiry(''); }} />}
-      <DateField name="expiry" label="Hạn dùng" value={due} disabled={outgoing || !item?.track_expiry || !!existing} onChange={value => { setExpiry(value); form.clear(); }} />
+        onChange={next => { setLot(next); setExpiry(null); }} />}
+      <DateField name="expiry" label="Hạn dùng" value={due} disabled={expiryLocked} onChange={value => { setExpiry(value); form.clear(); }} />
       <label className="field">Nhóm<input readOnly value={item?.category || '—'} /></label>
       <div className="field">
         <label htmlFor="stock-move-quantity">{quantityLabel}</label>
@@ -186,6 +198,7 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
       <label className="field">Số lượng tồn<input disabled value={showStock ? qty(onHand) : '—'} /></label>
       <label className="field stock-wide">{disposal ? 'Lý do huỷ' : 'Ghi chú'}<input name="note" value={note} disabled={edit?.multiple} maxLength={1000} placeholder={disposal ? 'Bắt buộc' : 'Không bắt buộc'} onKeyDown={continueOnEnter} onChange={e => setNote(e.target.value)} /></label>
     </div>
+    {!!dependencies.length && edit && <div className="hint">Hạn dùng đã khoá. Cần đối chiếu {dependencies.join(', ')}.</div>}
     {edit?.multiple && <div className="hint">Giữ nguyên ngày, ghi chú và các dòng khác.</div>}
     {stale && <p role="alert">Dữ liệu kho vừa thay đổi. Hãy kiểm tra lại số dư trước khi lưu.</p>}
     <FormErrorMessage rootRef={form.rootRef} error={form.error ?? problem} id={form.errorId} live={!form.error} />

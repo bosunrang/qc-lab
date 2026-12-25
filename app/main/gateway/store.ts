@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, openSync, closeSync } from 'node:fs';
 import * as path from 'node:path';
 import type { LisMessage, LisQueueRecord, LisResolved } from '../../shared/qc-api';
-import { decision, GatewayError, mapping, message, text, tokenDraft, type GatewayMapping, type GatewayRole } from './validation';
+import { decision, GatewayError, mapping, message, reservation, text, tokenDraft, type GatewayMapping, type GatewayRole } from './validation';
 
 export interface GatewayActor { id: string; role: GatewayRole; sourceId: string }
 /** CLI chạy tại máy chủ, quyền truy cập được hệ điều hành kiểm soát. */
@@ -126,7 +126,7 @@ export class GatewayStore {
       for (const item of items) {
         const id = randomUUID();
         this.db.prepare(`INSERT INTO gateway_mappings(id,source_id,analyzer_id,test_code,qc_level,qc_lot_code,mapping_json) VALUES(?,?,?,?,?,?,?)
-          ON CONFLICT(source_id,analyzer_id,test_code,qc_level,qc_lot_code) DO UPDATE SET mapping_json=excluded.mapping_json`)
+          ON CONFLICT(source_id,analyzer_id,test_code,qc_level,qc_lot_code) DO UPDATE SET id=excluded.id, mapping_json=excluded.mapping_json`)
           .run(id, item.sourceId, item.analyzerId, item.testCode, item.qcLevel, item.qcLotCode, JSON.stringify(item));
       }
       this.writeAudit(actor, 'save-mappings', '', { items });
@@ -140,19 +140,20 @@ export class GatewayStore {
   private resolve(row: MessageRow): LisResolved {
     if (row.resolved_json) return JSON.parse(row.resolved_json) as LisResolved;
     const msg = JSON.parse(row.message_json) as LisMessage;
-    const found = this.db.prepare(`SELECT mapping_json FROM gateway_mappings WHERE source_id=? AND analyzer_id=? AND test_code=? AND qc_level=? AND qc_lot_code=?`)
-      .get(row.source_id, msg.analyzerId, msg.testCode, msg.qcLevel, msg.qcLotCode!) as { mapping_json: string } | undefined;
+    const found = this.db.prepare(`SELECT id,mapping_json FROM gateway_mappings WHERE source_id=? AND analyzer_id=? AND test_code=? AND qc_level=? AND qc_lot_code=?`)
+      .get(row.source_id, msg.analyzerId, msg.testCode, msg.qcLevel, msg.qcLotCode!) as { id: string; mapping_json: string } | undefined;
     if (!found) return { ok: false, code: 'UNMAPPED', reason: 'Chưa có ánh xạ chính xác cho nguồn, máy, xét nghiệm, mức và lô QC.' };
     const item = JSON.parse(found.mapping_json) as GatewayMapping;
     if (!item.active) return { ok: false, code: 'MAPPING_DISABLED', reason: 'Ánh xạ đã được tắt; cần quản trị viên đối chiếu.' };
     if (msg.unit !== item.unit) return { ok: false, code: 'UNIT_MISMATCH', reason: `Đơn vị LIS (${msg.unit}) không khớp ánh xạ (${item.unit}); không tự quy đổi.` };
-    return { ok: true, code: 'RESOLVED', qclabTestId: item.qclabTestId, level: item.level, lot: item.lot, displayName: item.displayName };
+    return { ok: true, code: 'RESOLVED', mappingVersion: found.id, qclabTestId: item.qclabTestId, level: item.level, lot: item.lot, displayName: item.displayName };
   }
   private record(row: MessageRow): LisQueueRecord {
     // Mã Gateway ổn định, độc lập giữa các nguồn có cùng mã bản tin gốc.
     // `source` giữ khoá gốc để QC Lab chống nhận trùng khi Gateway được phục
     // hồi từ bản sao lưu cũ và cấp UUID mới cho cùng bản tin LIS.
     return { id: row.id, receivedAt: row.received_at, status: row.status,
+      ...(row.status === 'pending' && row.decision_json ? { reserved: true } : {}),
       message: { ...JSON.parse(row.message_json) as LisMessage, messageId: row.id }, resolved: this.resolve(row),
       source: { sourceId: row.source_id, messageId: row.source_message_id } };
   }
@@ -189,20 +190,62 @@ export class GatewayStore {
     } else rows = this.db.prepare('SELECT * FROM gateway_messages WHERE status=? ORDER BY received_at,id LIMIT ?').all(status, limit + 1) as unknown as MessageRow[];
     return { items: rows.slice(0, limit).map((row) => this.record(row)), nextCursor: rows.length > limit ? rows[limit - 1].id : null };
   }
-  decide(actor: GatewayActor, input: unknown): void {
+  private messageById(id: string): MessageRow {
+    const row = this.db.prepare('SELECT * FROM gateway_messages WHERE id=?').get(id) as unknown as MessageRow | undefined;
+    if (!row) throw new GatewayError(404, 'missing-message', 'Không tìm thấy bản tin Gateway.');
+    return row;
+  }
+
+  /** Trong lúc pending, hai cột ảnh chụp giữ ánh xạ và mã máy đang nhận.
+   * Không tự hết hạn vì QC Lab có thể đã ghi điểm trước lúc mất kết nối. */
+  reserve(actor: GatewayActor, input: unknown, release = false): LisQueueRecord {
     this.authorize(actor, ['app', 'admin']);
-    const data = decision(input);
-    this.transaction(() => {
-      const row = this.db.prepare('SELECT * FROM gateway_messages WHERE id=?').get(data.messageId) as unknown as MessageRow | undefined;
-      if (!row) throw new GatewayError(404, 'missing-message', 'Không tìm thấy bản tin Gateway.');
-      if (row.status === data.status) return;
-      if (row.status !== 'pending') throw new GatewayError(409, 'decision-conflict', 'Bản tin đã được nhận hoặc bỏ; không được đổi quyết định.');
-      // Xác nhận lại phải hoạt động cả khi ánh xạ đã đổi sau lúc QC Lab lưu điểm.
-      this.db.prepare('UPDATE gateway_messages SET status=?,resolved_json=?,decision_json=? WHERE id=?')
-        .run(data.status, JSON.stringify(this.resolve(row)), JSON.stringify({ ...data, decidedAt: stamp(), tokenId: actor.id }), row.id);
-      this.writeAudit(actor, 'decide-qc', row.id, data);
+    const { messageId, owner, mappingVersion } = reservation(input);
+    const result = this.transaction(() => {
+      const row = this.messageById(messageId);
+      if (row.status !== 'pending') throw new GatewayError(409, 'decision-conflict', 'Gateway đã xử lý bản tin này. Cần đối chiếu lại.');
+      if (row.decision_json && JSON.parse(row.decision_json).owner !== owner) {
+        throw new GatewayError(409, 'reserved', 'Một máy khác đang nhận bản tin này.');
+      }
+      const resolved = this.resolve(row);
+      if (!resolved.ok || resolved.mappingVersion !== mappingVersion) throw new GatewayError(409, 'mapping-changed', 'Ánh xạ đã đổi. Hãy làm mới và đối chiếu lại.');
+      if (!!row.decision_json === release) {
+        const decision = release ? null : JSON.stringify({ owner, reservedAt: stamp() });
+        this.db.prepare('UPDATE gateway_messages SET resolved_json=?,decision_json=? WHERE id=?')
+          .run(release ? null : JSON.stringify(resolved), decision, messageId);
+        this.writeAudit(actor, release ? 'release-qc' : 'reserve-qc', messageId, { mappingVersion, resolved });
+      }
+      return this.record(this.messageById(messageId));
     });
     this.notifyChanged();
+    return result;
+  }
+
+  decide(actor: GatewayActor, input: unknown): LisQueueRecord {
+    this.authorize(actor, ['app', 'admin']);
+    const { owner, ...data } = decision(input);
+    const result = this.transaction(() => {
+      const row = this.messageById(data.messageId);
+      if ((data.sourceId && data.sourceId !== row.source_id) || (data.sourceMessageId && data.sourceMessageId !== row.source_message_id)) {
+        throw new GatewayError(409, 'source-conflict', 'Nguồn hoặc mã gốc của bản tin đã thay đổi. Cần đối chiếu lại.');
+      }
+      const resolved = this.resolve(row);
+      if (data.mappingVersion && resolved.mappingVersion !== data.mappingVersion) {
+        throw new GatewayError(409, 'mapping-changed', 'Phiên bản ánh xạ không khớp. Cần đối chiếu lại.');
+      }
+      if (row.status === data.status) return this.record(row);
+      if (row.status !== 'pending') throw new GatewayError(409, 'decision-conflict', 'Bản tin đã được nhận hoặc bỏ; không được đổi quyết định.');
+      if (row.decision_json && (data.status !== 'imported' || JSON.parse(row.decision_json).owner !== owner || !data.mappingVersion)) {
+        throw new GatewayError(409, 'reserved', 'QC Lab đang nhận bản tin này. Không thể thay đổi quyết định.');
+      }
+      // Ưu tiên ảnh chụp lúc giữ bản tin dù ánh xạ hiện tại đã tắt hoặc đổi.
+      this.db.prepare('UPDATE gateway_messages SET status=?,resolved_json=?,decision_json=? WHERE id=?')
+        .run(data.status, JSON.stringify(resolved), JSON.stringify({ ...data, decidedAt: stamp(), tokenId: actor.id }), row.id);
+      this.writeAudit(actor, 'decide-qc', row.id, { ...data, resolved });
+      return this.record(this.messageById(row.id));
+    });
+    this.notifyChanged();
+    return result;
   }
   audit(actor: GatewayActor, after: number, limit: number) {
     this.authorize(actor, ['admin']);

@@ -9,7 +9,7 @@ export function runKeyOf(run: NceRunKey): string { return qcRunKey({ date: run.d
 /** Âm khi `a` chạy trước `b` — cùng thứ tự với chuỗi điểm QC ở Westgard. */
 export function compareRun(a: NceRunKey, b: NceRunKey): number { return compareQcRunKey(runKeyOf(a), runKeyOf(b)); }
 
-export function sameRun(a: NceRunKey, b: NceRunKey): boolean { return compareRun(a, b) === 0; }
+export function sameRun(a: NceRunKey, b: NceRunKey): boolean { return a.date === b.date && a.runId === b.runId; }
 
 /** "12/10/2026 · lần 3" — dùng trong thông báo lỗi và tóm tắt hồ sơ. */
 export function runLabel(run: NceRunKey): string {

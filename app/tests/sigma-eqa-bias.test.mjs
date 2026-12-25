@@ -83,6 +83,35 @@ function fixture() {
   return { db, c, eqa, sigma, nce, machine, assay, imported, importRound, view, rounds, save, keep, conclude, stored };
 }
 
+test('SB-4: bản sao PDF đã nhập trước cập nhật chỉ tính một lần, giữ đủ mẫu cùng tệp gốc', t => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  const row = sample => ({ code: 'GLUC', instrument: f.machine.name, sample, unit: 'mmol/L',
+    result: 5.2, assigned: 5, sigmaP: .05, zProvider: 4, peer: {} });
+  f.importRound({ rows: [row('M2'), row('M3')] });
+  f.importRound({ rows: [row('M4')] });
+  assert.equal(f.view().n, 4, 'Số đo như nhau không đủ để kết luận trùng');
+  const before = must(f.save(f.rounds(f.view())));
+  const saved = f.stored();
+  // Mô phỏng lịch sử cũ trên CSDL trong bộ nhớ. Tệp thứ hai có hai mẫu,
+  // sau đó người dùng chọn lại chính tệp ấy và đổi mã thành M4.
+  const events = f.db.prepare("SELECT id,payload_json FROM eqa_decisions WHERE type IN ('import','append') ORDER BY rowid").all();
+  assert.equal(events.length, 3);
+  for (const [i, event] of events.entries()) {
+    const payload = JSON.parse(event.payload_json);
+    for (const source of payload.sampleSources) source.sha256 = (i === 0 ? 'a' : 'b').repeat(64);
+    f.db.prepare('UPDATE eqa_decisions SET payload_json=? WHERE id=?').run(JSON.stringify(payload), event.id);
+  }
+  const selected = f.view();
+  assert.equal(selected.n, 3);
+  assert.deepEqual(selected.excluded.map(r => r.reason), ['repeated-pdf']);
+  assert.match(selected.excluded[0].label, /M4/);
+  assert.deepEqual(f.stored(), saved, 'Xem lại nguồn không thay kỳ đã lưu');
+  assert.equal(f.save(before.levels[0].eqaRounds).error.code, 'invalid-eqa-selection');
+  assert.deepEqual(f.stored(), saved);
+  assert.equal(must(f.save(f.rounds(selected))).levels[0].eqaRounds.length, 3);
+});
+
 test('SB-3 cập nhật: đúng 3 tháng lịch ở tháng nhuận và các ngày biên', () => {
   for (const [period, start, end, before, after] of [
     ['2024-02', '2023-12-01', '2024-02-29', '2023-11-30', '2024-03-01'],
@@ -156,13 +185,54 @@ test('SB-4b: Bias chung chỉ từ ngoại kiểm; vòng nhập tay lưu riêng 
     assert.ok(shared.levels.every((l) => l.eqaRounds.length === rounds.length), 'Bias chung áp cho mọi mức');
     // Vòng nhập tay ở mức 2 chỉ đổi mức 2, mức 1 giữ mẫu ngoại kiểm.
     const keep1 = shared.levels.find((l) => l.level === 1).eqaRounds;
-    const perLevel = must(f.sigma.savePeriod({ testId: f.assay.id, period: '2026-09', tea: 10, expectedRevision: shared.revision, levels: [{ level: 1, cv: 2, eqaRounds: keep1 }, { level: 2, cv: 3, eqaRounds: [manual] }] }, admin));
+    const perLevel = must(f.sigma.savePeriod({ testId: f.assay.id, period: '2026-09', tea: 10, expectedRevision: shared.revision, levels: [{ level: 1, cv: 2, eqaRounds: keep1 }, { level: 2, cv: 3, eqaRounds: [manual], replaceEqaWithManual: true }] }, admin));
     assert.deepEqual(perLevel.levels.find((l) => l.level === 1).eqaRounds, keep1);
     assert.deepEqual(perLevel.levels.find((l) => l.level === 2).eqaRounds.map((r) => r.eqaResultId), [undefined]);
     // Thêm mẫu ngoại kiểm lẻ vào một mức, hoặc trộn với vòng tay trong một mức: bị chặn.
     assert.equal(f.sigma.savePeriod({ testId: f.assay.id, period: '2026-09', tea: 10, expectedRevision: perLevel.revision, levels: [{ level: 1, cv: 2, eqaRounds: keep1 }, { level: 2, cv: 3, eqaRounds: rounds }] }, admin).error.code, 'eqa-shared-only');
     assert.equal(f.sigma.savePeriod({ testId: f.assay.id, period: '2026-09', tea: 10, expectedRevision: perLevel.revision, levels: [{ level: 1, cv: 2, eqaRounds: [...keep1, manual] }, { level: 2, cv: 3, eqaRounds: [manual] }] }, admin).error.code, 'eqa-mixed');
   } finally { f.db.close(); }
+});
+
+test('S05–S06: giữ đủ bộ mẫu ngoại kiểm từng mức và không kéo mẫu theo khi đổi kỳ', t => {
+  const f = fixture(); t.after(() => f.db.close());
+  f.importRound({ round: 'ĐỢT 09B', date: '2026-09-20', rows: [
+    { code: 'GLUC', instrument: f.machine.name, sample: 'M2', unit: 'mmol/L', result: 5, assigned: 5, sigmaP: .05, zProvider: 0, peer: {} },
+  ] });
+  const rounds = f.rounds(f.view());
+  assert.equal(rounds.length, 2);
+  const saved = must(f.save(rounds, { eqaWindowMonths: 1 }));
+  assert.equal(saved.levels[0].biasEqa, 2);
+  assert.equal(saved.levels[0].sigma.sigma, 4);
+  const before = f.stored();
+  const single = rounds.filter(r => r.lab === 5);
+  assert.equal(f.keep(single).error.code, 'eqa-snapshot-incomplete');
+  assert.equal(f.keep([]).error.code, 'eqa-snapshot-incomplete');
+  assert.equal(f.keep([], { levels: [{ level: 1, cv: 2, eqaRounds: single, replaceEqaWithManual: true }] }).error.code, 'eqa-snapshot-incomplete');
+  assert.equal(f.keep([], { levels: [{ level: 2, cv: 2 }] }).error.code, 'eqa-level-missing');
+  assert.equal(f.sigma.renamePeriod({ id: saved.id, period: '2026-08', expectedRevision: saved.revision }, admin).error.code, 'eqa-period-fixed');
+  assert.deepEqual(f.stored(), before);
+  const kept = must(f.keep(rounds, { levels: [{ level: 1, cv: 2.5, uCal: .1, eqaRounds: [...rounds].reverse() }] }));
+  assert.equal(kept.levels[0].eqaWindowMonths, 1);
+  assert.deepEqual(kept.levels[0].eqaRounds, saved.levels[0].eqaRounds);
+  const manual = must(f.keep([], { levels: [{ level: 1, cv: 2, biasEqa: 0, replaceEqaWithManual: true }] }));
+  assert.deepEqual(manual.levels[0].eqaRounds, []);
+  assert.equal(manual.levels[0].eqaWindowMonths, undefined);
+  assert.equal(must(f.sigma.renamePeriod({ id: manual.id, period: '2026-08', expectedRevision: manual.revision }, admin)).period, '2026-08');
+});
+
+test('S07: lưu nguyên Mean mục tiêu bằng 0, cho tính riêng M2 và không tính cho M1', t => {
+  const f = fixture(); t.after(() => f.db.close());
+  const levels = [{ level: 1, targetMean: 0, biasEqa: 0 }, { level: 2, targetMean: 15, cv: 2, biasEqa: 0 }];
+  const saved = must(f.save([], { levels }));
+  assert.equal(saved.levels[0].targetMean, 0);
+  assert.match(saved.levels[0].cvIssue, /Mean mục tiêu bằng 0/);
+  assert.equal(saved.levels[0].sigma, null);
+  assert.equal(saved.levels[0].qualityDesign, null);
+  assert.equal(saved.levels[1].sigma.sigma, 5);
+  assert.equal(f.save([], { levels: [{ ...levels[0], cv: 2 }, levels[1]] }).error.code, 'zero-target-cv');
+  assert.equal(f.save([], { levels: [{ level: 1, cv: 2 }, levels[1]] }).error.code, 'zero-target-cv');
+  assert.equal(f.sigma.listPeriods(f.assay.id, 'operational')[0].levels[0].targetMean, 0);
 });
 
 test('SB-5: hồ sơ đổi sang "chưa xác định" giữ nhóm cũ trong CSDL nhưng không còn loại mẫu', () => {

@@ -316,7 +316,7 @@ test('ca 7: nhập lại cần lý do và tạo phiên bản mới, giữ phiên
   assert.equal(again.existing.version, 1);
   assert.equal(eqa.importEqaRound(draft({ rows: ROWS.slice(0, 1) }), admin).error.code, 'replace-reason');
   assert.equal(eqa.importEqaRound(draft({ rows: ROWS.slice(0, 1), replaceReason: 'Bỏ dòng AST nhập nhầm', expectedVersion: 99 }), admin).error.code, 'stale');
-  const second = must(eqa.importEqaRound(draft({ rows: ROWS.slice(0, 1), replaceReason: 'Bỏ dòng AST nhập nhầm', expectedVersion: first.round.row_version }), admin), 'nhập lại');
+  const second = must(eqa.importEqaRound(draft({ rows: ROWS.slice(0, 1), replaceReason: 'Bỏ dòng AST nhập nhầm', expectedVersion: first.round.row_version, expectedMappingFingerprint: again.mapping_fingerprint }), admin), 'nhập lại');
   assert.deepEqual([second.round.version, second.round.total], [2, 1]);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM eqa_results WHERE round_id=?').get(second.round.id).n, 3, 'kết quả phiên bản 1 vẫn còn');
   assert.deepEqual(second.decisions.map((d) => d.type), ['reimport', 'import'], 'lịch sử mới nhất nằm trên cùng');
@@ -354,7 +354,7 @@ test('báo cáo PDF từng máy: nhận chương trình theo mã, bổ sung máy
   const again = must(eqa.previewEqaImport(pdf({ rows: corrected })), 'xem trước lần 2');
   assert.deepEqual([again.existing.replaces, again.existing.needs_reason], [['DxC700 (mẫu M1)'], true]);
   assert.equal(eqa.importEqaRound(pdf({ rows: corrected }), admin).error.code, 'replace-reason');
-  const replaced = must(eqa.importEqaRound(pdf({ rows: corrected, replaceReason: 'Trung tâm gửi lại báo cáo đã sửa', expectedVersion: appended.round.row_version }), admin), 'nhập lại DxC700');
+  const replaced = must(eqa.importEqaRound(pdf({ rows: corrected, replaceReason: 'Trung tâm gửi lại báo cáo đã sửa', expectedVersion: appended.round.row_version, expectedMappingFingerprint: again.mapping_fingerprint }), admin), 'nhập lại DxC700');
   assert.deepEqual([replaced.round.version, replaced.round.total], [3, 4]);
   assert.deepEqual(replaced.results.filter((r) => r.instrument_name === 'AU5800').map((r) => r.result), [55, 31]);
   assert.equal(replaced.decisions[0].type, 'reimport');

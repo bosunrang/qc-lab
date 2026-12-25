@@ -2,6 +2,7 @@
 // bị loại chưa có hồ sơ NCE hoặc hồ sơ NCE chưa đóng phải được xác nhận, và
 // danh sách việc còn tồn được ghi vào nhật ký.
 import assert from 'node:assert/strict';
+import { currentReviewKey } from './helpers/review-key.mjs';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { must } from './helpers/nce-flow.mjs';
@@ -46,12 +47,12 @@ test('khoá kỳ còn lần chạy bị loại: phải xác nhận, nhật ký g
 
   // Kỳ chưa có biên bản xem xét tháng cũng là việc còn tồn (GV4 mục 2).
   assert.match(report.lockPeriod({ data: { ym: '2026-09' } }, actor).error?.message || '', /chưa có biên bản xem xét QC tháng/);
-  must(report.signQcMonthlyReview({ data: { ym: '2026-09', conclusion: 'ok' } }, actor), 'ký xem xét 09');
+  must(report.signQcMonthlyReview({ data: { ym: '2026-09', expectedReview: currentReviewKey(report, '2026-09'), conclusion: 'ok' } }, actor), 'ký xem xét 09');
   assert.equal(report.lockPeriod({ data: { ym: '2026-09' } }, actor).ok, true, 'kỳ không còn tồn thì khoá ngay');
 
   const blocked = report.lockPeriod({ data: { ym: '2026-10' } }, actor);
   assert.equal(blocked.error?.code, 'period-open-items');
-  assert.match(blocked.error.message, /1 lần chạy bị loại chưa có hồ sơ NCE \(Glucose 05\/10\/2026 lần 2026-10-05-1\)/);
+  assert.match(blocked.error.message, /1 lần chạy bị loại chưa có hồ sơ NCE \(Máy A · Glucose 05\/10\/2026 lần 2026-10-05-1\)/);
   assert.equal(report.isPeriodLocked('2026-10'), false);
 
   db.prepare("INSERT INTO nce_records(id,nce_id,source,test_id,detected_at,status,error_class) VALUES ('added','NCE-QA','iqc',?,'2026-10-08','open','RE')").run(t.id);

@@ -45,7 +45,7 @@ function journalView(data: InventoryData, entries: Movement[], archive: Movement
     if (replaced.has(v.id)) return 'Đã thay thế';
     if (archived.has(v.id)) return v.kind === 'count' ? 'Đã huỷ chốt' : v.kind === 'dispose' ? 'Đã huỷ phiếu' : 'Đã xoá';
     if (reversed.has(v.id)) return 'Đã đảo';
-    return v.correction ? 'Đề nghị sửa' : '';
+    return v.correction ? 'Đề nghị sửa' : v.correction_result ? 'Đã xử lý đề nghị' : '';
   }
   // Chỉ tra phiếu cũ khi tìm đúng số phiếu hoặc trạng thái, tránh lẫn vào giao dịch đang có hiệu lực.
   const term = normalizeSearchText(query);

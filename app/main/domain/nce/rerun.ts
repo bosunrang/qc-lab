@@ -27,6 +27,7 @@ export interface NceRerunInput {
   notBeforeDate?: string;
   /** Lần chạy bị loại sau lần khởi đầu, trước lần rerun, chưa thuộc hồ sơ nào. */
   unattachedFailures?: readonly NceRunKey[];
+  alreadyCut?: boolean;
 }
 
 export interface NceRerunResult {
@@ -36,7 +37,24 @@ export interface NceRerunResult {
   lotChangedLevels: number[];
 }
 
-function activePoints(snapshot: NceRunSnapshot): NceRunPoint[] { return snapshot.points.filter((point) => !point.voided); }
+/** Ảnh chụp cũ không đánh dấu lô ngoài luồng. Dùng ngữ cảnh của điểm
+ * đã đánh giá để giữ cả điểm chưa biết Mean/SD trong cùng lần chạy. */
+export function nceRunMembers(snapshot: NceRunSnapshot): NceRunPoint[] {
+  const contexts = new Set(snapshot.points.filter(p => p.verdict !== 'none').map(p => p.runContext));
+  return snapshot.points.filter(p => p.inScope ?? (!contexts.size || contexts.has(p.runContext)));
+}
+
+/** Đối chiếu bằng chứng theo cả lần chạy. Mức đạt hoặc cảnh báo chỉ bị
+ * loại theo mức khác trong đúng luồng, không ghép hai lô song song. */
+export function nceRejectedRunMembers(snapshot: NceRunSnapshot) {
+  const active = nceRunMembers(snapshot).filter(p => !p.voided && p.verdict !== 'none');
+  const direct = active.filter(p => p.verdict === 'rej');
+  return active.flatMap(point => {
+    const runRejectedBy = direct.filter(p => p.runContext === point.runContext).map(p => p.level);
+    return runRejectedBy.length ? [{ point, runRejectedBy }] : [];
+  });
+}
+
 const levelList = (levels: readonly number[]) => levels.map((l) => `M${l}`).join(', ');
 
 export function checkNceRerun(input: NceRerunInput): NceRerunResult {
@@ -60,17 +78,22 @@ export function checkNceRerun(input: NceRerunInput): NceRerunResult {
   // nằm trong hồ sơ (và buộc tầng CAPA), không được bỏ ngoài rồi cho chạy lại.
   const unattached = (input.unattachedFailures ?? []).filter((run) => compareRun(run, candidate) < 0).sort(compareRun);
   if (unattached.length) {
-    add('rerun-unattached-failure', `Lần chạy ${unattached.map(runLabel).join('; ')} bị loại sau lần khởi đầu nhưng chưa gắn vào hồ sơ: gắn vào hồ sơ này từ hàng chờ trước khi cho hoạt động trở lại.`);
+    const next = input.alreadyCut ? 'Nếu đang chờ duyệt, trả hồ sơ về bước xử lý trước. Gắn lần chạy từ hàng chờ rồi đánh giá lại.'
+      : 'Gắn vào hồ sơ này từ hàng chờ trước khi cho hoạt động trở lại.';
+    add('rerun-unattached-failure', `Lần chạy ${unattached.map(runLabel).join('; ')} bị loại sau lần khởi đầu nhưng chưa gắn vào hồ sơ. ${next}`);
   }
 
   const failurePointIds = new Set(failures.flatMap((run) => run.points.map((point) => point.pointId)));
   if (candidate.points.some((point) => failurePointIds.has(point.pointId))) add('rerun-is-failure', 'Không dùng điểm QC gây sự cố làm bằng chứng rerun.');
 
-  const active = activePoints(candidate);
+  const active = nceRunMembers(candidate).filter(point => !point.voided);
+  const triggerPoints = trigger ? nceRunMembers(trigger) : [];
+  const contexts = new Set(active.filter(point => point.verdict !== 'none').map(point => point.runContext ?? ''));
+  if (contexts.size > 1) add('rerun-mixed-context', 'Các mức QC thuộc những lần chạy độc lập trùng ngày và mã. Chọn một lần chạy có đủ mức trong cùng nhóm lô.');
   const byLevel = new Map(active.map((point) => [point.level, point]));
   // Đủ mọi mức có mặt trong lần chạy khởi đầu, kể cả điểm sau đó bị huỷ: mức
   // đó đã được chạy khi sự cố xảy ra nên phải được chạy lại.
-  const requiredLevels = [...new Set(input.requiredLevels ?? trigger?.points.map((point) => point.level) ?? [])].sort((a, b) => a - b);
+  const requiredLevels = [...new Set(input.requiredLevels ?? triggerPoints.map(point => point.level))].sort((a, b) => a - b);
   if (!requiredLevels.length) add('rerun-no-levels', 'Chưa xác định được các mức QC phải chạy lại.');
   const missingLevels = requiredLevels.filter((level) => !byLevel.has(level));
   if (missingLevels.length) add('rerun-missing-level', `Lần chạy rerun thiếu mức ${levelList(missingLevels)} (điểm chưa nhập hoặc đã huỷ).`);
@@ -80,7 +103,7 @@ export function checkNceRerun(input: NceRerunInput): NceRerunResult {
   const unassessed = active.filter((point) => point.verdict === 'none').map((point) => point.level);
   if (unassessed.length) add('rerun-unassessed', `Mức ${levelList(unassessed)} chưa có Mean/SD hợp lệ nên không đánh giá được lần rerun.`);
 
-  const triggerLot = new Map((trigger?.points ?? []).map((point) => [point.level, point.lot]));
+  const triggerLot = new Map(triggerPoints.map((point) => [point.level, point.lot]));
   const lotChangedLevels = active.filter((point) => triggerLot.has(point.level) && triggerLot.get(point.level) !== point.lot).map((point) => point.level);
   if (lotChangedLevels.length && textLength(input.lotChangeNote) < 10) {
     add('rerun-lot-change', `Lần rerun dùng lô QC khác ở mức ${levelList(lotChangedLevels)}; phải giải thích (ít nhất 10 ký tự).`);

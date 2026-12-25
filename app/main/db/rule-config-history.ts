@@ -97,9 +97,34 @@ export function ruleVersionIndexOf(versions: readonly RuleConfigVersion[], runEn
   return 0;
 }
 
-/** Thứ tự nhập của từng lần chạy của một xét nghiệm (khoá `qcRunKey`): thứ tự
- * của điểm nhập đầu tiên, kể cả điểm đã huỷ. */
-export function runEntrySeqs(db: Db, testId: string): Map<string, number> {
-  const rows = db.prepare('SELECT date, run_id, MIN(entry_seq) AS seq FROM qc_points WHERE test_id=? GROUP BY date, run_id').all(testId) as { date: string; run_id: string; seq: number }[];
-  return new Map(rows.map((row) => [qcRunKey({ date: row.date, runId: row.run_id }), Number(row.seq)]));
+interface RunEntrySnapshot { seq: number; levelCount: number }
+
+/** Điểm nhập đầu tiên chốt phiên bản luật và số mức, kể cả khi đã huỷ.
+ * Cùng mã lần chạy, luồng song song có thể bắt đầu sau một lần đổi luật.
+ * Nếu chỉ biết ngày và mã thì giữ cách chọn điểm đầu tiên như dữ liệu cũ. */
+export function runEntrySnapshots(db: Db, testId: string) {
+  const columns = new Set(db.prepare('PRAGMA table_info(qc_points)').all().map(row => row.name));
+  const byRun = new Map<string, RunEntrySnapshot>();
+  const byContext = new Map<string, Map<string, RunEntrySnapshot>>();
+  if (columns.has('entry_seq')) {
+    const context = columns.has('run_context') ? 'run_context' : "''";
+    const count = columns.has('run_level_count') ? 'MAX(run_level_count)' : '0';
+    const rows = db.prepare(`SELECT date, run_id, ${context} AS ctx, MIN(entry_seq) AS seq, ${count} AS level_count
+      FROM qc_points WHERE test_id=? GROUP BY date, run_id, ctx`).all(testId);
+    for (const row of rows) {
+      const key = qcRunKey({ date: row.date, runId: row.run_id });
+      const snapshot = { seq: Number(row.seq), levelCount: Number(row.level_count) };
+      if (snapshot.seq < (byRun.get(key)?.seq ?? Infinity)) byRun.set(key, snapshot);
+      const group = byContext.get(row.ctx) ?? new Map<string, RunEntrySnapshot>();
+      group.set(key, snapshot);
+      byContext.set(row.ctx, group);
+    }
+  }
+  return (run: { date?: unknown; runId?: unknown; run_context?: string }) => {
+    const key = qcRunKey(run);
+    if (!run.run_context) return byRun.get(key);
+    // Ký hiệu tạm cho dữ liệu chưa chốt luồng do storedSets tạo khi đọc.
+    const context = run.run_context.startsWith('legacy:') ? '' : run.run_context;
+    return byContext.get(context)?.get(key);
+  };
 }

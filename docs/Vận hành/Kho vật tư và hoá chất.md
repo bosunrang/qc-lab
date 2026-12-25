@@ -31,6 +31,13 @@ Khi nhập, nên đặt cột **Mã hàng** ở dạng văn bản để giữ ng
 
 Nhập riêng danh mục không tạo lô, phiếu hoặc số dư. Mặt hàng mới sẽ hiện trong nhóm **Hết tồn** cho đến khi nhập kho.
 
+## Sửa hạn dùng, huỷ nháp và xử lý đề nghị
+
+- **Sửa hạn dùng.** Khi nhập sai hạn trên dòng nhập đầu tiên, mở chi tiết phiếu, chọn **Sửa phiếu**, nhập hạn đúng và lý do. Nếu phiếu sai đã xoá và lô không còn phát sinh phụ thuộc, có thể nhập lại với hạn đúng. Kho lưu hạn trước khi sửa và ghi nhật ký. Khi có giao dịch khác hoặc nháp kiểm kê liên quan, xử lý các ràng buộc được thông báo trên màn hình trước.
+- **Đổi ngày xuất.** Kiểm tra lại số lượng được phép xuất trên lô đã chọn. Khi lô không còn đủ điều kiện, chọn lại lô. Ngày đã chốt kiểm kê không cho xuất trên lô thuộc phiếu chốt.
+- **Kết thúc nháp.** Người có quyền ghi kho mở nháp, chọn **Huỷ nháp** và nhập lý do. Số kiểm đếm đã ghi, người huỷ và thời điểm được giữ để tra cứu. Việc huỷ nháp giữ nguyên số dư.
+- **Đề nghị sửa.** Quản trị viên có thể xử lý trên phiếu đủ điều kiện, từ chối hoặc chuyển sang phiếu bù và ghi lý do. Nếu đã chốt, giữ nguyên phiếu gốc. Chuyển sang phiếu bù chỉ ghi nhận phương án xử lý. Cần lập phiếu bù riêng để ghi biến động kho.
+
 ## Sao lưu và phục hồi kho
 
 Bản sao lưu của QC Lab bao gồm danh mục, lô, phiếu nhập xuất, các dòng chi tiết, sổ sử dụng và phiếu kiểm kê cả nháp lẫn đã chốt. Để khôi phục dữ liệu về thời điểm sao lưu, dùng chức năng phục hồi trong **Cài đặt & Kết nối** trên máy chính. Thao tác này áp dụng cho dữ liệu toàn ứng dụng.

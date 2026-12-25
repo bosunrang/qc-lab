@@ -55,9 +55,29 @@ export function latestActionDoneDate(actions: readonly Pick<NceAction, 'status' 
 
 export type NceEffectivenessDraft = Omit<NceEffectivenessReview, 'reviewerUserId' | 'basis'>;
 
+/** D-08. So với đúng danh sách hành động đã chụp khi kết luận không
+ * hiệu quả. Sửa tiêu chí, ghi thêm nhận xét hoặc huỷ hành động không đủ. */
+export function effectivenessFollowupProblem(actions: readonly NceAction[], prior: readonly NceEffectivenessReview[], reviewedAt: string) {
+  if (prior.some(review => review.reviewedAt > reviewedAt)) {
+    return { code: 'review-before-previous', message: 'Ngày đánh giá mới không được trước lần đánh giá đã ghi. Giữ nguyên lịch sử khi bổ sung bằng chứng.' };
+  }
+  const failed = [...prior].reverse().find(review => review.result === 'ineffective');
+  if (!failed) return null;
+  let previous: Set<string> | undefined;
+  try {
+    const snapshot = JSON.parse(failed.basis);
+    if (Array.isArray(snapshot.actions)) previous = new Set(snapshot.actions.map((a: unknown[]) => String(a[0])));
+  } catch { /* Bản ghi cũ thiếu căn cứ, cần đối chiếu mốc tạo hành động. */ }
+  const added = actions.some(action => action.kind === 'corrective' && action.status === 'done' &&
+    (previous ? !previous.has(action.id) : !!failed.decidedAt && !!action.createdAt && action.createdAt > failed.decidedAt) &&
+    localDateOf(action.doneAt) >= failed.reviewedAt && localDateOf(action.doneAt) <= reviewedAt);
+  return added ? null : { code: 'review-new-action', message: 'Sau kết luận không hiệu quả, cần bổ sung và hoàn thành hành động khắc phục mới trước khi đánh giá lại.' };
+}
+
 /** Chốt tiêu chí, nguy cơ và hành động để sửa sau đó không kế thừa hiệu lực cũ. */
-export function nceEffectivenessBasis(dossier: Pick<NceDossier, 'effectivenessCriteria' | 'actions' | 'riskSeverity' | 'riskProbability' | 'riskLevel' | 'riskBasis' | 'causeStatus' | 'causeCategory' | 'causeText' | 'causeCheckPlan'>): string {
+export function nceEffectivenessBasis(dossier: Pick<NceDossier, 'effectivenessCriteria' | 'actions' | 'riskSeverity' | 'riskProbability' | 'riskLevel' | 'riskBasis' | 'causeStatus' | 'causeCategory' | 'causeText' | 'causeCheckPlan' | 'lateEvidenceCount'>): string {
   return JSON.stringify({
+    ...(dossier.lateEvidenceCount ? { lateEvidenceCount: dossier.lateEvidenceCount } : {}),
     criteria: dossier.effectivenessCriteria,
     risk: [dossier.riskSeverity, dossier.riskProbability, dossier.riskLevel, dossier.riskBasis],
     cause: [dossier.causeStatus, dossier.causeCategory, dossier.causeText, dossier.causeCheckPlan],
@@ -71,7 +91,7 @@ export function nceEffectivenessBasis(dossier: Pick<NceDossier, 'effectivenessCr
  * giá lại nguy cơ theo cùng thang và không cao hơn nguy cơ ban đầu. */
 export function validateNceEffectivenessReview(
   raw: unknown,
-  dossier: Pick<NceDossier, 'effectivenessCriteria' | 'actions' | 'riskSeverity' | 'riskProbability'>,
+  dossier: Pick<NceDossier, 'effectivenessCriteria' | 'actions' | 'riskSeverity' | 'riskProbability' | 'effectivenessReviews'>,
   today: string,
 ): NceValidation<NceEffectivenessDraft> {
   const input = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
@@ -84,6 +104,8 @@ export function validateNceEffectivenessReview(
   const lastDone = latestActionDoneDate(dossier.actions);
   if (!reviewedAt || reviewedAt > today) return { ok: false, code: 'invalid-review-date', message: 'Ngày đánh giá không hợp lệ hoặc ở tương lai.' };
   if (reviewedAt < lastDone) return { ok: false, code: 'review-before-action', message: 'Ngày đánh giá không được trước ngày hoàn thành hành động cuối cùng.' };
+  const followup = effectivenessFollowupProblem(dossier.actions, dossier.effectivenessReviews ?? [], reviewedAt);
+  if (followup) return { ok: false, ...followup };
   const evidence = String(input.evidence ?? '').trim().slice(0, 4000);
   if (evidence.length < 10) return { ok: false, code: 'missing-evidence', message: 'Ghi bằng chứng đánh giá theo tiêu chí đã đặt (ít nhất 10 ký tự).' };
   const residualSeverity = Number(input.residualSeverity) || 0, residualProbability = Number(input.residualProbability) || 0;

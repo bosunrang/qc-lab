@@ -19,7 +19,7 @@ function chartPoints(item: AssaySeries): EqaSeriesView['points'] {
       result_id: r.id, round_id: view.round.id, program_id: view.round.program_id, program_name: view.round.program_name,
       year: view.round.year, round: view.round.round, sample: r.sample,
       report_date: lookup(r.instrument_id, r.sample).report_date,
-      result: r.result, assigned: r.assigned, z: r.z_official, class: r.class, pct: r.pct, assigned_check: r.assigned_check,
+      result: r.result, assigned: r.assigned, unit: r.unit, tea_note: r.tea_note, z: r.z_official, class: r.class, pct: r.pct, assigned_check: r.assigned_check,
       provider_check: r.provider_check, warnings: r.warnings, tea_pct: r.tea_pct, within_tea: r.within_tea, j: r.trend?.j ?? 0,
       signals: r.trend?.signals ?? [], unsuccessful: r.trend?.unsuccessful ?? false,
     };
@@ -85,14 +85,14 @@ export function EqaBiasDetail({ item, series, selected, onPoint }: {
           <div><dt>Cảnh báo</dt><dd data-tone={stats.warn ? 'warn' : undefined}>{stats.warn}</dd></div>
           <div><dt>Không chấp nhận</dt><dd data-tone={stats.rej ? 'rej' : undefined}>{stats.rej}</dd></div>
         </dl>
-        <EqaSeriesChart mode="pct" config={item.samples[0].view.config} unit={item.unit} points={points} selectedId={selected} onSelect={p => onPoint(p.result_id)}>
+        <EqaSeriesChart mode="pct" config={item.samples[0].view.config} points={points} selectedId={selected} onSelect={p => onPoint(p.result_id)}>
           {point && <strong>{point.round}{point.sample && ` · Mẫu ${point.sample}`} · z = {numText(point.z)} · Độ lệch {teaDisplay(point).deviation}</strong>}
         </EqaSeriesChart>
         {point && <div className="eqa-analysis-point" aria-live="polite">
           <ClassTag cls={point.class} />
-          <span>Kết quả <b>{rawNum(point.result)} {item.unit}</b></span>
-          <span>Ấn định <b>{rawNum(point.assigned)} {item.unit}</b></span>
-          <span>TEa nội bộ <b>{point.tea_pct === null ? 'Chưa khai' : teaDisplay(point).limit}</b>
+          <span>Kết quả <b>{rawNum(point.result)} {point.unit}</b></span>
+          <span>Ấn định <b>{rawNum(point.assigned)} {point.unit}</b></span>
+          <span>TEa nội bộ <b>{point.tea_pct === null ? point.tea_note || 'Chưa khai' : teaDisplay(point).limit}</b>
             {point.tea_pct !== null && (point.within_tea === null ? ' · Chưa đủ dữ liệu' : point.within_tea ? ' · Trong TEa' : ' · Vượt TEa')}</span>
           <span>Ngày báo cáo <b>{vnDate(point.report_date, '—')}</b></span>
         </div>}

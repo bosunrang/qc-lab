@@ -23,6 +23,7 @@ import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
 import { confirmDialog, errorDialog, reasonDialog } from '../state/dialog-store';
 import { showToast } from '../state/toast-store';
 import { extremeQcPointDeviation } from '../../main/domain/entry-validation';
+import { qcZScore } from '../../main/domain/westgard-engine';
 import { isoLocalDate, isoLocalDateAfter, validLocalDate } from '../../main/domain/local-date';
 import { describeRunChanges, flipsRejection, RETRO_REASON_MIN } from '../../main/domain/run-conclusion-change';
 import type { QcChartPoint } from '../components/QcChart';
@@ -119,6 +120,8 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
   const catalog = useMemo(() => createOperationalCatalog(tests, panels, lots, lotGroups), [tests, panels, lots, lotGroups]);
   const operationalSummaries = useMemo(() => catalog.orderedSummaries(summaries), [summaries, catalog]);
   const currentSummary = operationalSummaries.find((s) => s.testId === selectedTestId);
+  const machineId = currentSummary && catalog.machineKeyOf(currentSummary);
+  const instrument = instruments.find(i => i.id === machineId);
   const testId = currentSummary?.testId || '';
   const testName = currentSummary?.testName || '';
   const decimals = currentSummary?.decimalPlaces ?? 2;
@@ -282,7 +285,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
       if (!candidate) return [main];
       const chartPoints: QcChartPoint[] = candidate.points.map((point) => ({
         date: point.date, runId: point.run_id, val: point.val,
-        z: (point.val - candidate.mean) / candidate.sd,
+        z: point.chartZ ?? NaN,
         // `accepted` do main tính (loại CẢ lần chạy khi một mức của lô song song
         // bị loại), không phải cờ theo từng điểm — cùng ngữ nghĩa với cột chính.
         verdict: point.verdict, rules: point.rules, accepted: point.accepted === true,
@@ -308,7 +311,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
       chartPoints: previous.points.map((point) => ({
         date: point.date, runId: point.run_id, val: point.val,
         z: point.qc_mean != null && point.qc_sd != null && point.qc_sd > 0
-          ? (point.val - point.qc_mean) / point.qc_sd : (point.val - previous.mean) / previous.sd,
+          ? qcZScore(point.val, point.qc_mean, point.qc_sd) : qcZScore(point.val, previous.mean, previous.sd),
         verdict: point.verdict, rules: point.rules, accepted: point.accepted === true,
         runRejectedBy: point.runRejectedBy || [],
       })),
@@ -438,7 +441,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
             ) : (
               <>
                 {sameTest && windowError && <LoadNotice state="error" error={windowError} what="dữ liệu QC" onRetry={() => void loadTestData(testId, windowRequest)} />}
-                <EntrySheet key={testId} testId={testId} testName={testName} entryColumns={entryColumns}
+                <EntrySheet key={testId} testId={testId} testName={testName} instrument={instrument} entryColumns={entryColumns}
                   previousLotSeries={previousLotSeries} decimals={decimals} writable={writable && worksheetReady}
                   jump={testDataReady && sheetJump?.testId === testId ? sheetJump : null} onJumpHandled={clearSheetJump}
                   todayStr={today} viewYear={viewYear} viewMonth={viewMonth} onPeriod={changePeriod}

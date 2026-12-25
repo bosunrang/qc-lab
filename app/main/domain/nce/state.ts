@@ -23,7 +23,7 @@ export function nextNceStatus(status: NceStatus, transition: NceTransition): Nce
 
 /** Các thao tác ghi KHÔNG đổi trạng thái, và trạng thái cho phép chúng. */
 export type NceEditOperation =
-  | 'update' | 'attachRun' | 'addAction' | 'updateAction' | 'completeAction' | 'cancelAction'
+  | 'update' | 'attachRun' | 'attachPriorFailure' | 'addAction' | 'updateAction' | 'completeAction' | 'cancelAction'
   | 'recordTechnicalAssessment' | 'recordPatientImpact' | 'reviewEffectiveness';
 
 const EDIT_STATES: Readonly<Record<NceEditOperation, readonly NceStatus[]>> = {
@@ -31,6 +31,8 @@ const EDIT_STATES: Readonly<Record<NceEditOperation, readonly NceStatus[]>> = {
   // Lần chạy hỏng tiếp theo chỉ gắn khi chưa cho chạy lại (D-01); sau mốc cắt
   // là giai đoạn vận hành mới, hỏng nữa là sự kiện mới.
   attachRun: ['open'],
+  // Chỉ bổ sung bằng chứng có trước mốc đã chốt, không dời mốc cắt.
+  attachPriorFailure: ['released'],
   addAction: ['open', 'released'],
   updateAction: ['open', 'released'],
   completeAction: ['open', 'released'],

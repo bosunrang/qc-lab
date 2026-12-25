@@ -36,7 +36,7 @@ export function CountEditor({data,initial,close,saved}: {
     r.lot_id,{selected:true,quantity:r.actual === null ? '' : String(r.actual/1000).replace('.',','),note:r.note},
   ])));
   const [inputs,setInputs] = useState(initialInputs);
-  const changed = original?.row_version !== initial?.row_version || !!initial?.voucher_id;
+  const changed = original?.row_version !== initial?.row_version || !!initial?.voucher_id || !!initial?.cancelled_at;
   const valid = validDay(day) && day <= data.today;
   const locks = useMemo(() => countLocks(reviewed),[reviewed]);
   const lots = useMemo(() => valid ? stockLedger(reviewed,'',day).lots : [],[reviewed,valid,day]);

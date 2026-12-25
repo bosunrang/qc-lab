@@ -1,0 +1,188 @@
+{
+  "result": {
+    "checks": [
+      "Nhập 2 lô Glucose và 1 lô đầu côn. Gửi lại cùng mã chỉ ghi 1 phiếu. Từ chối phiên cũ, đổi ngày, xuất quá hạn và ghi lùi gây âm tồn.",
+      "Ghi sổ sử dụng qua IPC cho hai lô. Không thể mở quá số đã xuất hoặc xoá phiếu đã ghi sổ.",
+      "Chốt kiểm kê từ giao diện, điều chỉnh 8 xuống 7 hộp. Cả lô lệch và lô khớp đều bị khoá. Lô ngoài phiếu và ngày sau chốt vẫn ghi được.",
+      "Cảnh báo đúng lô quá hạn và lô còn 30 ngày, loại lô còn 31 ngày. Xuất huỷ hết lô cũ, đối chiếu từng cột và số dư của ba lô.",
+      "Dùng cùng hai mã lô Glucose cho 24 cặp. Bias khớp phép tính độc lập. Sửa một ô gỡ xác nhận, xác nhận lại mới đạt sàng lọc.",
+      "Bias đúng bằng ngưỡng 3% không đạt. Xung đột chặn cả xác nhận và in. Sau khi bỏ nháp và đối chiếu bản mới, xác nhận lại thành công.",
+      "Xoá mẫu cuối cùng để lại một dòng trống trên màn hình và trong SQLite, không báo lỗi lưu."
+    ],
+    "findings": [],
+    "refusals": {
+      "stale": {
+        "code": "inventory",
+        "message": "Kho vừa thay đổi. Hãy tải lại và kiểm tra số dư trước khi lưu."
+      },
+      "midnight": {
+        "code": "inventory.day",
+        "message": "Máy chủ đã sang ngày mới. Vui lòng kiểm tra lại ngày giao dịch."
+      },
+      "negativeLater": {
+        "code": "inventory",
+        "message": "XK-000004 · dòng 1 · Glucose · thuốc thử AU480-A · lô GLU-R-1026 không đủ tồn ngày 2026-11-03."
+      },
+      "expired": {
+        "code": "inventory.lot",
+        "message": "Dòng 1 · Lô đã hết hạn vào ngày xuất."
+      },
+      "openedTwice": {
+        "code": "inventory.quantity",
+        "message": "Tổng số lượng mở vượt số lượng đã xuất."
+      },
+      "deleteUsed": {
+        "code": "inventory",
+        "message": "Phiếu xuất đã ghi sổ sử dụng, không thể sửa hoặc xoá."
+      },
+      "lockedChanged": {
+        "code": "inventory.day",
+        "message": "Lô đã chốt kiểm kê ngày 30/11/2026 theo phiếu KK-000007. Hãy chọn ngày sau mốc chốt hoặc kiểm tra lại phiếu kiểm kê."
+      },
+      "lockedEqual": {
+        "code": "inventory.day",
+        "message": "Lô đã chốt kiểm kê ngày 30/11/2026 theo phiếu KK-000007. Hãy chọn ngày sau mốc chốt hoặc kiểm tra lại phiếu kiểm kê."
+      }
+    },
+    "balances": [
+      {
+        "lot": "GLU-R-1026",
+        "expiry": "2026-12-24",
+        "unit": "Hộp",
+        "incoming": 12,
+        "outgoing": 4,
+        "disposed": 7,
+        "adjustment": -1,
+        "end": 0
+      },
+      {
+        "lot": "GLU-R-1126",
+        "expiry": "2027-01-24",
+        "unit": "Hộp",
+        "incoming": 10,
+        "outgoing": 4,
+        "disposed": 0,
+        "adjustment": 0,
+        "end": 6
+      },
+      {
+        "lot": "001126",
+        "expiry": "2027-01-25",
+        "unit": "Cái",
+        "incoming": 1000,
+        "outgoing": 220,
+        "disposed": 0,
+        "adjustment": 0,
+        "end": 780
+      }
+    ],
+    "countDay": "2026-11-30",
+    "countNumber": "KK-000007",
+    "usageAmounts": [
+      1,
+      4
+    ],
+    "vouchers": [
+      {
+        "day": "2026-11-02",
+        "number": "NK-000001",
+        "kind": "in"
+      },
+      {
+        "day": "2026-11-02",
+        "number": "NK-000002",
+        "kind": "in"
+      },
+      {
+        "day": "2026-11-12",
+        "number": "NK-000003",
+        "kind": "in"
+      },
+      {
+        "day": "2026-11-03",
+        "number": "XK-000004",
+        "kind": "out"
+      },
+      {
+        "day": "2026-11-18",
+        "number": "XK-000005",
+        "kind": "out"
+      },
+      {
+        "day": "2026-11-18",
+        "number": "XK-000006",
+        "kind": "out"
+      },
+      {
+        "day": "2026-11-30",
+        "number": "KK-000007",
+        "kind": "count"
+      },
+      {
+        "day": "2026-11-30",
+        "number": "XK-000008",
+        "kind": "out"
+      },
+      {
+        "day": "2026-12-01",
+        "number": "XK-000009",
+        "kind": "out"
+      },
+      {
+        "day": "2026-12-25",
+        "number": "XH-000010",
+        "kind": "dispose"
+      }
+    ],
+    "comparison": {
+      "id": "ojmtur4",
+      "old": "GLU-R-1026",
+      "new": "GLU-R-1126",
+      "before": {
+        "n": 24,
+        "oldTotal": 188.23,
+        "newTotal": 188.83,
+        "expectedBias": 0.3187589650958933,
+        "observedBias": 0.3187589650958933,
+        "threshold": 3,
+        "coverage": false,
+        "level": "mid",
+        "pass": false
+      },
+      "confirmed": {
+        "n": 24,
+        "oldTotal": 188.23,
+        "newTotal": 188.83,
+        "expectedBias": 0.3187589650958933,
+        "observedBias": 0.3187589650958933,
+        "threshold": 3,
+        "coverage": true,
+        "level": "ok",
+        "pass": true
+      },
+      "edited": {
+        "n": 24,
+        "oldTotal": 188.23,
+        "newTotal": 188.85,
+        "expectedBias": 0.3293842639324231,
+        "observedBias": 0.3293842639324231,
+        "threshold": 3,
+        "coverage": false,
+        "level": "mid",
+        "pass": false
+      },
+      "reconfirmed": {
+        "n": 24,
+        "oldTotal": 188.23,
+        "newTotal": 188.85,
+        "expectedBias": 0.3293842639324231,
+        "observedBias": 0.3293842639324231,
+        "threshold": 3,
+        "coverage": true,
+        "level": "ok",
+        "pass": true
+      }
+    }
+  },
+  "errors": []
+}

@@ -47,6 +47,25 @@ function reviewedCohortLevels(sigma, testId, period, levels) {
   }));
 }
 
+test('S02: 33 lần chạy, CV mẫu 2%, Bias EQA 5,2/5 đúng 4% và thiết kế đúng bậc 3σ', t => {
+  const { db, sigma, assay } = lab(t, [1, 2]);
+  const insert = db.prepare('INSERT INTO qc_points(id,test_id,level,date,run_id,val,lot,qc_mean,qc_sd,voided) VALUES (?,?,?,?,?,?,?,?,?,0)');
+  for (let i = 1; i <= 33; i++) for (const level of [1, 2]) {
+    const value = i === 33 ? 100 : i % 2 ? 102 : 98;
+    insert.run(`s02-${i}-${level}`, assay.id, level, `2025-06-${String(Math.min(30, i)).padStart(2, '0')}`, String(i), value * level, 'L1', 100 * level, 2 * level);
+  }
+  const levels = reviewedCohortLevels(sigma, assay.id, '2025-06', [1, 2]).map(l => ({ ...l, eqaRounds: [{ lab: 5.2, target: 5 }] }));
+  const saved = sigma.savePeriod({ testId: assay.id, period: '2025-06', tea: 10, levels }, actor);
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  for (const level of saved.data.levels) {
+    assert.equal(level.cv, 2);
+    assert.equal(level.biasEqa, 4);
+    assert.equal(level.sigma.sigma, 3);
+    assert.equal(level.qualityDesign.tier, '3–4');
+    assert.equal(level.qualityDesign.capable, true);
+  }
+});
+
 test('SG13: bảng Westgard Sigma Rules theo thiết kế QC đang vận hành, không theo số dòng của kỳ', t => {
   const { db, sigma, assay } = lab(t, [1, 2, 3]);
   for (const month of ['08', '09']) for (const level of [1, 2, 3]) seedIqc(db, assay.id, level, month);

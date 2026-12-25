@@ -81,14 +81,15 @@ test('PDF thoát ký tự HTML trong thông tin, số lô, dữ liệu nhập v�
   assert.ok(html.includes('&lt;b&gt;lỗi&lt;/b&gt;'));
 });
 
-test('PDF giữ kết luận chưa đủ điều kiện và không đạt, kể cả t vô hạn', () => {
+test('PDF giữ kết luận chưa đủ điều kiện và không đạt, kể cả t không xác định', () => {
   for (const factor of [1.01, 2]) {
     const selected = comparison(Array.from({ length: 5 }, (_, i) => [String(10 + i * 10), String((10 + i * 10) * factor)]));
     const html = buildReagentReport(selected, identity);
     assert.ok(html.includes(factor === 2 ? 'Kết luận: Hai lô hoá chất có khác biệt' : 'Kết luận: Chưa đủ điều kiện sàng lọc'));
   }
   const html = buildReagentReport(comparison(Array.from({ length: 20 }, (_, i) => [String(i + 10), String(i + 11)])), identity);
-  assert.ok(html.includes('−∞'));
+  assert.ok(html.includes('Không tính được kiểm định t'));
+  assert.ok(!html.includes('∞'));
   assert.ok(!html.includes('NaN'));
 });
 

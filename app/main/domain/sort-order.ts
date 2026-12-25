@@ -13,7 +13,8 @@ const RUN_COLLATOR = new Intl.Collator('vi', { numeric: true });
 /** So sánh mã lần chạy theo thứ tự tự nhiên, để "2026-03-02-10" đứng sau
  * "2026-03-02-9". */
 export function compareRunId(a: string, b: string): number {
-  return RUN_COLLATOR.compare(a, b);
+  // Hai mã LIS như "01" và "1" có cùng giá trị số nhưng là hai lần chạy.
+  return RUN_COLLATOR.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
 }
 
 /** Một lần chạy được định danh trong ngày; mã do LIS gửi có thể lặp ngày sau. */

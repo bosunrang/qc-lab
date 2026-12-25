@@ -48,7 +48,7 @@ export function operationalDashboardSummaries(summaries: TestSummary[], tests: T
     for (const testId of panel.testIds) if (!order.has(testId)) order.set(testId, order.size);
   }
   return summaries
-    .filter(summary => activeTests.has(summary.testId) && order.has(summary.testId) && summary.levels.length > 0)
+    .filter(summary => summary.instrumentActive !== false && activeTests.has(summary.testId) && order.has(summary.testId) && summary.levels.length > 0)
     .sort((a, b) => order.get(a.testId)! - order.get(b.testId)!);
 }
 
@@ -102,6 +102,17 @@ export function levelTargetOk(level: LevelSummary): boolean {
 
 /** Thẻ máy và liên kết nhập QC cùng dùng mức cần chú ý nhất của xét nghiệm. */
 function summarizeTest(test: TestSummary, today: string): DashboardTestItem {
+  // Cờ riêng của điểm vẫn dùng cho biểu đồ. Khi mức gây loại đã chạy
+  // lại, giữ cảnh báo cho mức đi kèm chưa có kết quả được chấp nhận.
+  const levels = test.levels.map(level => {
+    const causes = level.latestRunRejectedBy;
+    if (!causes?.length || level.latestVerdict === 'rej' || !level.latest) return level;
+    const triggerVisible = test.levels.some(other => causes.includes(other.level) && other.latestVerdict === 'rej'
+      && other.latest?.runId === level.latest?.runId && other.latest?.date === level.latest?.date);
+    if (triggerVisible) return level;
+    return { ...level, latestVerdict: 'rej' as const,
+      latestRules: ['Cùng lần chạy bị loại ở ' + causes.map(n => 'M' + n).join(', '), ...level.latestRules] };
+  });
   let status: DashboardStatus = 'unevaluated';
   let latest: DashboardTestItem['latest'] = null;
   let alertLevel: LevelSummary | undefined;
@@ -110,7 +121,7 @@ function summarizeTest(test: TestSummary, today: string): DashboardTestItem {
   let hasUnratedPoint = false;
   let todayCount = 0, totalPoints = 0;
 
-  for (const level of test.levels) {
+  for (const level of levels) {
     totalPoints += level.pointCount;
     if (level.todayPointCount > 0) todayCount++;
     else pending ??= level;
@@ -134,7 +145,7 @@ function summarizeTest(test: TestSummary, today: string): DashboardTestItem {
   // Cảnh báo giữ đúng ngày của điểm. Mức chờ nhập dẫn tới hôm nay dù đã có điểm cũ.
   const point = !attention && pending ? null : entryLevel?.latest;
   return {
-    ...test, status, totalPoints, todayCount, latest, alertLevel, missingTarget,
+    ...test, levels, status, totalPoints, todayCount, latest, alertLevel, missingTarget,
     missingToday: Boolean(pending),
     entry: qcEntryState(test.testId, entryLevel?.level, point ?? { date: today }),
   };

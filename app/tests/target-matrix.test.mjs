@@ -19,6 +19,7 @@ function setup(t) {
     const expectedLotId = index === 1 ? null : old;
     if (expectedLotId) assert.ok(api.saveTestLevel({ testId, data: { level: 1, qcLotId: old, mean: 3, sd: 1 } }, admin).ok);
     return { testId, expectedLotId, qcLotId: index === 2 ? '' : next, planned: index === 0,
+      expectedLevelVersion: api.listTestLevels(testId)[0].edit_version, expectedPlanVersion: null,
       mean: index === 2 ? 3 : 5, sd: 1, low: null, high: null };
   });
   const snapshot = () => ['test_levels', 'planned_targets', 'lot_groups', 'activity'].map(table =>
@@ -62,7 +63,8 @@ test('Lỗi ở dòng cuối hoàn tác mức đang dùng, dự kiến, lịch s
   db.exec(`CREATE TEMP TRIGGER fail_mean BEFORE UPDATE ON test_levels
     WHEN NEW.mean=9 BEGIN SELECT RAISE(ABORT, 'Lỗi thử sửa số'); END`);
   const edits = items.slice(0, 2).map((item, index) => ({
-    ...item, expectedLotId: levels[index].qc_lot_id, qcLotId: levels[index].qc_lot_id, planned: false, mean: 8 + index,
+    ...item, expectedLotId: levels[index].qc_lot_id, expectedLevelVersion: levels[index].edit_version,
+    qcLotId: levels[index].qc_lot_id, planned: false, mean: 8 + index,
   }));
   assert.throws(() => api.saveTargetMatrix({ level: 1, items: edits }, admin), /Lỗi thử sửa số/);
   assert.deepEqual(snapshot(), applied);

@@ -24,7 +24,6 @@ const finite = (value: unknown): number | null => {
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 };
-const rounded = (value: number) => Math.round(value * 10000) / 10000;
 
 /** Luật chuỗi một phía dài cần quyết định riêng trước khi đặt Mean/SD mới. */
 export function nceRequiresMeanResetReview(dossier: Pick<NceDossier, 'runs'>): boolean {
@@ -78,10 +77,12 @@ export function validateNceTechnicalAssessment(
     if (sdSource.length < 5) return { ok: false, code: 'technical-sd-source', message: 'Ghi nguồn và khoảng dữ liệu SD/CV nội bộ.' };
     if (observedDispersion === null || observedDispersion < 0) return { ok: false, code: 'technical-dispersion', message: 'Độ phân tán quan sát phải là số không âm.' };
     if (sampleCount === null || !Number.isInteger(sampleCount) || sampleCount < 2) return { ok: false, code: 'technical-sample-count', message: 'Cỡ dữ liệu xác minh phải là số nguyên từ 2 trở lên.' };
-    deltaSeCrit = rounded(((tea - Math.abs(stableBias)) / sd) - 1.65);
-    deltaReCrit = rounded((tea - Math.abs(stableBias)) / (1.65 * sd));
-    seObs = rounded(Math.abs(incidentBias - stableBias) / sd);
-    reObs = rounded(observedDispersion / sd);
+    // Giữ nguyên độ chính xác của cả tín hiệu và ngưỡng trong hồ sơ.
+    deltaSeCrit = (tea - Math.abs(stableBias)) / sd - 1.65;
+    deltaReCrit = (tea - Math.abs(stableBias)) / (1.65 * sd);
+    seObs = Math.abs(incidentBias - stableBias) / sd;
+    reObs = observedDispersion / sd;
+    if (![deltaSeCrit, deltaReCrit, seObs, reObs].every(Number.isFinite)) return { ok: false, code: 'technical-sd', message: 'Kiểm tra lại đơn vị và SD. Không tính được các đại lượng kỹ thuật hữu hạn.' };
     technicalSignal = seObs >= deltaSeCrit || reObs >= deltaReCrit ? 'exceeds_threshold' : 'below_threshold';
   }
 

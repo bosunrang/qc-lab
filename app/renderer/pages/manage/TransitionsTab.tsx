@@ -32,6 +32,7 @@ import { useInvalidField } from '../../lib/useInvalidField';
 const TRANSITION_FIELD_ERRORS: FieldErrorMap = {
   'missing-panel': 'panelId', 'missing-lots': ['transition-from-lot', 'transition-to-lot'], 'same-lot': 'transition-to-lot',
   'different-levels': 'transition-to-lot', 'no-target-tests': 'transition-from-lot', 'accepted-immutable': 'status',
+  'transition-changed': 'status', 'parallel-conflict': 'status',
 };
 
 type Criterion = { testId: string; level: number; mean: number; sd: number; low?: number | null; high?: number | null };
@@ -117,7 +118,8 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
   // đúng giá trị khi mở "Sửa", vì lúc này test_levels VẪN LÀ số của lô CŨ
   // (chưa "Chấp nhận" thì chưa áp gì cả — xem config-handlers.ts).
   const draftCriteria = new Map<string, Criterion>();
-  if (editing && editing.panel_id === draftPanelId && editing.from_lot_id === draftFromLotId && editing.to_lot_id === draftToLotId) {
+  const samePair = editing && editing.panel_id === draftPanelId && editing.from_lot_id === draftFromLotId && editing.to_lot_id === draftToLotId;
+  if (samePair) {
     try {
       const parsed = JSON.parse(editing.criteria_json || '[]') as Criterion[];
       if (Array.isArray(parsed)) for (const item of parsed) draftCriteria.set(`${item.testId}:${item.level}`, item);
@@ -158,6 +160,9 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
     if (!draftToLot || draftToLot.level !== draftFromLot.level || draftToLot.id === draftFromLot.id) {
       setErr(formError('Chọn lô mới khác lô cũ và cùng mức QC.', 'transition-to-lot')); return;
     }
+    if (needsTargets && editing && !samePair) {
+      setErr(formError('Panel QC hoặc cặp lô đã thay đổi. Hãy lưu ở trạng thái Đang chạy song song và kiểm tra dữ liệu đúng lô trước khi chấp nhận.', 'status')); return;
+    }
     if (needsTargets && !draftTests.length) {
       setErr(formError('Panel QC chưa có xét nghiệm đang dùng lô cũ này.', 'transition-from-lot')); return;
     }
@@ -187,6 +192,15 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
         return;
       }
       criteria.set(key, { testId: row.dataset.test!, level: Number(row.dataset.level), mean: parsed.mean, sd: parsed.sd, low: parsed.low, high: parsed.high });
+    }
+    if (needsTargets) {
+      const eligible = new Set(draftTests.map(test => `${test.id}:${draftToLot.level}`));
+      const stale = [...criteria.keys()].filter(key => !eligible.has(key));
+      if (stale.length) {
+        if (!await confirmDialog(`${stale.length} dòng ứng viên không còn thuộc Panel hoặc không còn dùng lô cũ. Bỏ các dòng này khỏi hồ sơ và chỉ duyệt ${eligible.size} xét nghiệm đang hiển thị trong danh sách đầy đủ?`,
+          { title: 'Đối chiếu lại danh sách chuyển lô', confirmLabel: 'Bỏ dòng cũ và tiếp tục', danger: false })) return;
+        for (const key of stale) criteria.delete(key);
+      }
     }
     const finalChanged = (status === 'accepted' || status === 'rejected') && (!editing || editing.status !== status);
     if (finalChanged && !(await reauthDialog({ title: 'Xác thực kết luận chuyển lô', message: 'Nhập lại mật khẩu trước khi chấp nhận hoặc từ chối lô QC mới.' }))) return;
@@ -224,6 +238,7 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
                 <td>{tr.start_date ? vnDate(tr.start_date) : '—'}</td>
                 <td>
                   <span className={`tag ${status.cls}`}>{status.text}</span>
+                  {tr.parallel_conflict && <div className="hint" role="alert">{tr.parallel_conflict}</div>}
                   {tr.status === 'accepted' && toLotNo ? <div className="hint">Đã chuyển tiếp qua lô {toLotNo}</div> : null}
                   {tr.approved_by ? <div className="hint">Duyệt: {tr.approved_by}{tr.approved_at ? ` · ${formatDateTimeVN(tr.approved_at)}` : ''}</div> : null}
                 </td>

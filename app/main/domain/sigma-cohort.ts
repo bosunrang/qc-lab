@@ -1,6 +1,8 @@
 // Nhóm dữ liệu IQC phục vụ Six Sigma. CV phải được lấy từ các điểm QC cùng
 // mức/cùng lô; không giới hạn theo tháng vì vòng đời lô có thể đi qua nhiều
 // kỳ, nhưng một nhóm phải còn dữ liệu trong chính kỳ đang đánh giá.
+import { sampleMoments } from './stable-stats';
+
 export interface SigmaCohortPoint {
   id?: string;
   level: number; date: string; lot: string; val: number; voided?: number;
@@ -22,9 +24,7 @@ export interface SigmaCohort {
 }
 
 /** `today` là THAM SỐ BẮT BUỘC, không có mặc định: mốc "hôm nay" phải theo
- * giờ địa phương (`main/domain/local-date.ts`), mà file này cố ý không import
- * module nào để test oracle nạp thẳng `.ts` qua ESM được. Để mặc định
- * `new Date().toISOString()` ở đây chính là chỗ đã lẻn vào ngày UTC. */
+ * giờ địa phương (`main/domain/local-date.ts`), tránh lấy nhầm ngày UTC. */
 export function periodCutoff(period: string, today: string): string {
   const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(period);
   if (!match) return '';
@@ -109,8 +109,7 @@ export function buildSigmaCohorts(points: SigmaCohortPoint[], period: string, le
     // Nhóm chỉ liên quan tới kỳ nếu có ít nhất một điểm từ đầu kỳ tới cutoff.
     if (!valid.some((point) => point.date >= start)) continue;
     const values = valid.map((point) => Number(point.val));
-    const mean = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
-    const sd = values.length > 1 ? Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (values.length - 1)) : 0;
+    const { mean, sd } = sampleMoments(values);
     // Main đã đánh giá đủ các mức của lần chạy trước khi tách nhóm theo lô.
     // Điểm của lần chạy bị loại vẫn nằm trong CV mô tả nếu NCE chưa xử lý.
     const unresolved = valid.filter(point => point.runStatus === 'rejected').length;
@@ -118,6 +117,13 @@ export function buildSigmaCohorts(points: SigmaCohortPoint[], period: string, le
     const targetMeans = uniqueFinite(valid, 'qc_mean');
     const targetSds = uniqueFinite(valid, 'qc_sd', true);
     const issues: string[] = [];
+    const targetMean = targetMeans.length === 1 ? targetMeans[0] : null;
+    const cv = sd != null && sd > 0 && mean !== 0 && targetMean !== 0 ? sd / Math.abs(mean) * 100 : null;
+    if (sd == null) issues.push('Cần ít nhất 2 điểm để tính SD mẫu và CV');
+    else if (sd === 0) issues.push('Dữ liệu không có biến thiên. Kiểm tra độ phân giải trước khi tính Sigma');
+    else if (mean === 0) issues.push('Mean quan sát bằng 0, không tính được CV');
+    else if (targetMean === 0) issues.push('Mean mục tiêu bằng 0, không áp dụng CV và Sigma theo phần trăm');
+    else if (!Number.isFinite(cv) || !cv) issues.push('Không tính được CV hữu hạn, dương');
     if (!lot) issues.push('Thiếu mã lô QC');
     if (valid.some(point => point.qc_mean == null || point.qc_sd == null || String(point.qc_mean).trim() === '' || String(point.qc_sd).trim() === '' || !Number.isFinite(Number(point.qc_mean)) || !Number.isFinite(Number(point.qc_sd)) || Number(point.qc_sd) <= 0)) issues.push('Thiếu snapshot Mean/SD hợp lệ; chưa xác định được trạng thái kiểm soát');
     if (targetMeans.length > 1) issues.push('Mean mục tiêu thay đổi');
@@ -126,9 +132,9 @@ export function buildSigmaCohorts(points: SigmaCohortPoint[], period: string, le
     if (unresolved > 0) issues.push(`${unresolved} điểm thuộc lần chạy bị Westgard loại, chưa có hồ sơ khắc phục hiệu quả`);
     out.push({
       level: Number(levelText), lot, n: values.length,
-      cv: mean ? sd / Math.abs(mean) * 100 : null,
+      cv: Number.isFinite(cv) && cv ? cv : null,
       start: valid[0]?.date || '', end: valid[valid.length - 1]?.date || '',
-      targetMean: targetMeans.length === 1 ? targetMeans[0] : null,
+      targetMean,
       targetSd: targetSds.length === 1 ? targetSds[0] : null,
       issues, excluded, outOfControl, status: cohortStatus(values.length, issues, outOfControl.unresolved),
     });

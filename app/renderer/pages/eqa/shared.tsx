@@ -31,7 +31,7 @@ export function ClassTag({ cls }: { cls: EqaClassView | null }) {
 }
 
 /** Nhãn và bộ lọc của hai màn chi tiết phải nhận cùng danh sách lưu ý. */
-export function eqaResultNotes(row: Pick<EqaResultRow, 'assigned_check' | 'provider_check' | 'warnings'>): string[] {
+export function eqaResultNotes(row: Pick<EqaResultRow, 'assigned_check' | 'provider_check' | 'warnings' | 'tea_note'>): string[] {
   const out: string[] = [];
   const check = row.assigned_check;
   if (check?.uncertain) {
@@ -41,6 +41,7 @@ export function eqaResultNotes(row: Pick<EqaResultRow, 'assigned_check' | 'provi
     out.push(`Giá trị ấn định kém chắc chắn: u(x_pt)${detail} > 0,3·σp (N = ${check.n}); z′ = ${numText(check.z_prime)}`);
   }
   if (row.provider_check === 'mismatch' || row.provider_check === 'swapped') out.push(EQA_PROVIDER_CHECK_LABEL[row.provider_check]);
+  if (row.tea_note) out.push(row.tea_note);
   return [...out, ...row.warnings];
 }
 

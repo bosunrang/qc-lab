@@ -5,7 +5,7 @@ import { eqaPaperModel } from '../../../main/domain/eqa/report-form';
 import { useAuthStore } from '../../store/auth-store';
 import { useEqaStore } from '../../store/eqa-store';
 import { useEqaReportDraftStore } from '../../store/eqa-report-draft-store';
-import { eqaReportDraftKey, initialEqaReportDraft, sameEqaReportDraft } from '../../lib/eqa-report-draft';
+import { eqaReportDraftKey, initialEqaReportDraft, sameEqaReportDraft, staleEqaDraft } from '../../lib/eqa-report-draft';
 import { useStoreInvalidation } from '../../lib/useStoreInvalidation';
 import { BackButton } from '../../components/BackButton';
 import { EmptyState } from '../../components/EmptyState';
@@ -63,7 +63,7 @@ export function EqaReports() {
     .filter((d): d is EqaReviewDraft => !!d && !sameEqaReportDraft(d, initialEqaReportDraft(report, d.kind)))
     .sort((a, b) => Number(a.kind === kind) - Number(b.kind === kind)) : [];
   const dirty = previewDrafts.some((d) => d.kind === kind);
-  const stale = !!report && previewDrafts.some((d) => d.expectedFingerprint !== report.fingerprint);
+  const stale = !!report && previewDrafts.some(d => staleEqaDraft(d, report));
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [annual, setAnnual] = useState(false);
@@ -81,7 +81,8 @@ export function EqaReports() {
   }
   function useFreshData() {
     if (!report) return;
-    for (const d of previewDrafts) put(eqaReportDraftKey(user?.id || '', report.scope, d.kind), { ...d, expectedFingerprint: report.fingerprint });
+    for (const d of previewDrafts) put(eqaReportDraftKey(user?.id || '', report.scope, d.kind),
+      { ...d, expectedFingerprint: report.fingerprint, expectedReviewId: report.reviews[0]?.id ?? '' });
   }
   async function exportReport(format: 'pdf' | 'word') {
     if (!report || !previewReport || !model || exportLock.current || (!selectedId && stale)) return;
@@ -90,7 +91,7 @@ export function EqaReports() {
     try {
       const [current, printIdentity] = await Promise.all([selectedId ? readSelected() : read(), loadPrintIdentity('eqa')]);
       if (!current?.totals.total) throw new Error('Không còn kết quả trong phạm vi báo cáo.');
-      if (outputDrafts.some((d) => d.expectedFingerprint !== current.fingerprint)) {
+      if (outputDrafts.some(d => staleEqaDraft(d, current))) {
         view.retry(); throw new Error('Dữ liệu nguồn đã thay đổi. Đối chiếu số liệu mới trước khi xuất bản nháp.');
       }
       // Một lần ký khác có thể đổi nhận xét mà dấu dữ liệu nguồn vẫn giữ nguyên.
@@ -140,9 +141,10 @@ export function EqaReports() {
       : !loaded || (scope.programId && (!report || !identity.data)) ? <EmptyState size="compact" title="Đang tổng hợp báo cáo…" />
       : !scope.programId || !report?.totals.total || !identity.data || !draft ? <EmptyState title="Chưa có kết quả để lập báo cáo">{instrumentId ? 'Máy đã chọn chưa có kết quả trong phạm vi này. Chọn máy khác hoặc Tất cả máy để xem báo cáo.' : 'Nhập báo cáo PDF ở tab Tổng quan để bắt đầu xem xét.'}</EmptyState>
       : <>
-        {stale && !selectedId && <div className="alert warn" role="alert">Dữ liệu nguồn đã thay đổi. Nội dung đang nhập được giữ nguyên; đối chiếu phiếu với số liệu mới trước khi ký hoặc xuất.<button type="button" className="btn ghost sm" disabled={busy} onClick={useFreshData}>Giữ nội dung, dùng số liệu mới</button></div>}
+        {stale && !selectedId && <div className="alert warn" role="alert">Dữ liệu nguồn hoặc chữ ký đã thay đổi. Đối chiếu bản nháp với phiếu mới trước khi ký hoặc xuất.<button type="button" className="btn ghost sm" disabled={busy} onClick={useFreshData}>Giữ nội dung, dùng số liệu mới</button></div>}
         <div className="eqa-report-workspace">
           {previewReport && editorDraft ? <EqaReviewEditor key={selectedId || draftKey} report={previewReport} draft={editorDraft} readOnly={!!selectedId} dirty={!selectedId && dirty} stale={!selectedId && stale} canSign={canSign} busy={busy} onChange={update}
+            pendingPreliminary={previewEdits.some(d => d.kind === 'preliminary_review')}
             onKind={(k) => { if (!selectedId && k !== 'system_review') setPhase(k); }} onBusy={setSaving} onSaved={() => { remove(draftKey); view.retry(); }} onReset={() => void resetDraft()} onRefresh={view.retry} />
             : <section className="panel eqa-report-editor" role="complementary" aria-label="Thông tin phiếu xem xét đã lưu"><div className="panel-head"><h2>Thông tin phiếu đã lưu</h2><span className="tag none">Chỉ xem</span></div><div className="eqa-report-editor-body"><EmptyState size="compact" title={saved.error ? 'Không tải được thông tin phiếu đã lưu' : 'Đang tải thông tin phiếu…'} /></div></section>}
           <section className="panel eqa-report-preview" aria-label="Xem trước báo cáo">

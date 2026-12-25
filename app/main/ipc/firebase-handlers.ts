@@ -11,10 +11,11 @@ import { SCHEMA_VERSION } from '../db/schema';
 import { chainWarningNote, listTableNames, recordsLostByRestore, replaceAllTables, withRestoreSource, type RestoreSource } from '../db/table-io';
 import { writeSafetySnapshot } from '../db/sqlite-backup';
 import { validateBackupEnvelope } from '../domain/backup';
-import { buildFirebasePayload, formatMb, sizeVerdict, FIREBASE_MAX_WRITE_BYTES, type FirebasePayload } from '../sync/firebase-payload';
+import { buildFirebasePayload, decodeFirebasePayload, formatMb, sizeVerdict, FIREBASE_MAX_WRITE_BYTES, type FirebasePayload } from '../sync/firebase-payload';
+import { randomUUID } from 'node:crypto';
 import type { PushResponse, PushRunner } from '../sync/firebase-payload';
 import type { FirebaseSecretStore } from '../sync/firebase-secret-store';
-import { DEFAULT_REAGENT_NAME, prepareReagentRows } from '../domain/reagent-validation';
+import { openDatabase } from '../db/open-database';
 import { cleanFirebaseEmail, cleanLabCode, parseFirebaseConfig, type FirebaseConfig } from '../domain/firebase-validation';
 import { createFirebaseClient, FirebaseSessionExpiredError, type FirebaseSession } from '../domain/firebase-client';
 import { MACHINE_LOCAL_META_KEYS, mergeUsersForPull } from '../domain/cloud-backup';
@@ -29,6 +30,8 @@ const EMAIL_KEY = 'firebaseEmail';
 const LAB_CODE_KEY = 'firebaseLabCode';
 const STATUS_KEY = 'firebaseLastStatus';
 const CONFLICT_KEY = 'firebaseConflictPending';
+const REVISION_KEY = 'firebasePendingRevision';
+const MERGE_KEY = 'firebasePendingMerge';
 const CONFLICT_STATUS = 'Cần chọn hướng đồng bộ';
 const TOO_LARGE_PREFIX = 'Không đẩy lên';
 
@@ -80,6 +83,9 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
 
   const meta = (key: string) => (db.prepare('SELECT value FROM app_meta WHERE key=?').get(key) as { value: string } | undefined)?.value || '';
   const setMeta = (key: string, value: string) => db.prepare('INSERT INTO app_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value);
+  function pendingMerge(): { path: string; checksum: string; ts: number; etag?: string } | null {
+    try { return JSON.parse(meta(MERGE_KEY) || 'null'); } catch { return null; }
+  }
   function conflictPending(): boolean {
     const saved = meta(CONFLICT_KEY);
     // Bản cũ chỉ lưu dòng trạng thái. Vẫn chặn ngay khi mở dữ liệu cũ.
@@ -101,6 +107,7 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
     return {
       labCode: code, email: meta(EMAIL_KEY), config: savedConfig ? JSON.stringify(savedConfig, null, 2) : '',
       connected: !!session && !!config, conflictPending: conflictPending(), status: (meta(STATUS_KEY) || 'Chưa kết nối') + pendingNote(),
+      pendingMergePath: pendingMerge()?.path,
       dataPath: code ? `qclab-shared/${code}` : 'qclab-shared/{mã-phòng}',
     };
   }
@@ -151,23 +158,23 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
   }
 
   /** Dựng gói, đo cỡ và gửi (hoặc chỉ dựng để lấy checksum khi `upload = false`). */
-  async function runPush(upload: boolean): Promise<PushResponse> {
+  async function runPush(upload: boolean, ifMatch?: string): Promise<PushResponse> {
     const target = config, code = labCode;
     const uploadToken = upload ? await token() : null;
     if (upload && (!target || !code || !uploadToken)) throw new Error('Chưa kết nối Firebase.');
     if (options.dbPath && options.pushRunner) {
-      return options.pushRunner({ dbPath: options.dbPath, uploadUrl: target && uploadToken ? client.uploadUrl(target, code, uploadToken) : null });
+      return options.pushRunner({ dbPath: options.dbPath, uploadUrl: target && uploadToken ? client.uploadUrl(target, code, uploadToken) : null, ifMatch });
     }
     const payload = buildFirebasePayload(db);
-    const json = JSON.stringify(payload);
+    const json = client.encode?.(payload) ?? JSON.stringify(payload);
     const size = sizeVerdict(Buffer.byteLength(json));
     if (size.kind === 'too-large') return { ok: false, code: 'too-large', message: 'Gói đồng bộ vượt giới hạn một lần ghi của Firebase.', bytes: size.bytes, ratio: size.ratio };
-    if (target && uploadToken) await client.writeJson(target, code, uploadToken, json);
+    if (target && uploadToken) await client.writeJson(target, code, uploadToken, json, ifMatch);
     return { ok: true, bytes: size.bytes, ts: payload._ts, checksum: payload.backup.checksum, ratio: size.ratio };
   }
   function parsePayload(value: unknown): { ok: true; data: FirebasePayload } | { ok: false; message: string } {
     if (!value) return { ok: false, message: 'empty' };
-    const row = value as Partial<FirebasePayload>;
+    const row = decodeFirebasePayload(value) as Partial<FirebasePayload>;
     if (row._format !== 'qclab-firebase' || !row.backup) {
       return { ok: false, message: 'Dữ liệu Firebase này không đúng định dạng sao lưu được hỗ trợ.' };
     }
@@ -175,30 +182,43 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
     return checked.ok ? { ok: true, data: row as FirebasePayload } : { ok: false, message: checked.message };
   }
   function localHasOperationalData(): boolean {
-    const tables = ['instruments', 'tests', 'qc_lots', 'qc_panels', 'qc_points', 'sigma_data', 'actions', 'nce_records', 'period_locks'];
-    return tables.some((table) => Number((db.prepare(`SELECT COUNT(*) AS n FROM ${quoteIdent(table)}`).get() as { n: number }).n) > 0)
-      || hasEnteredReagentComparison()
-      || !!(db.prepare('SELECT name FROM lab WHERE id=1').get() as { name: string }).name;
+    // So với đúng dữ liệu khởi tạo của phiên bản này. Chỉ bỏ qua tài khoản,
+    // nhật ký và các khoá máy vì các phần đó luôn được giữ hoặc gộp lại.
+    const empty = openDatabase(':memory:');
+    try {
+      const expected = new Set(listTableNames(empty));
+      for (const table of listTableNames(db)) {
+        if (!expected.delete(table)) return true;
+        if (table === 'users' || table === 'activity') continue;
+        const read = (from: Db, limit?: number) => {
+          const local = table === 'app_meta' ? MACHINE_LOCAL_META_KEYS : [];
+          const filter = local.length ? ` WHERE key NOT IN (${local.map(() => '?').join(',')}) ORDER BY key` : '';
+          const rows = from.prepare(`SELECT * FROM ${quoteIdent(table)}${filter}${limit ? ' LIMIT ?' : ''}`)
+            .all(...local, ...(limit ? [limit] : [])) as Record<string, unknown>[];
+          // Mã phép so sánh hoá chất trống được sinh ngẫu nhiên ở mỗi máy.
+          if (table === 'reagent_tests') for (const row of rows) delete row.id;
+          return rows;
+        };
+        const seed = read(empty);
+        if (JSON.stringify(read(db, seed.length + 1)) !== JSON.stringify(seed)) return true;
+      }
+      return expected.size > 0;
+    } catch { return true; }
+    finally { empty.close(); }
   }
-  /** Phép so sánh hoá chất trống do `seedInitialRows()` tạo sẵn ở mọi CSDL
-   * mới không phải dữ liệu của người dùng: đếm nó thì máy mới cài luôn bị coi
-   * là có dữ liệu và không tải được từ Firebase. */
-  function hasEnteredReagentComparison(): boolean {
-    return !!db.prepare(`SELECT 1 FROM reagent_tests
-      WHERE reagent<>? OR lot_old<>'' OR lot_new<>'' OR date<>'' OR operator<>'' OR unit<>''
-        OR coverage_confirmed<>0 OR rows_json<>? LIMIT 1`).get(DEFAULT_REAGENT_NAME, JSON.stringify(prepareReagentRows(null)));
-  }
-  /** Đẩy toàn bộ dữ liệu hiện tại. Xoá dấu "có thay đổi" TRƯỚC khi dựng gói:
-   * thay đổi phát sinh trong lúc đẩy sẽ đánh dấu lại và vào lần đẩy sau. */
-  async function pushNow(explicitResolution = false): Promise<{ ts: number; bytes: number }> {
+  /** Chỉ xoá dấu chờ sau khi gửi thành công đúng phiên bản. Mọi ghi mới
+   * trong lúc dựng hoặc đẩy gói vẫn phải đợi lần sao lưu tiếp theo. */
+  async function pushNow(explicitResolution = false, ifMatch?: string): Promise<{ ts: number; bytes: number }> {
     if (conflictPending() && !explicitResolution) throw new Error(CONFLICT_STATUS);
+    if (dirtySince === null) onDataChanged();
+    const revision = meta(REVISION_KEY);
     const hadPending = dirtySince;
     dirtySince = null;
     lastAttemptAt = Date.now();
     clearPushTimer();
     let result: PushResponse;
     try {
-      result = await runPush(true);
+      result = await runPush(true, ifMatch);
     } catch (error) {
       result = { ok: false, code: 'upload-failed', message: error instanceof Error ? error.message : String(error) };
     }
@@ -213,6 +233,8 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
       }
       throw new Error(result.message);
     }
+    db.prepare('DELETE FROM app_meta WHERE key=? AND value=?').run(REVISION_KEY, revision);
+    if (meta(REVISION_KEY) && dirtySince == null) dirtySince = Date.now();
     const warn = sizeVerdict(result.bytes).kind === 'warn'
       ? ` · Cảnh báo: đã dùng ${Math.round(result.ratio * 100)}% giới hạn ${formatMb(FIREBASE_MAX_WRITE_BYTES)} mỗi lần ghi của Firebase — nên chuyển sang sao lưu bằng tệp .sqlite`
       : '';
@@ -234,7 +256,7 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
    * kết nối `keep` không bị remote cũ ghi đè; luôn tạo đường lùi vật lý trước
    * khi RESTORE toàn bộ bảng. Nhật ký của máy được gộp, không bị thay — xem
    * hàm `replaceAllTables()`. */
-  function restoreFromCloud(w: WriteSteps, remote: FirebasePayload, keep: Connection, pending: boolean): void {
+  function restoreFromCloud(w: WriteSteps, remote: FirebasePayload, keep: Connection, etag?: string): string {
     // GV6: tài khoản của máy giữ nguyên, tài khoản chỉ có trên đám mây vào ở
     // trạng thái khoá (`mergeUsersForPull`); khoá riêng của máy (LIS, kết nối
     // Firebase) không bị bản đám mây ghi đè.
@@ -251,9 +273,12 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
     // Thay dữ liệu, giữ cờ chế độ vận hành, lưu kết nối và ghi nhật ký là MỘT
     // đơn vị; khoá ngoại phải tắt ngoài transaction nên `withRestoreSource` bọc ngoài.
     withRestoreSource(db, source, () => w.commit((tx) => {
-      const outcome = keepOperationMode(db, () => replaceAllTables(db, source, { keepMetaKeys: MACHINE_LOCAL_META_KEYS }));
+      const outcome = keepOperationMode(db, () => replaceAllTables(db, source, {
+        keepMetaKeys: MACHINE_LOCAL_META_KEYS, originalUsers: remote.backup.data.users ?? [],
+      }));
       writeConnection(keep);
-      setMeta(CONFLICT_KEY, pending ? '1' : '0');
+      setMeta(CONFLICT_KEY, '1');
+      setMeta(MERGE_KEY, JSON.stringify({ path: snapshot, checksum: remote.backup.checksum, ts: remote._ts, etag }));
       const usersNote = localUsers.length
         ? `; giữ nguyên ${localUsers.length} tài khoản của máy${addedLocked.length ? `, thêm ${addedLocked.length} tài khoản từ đám mây ở trạng thái khoá (${addedLocked.join(', ')})` : ''}`
         : '';
@@ -261,6 +286,27 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
       tx.audit('Tải dữ liệu từ Firebase', `Phục hồi dữ liệu đám mây${usersNote}${keptNote}; bản an toàn trước đó tại ${snapshot}${chainWarningNote(outcome)}`, '');
       tx.changed(listTableNames(db));
     }));
+    return snapshot;
+  }
+
+  function finishResolution() {
+    setMeta(MERGE_KEY, '');
+    setMeta(CONFLICT_KEY, '0');
+  }
+
+  async function sendAfterRestore(preRestoreSnapshotPath: string, etag?: string, activate?: () => void) {
+    try {
+      // CSDL đã được thay. Cả lỗi lưu phiên sau bước này cũng phải trả về
+      // đường dẫn bản an toàn và cho phép thử lại riêng việc đẩy bản gộp.
+      activate?.();
+      await pushNow(true, etag);
+      finishResolution();
+      return { preRestoreSnapshotPath };
+    } catch (error) {
+      const warning = 'Đã phục hồi trên máy. Chưa đẩy được bản gộp lên Firebase. ' + (error instanceof Error ? error.message : '');
+      setStatus(warning);
+      return { preRestoreSnapshotPath, warning };
+    }
   }
 
   // Cấu hình kết nối được lưu CÙNG transaction với dòng nhật ký, ở đúng nhánh
@@ -284,6 +330,7 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
       const commitConnection = (detail: string, status: string, pending = false) => {
         w.commit((tx) => {
           writeConnection(connection);
+          if (!keepConflict) setMeta(MERGE_KEY, '');
           setMeta(CONFLICT_KEY, pending ? '1' : '0');
           setStatus(status);
           tx.audit('Kết nối Firebase', detail, nextCode);
@@ -292,7 +339,8 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
         activateConnection(nextConfig, nextCode, nextSession);
       };
       // Không dùng phiên mới để sao lưu cho tới khi đã đọc và phân loại bản đám mây.
-      const raw = await client.read(nextConfig, nextCode, nextSession.idToken);
+      let etag: string | undefined;
+      const raw = await client.read(nextConfig, nextCode, nextSession.idToken, version => { etag = version; });
       const parsed = parsePayload(raw);
       if (!parsed.ok && raw != null) {
         if (sameTarget) {
@@ -310,8 +358,12 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
         return { ok: true, data: { state: 'conflict', remoteUpdatedAt: parsed.ok ? remoteTime(parsed.data) : '' } };
       }
       if (!parsed.ok) {
-        commitConnection(`Kết nối ${nextCode} với UID ${nextSession.uid}`, 'Đã kết nối');
-        const sent = await pushNow();
+        // Chưa cho tự đẩy đến khi lần ghi có điều kiện đầu tiên thành công.
+        // Nếu máy khác vừa tạo bản sao hoặc kết nối bị ngắt, lần tự đẩy sau
+        // khi mở lại không được bỏ qua điều kiện phiên bản này.
+        commitConnection(`Kết nối ${nextCode} với UID ${nextSession.uid}`, 'Đang tạo bản sao đầu tiên', true);
+        const sent = await pushNow(true, etag);
+        finishResolution();
         return { ok: true, data: { state: 'pushed', remoteUpdatedAt: new Date(sent.ts).toISOString() } };
       }
       const local = await runPush(false);
@@ -323,42 +375,49 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
         commitConnection(`Kết nối ${nextCode}; dữ liệu cục bộ và đám mây khác nhau, chờ chọn hướng đồng bộ`, CONFLICT_STATUS, true);
         return { ok: true, data: { state: 'conflict', remoteUpdatedAt: remoteTime(parsed.data) } };
       }
-      restoreFromCloud(w, parsed.data, connection, false);
-      activateConnection(nextConfig, nextCode, nextSession);
-      await pushNow();
-      return { ok: true, data: { state: 'in-sync', remoteUpdatedAt: remoteTime(parsed.data) } };
+      const snapshot = restoreFromCloud(w, parsed.data, connection, etag);
+      const sent = await sendAfterRestore(snapshot, etag, () => activateConnection(nextConfig, nextCode, nextSession));
+      return { ok: true, data: { ...sent, state: sent.warning ? 'pulled-pending' : 'in-sync', remoteUpdatedAt: remoteTime(parsed.data) } };
     } catch (error) {
       setStatus('Lỗi kết nối Firebase');
       return { ok: false, error: { code: 'connection-failed', message: error instanceof Error ? error.message : 'Không thể kết nối Firebase.' } };
     } finally { syncing = false; schedule(); }
   });
 
-  const sync = writeCommandAsync(db, 'sync', 'admin', async (w, input: { data: { direction: 'push' | 'pull' } }): Promise<IpcResult<FirebaseSyncResult>> => {
+  const sync = writeCommandAsync(db, 'sync', 'admin', async (w, input: { data: { direction: 'push' | 'pull' | 'retry' } }): Promise<IpcResult<FirebaseSyncResult>> => {
     if (syncing) return busyResult();
     if (!session || !config || !labCode) return { ok: false, error: { code: 'not-connected', message: 'Hãy kết nối Firebase trước khi đồng bộ.' } };
     const direction = input?.data?.direction;
-    if (direction !== 'push' && direction !== 'pull') return { ok: false, error: { code: 'invalid-direction', message: 'Hãy chọn hướng đồng bộ Firebase.' } };
+    if (direction !== 'push' && direction !== 'pull' && direction !== 'retry') return { ok: false, error: { code: 'invalid-direction', message: 'Hãy chọn hướng đồng bộ Firebase.' } };
     syncing = true;
     clearPushTimer();
     try {
-      if (direction === 'push') {
+      let etag: string | undefined;
+      if (direction === 'retry') {
+        const merge = pendingMerge();
+        if (!merge) return { ok: false, error: { code: 'no-merge', message: 'Không còn bản gộp đang chờ đẩy.' } };
+        const remote = parsePayload(await client.read(config, labCode, await token(), version => { etag = version; }));
+        if (!remote.ok || merge.checksum !== remote.data.backup.checksum || merge.ts !== remote.data._ts || merge.etag !== etag) {
+          return { ok: false, error: { code: 'remote-changed', message: 'Bản trên Firebase đã thay đổi. Hãy đối chiếu rồi chọn lại hướng đồng bộ.' } };
+        }
+      }
+      if (direction === 'push' || direction === 'retry') {
         // Dữ liệu cục bộ không đổi; dòng nhật ký ghi trước để nằm trong gói đẩy lên.
         const code = labCode;
         w.commit((tx) => {
           tx.audit('Đẩy dữ liệu lên Firebase', `Đồng bộ lên ${code}`, code);
           tx.changed(['activity']);
         });
-        const sent = await pushNow(true);
-        setMeta(CONFLICT_KEY, '0');
+        const sent = await pushNow(true, etag);
+        finishResolution();
         return { ok: true, data: { state: 'pushed', remoteUpdatedAt: new Date(sent.ts).toISOString() } };
       }
-      const parsed = parsePayload(await client.read(config, labCode, await token()));
+      const parsed = parsePayload(await client.read(config, labCode, await token(), version => { etag = version; }));
       if (!parsed.ok) return { ok: false, error: { code: 'invalid-remote', message: parsed.message === 'empty' ? 'Chưa có dữ liệu trên Firebase để tải về.' : parsed.message } };
-      restoreFromCloud(w, parsed.data, savedConnection(), conflictPending());
+      const snapshot = restoreFromCloud(w, parsed.data, savedConnection(), etag);
       // Tải về đã được xác nhận. Ghi bản đã gộp nhật ký sau khi phục hồi xong.
-      await pushNow(true);
-      setMeta(CONFLICT_KEY, '0');
-      return { ok: true, data: { state: 'pulled', remoteUpdatedAt: remoteTime(parsed.data) } };
+      const sent = await sendAfterRestore(snapshot, etag);
+      return { ok: true, data: { ...sent, state: sent.warning ? 'pulled-pending' : 'pulled', remoteUpdatedAt: remoteTime(parsed.data) } };
     } catch (error) {
       setFailureStatus('Lỗi đồng bộ Firebase');
       return { ok: false, error: { code: 'sync-failed', message: error instanceof Error ? error.message : 'Đồng bộ Firebase thất bại.' } };
@@ -369,8 +428,9 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
     if (syncing) return busyResult();
     // Xoá cấu hình, trạng thái và dòng nhật ký là MỘT đơn vị (kế hoạch B.4).
     w.commit((tx) => {
-      writeConnection({ config: '', email: '', code: '' }); setMeta(CONFLICT_KEY, '0'); setStatus('Đã ngắt kết nối');
+      writeConnection({ config: '', email: '', code: '' }); finishResolution(); setStatus('Đã ngắt kết nối');
       tx.audit('Ngắt Firebase', 'Ngắt đồng bộ đám mây; dữ liệu cục bộ được giữ nguyên', '');
+      setMeta(REVISION_KEY, '');
       tx.changed(['app_meta']);
     });
     forgetSession(); config = null; labCode = '';
@@ -405,6 +465,11 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
     if (!saved || typeof saved.refreshToken !== 'string' || !saved.refreshToken || !stored || !storedCode) return;
     config = stored; labCode = storedCode;
     session = { idToken: '', refreshToken: saved.refreshToken, uid: String(saved.uid || ''), expiresAt: 0 };
+    const revision = meta(REVISION_KEY);
+    if (revision) {
+      dirtySince = Math.min(Number(revision.split('/')[0]) || Date.now(), Date.now());
+      schedule();
+    }
   })();
 
   /** Được gọi tập trung từ writeAudit() sau mỗi thao tác ghi đã hoàn tất:
@@ -415,6 +480,7 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
   function onDataChanged(): void {
     if (!session || !config) return;
     if (dirtySince == null) dirtySince = Date.now();
+    setMeta(REVISION_KEY, `${dirtySince}/${randomUUID()}`);
     schedule();
   }
 

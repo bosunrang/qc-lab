@@ -24,8 +24,11 @@ export { eqaNceSourceKey } from '../domain/eqa/source-key';
 
 export function createEqaCorrectiveReader(db: Db, list: () => EqaRoundRow[], get: (id: unknown) => EqaRoundView | null) {
   function sourceOf(round: EqaRoundRow, result: EqaResultRow): EqaNceSource {
-    return { round, result, ...eqaInvestigationReasons(result),
-      fingerprint: sha256Hex(JSON.stringify([round.id, round.version, result.id, eqaNceSourceKey({ round, result })])) };
+    // Nhập bù đợt trước có thể đổi căn cứ dù kết quả và khoá chống lập trùng vẫn như cũ.
+    const { required, reasons } = eqaInvestigationReasons(result);
+    const fingerprint = sha256Hex(JSON.stringify([round.id, round.version, result.id, eqaNceSourceKey({ round, result }),
+      required, reasons, result.trend, result.assigned_check]));
+    return { round, result, required, reasons, fingerprint };
   }
   /** Ngày chạy theo lịch của đúng máy; lịch cũ chưa khai máy áp dụng cho mọi máy của đợt. */
   function scheduledDate(round: EqaRoundRow, instrumentId: string): string {

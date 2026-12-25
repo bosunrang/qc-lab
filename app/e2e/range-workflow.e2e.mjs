@@ -2,6 +2,40 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
 import { ADMIN, bootstrapAndLogin, launchApp, openPage, seedOperationalTest, selectSeededTest } from './helpers.mjs';
+
+test('Q07–Q08 · thống kê một điểm và bảo vệ dải PXN trên bảng Mean/SD', { timeout: 120_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const { testId } = await seedOperationalTest(page);
+    const add = (from, to) => page.evaluate(async ({ from, to, testId }) => {
+      for (let i = from; i <= to; i++) {
+        const date = '2026-09-' + String(i).padStart(2, '0');
+        const result = await window.qcApi.addPoint({ data: { testId, date, level: 1, runId: '1', val: i % 2 ? 5.05 : 4.95 } });
+        if (!result.ok) throw new Error(result.error.message);
+      }
+    }, { from, to, testId });
+    await add(1, 1);
+    await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
+    const stats = page.locator('.range-summary-header small').filter({ hasText: 'N=1 ' });
+    await stats.waitFor();
+    assert.match(await stats.innerText(), /SD thực=—.*CV=—/);
+    await add(2, 20);
+    const applied = await page.evaluate(async testId => {
+      const candidate = await window.qcApi.getRangeCandidate(testId, 1);
+      return window.qcApi.applyLabRange({ data: { testId, level: 1, reason: 'Đối chiếu sau hai mươi ngày',
+        expectedFingerprint: candidate.data.fingerprint, stabilityReviewed: true } });
+    }, testId);
+    assert.ok(applied.ok, JSON.stringify(applied.error));
+    await openPage(page, 'Cấu hình chung');
+    await page.locator('#config-label-targets').click();
+    const row = page.locator('.target-row').filter({ hasText: 'Dải PXN' });
+    await row.waitFor();
+    assert.equal(await row.locator('input[type=number]:disabled').count(), 4);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
+});
 import { checkColors, checkEntrySpacing, checkTableHeadingGap } from './ui-roles.mjs';
 
 test('dải QC: đối chiếu, chỉnh tay, xác thực và hoàn dải trên hồ sơ tạm', { timeout: 90_000 }, async () => {

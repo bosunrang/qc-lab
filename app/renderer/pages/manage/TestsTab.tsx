@@ -265,6 +265,7 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
       // hàng `tests` — nên phải gọi sau khi có id xét nghiệm.
       const assignmentIds = result.data.assignment_ids || [result.data.id];
       for (const testId of assignmentIds) {
+        if (assigningMachines && editingAssignments.some(item => item.id === testId)) continue;
         for (const rule of WESTGARD_RULES) {
           const action = String(fd.get(`ruleAction:${rule}`) || '') as '' | 'inactive' | 'alert' | 'reject';
           if (action !== (ruleActions[rule] || '')) {

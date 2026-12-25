@@ -1,5 +1,6 @@
 // Cài đặt: hồ sơ đơn vị, sao lưu/phục hồi, LIS Gateway và đồng bộ Firebase.
 import { backupStatusText } from '../lib/backup-status';
+import { lisDetails } from '../lib/lis-details';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useSettingsStore } from '../store/settings-store';
@@ -52,6 +53,8 @@ export function SettingsPage() {
   const [logoText, setLogoText] = useState('');
   const [logoFileName, setLogoFileName] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const logoVersion = useRef(0);
+  const [restoring, setRestoring] = useState(false);
   const [lisEnabled, setLisEnabled] = useState(false);
   const [lisUrl, setLisUrl] = useState('');
   const [lisToken, setLisToken] = useState('');
@@ -135,21 +138,35 @@ export function SettingsPage() {
 
   const showError = (message: string) => errorDialog(message);
 
+  const hasDraft = seeded && (name !== profile.name || dept !== profile.dept || address !== profile.address
+    || brandTitle !== profile.brand_title || brandSub !== profile.brand_sub || logoText !== profile.logo_text || !!logoFileName || !!pendingLogo);
+  const discardNotice = hasDraft ? ' Thay dữ liệu cũng sẽ bỏ các thay đổi chưa lưu trong thông tin đơn vị và logo.' : '';
+  function resetProfileDraft() {
+    ++logoVersion.current;
+    setSeeded(false);
+    setPendingLogo(null);
+    setLogoFileName('');
+    setLisQueueOpen(false);
+  }
+
   async function submit() {
     const result = await save({ name, dept, address, brandTitle, brandSub, logoText, logoData: pendingLogo || undefined });
     if (!result.ok) { await showError(result.error.message); return; }
     setPendingLogo(null);
+    setLogoFileName('');
     showToast('Đã lưu cài đặt.');
   }
 
   function pickLogo(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    const version = ++logoVersion.current;
     setLogoFileName(file.name);
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
+        if (version !== logoVersion.current) return;
         const canvas = document.createElement('canvas');
         canvas.width = LOGO_SIZE; canvas.height = LOGO_SIZE;
         const ctx = canvas.getContext('2d');
@@ -170,6 +187,7 @@ export function SettingsPage() {
     if (!(await confirmDialog('Logo hiện tại sẽ bị gỡ khỏi cấu hình của đơn vị.', { title: 'Xoá logo hiện tại?', intent: 'delete', confirmLabel: 'Xoá logo', danger: true }))) return;
     const result = await save({ name, dept, address, brandTitle, brandSub, logoText, clearLogo: true });
     if (!result.ok) { await showError(result.error.message); return; }
+    ++logoVersion.current;
     setPendingLogo(null);
     setLogoFileName('');
   }
@@ -207,7 +225,7 @@ export function SettingsPage() {
     // khoản của máy này để phục hồi xong vẫn đăng nhập được.
     const mode = await choiceDialog({
       title: 'Phục hồi từ bản sao lưu',
-      message: `File ${verified.data.fileName} hợp lệ (${verified.data.points} điểm QC${created}). Phục hồi sẽ THAY THẾ TOÀN BỘ dữ liệu hiện có. Một bản sao lưu an toàn được tạo trước khi ghi đè.`,
+      message: `Tệp ${verified.data.fileName} hợp lệ (${verified.data.rows} dòng, ${verified.data.points} điểm QC${created}). Phục hồi sẽ thay thế toàn bộ dữ liệu hiện có. Một bản sao lưu an toàn được tạo trước khi ghi đè.${discardNotice}`,
       options: [
         { key: 'all', label: 'Thay cả tài khoản', variant: 'danger', hint: 'danh sách tài khoản lấy theo bản sao lưu; phải đăng nhập bằng mật khẩu của bản sao lưu.' },
         { key: 'keep', label: 'Giữ tài khoản hiện tại', variant: 'teal', hint: 'chỉ thay dữ liệu; tài khoản và mật khẩu đang dùng trên máy này giữ nguyên.' },
@@ -215,8 +233,14 @@ export function SettingsPage() {
     });
     if (!mode) return;
     if (!(await reauthDialog({ title: 'Xác thực trước khi phục hồi', message: 'Phục hồi từ bản sao lưu là thao tác không thể huỷ ngang — xác thực lại mật khẩu.' }))) return;
-    const result = await importBackup(mode === 'keep');
-    if (!result.ok) { await showError(result.error.message); return; }
+    setRestoring(true);
+    const result = await importBackup(mode === 'keep').finally(() => setRestoring(false));
+    if (!result.ok) {
+      await showError(result.error.message);
+      if (result.error.code === 'backup-changed') await pickBackupFile();
+      return;
+    }
+    resetProfileDraft();
     if (result.data.signedOut) {
       await useAuthStore.getState().endSession(`Đã phục hồi thành công. Tài khoản vừa dùng không có trong bản sao lưu: đăng nhập bằng tài khoản của bản sao lưu, hoặc tạo quản trị mới nếu bản sao lưu không kèm tài khoản. Bản an toàn trước khi phục hồi: ${result.data.preRestoreSnapshotPath}`);
       return;
@@ -254,11 +278,16 @@ export function SettingsPage() {
       })) return;
     } else if (!await reauthDialog({
       title: 'Xác thực trước khi tải Firebase',
-      message: 'Dữ liệu từ Firebase sẽ thay thế dữ liệu trên máy. Nhập lại mật khẩu QC Lab để xác nhận tải.',
+      message: 'Dữ liệu từ Firebase sẽ thay thế dữ liệu trên máy. Nhập lại mật khẩu QC Lab để xác nhận tải.' + discardNotice,
     })) return;
 
     const result = await syncFirebase(direction);
     if (!result.ok) { await showError(result.error.message); return; }
+    if (direction === 'pull') resetProfileDraft();
+    if (result.data.warning) {
+      await infoDialog(`${result.data.warning}\nBản an toàn trước khi tải nằm tại ${result.data.preRestoreSnapshotPath}\nChọn Thử đẩy lại để tiếp tục mà không tải lại dữ liệu.`, { type: 'warn' });
+      return;
+    }
     if (direction === 'push') showToast('Đã ghi dữ liệu trên máy lên Firebase.');
     else await infoDialog('Đã tải dữ liệu từ Firebase. Tài khoản trên máy được giữ nguyên; tài khoản chỉ có trên đám mây được thêm ở trạng thái khoá — mở ở trang Người dùng nếu cần.', { type: 'success' });
   }
@@ -268,12 +297,29 @@ export function SettingsPage() {
     try { await chooseFirebaseDirection(); } finally { setFbAction(null); }
   }
 
+  async function retryFirebase() {
+    setFbAction('resolve');
+    try {
+      const result = await syncFirebase('retry');
+      if (!result.ok) await showError(result.error.message);
+      else showToast('Đã đẩy bản gộp lên Firebase.');
+    } finally { setFbAction(null); }
+  }
+
   async function connectFirebase() {
+    if (hasDraft && !await confirmDialog('Nếu máy chưa có dữ liệu, kết nối có thể tự tải bản sao từ Firebase.' + discardNotice, {
+      title: 'Tiếp tục kết nối Firebase?', confirmLabel: 'Tiếp tục',
+    })) return;
     setFbAction('connect');
     try {
       const result = await connectFirebaseApi({ labCode: fbCode, email: fbEmail, password: fbPassword, config: fbConfig });
       setFbPassword('');
       if (!result.ok) { await showError(result.error.message); return; }
+      if (result.data.preRestoreSnapshotPath) resetProfileDraft();
+      if (result.data.warning) {
+        await infoDialog(`${result.data.warning}\nBản an toàn trước khi tải nằm tại ${result.data.preRestoreSnapshotPath}\nChọn Thử đẩy lại để tiếp tục mà không tải lại dữ liệu.`, { type: 'warn' });
+        return;
+      }
       if (result.data.state === 'conflict') {
         setFbAction('resolve');
         await chooseFirebaseDirection();
@@ -311,9 +357,10 @@ export function SettingsPage() {
     if (result.data.gatewayWarning) await infoDialog(result.data.gatewayWarning, { type: 'warn' });
   }
 
-  async function rejectLisRecord(messageId: string) {
-    if (!(await confirmDialog('Bỏ kết quả QC này khỏi hàng chờ LIS?', { title: 'Hàng chờ LIS', confirmLabel: 'Bỏ khỏi hàng chờ', danger: true }))) return;
-    const result = await rejectLisResult(messageId);
+  async function rejectLisRecord(record: LisQueueRecord) {
+    const target = record.resolved?.ok ? `${record.resolved.displayName} · Mức ${record.resolved.level} · Lô ${record.resolved.lot}` : record.resolved?.reason;
+    if (!(await confirmDialog(`Bỏ kết quả QC này khỏi hàng chờ LIS?\n${target || ''} · ${record.message.value} ${record.message.unit || ''}\n${lisDetails(record)}`, { title: 'Hàng chờ LIS', confirmLabel: 'Bỏ khỏi hàng chờ', danger: true }))) return;
+    const result = await rejectLisResult(record.message.messageId);
     if (!result.ok) await errorDialog(result.error.message);
   }
 
@@ -326,12 +373,14 @@ export function SettingsPage() {
    * an toàn ra đĩa trước. */
   async function resetAll() {
     if (!(await confirmDialog(
-      'Toàn bộ máy xét nghiệm, xét nghiệm, mức QC, điểm QC, hồ sơ NCE, so sánh hoá chất, kỳ Sigma, khoá kỳ báo cáo và bảng TEa sẽ bị xoá. Tài khoản người dùng và nhật ký hoạt động được giữ lại. Một bản sao lưu an toàn sẽ được tạo tự động trước khi xoá. Tiếp tục?',
+      'Toàn bộ dữ liệu vận hành, bao gồm nội kiểm, ngoại kiểm, hồ sơ NCE, hoá chất, kho và thông tin đơn vị sẽ bị xoá. Tài khoản người dùng và nhật ký hoạt động được giữ lại. Một bản sao lưu an toàn sẽ được tạo tự động trước khi xoá.' + discardNotice + ' Tiếp tục?',
       { title: 'Xoá sạch dữ liệu thử', intent: 'delete', danger: true, confirmLabel: 'Xoá sạch' },
     ))) return;
     if (!(await reauthDialog({ title: 'Xác thực trước khi xoá', message: 'Xoá sạch dữ liệu là thao tác không thể huỷ ngang — xác thực lại mật khẩu.' }))) return;
-    const result = await resetOperationalData();
+    setRestoring(true);
+    const result = await resetOperationalData().finally(() => setRestoring(false));
     if (!result.ok) { await showError(result.error.message); return; }
+    resetProfileDraft();
     await loadStorage();
     await infoDialog(`Đã xoá ${result.data.clearedTables.length} bảng dữ liệu vận hành.\n\nBản sao lưu trước khi xoá: ${result.data.preResetSnapshotPath}`, { type: 'success' });
   }
@@ -354,7 +403,7 @@ export function SettingsPage() {
     <>
       <PageHeader title="Cài đặt & Kết nối" subtitle="Thông tin đơn vị, sao lưu và kết nối Firebase" />
       {loadError && <div className="alert rej" role="alert">{loadError} <button className="btn ghost sm" onClick={refresh}>Thử lại</button></div>}
-      <div className="settings-profile-grid">
+      <div className="settings-profile-grid" inert={restoring || fbBusy || !seeded}>
         <div className="panel">
           <h2 className="panel-title">Thông tin đơn vị</h2>
           <div className="settings-unit-fields">
@@ -466,13 +515,16 @@ export function SettingsPage() {
               <textarea id="fbConfig" className="firebase-config-input" value={fbConfig} onChange={(e) => setFbConfig(e.target.value)} placeholder={FIREBASE_CONFIG_PLACEHOLDER} />
             </div>
             <div className={`alert${firebase?.conflictPending ? ' warn' : firebase?.connected ? ' ok' : ''}`} role="status">
-              {firebase?.conflictPending
+              {firebase?.pendingMergePath
+                ? `Đã phục hồi trên máy. Bản gộp đang chờ đẩy. Bản an toàn nằm tại ${firebase.pendingMergePath}`
+                : firebase?.conflictPending
                 ? `Đồng bộ tự động đang tạm dừng. ${firebase.connected ? 'Chọn hướng đồng bộ để tiếp tục.' : 'Kết nối lại để chọn hướng đồng bộ.'}`
                 : firebase?.status || 'Chưa kết nối'} · {firebase?.dataPath || 'qclab-shared/{mã-phòng}'}
             </div>
           </div>
           <div className="firebase-actions settings-panel-actions">
             <button className="btn teal" disabled={fbBusy} onClick={connectFirebase}>{fbAction === 'connect' ? 'Đang kết nối…' : 'Lưu & kết nối'}</button>
+            {firebase?.pendingMergePath && firebase.connected && <button className="btn ghost" disabled={fbBusy} onClick={retryFirebase}>Thử đẩy lại</button>}
             {firebase?.conflictPending && firebase.connected && <button className="btn ghost" disabled={fbBusy} onClick={resumeFirebaseChoice}>
               {fbAction === 'resolve' ? 'Đang xử lý…' : 'Chọn hướng đồng bộ'}
             </button>}
@@ -486,7 +538,7 @@ export function SettingsPage() {
             <div className="lis-gateway-grid">
               <div className="field"><label htmlFor="lisGatewayUrl">Địa chỉ Gateway cục bộ</label><input id="lisGatewayUrl" value={lisUrl} aria-invalid={!!lisUrlErr || undefined} aria-describedby={lisUrlErr ? 'lis-url-error' : undefined} onChange={(e) => { setLisUrl(e.target.value); setLisUrlErr(null); }} placeholder="http://127.0.0.1:8787" />{lisUrlErr && <p id="lis-url-error" className="field-error" role="alert">{lisUrlErr}</p>}</div>
               <div className="field"><label htmlFor="lisGatewayToken">Bearer token{lisToken ? ' (đã lưu)' : ''}</label><input id="lisGatewayToken" type="password" autoComplete="off" value={lisToken} onChange={(e) => setLisToken(e.target.value)} placeholder="Nhập token kết nối QC Lab do quản trị Gateway cấp" /></div>
-              <label className="lis-gateway-toggle"><input id="lisGatewayEnabled" type="checkbox" checked={lisEnabled} onChange={(e) => setLisEnabled(e.target.checked)} /><span>Tự động kiểm tra hàng chờ mỗi 5 phút</span></label>
+              <label className="lis-gateway-toggle"><input id="lisGatewayEnabled" type="checkbox" checked={lisEnabled} onChange={(e) => setLisEnabled(e.target.checked)} /><span>Tự động kiểm tra hàng chờ mỗi 5 phút khi mở Cài đặt</span></label>
             </div>
             <div id="lisGatewayStatus" role="status" className={`lis-gateway-status${lisStatus.kind === 'ok' ? ' ok' : lisStatus.kind === 'error' ? ' rej' : ''}`}>
               {LIS_STATUS_LABEL[lisStatus.kind]}{lisStatus.detail ? ` · ${lisStatus.detail}` : ''}
@@ -505,25 +557,33 @@ export function SettingsPage() {
       {lisQueueOpen && lisQueue && (
         <Modal
           title="Hàng chờ QC từ LIS Gateway"
+          size="xl"
           onClose={() => setLisQueueOpen(false)}
           footer={<>
             <button className="btn ghost sm" onClick={() => void pullLisQueue()}>Làm mới</button>
             <button className="btn ghost sm" onClick={() => setLisQueueOpen(false)}>Đóng</button>
           </>}
         >
+          {lisQueue.warnings?.map((warning, index) => <div className="alert warn" role="alert" key={index}>{warning}</div>)}
+          {lisQueue.pending.some(row => row.resolved.ok && !row.resolved.mappingVersion) && (
+            <div className="alert warn" role="alert">
+              Gateway chưa hỗ trợ giữ bản tin theo phiên bản ánh xạ. Chỉ xử lý trên một máy và giữ nguyên ánh xạ trong khi nhận. Cập nhật Gateway trước khi dùng đồng thời nhiều máy.
+            </div>
+          )}
           <h4>Sẵn sàng nhận ({lisQueue.pending.length})</h4>
           {lisQueue.pending.length === 0
             ? <EmptyState size="compact">Không có kết quả nào chờ nhận.</EmptyState>
             : (
               <table>
-                <thead><tr><th>Xét nghiệm</th><th>Mức</th><th>Lô</th><th>Giá trị</th><th></th></tr></thead>
+                <thead><tr><th>Xét nghiệm</th><th>Mức</th><th>Lô</th><th>Giá trị</th><th>Thông tin phép đo</th><th></th></tr></thead>
                 <tbody>
                   {lisQueue.pending.map((r) => (
                     <tr key={r.id}>
                       <td className="table-emphasis">{r.resolved.displayName}</td><td>{r.resolved.level}</td><td>{r.resolved.lot}</td><td className="table-emphasis">{r.message.value}</td>
+                      <td className="lis-measurement">{lisDetails(r)}</td>
                       <td style={{ display: 'flex', gap: 'var(--space-1-5)' }}>
                         <button className="btn teal sm" onClick={() => importLisRecord(r)}>Nhận</button>
-                        <button className="btn ghost sm" onClick={() => rejectLisRecord(r.message.messageId)}>Bỏ</button>
+                        <button className="btn ghost sm" onClick={() => rejectLisRecord(r)}>Bỏ</button>
                       </td>
                     </tr>
                   ))}
@@ -535,12 +595,12 @@ export function SettingsPage() {
             ? <EmptyState size="compact">Không có bản ghi nào chưa khớp.</EmptyState>
             : (
               <table>
-                <thead><tr><th>Máy/Mã xét nghiệm</th><th>Lý do</th><th></th></tr></thead>
+                <thead><tr><th>Thông tin phép đo</th><th>Giá trị</th><th>Lý do</th><th></th></tr></thead>
                 <tbody>
                   {lisQueue.unresolved.map((r) => (
                     <tr key={r.id}>
-                      <td className="table-emphasis">{r.message.analyzerId}/{r.message.testCode}</td><td>{r.resolved?.reason}</td>
-                      <td><button className="btn ghost sm" onClick={() => rejectLisRecord(r.message.messageId)}>Bỏ</button></td>
+                      <td className="lis-measurement">{lisDetails(r)}</td><td>{r.message.value}</td><td>{r.resolved?.reason}</td>
+                      <td><button className="btn ghost sm" onClick={() => rejectLisRecord(r)}>Bỏ</button></td>
                     </tr>
                   ))}
                 </tbody>

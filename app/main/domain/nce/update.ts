@@ -87,6 +87,13 @@ export function nceFieldChanges(current: Partial<NceEditable>, patch: NcePatch):
 /** Checklist rỗng theo nguồn, dùng khi lập hồ sơ. */
 export function emptyChecklist(source: NceDossier['source'], eqaLinked = false): Record<string, NceChecklistItem> { return prepareChecklist(source, {}, eqaLinked); }
 
+/** Ngày chạy mẫu thật là giới hạn dưới cho cả lúc lập và đính chính. */
+export function eqaDetectionProblem(runDate: unknown, detectedAt: string): string | null {
+  const date = cleanDate(runDate);
+  if (!date) return 'Thiếu ngày chạy mẫu ngoại kiểm thực tế để đối chiếu nội kiểm.';
+  return date > detectedAt ? 'Ngày chạy mẫu không được sau ngày phát hiện.' : null;
+}
+
 /** Đính chính hành chính riêng, không cho sửa ngày qua patch nội dung chung.
  * Thời điểm lập/quyết định và ngày QC gốc tuyệt đối không đổi. */
 export function prepareNceDetectedAtCorrection(raw: unknown, dossier: NceDossier, createdAt: string, today: string): NceValidation<{ detectedAt: string; reason: string }> {

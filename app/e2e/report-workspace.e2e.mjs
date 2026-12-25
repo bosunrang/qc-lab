@@ -130,7 +130,11 @@ test('Tất cả xét nghiệm theo máy chỉ xuất nhóm đã chọn, kể c�
       ['Tất cả xét nghiệm', 'AST', 'ALT']);
     await page.keyboard.press('Escape');
     const liver = await exportDailyExcel(app, page, path.join(userDataDir, 'men-gan.xlsx'));
-    assert.match(liver.name, /AU480 - Men gan/);
+    assert.match(liver.name, /AU480 - Men gan - Nhóm mặc định của từng xét nghiệm/);
+    await group.selectOption('all');
+    const entire = await exportDailyExcel(app, page, path.join(userDataDir, 'men-gan-tat-ca.xlsx'));
+    assert.match(entire.name, /AU480 - Men gan - Tất cả các lô/);
+    assert.notEqual(liver.name, entire.name);
     assert.deepEqual(liver.workbook.worksheets.map(sheet => sheet.name), ['AST', 'ALT']);
     // Cùng một Panel nhưng nhóm mặc định phải giữ đúng các mức của từng xét nghiệm.
     for (const sheet of liver.workbook.worksheets) {

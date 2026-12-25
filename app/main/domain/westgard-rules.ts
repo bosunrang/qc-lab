@@ -185,16 +185,29 @@ export function wgScanRuns(
   rules: readonly [string, number, (z: number) => boolean, (z: number) => boolean][],
   isOn: (ruleId: string) => boolean,
   onHit: (idx: number[], ruleId: string) => void,
+  enabledAt?: (index: number, ruleId: string) => boolean,
 ): void {
   rules.forEach(([rule, n, pos, neg]) => {
-    if (!isOn(rule)) return;
+    if (!enabledAt && !isOn(rule)) return;
     let posRun = 0, negRun = 0;
+    let covered = false;
     for (let i = 0; i < zs.length; i++) {
       posRun = pos(zs[i]) ? posRun + 1 : 0;
       negRun = neg(zs[i]) ? negRun + 1 : 0;
       const run = Math.max(posRun, negRun);
-      if (run === n) { const w: number[] = []; for (let k = i - n + 1; k <= i; k++) w.push(k); onHit(w, rule); }
-      else if (run > n) onHit([i], rule);
+      if (run < n || (enabledAt && !enabledAt(i, rule))) {
+        covered = false;
+        continue;
+      }
+      // Lần đầu đủ điều kiện hoặc vừa bật lại luật giữa chuỗi dài
+      // phải đánh dấu đủ n điểm. Những cửa sổ kế tiếp chỉ thêm điểm mới.
+      if (covered) onHit([i], rule);
+      else {
+        const window: number[] = [];
+        for (let k = i - n + 1; k <= i; k++) window.push(k);
+        onHit(window, rule);
+        covered = true;
+      }
     }
   });
 }

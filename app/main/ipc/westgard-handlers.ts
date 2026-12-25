@@ -135,10 +135,10 @@ export function createWestgardHandlers(db: Db) {
     // với "Danh mục xét nghiệm" ở Cấu hình chung.
     const tests = db.prepare(`
       SELECT t.id as test_id, t.name as test_name, t.abbreviation, t.tea_ref_key, t.unit, t.decimal_places, t.cusum_on, t.cusum_k, t.cusum_h,
-             i.id as instrument_id, i.name as instrument_name, i.section as instrument_section
+             i.id as instrument_id, i.name as instrument_name, i.section as instrument_section, i.active as instrument_active
       FROM tests t LEFT JOIN instruments i ON i.id = t.instrument_id
       ORDER BY t.rowid
-    `).all() as { test_id: string; test_name: string; abbreviation: string; tea_ref_key: string; unit: string; decimal_places: number; cusum_on: number; cusum_k: number; cusum_h: number; instrument_id: string | null; instrument_name: string | null; instrument_section: string | null }[];
+    `).all() as { test_id: string; test_name: string; abbreviation: string; tea_ref_key: string; unit: string; decimal_places: number; cusum_on: number; cusum_k: number; cusum_h: number; instrument_id: string | null; instrument_name: string | null; instrument_section: string | null; instrument_active: number | null }[];
 
     // Đọc mã của PXN một lần cho cả danh mục. Không đoán mã từ tên hoặc đơn vị.
     const refs = db.prepare("SELECT analyte_id, abbreviation FROM tea_refs WHERE analyte_id <> '' AND abbreviation <> ''")
@@ -154,7 +154,7 @@ export function createWestgardHandlers(db: Db) {
     return tests.map(t => ({
       testId: t.test_id, testName: t.test_name, instrumentName: t.instrument_name || '', unit: t.unit || '', decimalPlaces: t.decimal_places ?? 2,
       testAbbreviation: t.abbreviation.trim() || localAbbreviations.get(t.tea_ref_key) || catalogAbbreviations.get(t.tea_ref_key) || '',
-      instrumentId: t.instrument_id || '', instrumentSection: t.instrument_section || '',
+      instrumentId: t.instrument_id || '', instrumentSection: t.instrument_section || '', instrumentActive: t.instrument_active === 1,
       levels: summaryCache.get(t.test_id, today, () => summarizeLevels(t, today, from)),
     }));
   }
@@ -219,7 +219,8 @@ export function createWestgardHandlers(db: Db) {
         worstVerdict, latestVerdict, latestRules, daily: [...daily.values()],
         pointCount: points.length, todayPointCount: points.filter(p => p.date === today).length,
         cv: observed.cv,
-        latest: last ? { id: last.id, date: last.date, runId: last.run_id, val: last.val } : null,
+        latestRunRejectedBy: last ? byPoint.get(last)?.runRejectedBy ?? [] : [],
+        latest: last ? { id: last.id, date: last.date, runId: last.run_id, val: last.val, valueDecimals: last.value_decimals } : null,
       };
     });
     finishSummary(db, t.test_id, evaluation);
@@ -293,7 +294,8 @@ export function createWestgardHandlers(db: Db) {
       const flag = byPoint.get(r)!; const rules = flag.rules;
       const detail = errorTypeDetail(rules);
       const cusumSignal = cusumSignalAt(cs, i);
-      return { id: r.id, date: r.date, runId: r.run_id, val: r.val, z: flag.z, verdict: flag.level, rules, cusumSignal, supportRules: flag.supportRules, accepted: acceptedIds.has(r.id), runRejected: !acceptedIds.has(r.id), runRejectedBy: rejectedBy.get(qcRunKey(r)) || [], targetMean: pointTarget(r, levelRow!.mean, levelRow!.sd).mean, targetSd: pointTarget(r, levelRow!.mean, levelRow!.sd).sd, errorType: cusumSignal ? ERROR_CLASS_LABEL.SE : detail.type, errorDesc: cusumSignal ? 'Xu hướng CUSUM vượt ngưỡng quyết định; cần rà soát nguyên nhân hệ thống.' : detail.desc };
+      const runRejectedBy = flag.runRejectedBy ?? rejectedBy.get(qcRunKey(r)) ?? [];
+      return { id: r.id, date: r.date, runId: r.run_id, val: r.val, z: flag.z, verdict: flag.level, rules, cusumSignal, supportRules: flag.supportRules, accepted: acceptedIds.has(r.id), runRejected: runRejectedBy.length > 0, runRejectedBy, targetMean: pointTarget(r, levelRow!.mean, levelRow!.sd).mean, targetSd: pointTarget(r, levelRow!.mean, levelRow!.sd).sd, errorType: cusumSignal ? ERROR_CLASS_LABEL.SE : detail.type, errorDesc: cusumSignal ? 'Xu hướng CUSUM đạt ngưỡng quyết định, cần rà soát nguyên nhân hệ thống.' : detail.desc };
     });
     return { points, cusum: { cPos: cs.cPos, cNeg: cs.cNeg, flags: cs.flags, k: cs.k, h: cs.h, ma: cs.ma || [] }, cusumOn };
   }

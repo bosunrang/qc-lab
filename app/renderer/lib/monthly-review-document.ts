@@ -39,16 +39,19 @@ export function reviewForMachine(data: QcMonthlyReviewData, machine: string | nu
   const matches = (item: { instrument_id?: string; instrument_name?: string }) =>
     machineId !== undefined ? item.instrument_id === machineId : item.instrument_name === machine;
   const rows = data.rows.filter(matches);
-  if (!rows.length) throw new Error(`Biên bản này không có số liệu của máy “${machineLabel(machine)}”. Hãy chọn máy khác hoặc Tất cả máy.`);
   const summary = data.machine_summaries?.find(matches);
   const nce = data.nce.filter(matches);
+  const pending_runs = data.pending_runs?.filter(matches);
+  if (!rows.length && !nce.length && !pending_runs?.length) {
+    throw new Error(`Biên bản này không có số liệu của máy “${machineLabel(machine)}”. Hãy chọn máy khác hoặc Tất cả máy.`);
+  }
   return {
-    ym: data.ym, rows, nce, pending_runs: data.pending_runs?.filter(matches), open_items: summary?.open_items ?? '',
+    ym: data.ym, rows, nce, pending_runs, open_items: summary?.open_items ?? '',
     totals: {
       ...reviewPointTotals(rows), rejected_runs: summary?.rejected_runs ?? 0,
       nce: nce.length, nce_open: nce.filter(isReviewNceOpen).length,
     },
-    machineLabel: machineLabel(rows[0].instrument_name), missingMachineDetails: !summary,
+    machineLabel: machineLabel(rows[0]?.instrument_name ?? nce[0]?.instrument_name ?? pending_runs?.[0]?.instrument_name ?? machine), missingMachineDetails: !summary,
   };
 }
 

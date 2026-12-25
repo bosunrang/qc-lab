@@ -86,7 +86,7 @@ export function useCatalog(keys: readonly CatalogKey[]): CatalogStatus {
       // Mỗi danh mục nạp lại đúng một lần cho một thông báo, và chỉ khi bảng
       // nó phụ thuộc có trong thông báo đó.
       for (const key of keysRef.current) {
-        if (!CATALOG[key].tables.some((table) => payload.tables.includes(table))) continue;
+        if (!payload.tables.includes('*') && !CATALOG[key].tables.some((table) => payload.tables.includes(table))) continue;
         const mine = attempt.current;
         const revision = (revisions.get(key) ?? 0) + 1;
         revisions.set(key, revision);

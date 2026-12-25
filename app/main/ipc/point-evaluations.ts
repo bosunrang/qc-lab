@@ -28,7 +28,7 @@ export function pointEvaluationsOf(db: Db, testId: string, rows: readonly Pick<R
     out.set(point.id, {
       target_mean: target.mean, target_sd: target.sd, z: Number.isFinite(flag.z) ? flag.z : null,
       verdict: flag.level, rules: [...flag.rules], accepted: accepted.has(point),
-      run_rejected_by: rejectedBy.get(qcRunKey(point)) || [],
+      run_rejected_by: flag.runRejectedBy ?? rejectedBy.get(qcRunKey(point)) ?? [],
     });
   }
   if (!covered()) for (const column of listParallelColumns(db, testId, undefined, cutoff)) for (const point of column.points) {

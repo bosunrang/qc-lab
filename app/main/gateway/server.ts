@@ -81,7 +81,7 @@ export async function startGateway(options: GatewayServerOptions) {
         return send(res, 200, { items: store.audit(actor, integer(url.searchParams.get('after') || '0', 'after', 0, Number.MAX_SAFE_INTEGER), integer(url.searchParams.get('limit') || '100', 'limit', 1, 500)) }, requestId);
       }
       const allowedRole = url.pathname === '/api/v1/qc-results' && req.method === 'POST' ? ['ingest']
-        : url.pathname === '/api/v1/qc-results/decide' && req.method === 'POST' ? ['app', 'admin']
+        : /^\/api\/v1\/qc-results\/(?:decide|reserve|release)$/.test(url.pathname) && req.method === 'POST' ? ['app', 'admin']
           : (url.pathname === '/api/v1/mappings' && req.method === 'PUT') || (url.pathname === '/api/v1/tokens' && req.method === 'POST')
             || (/^\/api\/v1\/tokens\/[^/]+\/revoke$/.test(url.pathname) && req.method === 'POST') ? ['admin'] : null;
       if (!allowedRole) throw new GatewayError(404, 'not-found', 'Không có đường dẫn hoặc phương thức này.');
@@ -94,7 +94,10 @@ export async function startGateway(options: GatewayServerOptions) {
         return send(res, result.duplicate ? 200 : 201, result, requestId);
       }
       if (req.method === 'POST' && url.pathname === '/api/v1/qc-results/decide') {
-        store.decide(actor, body); return send(res, 200, { ok: true }, requestId);
+        return send(res, 200, { ok: true, record: store.decide(actor, body) }, requestId);
+      }
+      if (req.method === 'POST' && (url.pathname.endsWith('/reserve') || url.pathname.endsWith('/release'))) {
+        return send(res, 200, { ok: true, record: store.reserve(actor, body, url.pathname.endsWith('/release')) }, requestId);
       }
       if (req.method === 'PUT' && url.pathname === '/api/v1/mappings') {
         store.saveMappings(actor, body); return send(res, 200, { ok: true }, requestId);

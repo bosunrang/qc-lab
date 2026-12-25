@@ -1,6 +1,6 @@
 // Chọn mẫu ngoại kiểm làm Bias cho Six Sigma (docs/Nghiệp vụ/SIGMA-REVIEW-2026-11-17.md,
 // SB-2..SB-6). Hàm thuần: main gom dữ liệu, hàm này chỉ lọc và tính.
-import { eqaRoundsStats } from './sigma-metrics';
+import { eqaRoundBias, eqaRoundsStats } from './sigma-metrics';
 
 /** Giá trị mặc định chờ SOP của khoa. */
 export const SIGMA_EQA_BIAS_RULES = { windowMonths: 3, minSamples: 3 } as const;
@@ -16,13 +16,15 @@ export interface SigmaEqaSample {
   assignedUncertain: boolean;
   /** Nhóm nguyên nhân của hồ sơ NCE gắn với kết quả (nếu có). */
   ncCauseCategory: string;
+  repeatedPdf?: boolean;
 }
 
-export type SigmaEqaExclusion = 'after-period' | 'outside-window' | 'nce-cause' | 'invalid';
+export type SigmaEqaExclusion = 'after-period' | 'outside-window' | 'nce-cause' | 'repeated-pdf' | 'invalid';
 export const SIGMA_EQA_EXCLUSION_LABEL: Readonly<Record<SigmaEqaExclusion, string>> = {
   'after-period': 'Báo cáo sau kỳ Sigma',
   'outside-window': 'Báo cáo trước khoảng thời gian đã chọn',
   'nce-cause': 'Điều tra kết luận lỗi hành chính hoặc chương trình/mẫu',
+  'repeated-pdf': 'Trùng tệp PDF và số liệu với mẫu đã nhập trước đó trên cùng máy, cần đối chiếu mã mẫu, năm và đợt',
   invalid: 'Thiếu kết quả hoặc giá trị ấn định',
 };
 
@@ -66,10 +68,11 @@ export function selectSigmaEqaBias(samples: readonly SigmaEqaSample[], options: 
       !Number.isFinite(s.result) || !Number.isFinite(s.assigned) || s.assigned === 0 ? 'invalid'
       : s.reportDate > end ? 'after-period'
       : s.reportDate < start ? 'outside-window'
+      : s.repeatedPdf ? 'repeated-pdf'
       : ['eqa_administrative', 'eqa_program'].includes(s.ncCauseCategory) ? 'nce-cause'
       : null;
     if (reason) excluded.push({ ...s, reason });
-    else included.push({ ...s, bias: (s.result - s.assigned) / Math.abs(s.assigned) * 100 });
+    else included.push({ ...s, bias: eqaRoundBias(s.result, s.assigned) });
   }
   const stats = eqaRoundsStats(included.map((s) => s.bias));
   return {

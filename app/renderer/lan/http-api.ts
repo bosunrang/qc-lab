@@ -18,7 +18,7 @@ type Fetcher = (path: string, init?: RequestInit) => Promise<Response>;
  * - thao tác đọc bị lỗi cũng thành `{ok:false}` như vậy.
  * Nay 401 báo phiên kết thúc để app về màn đăng nhập; thao tác đọc lỗi
  * (`readFailed` từ máy chủ) thì ném lỗi như ở máy chính. */
-export function createLanHttpApi(fetcher: Fetcher = (path, init) => fetch(path, init), events: (url: string) => EventSource = (url) => new EventSource(url)): QcApi {
+export function createLanHttpApi(fetcher: Fetcher = (path, init) => fetch(path, init), events: (url: string) => EventSource = (url) => new EventSource(url), onMissedChanges?: () => void): QcApi {
   async function request(path: string, init?: RequestInit): Promise<unknown> {
     const response = await fetcher(path, { credentials: 'same-origin', headers: { 'content-type': 'application/json', ...(init?.headers || {}) }, ...init });
     // Thao tác đọc có thể trả đúng `null` (vd hồ sơ không còn), nên phân biệt
@@ -44,9 +44,26 @@ export function createLanHttpApi(fetcher: Fetcher = (path, init) => fetch(path, 
     listeners.add(callback);
     if (!source) {
       source = events('/api/events');
+      let connected = false;
+      let revision = '';
+      const refresh = () => {
+        for (const listener of listeners) listener({ tables: ['*'], testIds: [] });
+        onMissedChanges?.();
+      };
       source.addEventListener('store-changed', (event) => {
+        revision = (event as MessageEvent).lastEventId || '';
         const payload = JSON.parse((event as MessageEvent).data);
         for (const listener of listeners) listener(payload);
+      });
+      source.addEventListener('open', () => {
+        // Máy chủ cũ chưa gửi phiên bản, nạp lại để không sót thay đổi.
+        if (connected && !revision) refresh();
+        connected = true;
+      });
+      source.addEventListener('store-version', (event) => {
+        const next = (event as MessageEvent).data;
+        if (revision && next !== revision) refresh();
+        revision = next;
       });
     }
     return () => {

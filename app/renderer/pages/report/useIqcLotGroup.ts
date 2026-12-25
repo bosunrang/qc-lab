@@ -96,7 +96,7 @@ export function useIqcLotGroup(machineId: string, testId: string, scopeKey: stri
   return {
     selected, exportTests, scopeFor, select: testId ? shared.select : selectBatch, retry, error,
     disabled: loading || !!error || (!!testId && !selected),
-    label: testId ? selected?.label : machineGroup?.label,
+    label: testId ? selected?.label : machineGroup?.label ?? choices.find(choice => choice.id === batchId)?.label,
     value: testId ? selected?.id ?? '' : batchId,
     options: choices,
   };

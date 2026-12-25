@@ -74,11 +74,13 @@ export function Field({ label, htmlFor, children, wide = false, required }: { re
 }
 
 export function UserSelect({ id, value, users, onChange, disabled, required }: { required?: boolean; id: string; value: string; users: readonly NceUserOption[]; onChange: (value: string) => void; disabled?: boolean }) {
+  const indirect = users.find(u => u.id === value)?.can_access_actions === false;
   return (
-    <select id={id} value={value} aria-required={required} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+    <><select id={id} value={value} aria-required={required} aria-describedby={indirect ? id + '-warning' : undefined} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
       <option value="">— Chọn tài khoản —</option>
-      {users.map((u) => <option key={u.id} value={u.id}>{u.name} (@{u.username})</option>)}
+      {users.map((u) => <option key={u.id} value={u.id}>{u.name} (@{u.username}){u.can_access_actions === false ? ' · không mở được thẻ' : ''}</option>)}
     </select>
+    {indirect && <p className="nce-field-assist is-warning" id={id + '-warning'} role="status">Tài khoản này không mở được thẻ Khắc phục sự cố. Chọn người khác hoặc bố trí người ghi thay theo SOP.</p>}</>
   );
 }
 

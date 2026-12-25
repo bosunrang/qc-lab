@@ -6,51 +6,84 @@
 // Mốc cắt đọc từ `nce_cuts`, cộng mốc giả định khi đánh giá rerun.
 import type { Db } from './sqlite-like';
 import { isTestInActivePanel, listOperationalLevels } from './operational-levels';
-import { evaluateQcSets, testRuleActionOf } from './westgard-evaluation';
+import { evaluateInContext } from './run-context';
+import { evaluatedPointIds, runSnapshotOf } from './nce-repository';
+import type { NceRunRow } from '../../shared/qc-api';
+import { ruleResolver, testRuleActionOf } from './westgard-evaluation';
 import type { QcCut } from '../domain/qc-cuts';
 import { rejectingRules, type CombinedPointFlag } from '../domain/westgard-engine';
 import { compareQcPointOrder, compareQcRunKey, qcRunKey } from '../domain/sort-order';
 import type { NceRunKey, NceRunPoint, NceRunSnapshot, NceStatus } from '../domain/nce/types';
 import { buildNceQueue, type NceQueuePoint, type NceQueueRow } from '../domain/nce/queue';
-import type { NceRunMark, NceRunOutcome, NceSuspectChain } from '../domain/nce/patient-impact';
+import { twoOfThreeEvidence, type NceRunMark, type NceRunOutcome, type NceSuspectChain } from '../domain/nce/patient-impact';
+import { nceRejectedRunMembers, nceRunMembers } from '../domain/nce/rerun';
 import { computeTechnicalPrefill, type NceTechnicalPrefillView } from '../domain/nce/technical-prefill';
 import { nceChecklistHints } from '../domain/nce/checklist-hints';
 import { operationalTeaResolver } from './operational-tea';
 import { teaCriterionText } from '../domain/sigma-tea-core';
 import { viDate } from '../domain/local-date';
 
-interface EvalPoint { id: string; date: string; run_id: string; runId: string; level: number; lot: string; val: number; qcMean: number | null; qcSd: number | null }
+interface EvalPoint { id: string; date: string; run_id: string; runId: string; level: number; lot: string; val: number; qcMean: number | null; qcSd: number | null; run_context: string; run_level_count: number }
 
 function operationalSets(db: Db, testId: string) {
   const inActivePanel = isTestInActivePanel(db, testId);
   return listOperationalLevels(db, testId).map((level) => {
-    const rows = inActivePanel ? db.prepare(`SELECT id,date,run_id,level,lot,val,qc_mean,qc_sd FROM qc_points
+    const rows = inActivePanel ? db.prepare(`SELECT id,date,run_id,level,lot,val,qc_mean,qc_sd,run_context,run_level_count FROM qc_points
       WHERE test_id=? AND level=? AND voided=0 AND lot=?`).all(testId, level.level, level.lot_no) as
-      { id: string; date: string; run_id: string; level: number; lot: string; val: number; qc_mean: number | null; qc_sd: number | null }[] : [];
+      { id: string; date: string; run_id: string; level: number; lot: string; val: number; qc_mean: number | null; qc_sd: number | null; run_context: string; run_level_count: number }[] : [];
     const pts: EvalPoint[] = rows.map((row) => ({ ...row, runId: row.run_id, qcMean: row.qc_mean, qcSd: row.qc_sd })).sort(compareQcPointOrder);
-    return { level: level.level, mean: level.mean, sd: level.sd, pts };
+    return { level: level.level, lot: level.lot_no, mean: level.mean, sd: level.sd, pts };
   });
 }
 
 function evaluate(db: Db, testId: string, extraCuts: readonly QcCut[] = []) {
   const sets = operationalSets(db, testId);
-  return { sets, byPoint: evaluateQcSets(db, testId, sets, sets.length, extraCuts) };
+  return { sets, byPoint: evaluateInContext(db, testId, sets, sets.length, undefined, extraCuts) };
+}
+
+type DesignLevel = NonNullable<NceRunSnapshot['design']>[number];
+
+/** D-22. Khôi phục cả lô chưa nhập điểm từ danh sách lô lúc chạy.
+ * Với dữ liệu cũ chưa lưu ngữ cảnh, chỉ bổ sung từ cấu hình còn khớp. */
+function designOf(db: Db, testId: string, reference: NceRunSnapshot): DesignLevel[] {
+  if (reference.design?.length) return [...reference.design];
+  const members = nceRunMembers(reference);
+  const design = new Map(members.map(({ level, lot, mean, sd }) => [level, { level, lot, mean, sd }]));
+  const anchor = members.find(p => p.verdict === 'rej') ?? members.find(p => p.verdict !== 'none');
+  if (!anchor) return [...design.values()];
+  const context = anchor.runContext || (db.prepare('SELECT run_context FROM qc_points WHERE id=?').get(anchor.pointId) as { run_context: string } | undefined)?.run_context;
+  if (context) {
+    let ids: unknown;
+    try { ids = JSON.parse(context); } catch { ids = []; }
+    if (Array.isArray(ids)) for (const id of ids.slice(1)) {
+      if (typeof id !== 'string') continue;
+      const level = db.prepare(`SELECT l.level, l.lot_no AS lot, t.mean, t.sd FROM qc_lots l
+        LEFT JOIN test_levels t ON t.test_id=? AND t.level=l.level AND t.qc_lot_id=l.id WHERE l.id=?`).get(testId, id) as DesignLevel | undefined;
+      if (level && !design.has(level.level)) design.set(level.level, level);
+    }
+  } else {
+    const current = listOperationalLevels(db, testId);
+    if (members.every(p => current.some(l => l.level === p.level && l.lot_no === p.lot))) {
+      for (const l of current) if (!design.has(l.level)) design.set(l.level, { level: l.level, lot: l.lot_no, mean: l.mean, sd: l.sd });
+    }
+  }
+  return [...design.values()];
 }
 
 /** Chuỗi điểm theo đúng mức + lô đã chụp trong một snapshot (không theo lô
  * đang gán hiện tại, có thể đã đổi sau sự cố). */
 function referenceSets(db: Db, testId: string, reference: NceRunSnapshot) {
-  return [...new Map(reference.points.map((p) => [`${p.level}:${p.lot}`, p])).values()].map((p) => {
-    const rows = db.prepare('SELECT id,date,run_id,level,lot,val,qc_mean,qc_sd FROM qc_points WHERE test_id=? AND level=? AND lot=? AND voided=0')
-      .all(testId, p.level, p.lot) as { id: string; date: string; run_id: string; level: number; lot: string; val: number; qc_mean: number | null; qc_sd: number | null }[];
-    return { level: p.level, key: `${p.level}:${p.lot}`, mean: p.mean, sd: p.sd,
+  return designOf(db, testId, reference).map((p) => {
+    const rows = db.prepare('SELECT id,date,run_id,level,lot,val,qc_mean,qc_sd,run_context,run_level_count FROM qc_points WHERE test_id=? AND level=? AND lot=? AND voided=0')
+      .all(testId, p.level, p.lot) as { id: string; date: string; run_id: string; level: number; lot: string; val: number; qc_mean: number | null; qc_sd: number | null; run_context: string; run_level_count: number }[];
+    return { level: p.level, lot: p.lot, key: `${p.level}:${p.lot}`, mean: p.mean, sd: p.sd,
       pts: rows.map((row) => ({ ...row, runId: row.run_id, qcMean: row.qc_mean, qcSd: row.qc_sd })).sort(compareQcPointOrder) };
   });
 }
 
 function evaluateReference(db: Db, testId: string, reference: NceRunSnapshot, extraCuts: readonly QcCut[] = []) {
   const sets = referenceSets(db, testId, reference);
-  return { sets, byPoint: evaluateQcSets(db, testId, sets, new Set(sets.map((s) => s.level)).size, extraCuts) };
+  return { sets, byPoint: evaluateInContext(db, testId, sets, new Set(sets.map((s) => s.level)).size, undefined, extraCuts) };
 }
 
 function verdictOf(flag: CombinedPointFlag | undefined): NceRunPoint['verdict'] {
@@ -70,22 +103,47 @@ export function nceRunSnapshot(db: Db, testId: string, run: NceRunKey, extraCuts
     const flag = byPoint.get(point);
     if (flag) flagById.set(point.id, { flag, mean: point.qcMean ?? set.mean, sd: point.qcSd ?? set.sd });
   }
-  const rows = db.prepare('SELECT id,level,lot,val,voided,qc_mean,qc_sd FROM qc_points WHERE test_id=? AND date=? AND run_id=? ORDER BY level')
-    .all(testId, run.date, run.runId) as { id: string; level: number; lot: string; val: number; voided: number; qc_mean: number | null; qc_sd: number | null }[];
-  const actionOf = testRuleActionOf(db, testId, run);
-  return {
+  const rows = db.prepare('SELECT id,level,lot,val,voided,qc_mean,qc_sd,run_context,run_level_count FROM qc_points WHERE test_id=? AND date=? AND run_id=? ORDER BY level')
+    .all(testId, run.date, run.runId) as { id: string; level: number; lot: string; val: number; voided: number; qc_mean: number | null; qc_sd: number | null; run_context: string; run_level_count: number }[];
+  const rules = ruleResolver(db, testId, sets.length);
+  const contexts = new Set(reference ? nceRunMembers(reference).map(point => point.runContext).filter(Boolean) : []);
+  const snapshot: NceRunSnapshot = {
     testId, date: run.date, runId: run.runId,
     points: rows.map((row) => {
-      const found = row.voided ? undefined : flagById.get(row.id);
+      const inScope = sets.some(s => s.level === row.level && s.lot === row.lot) && (!contexts.size || contexts.has(row.run_context));
+      const found = !inScope || row.voided ? undefined : flagById.get(row.id);
       return {
         pointId: row.id, level: row.level, lot: row.lot, voided: !!row.voided, val: row.val,
+        runContext: row.run_context, inScope, twoOfThreeRuns: found?.flag.twoOfThreeRuns,
         mean: found?.mean ?? row.qc_mean, sd: found?.sd ?? row.qc_sd,
         z: found && Number.isFinite(found.flag.z) ? found.flag.z : null,
         verdict: verdictOf(found?.flag), rules: found ? [...found.flag.rules] : [],
-        rejectRules: found ? rejectingRules(found.flag.rules, actionOf) : [],
+        rejectRules: found ? rejectingRules(found.flag.rules, rules.at({ ...run, run_context: row.run_context, run_level_count: row.run_level_count }).actionOf) : [],
       };
     }),
   };
+  snapshot.design = designOf(db, testId, snapshot);
+  return snapshot;
+}
+
+/** Sau khi huỷ hồ sơ, lần hỏng có thể đã rời bảng nhập do dừng Panel
+ * hay đổi lô. Dựng lại bằng chứng từ ảnh chụp, bỏ các điểm đã huỷ. */
+export function nceFailureSnapshot(db: Db, testId: string, run: NceRunKey): NceRunSnapshot {
+  const current = nceRunSnapshot(db, testId, run);
+  const prior = db.prepare(`SELECT r.* FROM nce_runs r JOIN nce_records n ON n.id=r.nce_record_id
+    WHERE r.test_id=? AND r.date=? AND r.run_id=? AND r.role<>'rerun' AND n.status='cancelled'
+    ORDER BY r.attached_at DESC`).all(testId, run.date, run.runId) as unknown as NceRunRow[];
+  for (const row of prior) {
+    const old = runSnapshotOf(row);
+    const live = new Set(current.points.filter(p => !p.voided).map(p => p.pointId));
+    const saved = nceRejectedRunMembers(old).filter(({ point }) => live.has(point.pointId));
+    const known = new Set(nceRejectedRunMembers(current).map(({ point }) => point.pointId));
+    if (!saved.some(({ point }) => !known.has(point.pointId))) continue;
+    const byId = new Map(old.points.map(p => [p.pointId, p]));
+    current.points = current.points.map(p => !p.voided && byId.has(p.pointId) && p.verdict !== 'rej' ? byId.get(p.pointId)! : p);
+    current.design = designOf(db, testId, old);
+  }
+  return current;
 }
 
 /** Điểm bị loại của các xét nghiệm đang hoạt động, cho hàng chờ NCE. */
@@ -96,24 +154,27 @@ export function nceRejectedPoints(db: Db): NceQueuePoint[] {
     const { sets, byPoint } = evaluate(db, test.id);
     for (const set of sets) for (const point of set.pts) {
       const flag = byPoint.get(point);
-      if (flag?.level !== 'rej') continue;
-      out.push({ pointId: point.id, testId: test.id, level: set.level, lot: point.lot, date: point.date, runId: point.run_id, verdict: 'rej', rules: [...flag.rules] });
+      if (!flag || (flag.level !== 'rej' && !flag.runRejectedBy?.length)) continue;
+      out.push({ pointId: point.id, testId: test.id, level: set.level, lot: point.lot, date: point.date, runId: point.run_id,
+        verdict: flag.level, rules: [...flag.rules], runRejectedBy: flag.runRejectedBy });
     }
   }
   // Đổi lô không được làm biến mất công việc chưa đóng. Snapshot sự kiện là
   // bằng chứng đã ghi nhận; chỉ bổ sung các điểm còn tồn tại, chưa bị huỷ.
   const known = new Set(out.map((p) => p.pointId));
   const pending = db.prepare(`SELECT r.snapshot_json FROM nce_runs r JOIN nce_records n ON n.id=r.nce_record_id
-    WHERE r.role<>'rerun' AND n.status NOT IN ('closed','cancelled')`).all() as { snapshot_json: string }[];
+    WHERE r.role<>'rerun' AND n.status<>'closed'`).all() as { snapshot_json: string }[];
   const livePoint = db.prepare('SELECT id FROM qc_points WHERE id=? AND voided=0');
   for (const row of pending) {
     let snapshot: NceRunSnapshot;
     try { snapshot = JSON.parse(row.snapshot_json) as NceRunSnapshot; } catch { continue; }
-    for (const p of snapshot.points ?? []) {
-      if (p.verdict !== 'rej' || known.has(p.pointId)) continue;
+    if (!Array.isArray(snapshot?.points)) continue;
+    for (const { point: p, runRejectedBy } of nceRejectedRunMembers(snapshot)) {
+      if (known.has(p.pointId)) continue;
       const live = livePoint.get(p.pointId);
       if (!live) continue;
-      out.push({ pointId: p.pointId, testId: snapshot.testId, level: p.level, lot: p.lot, date: snapshot.date, runId: snapshot.runId, verdict: 'rej', rules: [...p.rules] });
+      out.push({ pointId: p.pointId, testId: snapshot.testId, level: p.level, lot: p.lot, date: snapshot.date, runId: snapshot.runId,
+        verdict: p.verdict, rules: [...p.rules], runRejectedBy });
       known.add(p.pointId);
     }
   }
@@ -127,22 +188,49 @@ export function nceRejectedPoints(db: Db): NceQueuePoint[] {
  * trên lô đang dùng lúc sự cố, không đổi khi thay lô sau này). */
 export function nceRunOutcomes(db: Db, testId: string, extraCuts: readonly QcCut[] = [], reference?: NceRunSnapshot): NceRunOutcome[] {
   const { sets, byPoint } = reference ? evaluateReference(db, testId, reference, extraCuts) : evaluate(db, testId, extraCuts);
-  const runs = new Map<string, NceRunOutcome & { marks: NceRunMark[] }>();
-  const assessed = new Map<string, Set<number>>();
+  const runs = new Map<string, NceRunOutcome & { marks: NceRunMark[]; rejectedPointIds: string[] }>();
+  // Sau chuyển lô, M1 của lần chạy song song có thể trùng ngày và mã với
+  // M2 của lần chính. Chỉ coi là mốc đủ mức khi một luồng tự đủ các mức.
+  const assessed = new Map<string, Map<string, Set<number>>>();
   for (const set of sets) for (const point of set.pts) {
     const key = qcRunKey(point);
-    const run = runs.get(key) ?? { date: point.date, runId: point.run_id, rejected: false, complete: false, marks: [] };
+    const run = runs.get(key) ?? { date: point.date, runId: point.run_id, rejected: false, complete: false, marks: [], rejectedPointIds: [] };
     const flag = byPoint.get(point);
-    if (flag?.level === 'rej') run.rejected = true;
-    const levels = assessed.get(key) ?? new Set<number>();
-    if (flag && Number.isFinite(flag.z)) {
-      levels.add(set.level);
-      run.marks.push({ level: set.level, rules: [...new Set([...flag.rules, ...flag.supportRules])] });
+    if (flag?.level === 'rej' || flag?.runRejectedBy?.length) {
+      run.rejected = true;
+      run.rejectedPointIds.push(point.id);
     }
-    assessed.set(key, levels);
+    if (flag && Number.isFinite(flag.z)) {
+      const contexts = assessed.get(key) ?? new Map<string, Set<number>>();
+      const levels = contexts.get(point.run_context) ?? new Set<number>();
+      levels.add(set.level);
+      contexts.set(point.run_context, levels);
+      assessed.set(key, contexts);
+      if (!run.complete && levels.size >= (point.run_level_count || sets.length)) run.complete = true;
+      run.marks.push({ level: set.level, rules: [...new Set([...flag.rules, ...flag.supportRules])], twoOfThreeRuns: flag.twoOfThreeRuns });
+    }
     runs.set(key, run);
   }
-  return [...runs.entries()].map(([key, run]) => ({ ...run, complete: sets.length > 0 && sets.every((set) => assessed.get(key)?.has(set.level)) }));
+  return [...runs.values()];
+}
+
+/** Khi kiểm lại, giữ các lần hỏng theo lô khởi đầu và xét cả điểm mới
+ * nhập vào lô đang vận hành nếu đơn vị đã đổi lô sau khi lập hồ sơ. */
+export function nceOtherFailures(db: Db, testId: string, trigger: NceRunSnapshot, rerun: NceRunKey, alreadyCut: boolean) {
+  const outcomes = nceRunOutcomes(db, testId, alreadyCut ? [] : [rerun], alreadyCut ? trigger : undefined);
+  if (alreadyCut) {
+    const design = designOf(db, testId, trigger);
+    const active = listOperationalLevels(db, testId);
+    if (active.some(l => !design.some(p => p.level === l.level && p.lot === l.lot_no))) outcomes.push(...nceRunOutcomes(db, testId));
+  }
+  const failures = new Map<string, NceRunOutcome>();
+  for (const row of outcomes) {
+    const key = qcRunKey(row);
+    if (!row.rejected || compareQcRunKey(key, qcRunKey(trigger)) <= 0 || (alreadyCut && compareQcRunKey(key, qcRunKey(rerun)) >= 0)) continue;
+    const previous = failures.get(key);
+    failures.set(key, previous ? { ...row, rejectedPointIds: [...new Set([...(previous.rejectedPointIds ?? []), ...(row.rejectedPointIds ?? [])])] } : row);
+  }
+  return [...failures.values()].sort((a, b) => compareQcRunKey(qcRunKey(a), qcRunKey(b)));
 }
 
 /** Luật LOẠI BỎ (theo hành động có hiệu lực tại lần chạy khởi đầu — GV2) của
@@ -151,13 +239,15 @@ export function nceRunOutcomes(db: Db, testId: string, extraCuts: readonly QcCut
 export function nceSuspectChain(db: Db, testId: string, trigger: NceRunSnapshot): NceSuspectChain {
   const actionOf = testRuleActionOf(db, testId, { date: trigger.date, runId: trigger.runId });
   const rules = new Set<string>(), levels = new Set<number>();
+  const twoOfThree: { level: number; runs: readonly string[] }[] = [];
   for (const point of trigger.points) {
     if (point.voided || point.verdict !== 'rej') continue;
-    const rejecting = rejectingRules(point.rules, actionOf);
+    const rejecting = point.rejectRules ?? rejectingRules(point.rules, actionOf);
+    if (rejecting.includes('2of3-2s')) twoOfThree.push({ level: point.level, runs: point.twoOfThreeRuns ?? [] });
     rejecting.forEach((rule) => rules.add(rule));
     if (rejecting.length) levels.add(point.level);
   }
-  return { rules: [...rules].sort(), levels: [...levels].sort((a, b) => a - b) };
+  return { rules: [...rules].sort(), levels: [...levels].sort((a, b) => a - b), twoOfThree };
 }
 
 /** Lần chạy QC mới nhất đang có của xét nghiệm (mọi mức, chưa huỷ). */
@@ -176,10 +266,29 @@ export function nceOperationalLevels(db: Db, testId: string): number[] {
  * đã đóng. Dùng chung cho trang NCE và cổng khoá kỳ (GV4). */
 export function nceQueueRows(db: Db): NceQueueRow[] {
   const records = db.prepare('SELECT id, nce_id, status, test_id FROM nce_records WHERE test_id IS NOT NULL').all() as { id: string; nce_id: string; status: NceStatus; test_id: string }[];
-  const runs = db.prepare("SELECT nce_record_id, date, run_id FROM nce_runs WHERE role<>'rerun'").all() as { nce_record_id: string; date: string; run_id: string }[];
-  const runsByRecord = new Map<string, NceRunKey[]>();
-  for (const run of runs) runsByRecord.set(run.nce_record_id, [...(runsByRecord.get(run.nce_record_id) ?? []), { date: run.date, runId: run.run_id }]);
-  return buildNceQueue(nceRejectedPoints(db), records.map((r) => ({ id: r.id, nceId: r.nce_id, status: r.status, testId: r.test_id, runs: runsByRecord.get(r.id) ?? [] })));
+  const runs = db.prepare('SELECT nce_record_id, date, run_id, role, snapshot_json FROM nce_runs').all() as unknown as NceRunRow[];
+  const runsByRecord = new Map<string, (NceRunKey & { pointIds: Set<string> | null })[]>();
+  const reruns = new Map<string, NceRunKey>();
+  for (const run of runs) {
+    const key = { date: run.date, runId: run.run_id };
+    if (run.role === 'rerun') { reruns.set(run.nce_record_id, key); continue; }
+    const group = runsByRecord.get(run.nce_record_id) ?? [];
+    group.push({ ...key, pointIds: evaluatedPointIds(run.snapshot_json) });
+    runsByRecord.set(run.nce_record_id, group);
+  }
+  return buildNceQueue(nceRejectedPoints(db), records.map((r) => ({ id: r.id, nceId: r.nce_id, status: r.status, testId: r.test_id,
+    runs: runsByRecord.get(r.id) ?? [], rerun: reruns.get(r.id) })));
+}
+
+/** Không tách hồ sơ mới để bỏ qua cổng bổ sung lần hỏng xen giữa. */
+export function releasedNceContaining(db: Db, testId: string, run: NceRunKey) {
+  const rows = db.prepare(`SELECT n.nce_id, n.status, t.date AS start_date, t.run_id AS start_run, r.date AS end_date, r.run_id AS end_run
+    FROM nce_records n JOIN nce_runs t ON n.id=t.nce_record_id AND t.role='trigger'
+    JOIN nce_runs r ON r.nce_record_id=n.id AND r.role='rerun'
+    WHERE n.test_id=? AND n.status IN ('released','pending_approval')`).all(testId) as
+    { nce_id: string; status: NceStatus; start_date: string; start_run: string; end_date: string; end_run: string }[];
+  return rows.find(row => compareQcRunKey(qcRunKey({ date: row.start_date, runId: row.start_run }), qcRunKey(run)) < 0
+    && compareQcRunKey(qcRunKey(run), qcRunKey({ date: row.end_date, runId: row.end_run })) < 0);
 }
 
 /** Lần chạy bị loại CHƯA thuộc hồ sơ NCE nào — việc chưa được tiếp nhận —
@@ -230,7 +339,10 @@ export function nceTechnicalPrefill(db: Db, testId: string, trigger: NceRunSnaps
   const stableRuns = new Set(outcomes.filter((run) => before(run, onsetKey) && !run.rejected && run.complete).map(qcRunKey));
   // Lần khởi đầu dùng giá trị đã chụp trong hồ sơ (bằng chứng lúc sự cố), kể
   // cả khi điểm đó đã bị huỷ sau này; các lần khác của chuỗi đọc từ dữ liệu.
-  const incidentRuns = new Set(outcomes.filter((run) => !before(run, onsetKey) && before(run, triggerKey)).map(qcRunKey));
+  const evidence = twoOfThreeEvidence(outcomes, trigger, chosen.level, chosen.twoOfThreeRuns);
+  const incidentRuns = new Set(outcomes.filter((run) => !before(run, onsetKey) && before(run, triggerKey)
+    && (!evidence.size || evidence.has(qcRunKey(run)) || run.marks?.some(mark => mark.level === chosen.level &&
+      mark.rules.some(rule => rule !== '2of3-2s' && chosen.rejectRules?.includes(rule))))).map(qcRunKey));
   const rows = (db.prepare('SELECT date,run_id,val,qc_mean,qc_sd FROM qc_points WHERE test_id=? AND level=? AND lot=? AND voided=0')
     .all(testId, chosen.level, chosen.lot) as { date: string; run_id: string; val: number; qc_mean: number | null; qc_sd: number | null }[])
     .sort(compareQcPointOrder);
@@ -250,7 +362,7 @@ export function nceTechnicalPrefill(db: Db, testId: string, trigger: NceRunSnaps
 /** Gợi ý cho checklist "Kiểm tra nhanh" (`nceChecklistHints`): hạn dùng và
  * ngày bắt đầu dùng của các lô QC trong lần khởi đầu. Chỉ đọc. */
 export function nceChecklistHintsOf(db: Db, testId: string, trigger: NceRunSnapshot): Record<string, string> {
-  const lotNos = [...new Set(trigger.points.map((point) => point.lot).filter(Boolean))];
+  const lotNos = [...new Set(nceRunMembers(trigger).map((point) => point.lot).filter(Boolean))];
   const expOf = db.prepare('SELECT exp FROM qc_lots WHERE lot_no=? ORDER BY exp DESC LIMIT 1');
   const firstUsedOf = db.prepare('SELECT MIN(date) AS first FROM qc_points WHERE test_id=? AND lot=?');
   return nceChecklistHints(trigger.date, lotNos.map((lotNo) => ({

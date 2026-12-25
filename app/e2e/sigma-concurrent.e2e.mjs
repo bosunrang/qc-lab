@@ -110,9 +110,95 @@ test('Sigma: máy trạm không ghi đè kỳ đã đổi khi đang sửa MU ho�
     assert.deepEqual(await persistedLevel(), { cv: 3.25, uCal: 0.25 }, 'CV đang nhập từ phiên cũ không ghi đè CV vừa lưu');
     await conflict.getByRole('button', { name: 'Đã hiểu', exact: true }).click();
     assert.equal(Number(await stationCv.inputValue()), 3.25, 'ô CV hiển thị số đã lưu sau khi xử lý xung đột');
+    await station.getByRole('button', { name: 'Nhập lại 4.25', exact: true }).waitFor();
     assert.deepEqual(stationErrors, []);
     assert.deepEqual(errors, []);
   } finally {
     await app.close();
   }
+});
+
+test('S07–S08 · giải thích Mean 0 và hiện đúng giới hạn CV cho mức còn lại', { timeout: 120_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const { testId } = await seedOperationalTest(page);
+    await page.evaluate(async id => {
+      const api = window.qcApi;
+      const lot = (await api.listTestLevels(id)).find(row => row.level === 1);
+      const tea = await api.saveSigmaTeaConfig({ testId: id, source: 'eflm', tea: 10, eflmAnalyte: 'Glucose',
+        eflmLookupDate: '2026-09-01', eflmRef: 'Nguồn kiểm thử' });
+      if (!tea.ok) throw new Error(tea.error.message);
+      const result = await api.saveTestLevel({ testId: id, data: { level: 1, qcLotId: lot.qc_lot_id, mean: 0, sd: 0.2 } });
+      if (!result.ok) throw new Error(result.error.message);
+    }, testId);
+    await openPage(page, 'Six Sigma & Sai số');
+    await page.getByRole('button', { name: '+ Thêm kỳ', exact: true }).click();
+    await page.getByRole('button', { name: 'Thêm kỳ', exact: true }).click();
+    await page.locator('.sg-level-sigma').filter({ hasText: 'Mean mục tiêu bằng 0' }).waitFor();
+    assert.equal(await page.getByRole('spinbutton', { name: 'CV IQC mức 1', exact: true }).isDisabled(), true);
+    await page.getByRole('spinbutton', { name: 'CV IQC mức 2', exact: true }).fill('1.5');
+    const bias = page.getByRole('spinbutton', { name: 'Bias EQA mức 2', exact: true });
+    await bias.fill('4.01');
+    await bias.blur();
+    await page.getByText(/giảm CV ≤ 1\.4975%/).first().waitFor();
+    const [first, second] = await page.evaluate(async id => (await window.qcApi.listSigmaPeriods(id))[0].levels, testId);
+    assert.equal(first.sigma, null);
+    assert.equal(first.targetMean, 0);
+    assert.ok(Math.abs(second.sigma.sigma - 3.993333333333333) < 1e-12);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
+});
+
+test('S03–S04: lưu nối tiếp CV rồi Bias, thấy trước mức nạp và mức giữ nguyên', { timeout: 120_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const { testId } = await seedOperationalTest(page);
+    const date = await todayIn(page);
+    await page.evaluate(async ({ testId, date }) => {
+      const api = window.qcApi;
+      const must = result => { if (!result.ok) throw new Error(result.error.message); };
+      must(await api.saveSigmaTeaConfig({ testId, source: 'eflm', tea: 10 }));
+      must(await api.saveSigmaPeriod({ testId, period: date.slice(0, 7), tea: 10, teaSource: 'eflm',
+        levels: [1, 2].map(level => ({ level, targetMean: level === 1 ? 5 : 15, cv: 2, biasEqa: .5 })) }));
+      must(await api.addPoint({ data: { testId, level: 1, date, runId: '1', val: 5 } }));
+      for (let i = 1; i <= 5; i++) {
+        must(await api.addPoint({ data: { testId, level: 2, date, runId: String(i), val: i % 2 ? 15.1 : 14.9 } }));
+      }
+    }, { testId, date });
+    await openPage(page, 'Six Sigma & Sai số');
+    const cv = page.getByLabel('CV IQC mức 1', { exact: true });
+    const bias = page.getByLabel('Bias EQA mức 1', { exact: true });
+    await cv.fill('2.5');
+    await bias.click();
+    await page.waitForFunction(() => Number(document.querySelector('input[aria-label="CV IQC mức 1"]')?.value) === 2.5);
+    await bias.fill('1.5');
+    await bias.blur();
+    await page.waitForFunction(() => document.querySelector('[role="alertdialog"]')
+      || Number(document.querySelector('input[aria-label="Bias EQA mức 1"]')?.value) === 1.5);
+    const read = () => page.evaluate(async id => (await window.qcApi.listSigmaPeriods(id))[0].levels, testId);
+    const [saved] = await read();
+    assert.equal(saved.cv, 2.5);
+    assert.equal(saved.biasEqa, 1.5);
+    assert.equal(saved.sigma.sigma, 3.4);
+    await page.getByRole('button', { name: 'Nạp lô', exact: true }).first().click();
+    const modal = page.getByRole('dialog', { name: /Chọn dữ liệu CV IQC theo lô/ });
+    assert.equal(await modal.locator('input[name="cohort-1"]').isDisabled(), true);
+    assert.match(await modal.innerText(), /ít nhất 2 điểm/);
+    assert.match(await modal.innerText(), /Nạp CV cho Mức 2.*Giữ nguyên Mức 1/);
+    await modal.getByRole('button', { name: 'Dùng dữ liệu đã chọn' }).click();
+    const confirm = page.getByRole('dialog', { name: 'Xác nhận rà soát IQC' });
+    assert.match(await confirm.innerText(), /Nạp CV cho Mức 2.*Giữ nguyên Mức 1/);
+    await confirm.getByRole('button', { name: 'Xác nhận và dùng dữ liệu' }).click();
+    await page.waitForFunction(() => document.querySelector('[role="alertdialog"]') || !document.querySelector('.sg-cohort-table'));
+    assert.deepEqual(await page.getByRole('alertdialog').allInnerTexts(), []);
+    await modal.waitFor({ state: 'detached' });
+    const [kept, adopted] = await read();
+    assert.equal(kept.cv, 2.5);
+    assert.equal(kept.cvSource, 'manual');
+    assert.equal(adopted.cvSource, 'iqc-cohort');
+    assert.equal(adopted.cohortN, 5);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
 });

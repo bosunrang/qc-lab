@@ -6,8 +6,9 @@
 // một phòng xét nghiệm. Tệp .json cũ vẫn phục hồi được (giữ ngưỡng 128 MB
 // riêng cho đường này). Các hàm ở đây làm việc với ĐƯỜNG DẪN TỆP; hộp thoại
 // chọn tệp do main process mở (index.ts), renderer không truyền nội dung tệp.
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
-import { basename } from 'node:path';
+import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { basename, join } from 'node:path';
 import type { Db } from '../db/sqlite-like';
 import { readSchemaVersion, SCHEMA_VERSION, seedInitialRows } from '../db/schema';
 import { openExistingDatabase } from '../db/open-database';
@@ -15,7 +16,7 @@ import { chainWarningNote, columnsOf, listTableNames, recordsLostByRestore, repl
 import { writeSafetySnapshot, writeSqliteBackup } from '../db/sqlite-backup';
 import { BACKUP_FILE_FORMAT, validateBackupEnvelope, type BackupEnvelope } from '../domain/backup';
 import { type Actor, type IpcResult, nowIso, requireAdmin } from './shared';
-import { writeCommand, WriteCommandError } from './write-command';
+import { writeCommand, WriteCommandError, type WriteSteps } from './write-command';
 import { quoteIdent } from '../db/sql-ident';
 import { keepOperationMode, operationModeRestoreMessage, readOperationMode, type OperationModeState } from '../db/operation-mode';
 import { MACHINE_LOCAL_META_KEYS } from '../domain/cloud-backup';
@@ -60,6 +61,20 @@ function readHeader(filePath: string): string {
     closeSync(fd);
   }
 }
+
+/** Đọc theo khối để kiểm tra cả tệp lớn mà không nạp toàn bộ vào bộ nhớ. */
+function fileDigest(filePath: string): string {
+  const hash = createHash('sha256');
+  const fd = openSync(filePath, 'r');
+  try {
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    let length;
+    while ((length = readSync(fd, buffer)) > 0) hash.update(buffer.subarray(0, length));
+    return hash.digest('hex');
+  } finally { closeSync(fd); }
+}
+
+const changedFile = () => fail<never>('backup-changed', 'Tệp sao lưu đã thay đổi sau khi chọn. Hãy chọn lại tệp và kiểm tra nội dung trước khi phục hồi.');
 
 /** Kiểm tra một tệp sao lưu mà không chạm vào CSDL đang dùng. */
 function inspectBackupFile(filePath: string): Inspected {
@@ -212,21 +227,45 @@ export function createBackupHandlers(db: Db, userDataDir: string) {
    * đang dùng. Trả về số bảng/số dòng để người dùng biết tệp có đúng thứ mình
    * tưởng trước khi phục hồi. Không ghi audit: đây là kiểm tra một tệp, không
    * phải thao tác trên dữ liệu. */
-  function verifyBackupFile(filePath: string, actor: Actor): IpcResult<BackupFileSummary> {
+  function verifyBackupFile(filePath: string, actor: Actor): IpcResult<BackupFileSummary & { digest: string }> {
     const denied = requireAdmin(actor); if (denied) return denied;
-    const inspected = inspectBackupFile(filePath);
-    if (!inspected.ok) return fail(inspected.code, inspected.message);
-    return { ok: true, data: inspected.summary };
+    try {
+      if (!existsSync(filePath)) return fail('not-found', 'Không tìm thấy tệp sao lưu.');
+      const digest = fileDigest(filePath);
+      const inspected = inspectBackupFile(filePath);
+      if (!inspected.ok) return fail(inspected.code, inspected.message);
+      if (digest !== fileDigest(filePath)) return changedFile();
+      return { ok: true, data: { ...inspected.summary, digest } };
+    } catch { return fail('read-failed', 'Không đọc được tệp sao lưu. Hãy kiểm tra và chọn lại.'); }
   }
 
   /** Phục hồi TOÀN BỘ dữ liệu từ tệp sao lưu. Kiểm tra lại tệp ngay trước khi
    * ghi (tệp có thể đã đổi từ lúc người dùng xác nhận) và luôn chốt một bản
    * an toàn của dữ liệu hiện tại trước. */
-  const importBackupFrom = writeCommand(db, 'importBackupFrom', (actor) => (actor.role === 'admin' ? null : { ok: false as const, error: { code: 'forbidden', message: 'Chỉ quản trị viên mới được phục hồi từ bản sao lưu.' } }), (w, filePath: string, options: { keepAccounts?: boolean } | undefined): IpcResult<{ preRestoreSnapshotPath: string }> => {
+  const importBackupFrom = writeCommand(db, 'importBackupFrom', (actor) => (actor.role === 'admin' ? null : { ok: false as const, error: { code: 'forbidden', message: 'Chỉ quản trị viên mới được phục hồi từ bản sao lưu.' } }), (w, filePath: string, options: { keepAccounts?: boolean; digest?: string } | undefined): IpcResult<{ preRestoreSnapshotPath: string }> => {
+    if (!options?.digest) return restore(w, filePath, !!options?.keepAccounts);
+    // Cố định nội dung trước khi so dấu. ATTACH chỉ đọc bản chụp này, kể cả
+    // khi đường dẫn ban đầu lại bị ghi đè giữa lúc kiểm tra và lúc chép bảng.
+    let dir: string | undefined;
+    try {
+      dir = mkdtempSync(join(userDataDir, 'restore-'));
+      const copy = join(dir, basename(filePath));
+      copyFileSync(filePath, copy);
+      if (fileDigest(copy) !== options.digest) return changedFile();
+      return restore(w, copy, !!options.keepAccounts);
+    } catch (error) {
+      if (error instanceof WriteCommandError) throw error;
+      return fail('restore-failed', error instanceof Error ? error.message : 'Không đọc được bản sao lưu.');
+    } finally {
+      if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });
+
+  function restore(w: WriteSteps, filePath: string, keepAccounts: boolean): IpcResult<{ preRestoreSnapshotPath: string }> {
     const inspected = inspectBackupFile(filePath);
     // Giữ tài khoản: chỉ thay dữ liệu, bảng `users` của máy này giữ nguyên để
     // người đang dùng vẫn đăng nhập bằng mật khẩu hiện tại (như đồng bộ Firebase).
-    const keep = options?.keepAccounts ? ['users'] : [];
+    const keep = keepAccounts ? ['users'] : [];
     if (!inspected.ok) return fail(inspected.code, inspected.message);
     const source: RestoreSource = inspected.kind === 'sqlite' ? { kind: 'sqlite', filePath } : { kind: 'json', data: inspected.envelope.data };
 
@@ -263,7 +302,7 @@ export function createBackupHandlers(db: Db, userDataDir: string) {
       return fail('restore-failed', e instanceof Error ? e.message : 'Phục hồi thất bại.');
     }
     return { ok: true, data: { preRestoreSnapshotPath: snapshotPath } };
-  });
+  }
 
   /** "Xoá sạch dữ liệu thử" — xoá dữ liệu VẬN HÀNH, giữ lại tài khoản và
    * nhật ký hoạt động. Bảng `lab` cũng được reset về default của schema chứ

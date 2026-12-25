@@ -8,7 +8,7 @@
 // (E.3) đây là một bản chụp nhất quán dù main vẫn ghi trong lúc đó. Dùng
 // `utilityProcess` thay cho `worker_threads` vì nó nạp được mã trong `app.asar`.
 import { DatabaseSync } from 'node:sqlite';
-import { buildFirebasePayload, sizeVerdict, type PushRequest, type PushResponse } from './firebase-payload';
+import { buildFirebasePayload, encodeFirebasePayload, sizeVerdict, type PushRequest, type PushResponse } from './firebase-payload';
 
 async function handle(request: PushRequest): Promise<PushResponse> {
   let json: string;
@@ -20,7 +20,7 @@ async function handle(request: PushRequest): Promise<PushResponse> {
       db.exec('BEGIN');
       const payload = buildFirebasePayload(db);
       db.exec('COMMIT');
-      json = JSON.stringify(payload);
+      json = encodeFirebasePayload(payload);
       ts = payload._ts;
       checksum = payload.backup.checksum;
     } finally {
@@ -34,8 +34,9 @@ async function handle(request: PushRequest): Promise<PushResponse> {
   if (size.kind === 'too-large') return { ok: false, code: 'too-large', message: 'Gói đồng bộ vượt giới hạn một lần ghi của Firebase.', bytes: size.bytes, ratio: size.ratio };
   if (request.uploadUrl) {
     try {
-      const response = await fetch(request.uploadUrl, { method: 'PUT', headers: { 'content-type': 'application/json' }, body });
+      const response = await fetch(request.uploadUrl, { method: 'PUT', headers: { 'content-type': 'application/json', ...(request.ifMatch ? { 'If-Match': request.ifMatch } : {}) }, body });
       if (!response.ok) {
+        if (response.status === 412) throw new Error('Bản trên Firebase đã thay đổi. Hãy đối chiếu lại trước khi đồng bộ.');
         const text = await response.text();
         let message = text;
         try { message = (JSON.parse(text) as { error?: string }).error || text; } catch { /* phản hồi không phải JSON */ }

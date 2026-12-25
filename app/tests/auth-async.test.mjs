@@ -69,7 +69,7 @@ test('hai lần tạo cùng tên đăng nhập dồn nhau: một thành công, m
 test('đặt lại mật khẩu cho tài khoản bị xoá trong lúc băm: báo không tìm thấy, không ghi nhật ký', async () => {
   const { db, auth, admin, ktv } = await setup();
   const pending = auth.resetPassword({ id: ktv.userId, data: { newPassword: 'mat-khau-moi-1' } }, admin);
-  assert.equal(auth.deleteUser({ id: ktv.userId }, admin).ok, true);
+  assert.equal(auth.deleteUser({ id: ktv.userId, expectedVersion: auth.getUser(ktv.userId).edit_version }, admin).ok, true);
   assert.equal((await pending).error.code, 'not-found');
   assert.equal(db.prepare("SELECT COUNT(*) n FROM activity WHERE type='Đặt lại mật khẩu'").get().n, 0);
 });

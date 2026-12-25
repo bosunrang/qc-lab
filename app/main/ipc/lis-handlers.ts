@@ -1,9 +1,9 @@
 import type { Db } from '../db/sqlite-like';
-import type { QcApi } from '../../shared/qc-api';
+import type { LisQueue, QcApi } from '../../shared/qc-api';
 import { createEntryHandlers } from './entry-handlers';
 import {
   DEFAULT_LIS_GATEWAY_SETTINGS, normalizeGatewayUrl, resultToPointInput,
-  lisGatewayKey, lisMessageFingerprint, lisText,
+  lisGatewayKey, lisMessageFingerprint, lisTargetFingerprint, lisText,
   type LisGatewaySettings, type LisQueueRecord, type LisPointInput,
 } from '../domain/lis-client';
 import { type Actor, type IpcResult, nowIso, requireWrite } from './shared';
@@ -12,10 +12,20 @@ import { uid } from '../domain/text-utils';
 import { listParallelColumns } from './parallel-columns';
 
 const APP_META_KEY = 'lisGatewaySettings';
+const OWNER_KEY = 'lisGatewayOwner';
 const FETCH_TIMEOUT_MS = 8000;
 const ACK_RETRY_LIMIT = 20;
 const QUEUE_PAGE_SIZE = 500;
 const QUEUE_MAX_PAGES = 20;
+const measurementTime = new Intl.DateTimeFormat('vi-VN', {
+  day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+});
+
+class DecisionConflict extends Error {}
+function gatewayError(error: unknown): IpcResult<never> {
+  return { ok: false, error: { code: error instanceof DecisionConflict ? 'lis-decision-conflict' : 'gateway-error',
+    message: error instanceof Error ? error.message : 'Không kết nối được LIS Gateway.' } };
+}
 
 interface LisImportReceipt {
   id: string; gateway_origin: string; message_id: string; point_id: string;
@@ -54,6 +64,7 @@ async function gatewayFetch(settings: LisGatewaySettings, path: string, init: { 
     const body: any = await res.json().catch(() => ({}));
     if (!res.ok) {
       if (res.status === 401) throw new Error('Token Gateway sai hoặc chưa nhập.');
+      if (res.status === 409 || res.status === 404) throw new DecisionConflict(body.message || 'Không đối chiếu được bản tin Gateway.');
       throw new Error(body && body.message ? body.message : `HTTP ${res.status}`);
     }
     return body;
@@ -94,6 +105,40 @@ function gatewayText(value: unknown, max: number): string {
 const gatewayActorName = (name: string) => gatewayText(name, 200) || 'QC Lab';
 
 export function createLisHandlers(db: Db) {
+  const accepting = new Map<string, Promise<IpcResult<ImportOutcome>>>();
+  const rejecting = new Set<string>();
+  const reconciling = new Set<string>();
+  const owner = () => (db.prepare('SELECT value FROM app_meta WHERE key=?').get(OWNER_KEY) as { value: string } | undefined)?.value;
+  const initializeOwner = writeCommand(db, 'initializeLisOwner', 'write', (w): IpcResult<string> => {
+    const id = crypto.randomUUID();
+    w.commit(tx => {
+      db.prepare('INSERT INTO app_meta(key,value) VALUES (?,?)').run(OWNER_KEY, id);
+      tx.audit('Khởi tạo mã máy nhận LIS', 'Dùng để tiếp tục xử lý bản tin sau khi mất kết nối.');
+      tx.changed(['app_meta']);
+    });
+    return { ok: true, data: id };
+  });
+  function destination(record: LisQueueRecord): LisQueueRecord['destination'] {
+    if (!record.resolved?.qclabTestId) return;
+    const row = db.prepare(`SELECT i.id AS instrument_id, i.name AS instrument_name, t.name AS test_name
+      FROM tests t JOIN instruments i ON t.instrument_id=i.id WHERE t.id=?`).get(record.resolved.qclabTestId) as
+      { instrument_id: string; instrument_name: string; test_name: string } | undefined;
+    if (row) return { instrumentId: row.instrument_id, instrumentName: row.instrument_name, testName: row.test_name };
+  }
+
+  const busy = (): IpcResult<never> => ({ ok: false, error: { code: 'lis-busy', message: 'Bản tin này đang được xử lý. Hãy làm mới để đối chiếu.' } });
+  async function hold(settings: LisGatewaySettings, record: LisQueueRecord, release: boolean): Promise<LisQueueRecord> {
+    const result = await gatewayFetch(settings, '/api/v1/qc-results/' + (release ? 'release' : 'reserve'), { method: 'POST', body: {
+      messageId: record.message.messageId, mappingVersion: record.resolved.mappingVersion, owner: owner(),
+    } });
+    const saved = result.record as LisQueueRecord | undefined;
+    if (saved?.message?.messageId !== record.message.messageId || lisMessageFingerprint(saved) !== lisMessageFingerprint(record)
+      || saved.status !== 'pending' || (!release && (!saved.reserved || lisTargetFingerprint(saved) !== lisTargetFingerprint(record)))) {
+      throw new DecisionConflict('Gateway chưa xác nhận đúng bản tin và ánh xạ. Hãy làm mới để đối chiếu.');
+    }
+    return saved;
+  }
+
   function receiptOf(settings: LisGatewaySettings, messageId: string): LisImportReceipt | undefined {
     return db.prepare('SELECT * FROM lis_imports WHERE gateway_origin=? AND message_id=?')
       .get(lisGatewayKey(settings.url), messageId) as LisImportReceipt | undefined;
@@ -146,13 +191,24 @@ export function createLisHandlers(db: Db) {
   });
 
   function pendingAcknowledgement(receipt: LisImportReceipt, error: unknown): IpcResult<ImportOutcome> {
+    if (error instanceof DecisionConflict) return { ok: true, data: { pointId: receipt.point_id,
+      gatewayWarning: `Điểm QC đã lưu. Cần đối chiếu bản tin ${receipt.message_id} với Gateway. ${error.message} Nếu cần loại điểm, hãy dùng Huỷ QC.` } };
     return { ok: true, data: { pointId: receipt.point_id,
       gatewayWarning: `Điểm QC đã được lưu, chưa xác nhận được với Gateway (${error instanceof Error ? error.message : 'lỗi kết nối'}). Mã bản tin đã được giữ; nhận lại hoặc làm mới hàng chờ sẽ thử xác nhận lại và không tạo thêm điểm QC.` } };
   }
 
   async function acknowledge(settings: LisGatewaySettings, receipt: LisImportReceipt, actor: Actor): Promise<IpcResult<ImportOutcome>> {
     try {
-      await gatewayFetch(settings, '/api/v1/qc-results/decide', { method: 'POST', body: { messageId: receipt.message_id, status: 'imported', by: gatewayActorName(receipt.imported_by) } });
+      const record = JSON.parse(receipt.record_json) as LisQueueRecord;
+      const mappingVersion = record.resolved?.mappingVersion;
+      const result = await gatewayFetch(settings, '/api/v1/qc-results/decide', { method: 'POST', body: {
+        messageId: receipt.message_id, status: 'imported', by: gatewayActorName(receipt.imported_by),
+        ...(mappingVersion ? { mappingVersion, owner: owner(), sourceId: record.source?.sourceId, sourceMessageId: record.source?.messageId } : {}),
+      } });
+      if (mappingVersion && (result.record?.status !== 'imported' || result.record?.message?.messageId !== receipt.message_id
+        || !sameSource(receipt, result.record) || lisTargetFingerprint(result.record) !== lisTargetFingerprint(record))) {
+        throw new DecisionConflict('Nguồn, đích hoặc quyết định của Gateway không khớp biên nhận.');
+      }
       const confirmed = confirmReceipt(receipt, actor);
       return confirmed.ok ? confirmed : pendingAcknowledgement(receipt, new Error(confirmed.error.message));
     } catch (error) { return pendingAcknowledgement(receipt, error); }
@@ -174,6 +230,7 @@ export function createLisHandlers(db: Db) {
     const settings: LisGatewaySettings = { enabled: input.data.enabled === true, url: url || DEFAULT_LIS_GATEWAY_SETTINGS.url, token: String(input.data.token || '') };
     w.commit((tx) => {
       db.prepare("INSERT INTO app_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(APP_META_KEY, JSON.stringify(settings));
+      db.prepare('INSERT OR IGNORE INTO app_meta(key,value) VALUES (?,?)').run(OWNER_KEY, crypto.randomUUID());
       tx.audit('Cấu hình LIS Gateway', settings.enabled ? `Bật, url=${settings.url}` : 'Tắt', '');
       // Trước đây thiếu lời báo này: trang đang mở không biết cấu hình LIS đã đổi.
       tx.changed(['app_meta']);
@@ -181,7 +238,8 @@ export function createLisHandlers(db: Db) {
     return { ok: true, data: settings };
   });
 
-  async function pullQueue(actor: Actor): Promise<IpcResult<{ pending: LisQueueRecord[]; unresolved: LisQueueRecord[] }>> {
+  let retryAfter = '';
+  async function pullQueue(actor: Actor): Promise<IpcResult<LisQueue>> {
     const denied = requireWrite(actor);
     if (denied) return denied;
     const settings = readSettings(db);
@@ -190,20 +248,44 @@ export function createLisHandlers(db: Db) {
       await gatewayFetch(settings, '/health');
       const items = await fetchPending(settings);
       const completed = new Set<string>();
-      // Sự cố sau commit được phục hồi ngay từ hàng chờ, kể cả sau khi mở
-      // lại app. Giới hạn số yêu cầu đồng thời để không làm nghẽn Gateway.
-      const retries = items.flatMap((record) => {
-        const receipt = receiptOf(settings, lisText(record.message.messageId));
-        return receipt && sameSource(receipt, record) ? [{ record, receipt }] : [];
-      }).slice(0, ACK_RETRY_LIMIT);
-      await Promise.all(retries.map(async ({ record, receipt }) => {
-        const result = await acknowledge(settings, receipt, actor);
-        if (result.ok && !result.data.gatewayWarning) completed.add(record.message.messageId);
+      const warnings: string[] = [];
+      const records = new Map(items.map(record => [record.message.messageId, record]));
+      // Bản đã được Gateway nhận nhưng mất phản hồi không còn ở hàng chờ.
+      // Duyệt luân phiên để một bản lỗi kéo dài không chặn các bản còn lại.
+      const retries = db.prepare(`SELECT * FROM lis_imports WHERE gateway_origin=? AND acknowledged_at=''
+        ORDER BY (id<=?), id LIMIT ?`).all(lisGatewayKey(settings.url), retryAfter, ACK_RETRY_LIMIT) as unknown as LisImportReceipt[];
+      retryAfter = retries.at(-1)?.id ?? '';
+      await Promise.all(retries.map(async receipt => {
+        const id = receipt.message_id, record = records.get(id);
+        if ((record && !sameSource(receipt, record)) || accepting.has(id) || reconciling.has(id)) return;
+        reconciling.add(id);
+        try {
+          const result = await acknowledge(settings, receipt, actor);
+          if (result.ok && !result.data.gatewayWarning) completed.add(id);
+          else warnings.push(result.ok ? result.data.gatewayWarning! : result.error.message);
+        } finally { reconciling.delete(id); }
       }));
       const pending: LisQueueRecord[] = [], unresolved: LisQueueRecord[] = [];
-      for (const record of items) {
+      let releases = ACK_RETRY_LIMIT;
+      for (let record of items) {
         if (completed.has(record.message.messageId)) continue;
-        const receipt = receiptOf(settings, lisText(record.message.messageId));
+        const id = lisText(record.message.messageId);
+        const receipt = receiptOf(settings, id);
+        if (!receipt && record.reserved) {
+          if (accepting.has(id) || reconciling.has(id)) continue;
+          if (!owner() || releases-- <= 0) {
+            warnings.push(`Bản tin ${id} đang được giữ tại Gateway. Hãy đối chiếu và làm mới.`);
+            continue;
+          }
+          // Máy dừng trước khi ghi điểm. Chỉ đúng máy đã giữ bản tin mới
+          // trả lại được cho hàng chờ, rồi phải xem lại ánh xạ mới nhất.
+          reconciling.add(id);
+          try { record = await hold(settings, record, true); }
+          catch (error) { warnings.push(`${id} · ${error instanceof Error ? error.message : 'Chưa trả lại được bản tin.'}`); continue; }
+          finally { reconciling.delete(id); }
+        }
+        const measured = Date.parse(record.message.measuredAt);
+        record = { ...record, destination: destination(record), measuredLocal: Number.isFinite(measured) ? measurementTime.format(measured) : '' };
         if (!receipt && receiptOfSource(settings, record)) {
           unresolved.push({ ...record, resolved: { ...record.resolved, ok: false, reason: duplicateSourceReason(record), code: 'DUPLICATE_SOURCE' } });
           continue;
@@ -215,7 +297,7 @@ export function createLisHandlers(db: Db) {
         if (reason) unresolved.push({ ...record, resolved: { ...record.resolved, ok: false, reason, code: 'INVALID_IMPORT' } });
         else (record.resolved?.ok || receipt ? pending : unresolved).push(record);
       }
-      return { ok: true, data: { pending, unresolved } };
+      return { ok: true, data: { pending, unresolved, ...(warnings.length ? { warnings } : {}) } };
     } catch (e) {
       return { ok: false, error: { code: 'gateway-error', message: e instanceof Error ? e.message : 'Không kết nối được LIS Gateway.' } };
     }
@@ -225,12 +307,19 @@ export function createLisHandlers(db: Db) {
   async function importResult(input: { data: { record: LisQueueRecord } }, actor: Actor): Promise<IpcResult<ImportOutcome>> {
     const denied = requireWrite(actor);
     if (denied) return denied;
-    // Không tin bản ghi client gửi lên (A10): máy trạm sửa được giá trị, ngày
-    // hay xét nghiệm trước khi gửi. Chỉ lấy `messageId`, rồi đọc lại bản ghi
-    // từ hàng chờ của Gateway. Bản ghi đã nhận hoặc đã bỏ ở máy khác thì không
-    // còn trong hàng chờ, nên cũng không nhận trùng được.
+    // Bản người dùng xem chỉ dùng để đối chiếu. Mọi giá trị ghi vào điểm
+    // đều đọc lại từ Gateway, không lấy từ dữ liệu máy trạm gửi lên.
     const messageId = lisText(input?.data?.record?.message?.messageId);
     if (!messageId || messageId.length > 200) return { ok: false, error: { code: 'invalid-record', message: 'Mã bản tin LIS phải có từ 1 đến 200 ký tự.' } };
+    if (rejecting.has(messageId) || reconciling.has(messageId)) return busy();
+    const running = accepting.get(messageId);
+    if (running) return running;
+    const operation = acceptRecord(input.data.record, messageId, actor);
+    accepting.set(messageId, operation);
+    try { return await operation; } finally { accepting.delete(messageId); }
+  }
+
+  async function acceptRecord(seen: LisQueueRecord, messageId: string, actor: Actor): Promise<IpcResult<ImportOutcome>> {
     const settings = readSettings(db);
     if (!settings.enabled) return { ok: false, error: { code: 'disabled', message: 'LIS Gateway chưa được bật.' } };
     let receipt = receiptOf(settings, messageId);
@@ -249,21 +338,50 @@ export function createLisHandlers(db: Db) {
       return acknowledge(settings, receipt, actor);
     }
     if (!record) return { ok: false, error: { code: 'not-pending', message: 'Kết quả này không còn trong hàng chờ của Gateway (có thể đã được nhận hoặc bỏ ở máy khác). Tải lại hàng chờ.' } };
-    // Không có await nào từ đây tới lúc ghi điểm, nên kiểm tra này không bị chen ngang.
     if (receiptOfSource(settings, record)) return { ok: false, error: { code: 'lis-duplicate-source', message: duplicateSourceReason(record) } };
-    const prepared = prepareRecord(record);
-    if (!prepared.ok) return prepared;
-    const pointInput = prepared.data;
-    const sourceRecord = record;
-    const entry = createEntryHandlers(db, { onPointAdded(pointId, tx) {
-      db.prepare(`INSERT INTO lis_imports(id,gateway_origin,message_id,point_id,record_json,imported_at,imported_by)
-        VALUES (?,?,?,?,?,?,?)`).run(uid(), lisGatewayKey(settings.url), messageId, pointId, JSON.stringify(sourceRecord), nowIso(), actor.name);
-      tx.audit('Nhận QC từ LIS', `Bản tin ${messageId} · lô ${pointInput.lotNo} · đơn vị ${pointInput.unit}`, pointId);
-      tx.changed(['lis_imports'], [pointInput.testId]);
-    } });
-    const saved = entry.addPoint({ data: pointInput }, actor);
-    if (!saved.ok) return { ok: false, error: saved.error };
-    return acknowledge(settings, receiptOf(settings, messageId)!, actor);
+    const stale = (): IpcResult<never> => ({ ok: false, error: { code: 'lis-target-changed',
+      message: 'Ánh xạ, máy đích hoặc bản tin đã thay đổi. Hãy làm mới và đối chiếu lại trước khi nhận.' } });
+    if (record.resolved?.ok && (lisTargetFingerprint(seen) !== lisTargetFingerprint(record)
+      || ((seen.destination || record.resolved.mappingVersion) && lisMessageFingerprint(seen) !== lisMessageFingerprint(record)))) return stale();
+    const initial = prepareRecord(record);
+    if (!initial.ok) return initial;
+    const locked = !!record.resolved.mappingVersion;
+    if (locked) {
+      if (!owner()) {
+        const initialized = initializeOwner(actor);
+        if (!initialized.ok) return initialized;
+      }
+      try { record = await hold(settings, record, false); }
+      catch (error) { return gatewayError(error); }
+    }
+    let committed = false;
+    try {
+      const current = readSettings(db);
+      if (!current.enabled || current.url !== settings.url || current.token !== settings.token) return stale();
+      const target = destination(record);
+      if ((locked || seen.destination) && (!target || target.instrumentId !== seen.destination?.instrumentId
+        || target.instrumentName !== seen.destination.instrumentName || target.testName !== seen.destination.testName)) return stale();
+      if (receiptOfSource(settings, record)) return { ok: false, error: { code: 'lis-duplicate-source', message: duplicateSourceReason(record) } };
+      const prepared = prepareRecord(record);
+      if (!prepared.ok) return prepared;
+      const pointInput = prepared.data;
+      const sourceRecord = { ...record, destination: target };
+      const entry = createEntryHandlers(db, { onPointAdded(pointId, tx) {
+        db.prepare(`INSERT INTO lis_imports(id,gateway_origin,message_id,point_id,record_json,imported_at,imported_by)
+          VALUES (?,?,?,?,?,?,?)`).run(uid(), lisGatewayKey(settings.url), messageId, pointId, JSON.stringify(sourceRecord), nowIso(), actor.name);
+        tx.audit('Nhận QC từ LIS', `Bản tin ${messageId} · lô ${pointInput.lotNo} · đơn vị ${pointInput.unit}`, pointId);
+        tx.changed(['lis_imports'], [pointInput.testId]);
+      } });
+      const saved = entry.addPoint({ data: pointInput }, actor);
+      if (!saved.ok) return { ok: false, error: saved.error };
+      committed = true;
+      return acknowledge(settings, receiptOf(settings, messageId)!, actor);
+    } finally {
+      if (locked && !committed && !receiptOf(settings, messageId)) {
+        try { await hold(settings, record, true); }
+        catch { /* Lần làm mới sau sẽ trả lại bản tin nếu vẫn chưa có biên nhận. */ }
+      }
+    }
   }
 
   // Bỏ một kết quả là quyết định về dữ liệu QC: cùng mức quyền với nhận kết
@@ -272,15 +390,23 @@ export function createLisHandlers(db: Db) {
     const actor = w.actor;
     const settings = readSettings(db);
     if (!settings.enabled) return { ok: false, error: { code: 'disabled', message: 'LIS Gateway chưa được bật.' } };
-    if (receiptOf(settings, lisText(input?.data?.messageId))) return { ok: false, error: { code: 'already-imported', message: 'Bản tin này đã được ghi thành điểm QC. Dùng Nhận hoặc Làm mới để gửi lại xác nhận; không bỏ bản tin đã nhận.' } };
+    const messageId = lisText(input?.data?.messageId);
+    if (!messageId || messageId.length > 200) return { ok: false, error: { code: 'invalid-record', message: 'Mã bản tin LIS phải có từ 1 đến 200 ký tự.' } };
+    if (receiptOf(settings, messageId)) return { ok: false, error: { code: 'already-imported', message: 'Bản tin này đã được ghi thành điểm QC. Dùng Nhận hoặc Làm mới để gửi lại xác nhận. Không bỏ bản tin đã nhận.' } };
+    if (accepting.has(messageId) || rejecting.has(messageId) || reconciling.has(messageId)) return busy();
+    rejecting.add(messageId);
+    const note = gatewayText(input.data.note, 1000);
+    let source: LisQueueRecord['source'];
     try {
-      await gatewayFetch(settings, '/api/v1/qc-results/decide', { method: 'POST', body: { messageId: input.data.messageId, status: 'rejected', by: gatewayActorName(actor.name), note: gatewayText(input.data.note, 1000) } });
+      const result = await gatewayFetch(settings, '/api/v1/qc-results/decide', { method: 'POST', body: { messageId, status: 'rejected', by: gatewayActorName(actor.name), note } });
+      source = result.record?.source;
     } catch (e) {
-      return { ok: false, error: { code: 'gateway-error', message: e instanceof Error ? e.message : 'Không kết nối được LIS Gateway.' } };
-    }
+      return gatewayError(e);
+    } finally { rejecting.delete(messageId); }
     // Dữ liệu QC không đổi (kết quả bị bỏ nằm ở Gateway); chỉ nhật ký ghi lại quyết định.
     w.commit((tx) => {
-      tx.audit('Bỏ kết quả QC từ LIS', input.data.note || '', '');
+      const origin = source ? ` · Nguồn ${source.sourceId} · Mã gốc ${source.messageId}` : '';
+      tx.audit('Bỏ kết quả QC từ LIS', `Bản tin ${messageId}${origin}${note ? ' · ' + note : ''}`, messageId);
       tx.changed(['activity']);
     });
     return { ok: true, data: { messageId: input.data.messageId } };

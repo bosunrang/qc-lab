@@ -1,5 +1,6 @@
 import { createServer as createPlainServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createServer as createSecureServer, type Server as SecureServer } from 'node:https';
+import { randomUUID } from 'node:crypto';
 import { createServer as createTcpServer, type Server as TcpServer, type Socket } from 'node:net';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -119,7 +120,12 @@ export class LanHttpServer<User> {
   }
   /** Nạp chứng chỉ máy chủ mới (vd khi IP đổi); kết nối đang mở giữ chứng chỉ cũ. */
   reloadTls(): void { this.secure?.setSecureContext({ ...this.deps.tls.credentials(), ...TLS_OPTIONS }); }
-  publishChanged(payload: { tables: string[]; testIds: string[] }): void { for (const client of this.eventClients) client.write(`event: store-changed\ndata: ${JSON.stringify(payload)}\n\n`); }
+  private revision = randomUUID();
+  publishChanged(payload: { tables: string[]; testIds: string[] }): void {
+    // Đổi cả khi chưa có máy trạm kết nối. Khởi động lại cũng tạo mốc mới.
+    this.revision = randomUUID();
+    for (const client of this.eventClients) client.write(`id: ${this.revision}\nevent: store-changed\ndata: ${JSON.stringify(payload)}\n\n`);
+  }
 
   /** Xem byte đầu rồi trả nguyên socket (kèm byte đó) cho đúng máy chủ. Máy
    * chủ TLS và HTTP của Node đều đọc tiếp phần dữ liệu đã `unshift()`. */
@@ -179,7 +185,8 @@ export class LanHttpServer<User> {
       if (req.method === 'GET' && url.pathname === '/api/events') {
         if (!this.session(req)) return send(res, 401, { ok: false, error: { code: 'unauthenticated', message: 'Cần đăng nhập.' } });
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
-        res.write(': connected\n\n'); this.eventClients.add(res); req.once('close', () => this.eventClients.delete(res)); return;
+        res.write(`id: ${this.revision}\nevent: store-version\ndata: ${this.revision}\n\n`);
+        this.eventClients.add(res); req.once('close', () => this.eventClients.delete(res)); return;
       }
       if (req.method === 'POST' && url.pathname === '/api/auth/login') {
         if (this.deps.licenseAllowed && !this.deps.licenseAllowed()) return send(res, 403, { ok: false, error: { code: 'activation-required', message: 'Máy chủ QC Lab chưa được kích hoạt.' } });

@@ -26,6 +26,7 @@ function queueSummary(row: NceQueueRowView): string {
 }
 
 function queueLevelLabel(level: NceQueueRowView['rejected_levels'][number]): string {
+  if (level.run_rejected_by?.length) return `M${level.level} bổ sung (loại theo M${level.run_rejected_by.join(', M')})`;
   const rules = level.rules.length ? ` (${level.rules.join(', ')})` : '';
   return `M${level.level}${rules}`;
 }
@@ -189,7 +190,7 @@ function QueueList({ queue, view, onChange, onOpen, writable, busy, onAttach, on
               : <button className="btn ghost sm" type="button" onClick={() => onChange({ tab: 'records' })}>Xem hồ sơ NCE</button>} />
         : <table className="nce-table nce-queue-table" aria-label="Lần chạy QC bị loại">
           <thead><tr>
-            <th scope="col"><span className="nce-record-heading">Xét nghiệm</span></th><th scope="col">Ngày / lần chạy</th><th scope="col">Mức vi phạm</th>
+            <th scope="col"><span className="nce-record-heading">Xét nghiệm</span></th><th scope="col">Ngày / lần chạy</th><th scope="col">Mức bị loại</th>
             <th scope="col" className="nce-col-action">Thao tác</th>
           </tr></thead>
           <tbody>{result.groups.flatMap(group => group.rows.map(row => {

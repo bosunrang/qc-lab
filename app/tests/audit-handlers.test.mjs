@@ -49,7 +49,7 @@ assert.equal(seqSeen.size, 4);
 // bộ lọc giao diện, và phải giữ đủ hai hash để kiểm chứng độc lập.
 const csv = exportCsv({ query: 'glucose' });
 const csvLines = csv.split('\n');
-assert.equal(csvLines[0], 'Seq,Thời gian,Người dùng,Tên đăng nhập,Vai trò,Hành động,Đối tượng,Chi tiết,PrevHash,Hash');
+assert.equal(csvLines[0], 'Seq,Thời gian,Người dùng,Tên đăng nhập,Vai trò,Hành động,Đối tượng,Chi tiết,PrevHash,Hash,format_version,id,ts,user_id,client_id,role,detail');
 assert.equal(csvLines.length, 5, 'header + toan bo 4 dong, khong theo bo loc');
 assert.match(csvLines[1], /Quản trị/, 'CSV phải xuất nhãn vai trò tiếng Việt');
 

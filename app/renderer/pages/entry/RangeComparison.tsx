@@ -37,7 +37,7 @@ export function RangeConditions({ proposed, candidate }: { proposed: Proposal; c
           <div><dt>Điểm thuộc lần chạy bị loại</dt><dd>{rejected}</dd><dd>Không tính</dd></div>
           <div><dt>Kết quả được tính</dt><dd>{n}</dd><dd>≥ 20</dd></div>
           <div><dt>Số ngày độc lập</dt><dd>{days}</dd><dd>≥ 20 ngày</dd></div>
-          <div><dt>SD đề xuất</dt><dd>{sd.toFixed(4)}</dd><dd>&gt; 0</dd></div>
+          <div><dt>SD đề xuất</dt><dd>{sd?.toFixed(4) ?? '—'}</dd><dd>&gt; 0</dd></div>
           <div><dt>Cảnh báo trong số điểm được tính</dt><dd>{warnings}</dd><dd>Không chặn</dd></div>
         </dl>
         <p>{stabilitySummary(evidence)}. Chuỗi liên tục dài nhất có {evidence.longestSeries} điểm.</p>

@@ -1,7 +1,7 @@
 import { expiryBands } from './inventory/lot-expiry';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { InventoryData, InventoryItem, InventoryJournalQuery, InventoryVoucher } from '../../shared/qc-api';
-import { JOURNAL_PAGE_SIZE, stockLedger } from '../../main/domain/inventory';
+import { catalogNames, JOURNAL_PAGE_SIZE, stockLedger } from '../../main/domain/inventory';
 import type { JournalKind } from '../../main/domain/inventory-report-names';
 import { uid } from '../../main/domain/text-utils';
 import { useAsyncAction } from '../components/AsyncButton';
@@ -124,6 +124,8 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
   const { snapshot, pending, error, reload } = useInventoryData(today,request);
   const data = useMemo(() => snapshot && today !== snapshot.today ? { ...snapshot, today } : snapshot, [snapshot, today]);
   const ledger = useMemo(() => data && (data.journal ? journalEntries(data) : stockLedger(data,from,to)),[data,from,to]);
+  const duplicateNames = useMemo(() => data && tab === 'catalog'
+    ? [...catalogNames(data)].filter(([,items]) => items.length > 1) : [], [data,tab]);
   const catalog = useMemo(() => data && indexCatalog(data), [data]);
   const emptyItems = useMemo(() => {
     if (!data || !ledger || (tab !== 'overview' && tab !== 'catalog')) return [];
@@ -283,6 +285,9 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
           <CatalogActions items={catalogItems} today={data.today} canImport={admin} reload={reload} />
         </>}
       </div>
+      {!!duplicateNames.length && <div role="alert">Tên hoặc tên cũ trùng nhau. Kiểm tra các mã hàng trước khi giao dịch.
+        {duplicateNames.map(([name,items]) => <div key={name}>{name} · {items.map(i => i.code).join(', ')}</div>)}
+      </div>}
       <StockTable key={JSON.stringify([tab,period,group,query,alert,lotFilter,itemFilter])} variant={tab === 'stock' ? 'stock-lots' : 'stock-catalog'}
         headers={headers} rows={valid ? rows : undefined} unit={tab === 'stock' ? 'lô' : 'mặt hàng'} active={tab === 'stock' && card ? filtered.findIndex(l => l.id === card.lotId) : -1}
         empty={valid ? empty : 'Kiểm tra khoảng ngày. Ngày kết thúc không được sau hôm nay.'} />

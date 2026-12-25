@@ -14,8 +14,15 @@ export function EqaSubmitModal({ row, onClose }: { row: EqaScheduleRow; onClose:
   const [checked, setChecked] = useState<Set<string>>(() => new Set(row.instruments.filter((m) => m.submitted_at).map((m) => m.instrument_id)));
 
   async function save() {
-    const result = await markSubmitted(row.id, [...checked]);
-    if (!result.ok) { await errorDialog(result.error.message); return; }
+    const changes = row.instruments.filter(m => !m.reported && !!m.submitted_at !== checked.has(m.instrument_id))
+      .map(m => ({ instrumentId: m.instrument_id, submitted: checked.has(m.instrument_id), expectedSubmittedAt: m.submitted_at }));
+    if (!changes.length) { onClose(); return; }
+    const result = await markSubmitted(row, changes);
+    if (!result.ok) {
+      await errorDialog(result.error.message);
+      if (result.error.code === 'stale') { await useEqaStore.getState().load(); onClose(); }
+      return;
+    }
     showToast(`Đã lưu tình trạng nộp ${row.program_name} ${row.round}/${row.year}.`);
     onClose();
   }
@@ -32,7 +39,7 @@ export function EqaSubmitModal({ row, onClose }: { row: EqaScheduleRow; onClose:
               setChecked((prev) => { const next = new Set(prev); if (e.target.checked) next.add(m.instrument_id); else next.delete(m.instrument_id); return next; });
             }} />
             <span><b>{m.instrument_name}</b><small>{m.reported ? 'Đã có trong báo cáo của trung tâm'
-              : m.submitted_at ? `Nộp ${vnDate(m.submitted_at.slice(0, 10))}${m.submitted_by ? ` · ${m.submitted_by}` : ''}` : 'Chưa nộp'}</small></span>
+              : m.submitted_at ? `Nộp ${vnDate(m.submitted_date)}${m.submitted_by ? ` · ${m.submitted_by}` : ''}` : 'Chưa nộp'}</small></span>
           </label>
         ))}
       </div>

@@ -14,6 +14,8 @@
 // - "Tạm thời" khi chưa đủ 20 phép đo trong ít nhất 10 ngày (hướng dẫn khởi
 //   tạo biểu đồ Levey-Jennings của Westgard). Không cấm hiển thị khi n nhỏ.
 
+import { sampleMoments } from './stable-stats';
+
 export interface ObservedStats {
   n: number;
   days: number;
@@ -30,8 +32,8 @@ export function observedStats(points: readonly { val: number; date?: string | nu
   const used = points.filter((point) => Number.isFinite(point.val));
   const n = used.length;
   const days = new Set(used.map((point) => point.date).filter(Boolean)).size;
-  const mean = n ? used.reduce((sum, point) => sum + point.val, 0) / n : null;
-  const sd = n >= 2 && mean != null ? Math.sqrt(used.reduce((sum, point) => sum + (point.val - mean) ** 2, 0) / (n - 1)) : null;
+  const { mean: average, sd } = sampleMoments(used.map(point => point.val));
+  const mean = n ? average : null;
   const cv = sd != null && mean ? sd / Math.abs(mean) * 100 : null;
   return { n, days, mean, sd, cv, provisional: n < OBSERVED_MIN_POINTS || days < OBSERVED_MIN_DAYS };
 }

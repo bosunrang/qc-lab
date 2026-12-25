@@ -52,7 +52,7 @@ interface ManageState {
   removeLot: (id: string) => Promise<IpcResult<{ id: string }>>;
   removeLotGroup: (id: string) => Promise<IpcResult<{ id: string }>>;
   stopLotGroup: (id: string) => Promise<IpcResult<{ id: string }>>;
-  activateLotGroup: (id: string) => Promise<IpcResult<{ status: 'applied' | 'already-active' | 'unready'; applied: number; stoppedGroups: string[] }>>;
+  activateLotGroup: QcApi['activateLotGroup'];
   removeLotTransition: (id: string) => Promise<IpcResult<{ id: string }>>;
   savePanel: (id: string | undefined, data: ApiInputData<'savePanel'>) => Promise<IpcResult<QcPanel>>;
   createLotTransition: (data: { panelId: string; fromLotId: string; toLotId: string; startDate?: string; note?: string; status?: 'planned' | 'active' | 'accepted' | 'rejected'; criteria?: { testId: string; level: number; mean: number; sd: number }[] }, id?: string) => Promise<IpcResult<LotTransition>>;
@@ -173,8 +173,8 @@ export const useManageStore = create<ManageState>((set, get) => ({
     if (result.ok) { await get().loadLotGroups(); await get().loadLots(); }
     return result;
   },
-  activateLotGroup: async (id) => {
-    const result = await window.qcApi.activateLotGroup({ id });
+  activateLotGroup: async input => {
+    const result = await window.qcApi.activateLotGroup(input);
     // Kích hoạt đổi cả nhóm lô LẪN Mean/SD của các mức → nạp lại cả 3.
     if (result.ok) { await get().loadLotGroups(); await get().loadLots(); await get().loadTests(); }
     return result;

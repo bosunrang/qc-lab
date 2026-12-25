@@ -6,18 +6,18 @@ import { useShallow } from 'zustand/react/shallow';
 import { useManageStore } from '../../store/manage-store';
 import { useWestgardStore } from '../../store/westgard-store';
 import { Modal } from '../../components/Modal';
-import { DateField } from '../../components/DateField';
+import { DateField, parseDateInput } from '../../components/DateField';
 import { RowActionButton, RowActionIcon } from '../../components/RowActionButton';
 import { MoreActions } from '../../components/MoreActions';
 import { SearchClearButton } from '../../components/SearchSelect';
 import { ResizeHandle, useStoredWidth } from '../../components/ResizeHandle';
-import { reportFormError, confirmDialog, infoDialog, errorDialog, reauthDialog } from '../../state/dialog-store';
+import { reportFormError, choiceDialog, confirmDialog, infoDialog, errorDialog, reauthDialog } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
 import { vnDate } from '../../lib/format';
 import { EmptyState, RequiredMark, lotStatus, useConfigPagination } from './shared';
 import type { QcLot, LotGroup } from '../../../shared/qc-api';
 import { useAsyncAction } from '../../components/AsyncButton';
-import { formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
+import { formError, formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
 
 const LOTS_PAGE_SIZE = 10;
@@ -57,7 +57,10 @@ function ExpiryIcon({ name }: { name: 'soon' | 'expired' }) {
 }
 
 /** Mã lỗi `saveLot` (`validateLot` + handler) → ô cần sửa. */
-const LOT_FIELD_ERRORS: FieldErrorMap = { 'missing-lot-no': 'lotNo', 'duplicate-lot': 'lotNo', 'level-in-use': 'level' };
+const LOT_FIELD_ERRORS: FieldErrorMap = {
+  'missing-lot-no': 'lotNo', 'duplicate-lot': 'lotNo', 'level-in-use': 'level',
+  'invalid-opened': 'opened', 'invalid-exp': 'exp',
+};
 /** Mã lỗi `saveLotGroup` → ô cần sửa. `duplicate-group` cố ý không gắn ô:
  * trùng có thể do tên HOẶC do bộ lô, chỉ ra một ô sẽ dẫn người dùng sai chỗ. */
 const LOT_GROUP_FIELD_ERRORS: FieldErrorMap = { 'not-enough-lots': 'lotIds', 'missing-name': 'name' };
@@ -95,6 +98,7 @@ export function LotsTab({ initialLotId }: { initialLotId?: string }) {
   const { lots: allLots, lotGroups: allGroups, lotTransitions, saveLot, saveLotGroup, removeLot, removeLotGroup, stopLotGroup, activateLotGroup } = useManageStore(useShallow((s) => ({ lots: s.lots, lotGroups: s.lotGroups, lotTransitions: s.lotTransitions, saveLot: s.saveLot, saveLotGroup: s.saveLotGroup, removeLot: s.removeLot, removeLotGroup: s.removeLotGroup, stopLotGroup: s.stopLotGroup, activateLotGroup: s.activateLotGroup })));
 
   const { summaries } = useWestgardStore(useShallow((s) => ({ summaries: s.summaries })));
+  const plannedTargets = useManageStore(s => s.plannedTargets);
   const [query, setQuery] = useState('');
   const [selectedLotId, setSelectedLotId] = useState<string | null>(initialLotId ?? null);
   const [groupQuery, setGroupQuery] = useState('');
@@ -167,14 +171,26 @@ export function LotsTab({ initialLotId }: { initialLotId?: string }) {
    * mức QC tương ứng và dừng nhóm bị thay thế. Đây là thao tác ghi vào cấu
    * hình QC đang vận hành nên đi qua `reauthDialog` như mọi thao tác Mean/SD
    * khác (cùng danh sách thao tác nhạy cảm). */
-  async function activateGroup(group: LotGroup) {
+  async function activateGroup(group: LotGroup, plannedOnly = false) {
+    const available = allLots.filter(lot => lot.group_id === group.id && !lot.depleted);
+    const selectedLotIds: string[] = [];
+    for (const level of new Set(available.map(lot => lot.level))) {
+      const options = available.filter(lot => lot.level === level);
+      const selected = options.length === 1 ? options[0].id : await choiceDialog({
+        title: `Chọn lô áp dụng cho Mức ${level}`,
+        message: 'Chỉ áp dụng Mean/SD của lô được chọn ở mức này. Các bản dự kiến khác sẽ được giữ lại.',
+        options: options.map(lot => ({ key: lot.id, label: lot.lot_no })),
+      });
+      if (!selected) return;
+      selectedLotIds.push(selected);
+    }
     if (!(await confirmDialog(
-      `Áp dụng Mean/SD của nhóm lô ${group.name} cho các xét nghiệm liên quan và chuyển sang dùng nhóm này?`
-      + ' Nhóm lô đang giữ các mức đó sẽ được đánh dấu đã dừng.',
+      `Áp dụng Mean/SD${plannedOnly ? ' dự kiến' : ''} của nhóm lô ${group.name} cho các xét nghiệm liên quan?`
+      + ' Nhóm cũ chỉ dừng khi không còn mức QC nào sử dụng.',
       { title: 'Kích hoạt nhóm lô', confirmLabel: 'Áp dụng', danger: false },
     ))) return;
     if (!(await reauthDialog({ title: 'Xác thực Mean/SD', message: 'Nhập lại mật khẩu trước khi áp Mean/SD của nhóm lô này.' }))) return;
-    const result = await activateLotGroup(group.id);
+    const result = await activateLotGroup({ id: group.id, selectedLotIds, plannedOnly });
     if (!result.ok) { await errorDialog(result.error.message); return; }
     showToast(result.data.status === 'applied'
       ? `Đã áp Mean/SD cho ${result.data.applied} mức QC.`
@@ -190,6 +206,13 @@ export function LotsTab({ initialLotId }: { initialLotId?: string }) {
 
   async function submitLot(form: HTMLFormElement) {
     const fd = new FormData(form);
+    for (const field of ['opened', 'exp']) {
+      const text = form.querySelector<HTMLInputElement>(`#lot-${field}`)?.value.trim();
+      if (text && !parseDateInput(text)) {
+        setLotErr(formError('Nhập ngày hợp lệ theo định dạng ngày/tháng/năm.', field));
+        return;
+      }
+    }
     const data = {
       lotNo: String(fd.get('lotNo') || ''), level: Number(fd.get('level') || 1),
       description: String(fd.get('description') || ''), supplier: String(fd.get('supplier') || ''),
@@ -331,6 +354,8 @@ export function LotsTab({ initialLotId }: { initialLotId?: string }) {
                 <span className={`tag ${status.cls}`}>{status.text}</span>
                 <MoreActions variant="row" label={`Thao tác với nhóm lô ${g.name}`} items={[
                   { label: 'Sửa nhóm lô', icon: <RowActionIcon kind="edit" />, run: () => openGroup(g) },
+                  ...(status.action === 'stop' && plannedTargets.some(p => g.lotIds.includes(p.qc_lot_id))
+                    ? [{ label: 'Áp dụng dự kiến', icon: <RowActionIcon kind="play" />, run: () => activateGroup(g, true) }] : []),
                   ...(status.action ? [statusAction] : []),
                   { label: 'Xoá nhóm lô', icon: <RowActionIcon kind="delete" />, danger: true, separate: true, run: () => removeGroup(g) },
                 ]} />
@@ -360,8 +385,10 @@ export function LotsTab({ initialLotId }: { initialLotId?: string }) {
               <div className="field"><label htmlFor="lot-supplier">Nhà cung cấp</label><input id="lot-supplier" name="supplier" placeholder="Randox" defaultValue={editingLot !== 'new' ? editingLot.supplier : ''} /></div>
             </div>
             <div className="grid2">
-              <DateField id="lot-opened" name="opened" label="Ngày mở" defaultValue={editingLot !== 'new' ? editingLot.opened : ''} />
-              <DateField id="lot-exp" name="exp" label="Hạn sử dụng" defaultValue={editingLot !== 'new' ? editingLot.exp : ''} />
+              <DateField id="lot-opened" name="opened" label="Ngày mở" defaultValue={editingLot !== 'new' ? editingLot.opened : ''}
+                onInvalidText={() => setLotErr(formError('Ngày mở lô không hợp lệ.', 'opened'))} />
+              <DateField id="lot-exp" name="exp" label="Hạn sử dụng" defaultValue={editingLot !== 'new' ? editingLot.exp : ''}
+                onInvalidText={() => setLotErr(formError('Hạn sử dụng không hợp lệ.', 'exp'))} />
             </div>
           </form>
         </Modal>
@@ -382,7 +409,7 @@ export function LotsTab({ initialLotId }: { initialLotId?: string }) {
                 value={groupName} onChange={e => setCustomGroupName(e.target.value)}
                 onBlur={e => { if (!e.target.value.trim()) setCustomGroupName(null); }} />
             </div>
-            <div role="group" aria-labelledby="lot-group-picker-label">
+            {originalGroup?.active === 0 ? <p className="hint">Nhóm đã lưu trữ chỉ cho phép đổi tên. Danh sách lô được giữ theo lịch sử.</p> : <div role="group" aria-labelledby="lot-group-picker-label">
               <div className="lot-group-heading lot-picker-toolbar">
                 <span id="lot-group-picker-label">Chọn các lô QC<RequiredMark /></span>
                 <span role="status">Đã chọn {groupChecked.size} lô</span>
@@ -408,7 +435,7 @@ export function LotsTab({ initialLotId }: { initialLotId?: string }) {
                 ))}
                 {!allLots.length && <EmptyState size="compact">Chưa có lô QC để tạo nhóm.</EmptyState>}
               </div>
-            </div>
+            </div>}
           </form>
         </Modal>
       )}

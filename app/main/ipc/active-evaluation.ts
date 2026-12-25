@@ -15,7 +15,8 @@
 // hưởng tới kết quả.
 import { dataVersion, type Db } from '../db/sqlite-like';
 import { listOperationalLevels, isTestInActivePanel, type OperationalLevel } from '../db/operational-levels';
-import { evaluateQcSetsWithRules, ruleResolver } from '../db/westgard-evaluation';
+import { evaluateInContext } from '../db/run-context';
+import { ruleResolver } from '../db/westgard-evaluation';
 import { inTransaction } from '../db/transaction';
 import type { CombinedPointFlag } from '../domain/westgard-engine';
 import { compareQcPointOrder } from '../domain/sort-order';
@@ -23,6 +24,7 @@ import { addChangeListener } from './shared';
 
 export interface QcPointRow {
   id: string; test_id: string; level: number; date: string; run_id: string; val: number;
+  run_context: string; run_level_count: number;
   note: string; operator_name: string; operator_code: string;
   /** Cột INTEGER trong SQLite nhưng chỉ nhận 0/1 — khai hẹp cho khớp hợp
    * đồng `shared/qc-api.d.ts`, nơi renderer đọc nó như cờ nhị phân. */
@@ -34,7 +36,7 @@ interface StoredPoint extends QcPointRow {
   value_decimals: number; entry_seq: number; void_kind: string; void_requires_rerun: number;
   voided_at: string; voided_by: string; void_rejection_json: string;
 }
-export type ActivePoint = QcPointRow & { lot: string; qc_mean: number | null; qc_sd: number | null; runId: string; qcMean: number | null; qcSd: number | null };
+export type ActivePoint = QcPointRow & { value_decimals: number; lot: string; qc_mean: number | null; qc_sd: number | null; runId: string; qcMean: number | null; qcSd: number | null };
 export type ActiveLevel = OperationalLevel & { pts: ActivePoint[] };
 export interface ActiveEvaluation {
   levels: ActiveLevel[];
@@ -64,6 +66,7 @@ function computeActiveEvaluation(db: Db, testId: string, cutoff?: string): Activ
     // và tránh sao chép hàng SQLite dạng từ điển trong từng phép phân tích.
     const pts = rows.map(p => ({
       id:p.id, test_id:p.test_id, level:p.level, date:p.date, run_id:p.run_id, val:p.val, lot:p.lot,
+      run_context:p.run_context, run_level_count:p.run_level_count,
       qc_mean:p.qc_mean, qc_sd:p.qc_sd, note:p.note, operator_name:p.operator_name, operator_code:p.operator_code,
       operator_id:p.operator_id, operator_username:p.operator_username, value_decimals:p.value_decimals,
       voided:p.voided, void_reason:p.void_reason, void_kind:p.void_kind, void_requires_rerun:p.void_requires_rerun,
@@ -73,7 +76,7 @@ function computeActiveEvaluation(db: Db, testId: string, cutoff?: string): Activ
     return { ...config, pts };
   });
   const rules = ruleResolver(db, testId, levels.length);
-  return { levels, byPoint: evaluateQcSetsWithRules(db, testId, levels, rules), rules };
+  return { levels, byPoint: evaluateInContext(db, testId, levels, levels.length, cutoff, [], rules), rules };
 }
 
 interface Entry { value: ActiveEvaluation; changes: number; version: number; at: number }

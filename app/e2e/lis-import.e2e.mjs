@@ -39,6 +39,7 @@ test('LIS: giao diện chặn dữ liệu sai và tự xác nhận lại bản t
     await page.getByRole('button', { name: 'Xem hàng chờ QC', exact: true }).click();
     const modal = page.getByRole('dialog', { name: 'Hàng chờ QC từ LIS Gateway', exact: true });
     await modal.getByText('Sẵn sàng nhận (1)', { exact: true }).waitFor();
+    await modal.getByText(/Gateway chưa hỗ trợ giữ bản tin/).waitFor();
     await modal.getByText('Chưa khớp cấu hình (2)', { exact: true }).waitFor();
     await checkRoles(page, 'lis');
     await checkTableHeadingGap(modal.locator('.modal-b > h4'), 2);

@@ -3,6 +3,7 @@
 // các trang khác, người có quyền `qc.config` ký kết luận, lần ký lưu kèm ảnh
 // chụp số liệu; khoá kỳ chưa có biên bản là việc còn tồn cần xác nhận.
 import assert from 'node:assert/strict';
+import { currentReviewKey } from './helpers/review-key.mjs';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { must } from './helpers/nce-flow.mjs';
@@ -153,7 +154,7 @@ test('danh sách thiếu hồ sơ NCE giữ đủ các lần chạy, tách riên
     for (let day = 10; day <= 16; day++) add.run('pending-' + day, testId, '2026-10-' + day, 'Ca ' + day, lot);
     const review = report.getQcMonthlyReview('2026-10');
     assert.equal(review.pending_runs.length, 7);
-    const signed = report.signQcMonthlyReview({ data: { ym: '2026-10', conclusion: 'ok' } }, admin);
+    const signed = report.signQcMonthlyReview({ data: { ym: '2026-10', expectedReview: currentReviewKey(report, '2026-10'), conclusion: 'ok' } }, admin);
     assert.equal(signed.ok, true);
     add.run('pending-17', testId, '2026-10-17', 'Ca 17', lot);
     assert.equal(report.getQcMonthlyReview('2026-10').pending_runs.length, 8);
@@ -217,17 +218,17 @@ test('biên bản tháng: xét nghiệm theo thứ tự thêm trong mỗi máy, 
 test('ký xem xét: cần quyền qc.config, lưu ảnh chụp, ký lại giữ lịch sử, khoá kỳ đọc được', () => {
   const { db, report } = scenario();
   db.prepare("INSERT INTO users(id,username,name,role,pass_hash,active) VALUES ('u2','ktv','KTV','technician','x',1)").run();
-  assert.equal(report.signQcMonthlyReview({ data: { ym: '2026-10', conclusion: 'ok' } }, tech).error?.code, 'forbidden-qc-config');
-  assert.equal(report.signQcMonthlyReview({ data: { ym: '2026-10', conclusion: 'action', note: '' } }, admin).error?.code, 'note-required');
+  assert.equal(report.signQcMonthlyReview({ data: { ym: '2026-10', expectedReview: currentReviewKey(report, '2026-10'), conclusion: 'ok' } }, tech).error?.code, 'forbidden-qc-config');
+  assert.equal(report.signQcMonthlyReview({ data: { ym: '2026-10', expectedReview: currentReviewKey(report, '2026-10'), conclusion: 'action', note: '' } }, admin).error?.code, 'note-required');
 
-  const first = must(report.signQcMonthlyReview({ data: { ym: '2026-10', conclusion: 'monitor', note: 'Theo dõi Glucose sau lần chạy 03/10' } }, admin), 'ký');
+  const first = must(report.signQcMonthlyReview({ data: { ym: '2026-10', expectedReview: currentReviewKey(report, '2026-10'), conclusion: 'monitor', note: 'Theo dõi Glucose sau lần chạy 03/10' } }, admin), 'ký');
   assert.equal(first.conclusion, 'monitor');
   const snapshot = JSON.parse(db.prepare('SELECT summary_json FROM qc_month_reviews WHERE id=?').get(first.id).summary_json);
   assert.equal(snapshot.totals.points, 3, 'lưu số liệu lúc ký');
   const audit = db.prepare("SELECT detail FROM activity WHERE type='Ký biên bản xem xét QC'").get().detail;
   assert.match(audit, /Kỳ 2026-10: Cần theo dõi thêm — Theo dõi Glucose.*3 kết quả, 1 lần chạy bị loại, 1 điểm huỷ, 1\/1 hồ sơ NCE chưa đóng/);
 
-  must(report.signQcMonthlyReview({ data: { ym: '2026-10', conclusion: 'ok' } }, admin), 'ký lại');
+  must(report.signQcMonthlyReview({ data: { ym: '2026-10', expectedReview: currentReviewKey(report, '2026-10'), conclusion: 'ok' } }, admin), 'ký lại');
   assert.deepEqual(report.getQcMonthlyReview('2026-10').signatures.map((s) => s.conclusion), ['monitor', 'ok']);
 
   // Đã có biên bản: khoá kỳ chỉ còn nhắc NCE chưa đóng, không nhắc biên bản.

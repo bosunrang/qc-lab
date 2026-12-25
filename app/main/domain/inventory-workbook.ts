@@ -20,7 +20,8 @@ function cell({ value, numFmt }: Cell, isCode: boolean): string {
   }
   if (value instanceof Date) return value.toISOString().slice(0, 10);
   checkStock(typeof value === 'string' || typeof value === 'number', 'Chỉ đọc giá trị, không dùng ô công thức hoặc liên kết trong sổ kho.');
-  return stockText(String(value), 'Giá trị ô', false, 1000);
+  const text = stockText(String(value), 'Giá trị ô', false, 1000);
+  return isCode ? text : text.normalize('NFC');
 }
 
 export async function readCatalogWorkbook(input: InventoryImport) {
@@ -37,7 +38,7 @@ export async function readCatalogWorkbook(input: InventoryImport) {
   const header = sheet.getRow(1);
   const labels = ['Tên sản phẩm','ĐVT','Mã hàng','Nhóm'];
   checkStock(/^(STT|ID)$/i.test(header.getCell(1).text.trim()) &&
-    labels.every((label, i) => header.getCell(i + 2).text.trim().toLowerCase() === label.toLowerCase()),
+    labels.every((label, i) => sheetKey(header.getCell(i + 2).text) === sheetKey(label)),
     'Danh mục mặt hàng cần 5 cột ở dòng 1 gồm STT, Tên sản phẩm, ĐVT, Mã hàng và Nhóm.');
   checkStock(sheet.rowCount <= 3001, 'Tối đa 3.000 mặt hàng mỗi đợt.');
   const items = [];

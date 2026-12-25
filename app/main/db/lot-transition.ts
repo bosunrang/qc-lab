@@ -18,7 +18,7 @@ export function applyLotTransitionCascade(db: Db, input: {
   for (const item of criteria) {
     const level = db.prepare('SELECT * FROM test_levels WHERE test_id=? AND level=?').get(item.testId, item.level) as
       { id: string; qc_lot_id: string | null; mean: number | null; sd: number | null; low: number | null; high: number | null; applied: 'mfg' | 'lab'; mean_sd_history_json: string | null; mean_sd_effective_from: string } | undefined;
-    if (!level || level.qc_lot_id !== fromLotId) continue;
+    if (!level || level.qc_lot_id !== fromLotId) throw new Error('Lô đang dùng đã thay đổi. Hãy kiểm tra lại hồ sơ chuyển lô.');
     // Nguồn 'mfg' (NSX) — KHÔNG phải 'lab' (PXN). Mean/SD ứng viên nhập
     // trong modal chuyển lô là số của NHÀ SẢN XUẤT cho lô mới, không đi
     // qua luồng "Xây dựng dải PXN" riêng (`rangeCandidate()`/
@@ -27,8 +27,8 @@ export function applyLotTransitionCascade(db: Db, input: {
     // đây là bug thật (người dùng phát hiện qua cột "Nguồn" của tab Lịch
     // sử dữ liệu hiện PXN cho lô vừa chuyển tiếp, dù chưa hề qua trang
     // Nhập QC).
-    db.prepare('UPDATE test_levels SET qc_lot_id=?, mean=?, sd=?, low=?, high=?, applied=?, mean_sd_history_json=?, mean_sd_effective_from=? WHERE id=?')
-      .run(toLotId, item.mean, item.sd, item.low ?? null, item.high ?? null, 'mfg',
+    db.prepare('UPDATE test_levels SET qc_lot_id=?, mean=?, sd=?, low=?, high=?, applied=?, mfg_mean=?, mfg_sd=?, mean_sd_history_json=?, mean_sd_effective_from=? WHERE id=?')
+      .run(toLotId, item.mean, item.sd, item.low ?? null, item.high ?? null, 'mfg', item.mean, item.sd,
         appendMeanSdHistory(level.mean_sd_history_json, {
           mean: level.mean, sd: level.sd, low: level.low, high: level.high,
           qcLotId: level.qc_lot_id || '', lot: fromLot.lot_no,
@@ -36,6 +36,8 @@ export function applyLotTransitionCascade(db: Db, input: {
           effectiveTo: startDate || toLot.opened || at.slice(0, 10), source: level.applied,
         }, at),
         toLot.opened || startDate || at.slice(0, 10), level.id);
+    db.prepare('DELETE FROM planned_targets WHERE test_id=? AND level=? AND qc_lot_id=?')
+      .run(item.testId, item.level, toLotId);
   }
   db.prepare('UPDATE qc_lots SET depleted=1 WHERE id=?').run(fromLotId);
   if (!fromLot.group_id) return;

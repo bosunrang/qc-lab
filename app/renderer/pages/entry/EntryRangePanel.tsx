@@ -20,8 +20,10 @@ export const EntryRangePanel = memo(function EntryRangePanel({ rangeCandidate, r
   onOpen: (mode: RangeMode) => void;
 }) {
   const p = rangeCandidate?.proposed;
+  const cvText = p?.cv == null ? '—' : `${p.cv.toFixed(2)}%`;
+  const missing = p?.sd == null ? ' Cần ít nhất 2 kết quả để tính SD và CV.' : p.mean === 0 ? ' Không tính được CV khi Mean bằng 0.' : '';
   const rangeSummaryText = p
-    ? `N=${p.n} · Mean thực=${p.mean.toFixed(decimals)} · SD thực=${p.sd.toFixed(4)} · CV=${p.cv.toFixed(2)}%`
+    ? `N=${p.n} · Mean thực=${p.mean.toFixed(decimals)} · SD thực=${p.sd?.toFixed(4) ?? '—'} · CV=${cvText}${missing}`
     : rangeCandidate ? 'Chưa có dữ liệu của lô đang vận hành' : '';
   return (
     <section className="panel entry-secondary-panel range-summary-panel" data-entry-section="range">
@@ -45,7 +47,7 @@ export const EntryRangePanel = memo(function EntryRangePanel({ rangeCandidate, r
                 <div className="range-band-body">· Mức {rangeCandidate.level}: Mean={rangeCandidate.current.mean != null ? rangeCandidate.current.mean.toFixed(decimals) : '—'} SD={rangeCandidate.current.sd != null ? rangeCandidate.current.sd.toFixed(4) : '—'}.
                   {rangeCandidate.proposed
                     ? rangeCandidate.eligible
-                      ? ` Đủ dữ liệu thống kê (${rangeCandidate.proposed.n} kết quả / ${rangeCandidate.proposed.days} ngày độc lập${excludedText(rangeCandidate.proposed.rejected)}). Dải đề xuất: Mean=${rangeCandidate.proposed.mean.toFixed(decimals)} SD=${rangeCandidate.proposed.sd.toFixed(4)} CV=${rangeCandidate.proposed.cv.toFixed(2)}%.`
+                      ? ` Đủ dữ liệu thống kê (${rangeCandidate.proposed.n} kết quả / ${rangeCandidate.proposed.days} ngày độc lập${excludedText(rangeCandidate.proposed.rejected)}). Dải đề xuất: Mean=${rangeCandidate.proposed.mean.toFixed(decimals)} SD=${rangeCandidate.proposed.sd?.toFixed(4) ?? '—'} CV=${cvText}.${missing}`
                       : ` Cần ≥20 kết quả trên ≥20 ngày độc lập và SD > 0, không tính lần chạy bị loại. Hiện có ${rangeCandidate.proposed.n} kết quả / ${rangeCandidate.proposed.days} ngày${excludedText(rangeCandidate.proposed.rejected)}.`
                     : ' Chưa có dữ liệu của lô đang vận hành.'}
                 </div>

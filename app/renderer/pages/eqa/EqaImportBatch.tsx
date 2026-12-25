@@ -42,7 +42,7 @@ export function EqaImportBatch({ items, onClose, onBack }: { items: readonly Eqa
     if (!result) return 'checking';
     if (!result.ok || item.source.errors.length) return 'error';
     const p = result.data;
-    if (p.blocking > 0 || p.existing?.needs_reason) return 'review';
+    if (p.blocking > 0 || p.existing?.needs_reason || p.complete_provider) return 'review';
     return p.existing ? 'append' : 'ready';
   };
   const readyItems = items.filter((item) => ['ready', 'append'].includes(stateOf(item)));
@@ -56,9 +56,10 @@ export function EqaImportBatch({ items, onClose, onBack }: { items: readonly Eqa
     for (const [n, item] of readyItems.entries()) {
       setProgress(`Đang ghi đợt ${n + 1}/${readyItems.length}…`);
       const result = previews[item.key];
-      const existing = result?.ok ? result.data.existing : null;
+      if (!result?.ok) continue;
       try {
-        const saved = await importRound({ ...importInput(item), expectedVersion: existing?.row_version });
+        const saved = await importRound({ ...importInput(item), expectedVersion: result.data.existing?.row_version,
+          expectedMappingFingerprint: result.data.mapping_fingerprint });
         if (saved.ok) setDone((m) => ({ ...m, [item.key]: saved.data.round.id }));
         else setFailed((m) => ({ ...m, [item.key]: saved.error.message }));
       } catch (e) {
@@ -77,7 +78,7 @@ export function EqaImportBatch({ items, onClose, onBack }: { items: readonly Eqa
 
   const label: Record<EqaBatchState, ReactNode> = {
     checking: <span className="tag none">Đang kiểm…</span>, ready: <span className="tag ok">Sẵn sàng</span>,
-    append: <span className="tag ok">Bổ sung máy</span>, review: <span className="tag warn">Cần xem trước</span>,
+    append: <span className="tag ok">Bổ sung</span>, review: <span className="tag warn">Cần xem trước</span>,
     error: <span className="tag rej">Có lỗi</span>, done: <span className="tag ok">Đã nhập</span>,
   };
   const reasonOf = (item: EqaBatchItem): string => {
@@ -87,8 +88,14 @@ export function EqaImportBatch({ items, onClose, onBack }: { items: readonly Eqa
     if (!result) return '';
     if (!result.ok) return result.error.message;
     const p = result.data;
+    if (p.round_errors.length) return p.round_errors.join(' ');
+    if (p.complete_provider) return `Đối chiếu đơn vị tổ chức “${p.round.provider}” trước khi bổ sung vào chương trình đã có.`;
     if (p.existing?.unchanged) return 'Trùng khớp kết quả đang lưu; không tạo phiên bản mới.';
-    if (p.existing?.needs_reason) return `Đợt đã có kết quả của ${p.existing.replaces.join(', ')}; cần lý do nhập lại.`;
+    if (p.existing?.needs_reason) return [
+      ...p.existing.renamed.map(({ instrument, from, to }) => `Đổi mã mẫu ${from} thành ${to} trên ${instrument}`),
+      p.existing.replaces.length > 0 && `Đợt đã có kết quả của ${p.existing.replaces.join(', ')}`,
+      p.existing.status === 'cancelled' && 'Đợt đã huỷ', 'cần lý do nhập lại.',
+    ].filter(Boolean).join('; ');
     if (p.blocking > 0) {
       const { pairs, mapped, unpaired } = groupImportMappings(p);
       const missing = pairs.length - mapped;

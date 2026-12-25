@@ -12,6 +12,7 @@ const { createEntryHandlers } = require('../../app-dist/main/ipc/entry-handlers.
 const { applySchema, SCHEMA_VERSION } = require('../../app-dist/main/db/schema.js');
 const { checklistKeys } = require('../../app-dist/main/domain/nce/checklist.js');
 const { eqaNceSourceKey } = require('../../app-dist/main/domain/eqa/source-key.js');
+const { sha256Hex } = require('../../app-dist/main/domain/sha256.js');
 const { dumpAllTables, restoreAllTables } = require('../../app-dist/main/db/table-io.js');
 const admin = { userId: 'admin', username: 'admin', name: 'Quản trị', role: 'admin', clientId: 'test' };
 const viewer = { ...admin, userId: 'viewer', role: 'viewer' };
@@ -135,18 +136,23 @@ test('lập hồ sơ EQA giữ đầy đủ căn cứ, nhóm so sánh, đợt đ
   } finally { f.db.close(); }
 });
 
+function prepareEqaReview(f) {
+  let d = must(f.create());
+  const checklist = Object.fromEntries(checklistKeys('eqa', true).map(k => [k, { status: 'ok', note: 'Đã đối chiếu nhật ký và bằng chứng.' }]));
+  d = must(f.nce.updateNce({ data: { ...ref(d), patch: { checklist, riskSeverity: 1, riskProbability: 1, riskLevel: 'low', riskBasis: 'Theo ma trận SOP của đơn vị.',
+    causeStatus: 'identified', causeCategory: 'eqa_administrative', causeText: 'Đã xác định lỗi trong khâu gửi kết quả.', effectivenessCriteria: 'Đợt ngoại kiểm tiếp theo chấp nhận và nội kiểm cùng ngày đạt.' } } }, admin));
+  d = must(f.nce.recordNcePatientImpact({ data: { ...ref(d), impact: { outcome: 'not_applicable', description: 'Lỗi chỉ trong khâu gửi kết quả ngoại kiểm.', resultCount: null } } }, admin));
+  d = must(f.nce.releaseNce({ data: { ...ref(d), release: { notApplicable: true, reason: 'Lỗi hành chính chỉ ở khâu gửi ngoại kiểm.' } } }, admin));
+  d = must(f.nce.addNceAction({ data: { ...ref(d), action: { kind: 'corrective', description: 'Đối chiếu hai người trước khi gửi kết quả.', ownerUserId: admin.userId, dueDate: '2026-09-02' } } }, admin));
+  d = must(f.nce.completeNceAction({ data: { ...ref(d), actionId: d.actions[0].id, doneAt: '2026-09-02', evidence: 'Đã triển khai quy trình đối chiếu hai người.' } }, admin));
+  const review = { result: 'effective', reviewedAt: '2026-09-03', evidence: 'Đối chiếu đủ ngoại kiểm và nội kiểm sau khắc phục.', residualSeverity: 1, residualProbability: 1, residualLevel: 'low', residualBasis: 'Nguy cơ còn lại thấp theo SOP.' };
+  return { d, review };
+}
+
 test('hiệu lực EQA phải có đợt chạy sau hành động và nội kiểm đủ mức; dữ liệu đổi phải đánh giá lại', () => {
   const f = setup();
   try {
-    let d = must(f.create());
-    const checklist = Object.fromEntries(checklistKeys('eqa', true).map(k => [k, { status: 'ok', note: 'Đã đối chiếu nhật ký và bằng chứng.' }]));
-    d = must(f.nce.updateNce({ data: { ...ref(d), patch: { checklist, riskSeverity: 1, riskProbability: 1, riskLevel: 'low', riskBasis: 'Theo ma trận SOP của đơn vị.',
-      causeStatus: 'identified', causeCategory: 'eqa_administrative', causeText: 'Đã xác định lỗi trong khâu gửi kết quả.', effectivenessCriteria: 'Đợt ngoại kiểm tiếp theo chấp nhận và nội kiểm cùng ngày đạt.' } } }, admin));
-    d = must(f.nce.recordNcePatientImpact({ data: { ...ref(d), impact: { outcome: 'not_applicable', description: 'Lỗi chỉ trong khâu gửi kết quả ngoại kiểm.', resultCount: null } } }, admin));
-    d = must(f.nce.releaseNce({ data: { ...ref(d), release: { notApplicable: true, reason: 'Lỗi hành chính chỉ ở khâu gửi ngoại kiểm.' } } }, admin));
-    d = must(f.nce.addNceAction({ data: { ...ref(d), action: { kind: 'corrective', description: 'Đối chiếu hai người trước khi gửi kết quả.', ownerUserId: admin.userId, dueDate: '2026-09-02' } } }, admin));
-    d = must(f.nce.completeNceAction({ data: { ...ref(d), actionId: d.actions[0].id, doneAt: '2026-09-02', evidence: 'Đã triển khai quy trình đối chiếu hai người.' } }, admin));
-    const review = { result: 'effective', reviewedAt: '2026-09-03', evidence: 'Đối chiếu đủ ngoại kiểm và nội kiểm sau khắc phục.', residualSeverity: 1, residualProbability: 1, residualLevel: 'low', residualBasis: 'Nguy cơ còn lại thấp theo SOP.' };
+    let { d, review } = prepareEqaReview(f);
     assert.equal(f.nce.reviewNceEffectiveness({ data: { ...ref(d), review } }, admin).error.code, 'effectiveness-eqa');
     must(f.eqa.importEqaRound({ data: { ...f.input, round: { ...f.input.round, round: 'ĐỢT 02', reportDate: '2026-09-02' }, rows: [{ ...f.input.rows[0], result: 5, zProvider: 0 }] } }, admin));
     must(f.eqa.saveEqaSchedule({ data: { programId: f.scope.programId, year: 2026, round: 'ĐỢT 02', runDate: '2026-09-02', dueDate: '2026-09-04', instrumentIds: [f.machine.id] } }, admin));
@@ -160,6 +166,28 @@ test('hiệu lực EQA phải có đợt chạy sau hành động và nội ki�
     d = must(f.nce.reviewNceEffectiveness({ data: { ...ref(d), review } }, admin));
     assert(d.decisions.filter(x => x.type === 'effectiveness').at(-1).payload_json.includes('eqa_basis'));
     assert.equal(JSON.parse(d.decisions.filter(x => x.type === 'effectiveness').at(-1).payload_json).eqa_evidence.round.round, 'ĐỢT 03');
+    // Bản cũ lưu ngày phát hành trên căn cứ mẫu, chưa lưu bảng ngày từng mẫu.
+    // Phục hồi bản đó phải đọc được và giữ nguyên quyết định khi nguồn còn khớp.
+    const old = dumpAllTables(f.db);
+    const decision = old.nce_decisions.find(x => x.type === 'effectiveness');
+    const payload = JSON.parse(decision.payload_json);
+    const ev = payload.eqa_evidence, key = eqaNceSourceKey(ev);
+    delete payload.eqa_sample_reports;
+    payload.eqa_basis = sha256Hex(JSON.stringify([{ source: key, run_date: ev.run_date, iqc: ev.iqc_runs }, [key],
+      d.record.checklist_json, old.nce_decisions.find(x => x.type === 'patient_impact').payload_json]));
+    decision.payload_json = JSON.stringify(payload);
+    const copy = openDatabase(':memory:');
+    try {
+      restoreAllTables(copy, old);
+      const previous = createNceHandlers(copy);
+      assert.equal(previous.getNce(d.record.id, admin).decisions.find(x => x.type === 'effectiveness').payload_json, decision.payload_json);
+      const revised = createEqaHandlers(copy);
+      must(revised.importEqaRound({ data: { ...f.input, round: { ...f.input.round, round: 'ĐỢT 03', reportDate: '2026-09-07' },
+        replaceReason: 'Hiệu chỉnh ngày phát hành kết quả.', rows: [{ ...f.input.rows[0], result: 5, zProvider: 0 }] } }, admin));
+      assert.match(previous.submitNce({ data: ref(d) }, admin).error.message, /ngày phát hành/);
+      restoreAllTables(copy, old);
+      must(previous.submitNce({ data: ref(d) }, admin));
+    } finally { copy.close(); }
     // Bổ sung máy khác vào đợt kế tiếp sinh lại mã dòng và tăng phiên bản đợt,
     // nhưng không đổi bằng chứng hiệu lực của xét nghiệm này (N-13).
     const basis = f.nce.getNce(d.record.id, admin).eqa_followup.fingerprint;
@@ -172,6 +200,40 @@ test('hiệu lực EQA phải có đợt chạy sau hành động và nội ki�
     const failed = f.nce.submitNce({ data: ref(d) }, admin);
     assert.equal(failed.ok, false); assert.match(failed.error.message, /nội kiểm|Nội kiểm|đánh giá lại/);
   } finally { f.db.close(); }
+});
+
+test('hiệu lực NCE theo từng mẫu, kiểm lại ngày phát hành cả khi nộp và khi duyệt', t => {
+  const f = setup();
+  t.after(() => f.db.close());
+  const other = { ...admin, userId: 'supervisor', name: 'Người duyệt' };
+  ensureUser(f.db, other);
+  let { d, review } = prepareEqaReview(f);
+  const runDate = '2026-09-03', round = 'ĐỢT 02';
+  const publish = (reportDate, replace = true) => {
+    const sourceFiles = [runDate, reportDate].map((date, i) => ({
+      fileName: 'M' + i + '.pdf', sha256: String(i).repeat(64), creationDate: date,
+      report: { reportCode: 'BC-' + i, instrumentId: f.machine.id, samples: ['M' + (i + 1)], reportDate: date, assignedLevel: '' },
+    }));
+    must(f.eqa.importEqaRound({ data: { ...f.input, round: { ...f.input.round, round, reportDate: runDate },
+      rows: sourceFiles.map(file => ({ ...f.input.rows[0], result: 5, zProvider: 0, sample: file.report.samples[0] })),
+      sourceFiles, ...(replace ? { replaceReason: 'Phát hành lại ngày báo cáo ngoại kiểm.' } : {}) } }, admin));
+  };
+  publish('2026-09-04', false);
+  must(f.eqa.saveEqaSchedule({ data: { programId: f.scope.programId, year: 2026, round, runDate, dueDate: '2026-09-04', instrumentIds: [f.machine.id] } }, admin));
+  must(f.c.saveTestLevel({ testId: f.assay.id, data: { level: 1, mean: 100, sd: 2 } }, admin));
+  makeOperationalQc(f.db, { testId: f.assay.id, instrumentId: f.machine.id, assignments: [{ level: 1 }] });
+  must(f.entry.addPoint({ data: { testId: f.assay.id, level: 1, date: runDate, runId: 'A', val: 100 } }, admin));
+  const assess = reviewedAt => f.nce.reviewNceEffectiveness({ data: { ...ref(d), review: { ...review, reviewedAt } } }, admin);
+  assert.equal(assess(runDate).error.code, 'effectiveness-eqa-date');
+  d = must(assess('2026-09-04'));
+  assert.deepEqual(d.eqa_followup.sample_reports.map(r => r.report_date).sort(), [runDate, '2026-09-04']);
+  publish('2026-09-07');
+  assert.notEqual(f.nce.getNce(d.record.id, admin).eqa_followup.fingerprint, d.eqa_followup.fingerprint);
+  assert.match(f.nce.submitNce({ data: ref(d) }, admin).error.message, /ngày phát hành/);
+  d = must(assess('2026-09-07'));
+  d = must(f.nce.submitNce({ data: ref(d) }, admin));
+  publish('2026-09-10');
+  assert.match(f.nce.approveNce({ data: ref(d) }, other).error.message, /ngày phát hành/);
 });
 
 test('EQA kỹ thuật phải rà soát bệnh nhân; đổi nguyên nhân phải kiểm lại quyết định trước khi cho chạy lại', () => {

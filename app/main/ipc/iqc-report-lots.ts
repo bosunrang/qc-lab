@@ -94,8 +94,8 @@ export function iqcRunMatcher(points: ReportPointRow[], allPoints: ReportPointRo
     try {
       const snapshot = JSON.parse(row.snapshot_json);
       if (Array.isArray(snapshot?.points) && snapshot.points.length) {
-        return snapshot.points.some((p: { pointId?: string; level: number; lot: string }) =>
-          p?.pointId ? ids.has(p.pointId) : p && keys.has(lotKey(p.level, p.lot)));
+        return snapshot.points.some((p: { pointId?: string; level: number; lot: string; verdict?: string }) =>
+          p && p.verdict !== 'none' && (p.pointId ? ids.has(p.pointId) : keys.has(lotKey(p.level, p.lot))));
       }
     } catch { /* Dùng lần chạy đã liên kết khi không đọc được ảnh chụp. */ }
     // Khi trùng lần chạy mà không có điểm đối chiếu, chỉ đưa vào báo cáo tất cả các lô.

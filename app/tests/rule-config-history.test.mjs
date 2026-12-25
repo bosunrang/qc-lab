@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
-import { ensureUser } from './helpers/nce-flow.mjs';
+import { ensureUser, must } from './helpers/nce-flow.mjs';
 import { listActivity } from './helpers/activity.mjs';
 const require = createRequire(import.meta.url);
 
@@ -14,7 +14,7 @@ const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handlers.js');
 const { createEntryHandlers } = require('../../app-dist/main/ipc/entry-handlers.js');
 const { createWestgardHandlers } = require('../../app-dist/main/ipc/westgard-handlers.js');
-const { nceRejectedPoints } = require('../../app-dist/main/db/nce-evaluation.js');
+const { nceRejectedPoints, unrecordedRejectedRuns } = require('../../app-dist/main/db/nce-evaluation.js');
 const { testRuleActionOf } = require('../../app-dist/main/db/westgard-evaluation.js');
 const { ruleConfigVersions, ruleVersionIndexOf } = require('../../app-dist/main/db/rule-config-history.js');
 const { isoLocalDate, isoLocalDateAfter } = require('../../app-dist/main/domain/local-date.js');
@@ -24,26 +24,125 @@ const today = isoLocalDate();
 const yesterday = isoLocalDateAfter(-1);
 const lastWeek = isoLocalDateAfter(-7);
 
-/** Một xét nghiệm 1 mức, Mean 100 / SD 2: giá trị 107 là z = +3,5 (nổ 1-3s). */
-function fixture(t) {
+/** Mặc định một xét nghiệm 1 mức, Mean 100 / SD 2, giá trị 107 là z = +3,5. */
+function fixture(t, levelCount = 1, mean = 100, sd = 2) {
   const db = openDatabase(':memory:'); t.after(() => db.close());
   ensureUser(db, admin);
   const config = createConfigHandlers(db);
   const instrument = config.saveInstrument({ data: { name: 'Máy' } }, admin).data;
-  const assay = config.saveTest({ data: { name: 'Glucose', instrumentId: instrument.id, unit: 'mmol/L' } }, admin).data;
-  const lot = config.saveLot({ data: { lotNo: 'LOT-1', level: 1 } }, admin).data;
-  assert.equal(config.saveTestLevel({ testId: assay.id, data: { level: 1, mean: 100, sd: 2, qcLotId: lot.id } }, admin).ok, true);
-  makeOperationalQc(db, { testId: assay.id, instrumentId: instrument.id, assignments: [{ level: 1, lotId: lot.id }] });
+  const assay = config.saveTest({ data: { name: 'Glucose', instrumentId: instrument.id, unit: 'mmol/L', cusumOn: true, cusumK: 0.5, cusumH: 4 } }, admin).data;
+  const assignments = [];
+  for (let level = 1; level <= levelCount; level++) {
+    const lot = must(config.saveLot({ data: { lotNo: `LOT-${level}`, level } }, admin), 'tạo lô');
+    must(config.saveTestLevel({ testId: assay.id, data: { level, mean, sd, qcLotId: lot.id } }, admin), 'gán mức');
+    assignments.push({ level, lotId: lot.id });
+  }
+  const { groupId } = makeOperationalQc(db, { testId: assay.id, instrumentId: instrument.id, assignments });
+  const addThirdLevel = () => {
+    const lot = must(config.saveLot({ data: { lotNo: 'LOT-3', level: 3, groupId } }, admin), 'tạo lô thứ ba');
+    must(config.saveTargetMatrix({ level: 3, items: [{
+      testId: assay.id, qcLotId: lot.id, mean, sd, low: mean - 2 * sd, high: mean + 2 * sd, planned: false,
+      expectedLevelVersion: null, expectedLotId: null, expectedPlanVersion: null,
+    }] }, admin), 'gán M3 qua bảng Mean/SD');
+  };
   const entry = createEntryHandlers(db), westgard = createWestgardHandlers(db);
-  const add = (date, runId, val) => {
-    const result = entry.addPoint({ data: { testId: assay.id, level: 1, date, runId, val } }, admin);
+  const add = (date, runId, val, level = 1) => {
+    const result = entry.addPoint({ data: { testId: assay.id, level, date, runId, val } }, admin);
     assert.equal(result.ok, true, JSON.stringify(result));
     return result.data.id;
   };
-  const flagOf = (id) => westgard.analyzeLevel(assay.id, 1).points.find((p) => p.id === id);
+  const flagOf = (id, level = 1) => westgard.analyzeLevel(assay.id, level).points.find((p) => p.id === id);
   const verdictOf = (id) => flagOf(id)?.verdict;
-  return { db, config, entry, westgard, assay, add, flagOf, verdictOf };
+  return { db, config, entry, westgard, assay, add, addThirdLevel, flagOf, verdictOf };
 }
+
+test('W01: nhập QC ở đúng biên thập phân, CUSUM báo ngay lần thứ tám đạt +h', (t) => {
+  const { add, flagOf } = fixture(t, 1, 3.7, 0.15);
+  for (let i = 1; i <= 8; i++) {
+    const point = flagOf(add(today, `R${i}`, 3.85));
+    assert.equal(point.z, 1);
+    assert.equal(point.verdict, 'ok');
+    assert.equal(point.cusumSignal, i === 8 ? 'CUSUM +h' : null);
+  }
+  assert.equal(flagOf(add(today, 'R9', 3.40)).verdict, 'ok');
+  assert.deepEqual(flagOf(add(today, 'R10', 4.15)).rules, ['1-2s']);
+});
+
+test('W02: thêm M3 giữ nguyên 2-2s, hàng chờ NCE và số mức của lần chạy cũ', (t) => {
+  const { db, assay, add, addThirdLevel, flagOf } = fixture(t, 2);
+  const first = add(lastWeek, 'R1', 105), second = add(lastWeek, 'R1', 105, 2);
+  assert.equal(unrecordedRejectedRuns(db).size, 1);
+  addThirdLevel();
+  for (const point of [flagOf(first), flagOf(second, 2)]) {
+    assert.equal(point.verdict, 'rej');
+    assert.equal(point.accepted, false);
+    assert.ok(point.rules.includes('2-2s'));
+  }
+  assert.equal(unrecordedRejectedRuns(db).size, 1);
+  assert.equal(testRuleActionOf(db, assay.id, { date: lastWeek, runId: 'R1' })('2-2s'), 'reject');
+  assert.equal(testRuleActionOf(db, assay.id)('2-2s'), 'inactive');
+  const next = add(today, 'R1', 105);
+  add(today, 'R1', 105, 2);
+  assert.deepEqual(flagOf(next).rules, ['1-2s'], 'chưa nhập M3 vẫn dùng bộ luật ba mức cho lần chạy mới');
+  assert.equal(unrecordedRejectedRuns(db).size, 1);
+});
+
+test('W02: ba kết quả M1 đã đạt không bị áp hồi tố 3-1s khi thêm M3', (t) => {
+  const { db, add, addThirdLevel, verdictOf } = fixture(t, 2);
+  const ids = [lastWeek, yesterday, today].map(date => add(date, 'R1', 103));
+  addThirdLevel();
+  for (const id of ids) assert.equal(verdictOf(id), 'ok');
+  assert.equal(unrecordedRejectedRuns(db).size, 0);
+});
+
+test('W03: chứng cứ liên mức 4-1s còn nguyên khi M2 nghỉ qua mốc đổi 1-3s', (t) => {
+  const { westgard, assay, add, flagOf } = fixture(t, 2);
+  add(lastWeek, 'R1', 103);
+  const prior = add(lastWeek, 'R1', 103, 2);
+  must(westgard.saveRuleAction(assay.id, '1-3s', 'alert', admin), 'đổi 1-3s');
+  add(isoLocalDateAfter(-3), 'R1', 103);
+  const trigger = add(yesterday, 'R1', 103);
+  assert.equal(flagOf(trigger).verdict, 'rej');
+  assert.deepEqual(flagOf(trigger).rules, ['4-1s']);
+  assert.deepEqual(flagOf(prior, 2).supportRules, ['4-1s']);
+  add(today, 'R1', 100, 2);
+  assert.deepEqual(flagOf(trigger).rules, ['4-1s']);
+});
+
+test('W03: gắn bằng chứng 2-2s theo phiên bản của điểm kích hoạt', (t) => {
+  const { westgard, assay, add, flagOf } = fixture(t);
+  const prior = add(yesterday, 'R1', 105);
+  must(westgard.saveRuleAction(assay.id, '1-3s', 'alert', admin), 'đổi 1-3s');
+  const trigger = add(today, 'R1', 105);
+  assert.ok(flagOf(trigger).rules.includes('2-2s'));
+  assert.deepEqual(flagOf(prior).supportRules, ['2-2s']);
+  assert.equal(flagOf(prior).verdict, 'warn');
+});
+
+test('W03: bật lại 2-2s giữa chuỗi dài chỉ dùng đúng cửa sổ mới nhất làm bằng chứng', (t) => {
+  const { westgard, add, flagOf } = fixture(t);
+  must(westgard.saveRuleSetting('2-2s', false, admin), 'tắt 2-2s');
+  const first = add(lastWeek, 'R1', 105);
+  const prior = add(yesterday, 'R1', 105);
+  must(westgard.saveRuleSetting('2-2s', true, admin), 'bật lại 2-2s');
+  const trigger = add(today, 'R1', 105);
+  assert.deepEqual(flagOf(first).supportRules, []);
+  assert.deepEqual(flagOf(prior).supportRules, ['2-2s']);
+  assert.equal(flagOf(prior).verdict, 'warn');
+  assert.equal(flagOf(trigger).verdict, 'rej');
+});
+
+test('W03: nhập muộn bằng chứng thuộc phiên bản đã tắt 2-2s vẫn theo luật của lần kích hoạt', (t) => {
+  const { westgard, entry, assay, add, flagOf } = fixture(t);
+  const trigger = add(today, 'R1', 105);
+  must(westgard.saveRuleSetting('2-2s', false, admin), 'tắt 2-2s');
+  const data = { testId: assay.id, level: 1, date: yesterday, runId: 'R1', val: 105 };
+  const rejected = entry.addPoint({ data }, admin);
+  assert.equal(rejected.error?.code, 'retro-reason-required', 'bắt buộc giải trình khi đổi kết luận hồi tố');
+  const prior = must(entry.addPoint({ data: { ...data, retroReason: 'Bổ sung kết quả trước đó theo sổ QC' } }, admin), 'nhập muộn');
+  assert.deepEqual(flagOf(prior.id).supportRules, ['2-2s']);
+  assert.equal(flagOf(trigger).verdict, 'rej');
+});
 
 // Hai điểm bình thường (z = 0) đặt trước một điểm vượt ngưỡng để nó chỉ nổ
 // luật một lần chạy (1-3s/1-2s), không dính 2-2s/2of3-2s với điểm trước.

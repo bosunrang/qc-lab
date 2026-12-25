@@ -15,7 +15,9 @@ export function nceRiskScore(severity: number, probability: number): number {
 }
 
 /** Lý do bắt buộc tầng `capa`. Rỗng thì được chọn `low` (kèm lý do). */
-export function nceCapaTriggers(dossier: Pick<NceDossier, 'riskLevel' | 'patientImpacts' | 'runs' | 'causeStatus' | 'source' | 'recurrence'>): NceMissing[] {
+type NceTierEvidence = Pick<NceDossier, 'riskLevel' | 'patientImpacts' | 'runs' | 'causeStatus' | 'source' | 'recurrence' | 'effectivenessReviews'>;
+
+export function nceCapaTriggers(dossier: NceTierEvidence): NceMissing[] {
   const triggers: NceMissing[] = [];
   if (dossier.riskLevel && dossier.riskLevel !== 'low') triggers.push({ code: 'risk', message: 'mức nguy cơ ban đầu từ trung bình trở lên' });
   if (dossier.patientImpacts.at(-1)?.outcome === 'reported_corrected') triggers.push({ code: 'patient', message: 'kết quả bệnh nhân đã trả bị ảnh hưởng' });
@@ -23,11 +25,14 @@ export function nceCapaTriggers(dossier: Pick<NceDossier, 'riskLevel' | 'patient
   if (dossier.causeStatus === 'undetermined') triggers.push({ code: 'cause', message: 'chưa xác định được nguyên nhân' });
   if (dossier.source === 'eqa') triggers.push({ code: 'eqa', message: 'ngoại kiểm không đạt' });
   if (dossier.recurrence) triggers.push({ code: 'recurrence', message: 'sự cố tái diễn trong cửa sổ theo dõi' });
+  if (dossier.effectivenessReviews?.some(review => review.result === 'ineffective') && dossier.effectivenessReviews.at(-1)?.result !== 'effective') {
+    triggers.push({ code: 'ineffective', message: 'kết luận không hiệu quả chưa được khắc phục và đánh giá lại' });
+  }
   return triggers;
 }
 
 /** Tầng đã chọn có hợp với các tiêu chí kích hoạt không. */
-export function nceTierMissing(dossier: Pick<NceDossier, 'tier' | 'tierReason' | 'riskLevel' | 'patientImpacts' | 'runs' | 'causeStatus' | 'source' | 'recurrence'>): NceMissing[] {
+export function nceTierMissing(dossier: NceTierEvidence & Pick<NceDossier, 'tier' | 'tierReason'>): NceMissing[] {
   if (!dossier.tier) return [{ code: 'tier', message: 'Chưa phân tầng hồ sơ (xử lý nhanh hay CAPA).' }];
   if (dossier.tier === 'capa') return [];
   const triggers = nceCapaTriggers(dossier);

@@ -40,7 +40,7 @@ function workDetails(row: DashboardWorkItem) {
       return {
         title: test.testName + ' · Mức ' + level.level,
         status: (level.latestVerdict === 'rej' ? 'Bị loại' : 'Cảnh báo') + (rules.length ? ' ' + rules.join(', ') : ''),
-        meta: [test.instrumentName, viDate(point.date), point.val.toFixed(test.decimalPlaces) + ' ' + test.unit].filter(Boolean).join(' · '),
+        meta: [test.instrumentName, viDate(point.date), point.val.toFixed(point.valueDecimals ?? test.decimalPlaces) + ' ' + test.unit].filter(Boolean).join(' · '),
         page: 'entry', to: '/entry', label: 'Xem QC',
         state: qcEntryState(test.testId, level.level, point),
       };

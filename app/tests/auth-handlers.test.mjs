@@ -152,7 +152,7 @@ assert.equal(selfDelete.error.code, 'self-delete', 'admin duy nhat con lai cung 
 const kts2Actor = { userId: withPerms.data.id, username: 'kts2', name: 'Nguyen Thi Lan', role: 'technician', clientId: 'test-client' };
 assert.equal((await auth.changeOwnPassword({ data: { oldPassword: 'mat-khau-kts2-1', newPassword: 'mat-khau-kts2-2' } }, kts2Actor)).ok, true);
 
-const deleteOk = auth.deleteUser({ id: withPerms.data.id }, secondAdminActor);
+const deleteOk = auth.deleteUser({ id: withPerms.data.id, expectedVersion: auth.getUser(withPerms.data.id).edit_version }, secondAdminActor);
 assert.equal(deleteOk.ok, true);
 assert.equal(auth.listUsers(secondAdminActor).data.some(u => u.id === withPerms.data.id), false, 'da xoa that khoi bang users');
 const activityRows = listActivity(db, 1000);

@@ -18,9 +18,9 @@ const IDB_KEY = 'snapshot';
 /** Gộp nhiều lần ghi liên tiếp thành một lần xuất ảnh nhị phân. */
 const PERSIST_DEBOUNCE_MS = 250;
 
-function openIdb(): Promise<IDBDatabase> {
+function openIdb(name: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(IDB_NAME, 1);
+    const req = indexedDB.open(name, 1);
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(IDB_STORE)) req.result.createObjectStore(IDB_STORE);
     };
@@ -29,9 +29,9 @@ function openIdb(): Promise<IDBDatabase> {
   });
 }
 
-async function readSnapshot(): Promise<Uint8Array | null> {
+async function readSnapshot(name: string): Promise<Uint8Array | null> {
   try {
-    const idb = await openIdb();
+    const idb = await openIdb(name);
     return await new Promise((resolve, reject) => {
       const req = idb.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(IDB_KEY);
       req.onsuccess = () => {
@@ -40,15 +40,17 @@ async function readSnapshot(): Promise<Uint8Array | null> {
       };
       req.onerror = () => reject(req.error);
     });
-  } catch {
+  } catch (error) {
+    // Không được lấy lại dữ liệu gốc rồi ghi đè phần người dùng đã thử.
+    if (name !== IDB_NAME) throw error;
     // Cửa sổ ẩn danh / trình duyệt chặn lưu trữ: chạy tiếp với database rỗng
     // thay vì chặn cả bản xem trước.
     return null;
   }
 }
 
-async function writeSnapshot(bytes: Uint8Array): Promise<void> {
-  const idb = await openIdb();
+async function writeSnapshot(name: string, bytes: Uint8Array): Promise<void> {
+  const idb = await openIdb(name);
   await new Promise<void>((resolve, reject) => {
     const tx = idb.transaction(IDB_STORE, 'readwrite');
     tx.objectStore(IDB_STORE).put(bytes, IDB_KEY);
@@ -59,6 +61,7 @@ async function writeSnapshot(bytes: Uint8Array): Promise<void> {
 
 export interface PreviewDatabase {
   db: BrowserDb;
+  newLabSample?: boolean;
   /** Hẹn ghi ảnh nhị phân xuống IndexedDB (gộp các lần gọi gần nhau). */
   persist(): void;
   /** Ghi ngay, không chờ debounce — dùng khi trang sắp đóng. */
@@ -67,9 +70,19 @@ export interface PreviewDatabase {
 
 /** Mở database của bản xem trước: nạp WASM, mở lại ảnh đã lưu (nếu có), áp
  * schema THẬT và seed các dòng khởi tạo THẬT. */
-export async function openPreviewDatabase(memoryOnly = false): Promise<PreviewDatabase> {
+export async function openPreviewDatabase(mode: 'preview' | 'qc' | 'lab' = 'preview'): Promise<PreviewDatabase> {
+  const memoryOnly = mode === 'qc';
+  const name = mode === 'lab' ? 'qclab-lab-sample-2611' : IDB_NAME;
   const SQL = (await initSqlJs({ locateFile: () => wasmUrl })) as unknown as SqlJsStatic;
-  const saved = memoryOnly ? null : await readSnapshot();
+  let saved = memoryOnly ? null : await readSnapshot(name);
+  const newLabSample = import.meta.env.DEV && mode === 'lab' && !saved;
+  if (newLabSample) {
+    // Chỉ Vite phục vụ bộ dữ liệu giả lập. Bản Electron không đóng gói tệp này.
+    const response = await fetch('./browser-mock/phong-xet-nghiem.sqlite.gz');
+    if (!response.ok || !response.body) throw new Error('Không tải được hồ sơ phòng xét nghiệm mẫu.');
+    // Vite đặt Content-Encoding cho tệp .gz, trình duyệt đã giải nén khi đọc.
+    saved = new Uint8Array(await response.arrayBuffer());
+  }
   const db = createBrowserDatabase(SQL, applySchema, saved);
   seedInitialRows(db);
   // Bản minh hoạ không đọc ảnh cũ và không gắn trình ghi khi đóng trang.
@@ -80,7 +93,7 @@ export async function openPreviewDatabase(memoryOnly = false): Promise<PreviewDa
 
   function flushNow(): Promise<void> {
     if (timer) { clearTimeout(timer); timer = null; }
-    pending = writeSnapshot(db.export()).catch((error) => {
+    pending = writeSnapshot(name, db.export()).catch((error) => {
       console.error('[preview] không ghi được database xuống IndexedDB:', error);
     });
     return pending;
@@ -88,6 +101,7 @@ export async function openPreviewDatabase(memoryOnly = false): Promise<PreviewDa
 
   const api: PreviewDatabase = {
     db,
+    newLabSample,
     persist() {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => { timer = null; void flushNow(); }, PERSIST_DEBOUNCE_MS);

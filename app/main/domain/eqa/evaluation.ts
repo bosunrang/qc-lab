@@ -29,10 +29,23 @@ export const EQA_PEER_LABEL: Readonly<Record<EqaPeerLevel, string>> = { all: 'T�
 export interface EqaPeerStats { mean: number | null; sd: number | null; cv: number | null; n: number | null }
 export type EqaPeer = Partial<Record<EqaPeerLevel, EqaPeerStats>>;
 
+/** Tách các số đã đọc thành hệ số nguyên và số mũ thập phân, kể cả dạng 1e-7. */
+function decimalParts(value: number) {
+  const [digits, exponent = '0'] = String(value).split('e');
+  const [whole, fraction = ''] = digits.split('.');
+  return { digits: BigInt(whole + fraction), power: Number(exponent) - fraction.length };
+}
+
 /** z = (x − X) / σp (ISO 13528:2022). `null` khi thiếu số hoặc σp ≤ 0. */
 export function eqaZ(result: number | null, assigned: number | null, sigmaP: number | null): number | null {
-  if (result === null || assigned === null || sigmaP === null || !(sigmaP > 0) || !Number.isFinite(sigmaP)) return null;
-  const z = (result - assigned) / sigmaP;
+  if (result === null || assigned === null || sigmaP === null || !(sigmaP > 0) || ![result, assigned, sigmaP].every(Number.isFinite)) return null;
+  // Trừ trên cùng thang số nguyên trước khi chia. Nếu trừ số thực trực tiếp,
+  // (140,599 − 140) / 0,2 bị hụt dưới 2,995 và xếp loại sai.
+  const parts = [result, assigned, sigmaP].map(decimalParts);
+  const power = Math.min(...parts.map(p => p.power));
+  const [x, target, sd] = parts.map(p => p.digits * 10n ** BigInt(p.power - power));
+  const numerator = Number(x - target), denominator = Number(sd);
+  const z = Number.isFinite(numerator) && Number.isFinite(denominator) ? numerator / denominator : (result - assigned) / sigmaP;
   return Number.isFinite(z) ? z : null;
 }
 
@@ -66,7 +79,11 @@ export function eqaAssignedLevel(peer: EqaPeer, assigned: number | null): EqaPee
 /** So sánh bằng số nguyên để hai điểm cách nhau đúng 0,02 trên báo cáo
  * không vượt ngưỡng do sai số dấu phẩy động. Làm tròn đối xứng qua 0. */
 function zHundredths(z: number): number {
-  return Math.sign(z) * Math.round(Math.abs(z) * 100);
+  if (!Number.isFinite(z)) return z;
+  const { digits, power } = decimalParts(Math.abs(z));
+  if (power >= -2) return Math.sign(z) * Number(digits * 10n ** BigInt(power + 2));
+  const scale = 10n ** BigInt(-power - 2);
+  return Math.sign(z) * Number((digits + scale / 2n) / scale);
 }
 
 /** Dùng cùng cách làm tròn ở cả hai phía của 0 cho xếp loại, chuỗi và hiển thị. */
@@ -149,6 +166,11 @@ export function eqaSuggestTests(code: string, instrument: string, tests: readonl
   const nameMatch = (test: EqaCatalogTest) => [test.abbreviation, test.name, test.display_name, test.standard_name, ...test.aliases]
     .map(eqaNormalize).filter(Boolean).some((key) => codeKeys.has(key));
   return tests.filter((test) => test.active && nameMatch(test) && deviceMatch(test)).map((test) => test.id);
+}
+
+/** Chỉ chuẩn hoá định danh RIQAS có đủ hai số. Giữ mã báo cáo gốc để truy xuất. */
+export function canonicalEqaRound(round: string): string {
+  return round.trim().replace(/^CYCLE\s+0*(\d+)\s+SAMPLE\s+0*(\d+)$/i, 'CYCLE $1 SAMPLE $2');
 }
 
 /** "ĐỢT 02" → 2; dùng để xếp thứ tự các đợt trong năm. RIQAS đánh số theo

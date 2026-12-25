@@ -37,7 +37,7 @@ function submittedText(row: EqaScheduleRow): string {
     const done = row.instruments.filter(m => m.submitted_at || m.reported).length;
     return `Đã nộp ${done}/${row.instruments.length} máy`;
   }
-  return row.submitted_at ? `Nộp ${vnDate(row.submitted_at.slice(0, 10))}${row.submitted_by ? ` · ${row.submitted_by}` : ''}` : '';
+  return row.submitted_at ? `Nộp ${vnDate(row.submitted_date)}${row.submitted_by ? ` · ${row.submitted_by}` : ''}` : '';
 }
 
 function ProgramCell({ row, sub }: { row: EqaScheduleRow; sub: string }) {
@@ -119,7 +119,7 @@ export function EqaSchedule({ onOpenRound, targetScheduleId = '' }: { onOpenRoun
   function changeMonth(value: string) { setSelectedDay(`${value}-01`); }
   async function submitted(row: EqaScheduleRow, value: boolean) {
     if (row.instruments.length) { setSubmitting(row); return; }
-    const result = await markSubmitted(row.id, value);
+    const result = await markSubmitted(row, value);
     if (!result.ok) { await errorDialog(result.error.message); return; }
     showToast(value ? `Đã ghi nhận nộp ${row.program_name} ${row.round}/${row.year}.` : 'Đã bỏ đánh dấu đã nộp.');
   }

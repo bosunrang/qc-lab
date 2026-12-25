@@ -32,7 +32,7 @@ export function filterNceRecords(records: readonly NceRecordRow[], filter: NceLi
     case 'active': return records.filter((r) => ACTIVE.has(r.status));
     case 'mine': return records.filter((r) => ACTIVE.has(r.status) && (r.owner_user_id === userId || r.reported_by_user_id === userId));
     case 'approve': return records.filter((r) => r.status === 'pending_approval');
-    case 'overdue': return records.filter((r) => r.overdue_days > 0 || r.overdue_actions > 0);
+    case 'overdue': return records.filter((r) => ACTIVE.has(r.status) && (r.overdue_days > 0 || r.overdue_actions > 0));
     case 'closed': return records.filter((r) => r.status === 'closed' || r.status === 'cancelled');
     default: return [...records];
   }
@@ -143,6 +143,15 @@ function revisionDetail(row: NceRevisionRow): string {
     return `Ngày phát hiện: ${nceRunLabel({ date: dates[0], runId: '' })} → ${nceRunLabel({ date: dates[1], runId: '' })} · Căn cứ: ${String(reason ?? '')}`;
   }
   return Object.keys(changes).map((key) => {
+    if (key === 'ownerName' && Array.isArray(changes.ownerName)) return `bàn giao hồ sơ ${changes.ownerName.join(' → ')}`;
+    if (key.startsWith('action:') && Array.isArray(changes[key])) {
+      const [prior, next] = changes[key] as { ownerUserId?: string; ownerName?: string }[];
+      if (prior?.ownerUserId && next?.ownerUserId && prior.ownerUserId !== next.ownerUserId) {
+        return `bàn giao hành động ${prior.ownerName || prior.ownerUserId} → ${next.ownerName || next.ownerUserId}`;
+      }
+    }
+    if (key === 'supplements') return `bổ sung bằng chứng cho hồ sơ ${String(changes[key])}`;
+    if (key === 'confirmContainment') return 'xác nhận lại phạm vi kiểm soát sau khi cho hoạt động trở lại';
     if (key === 'legacy') return 'chuyển từ hồ sơ phiên bản cũ';
     if (key.startsWith('action:')) return key.endsWith(':done') ? 'hoàn thành hành động' : key.endsWith(':cancel') ? 'huỷ hành động' : Array.isArray(changes[key]) && (changes[key] as unknown[])[0] === null ? 'thêm hành động' : 'sửa hành động';
     return `sửa ${FIELD_LABEL[key] ?? key}`;

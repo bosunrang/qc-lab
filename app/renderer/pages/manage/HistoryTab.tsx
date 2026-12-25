@@ -78,14 +78,8 @@ function hasCurrent(level: TestLevel) {
   return level.mean != null || level.sd != null;
 }
 
-function repeatsCurrent(level: TestLevel, entry: HistoryEntry) {
-  return hasCurrent(level) && level.mean === entry.mean && level.sd === entry.sd && level.qc_lot_id === entry.qcLotId
-    && level.low === (entry.low ?? null) && level.high === (entry.high ?? null);
-}
-
 export function historyRowCount(level: TestLevel) {
-  const past = parseHistory(level.mean_sd_history_json).filter(entry => !repeatsCurrent(level, entry));
-  return Number(hasCurrent(level)) + past.length;
+  return Number(hasCurrent(level)) + parseHistory(level.mean_sd_history_json).length;
 }
 
 /** Nhãn khoảng hiệu lực — hai đầu để trống thì ghi "Không giới hạn". */
@@ -153,7 +147,7 @@ export function HistoryTab() {
       return {
         level: level.level,
         lotId: entry.qcLotId,
-        lotNo: entry.lot || lot?.lot_no || '',
+        lotNo: lot?.lot_no || entry.lot || '',
         group: groupLabel(entry.qcLotId),
         mean: entry.mean,
         sd: entry.sd,
@@ -173,16 +167,13 @@ export function HistoryTab() {
     const currentLot = lots.find((item) => item.id === level.qc_lot_id);
     const history = parseHistory(level.mean_sd_history_json);
     const lastHistoryAt = history.length ? history[history.length - 1].at || '' : '';
-    // Với một lô mới, ngày bắt đầu của mốc là Ngày mở khai tại Lô QC. Cột
-    // trên test_levels chỉ là fallback cho dữ liệu cũ hoặc lần đổi dải trong
-    // cùng một lô.
-    const activeFrom = currentLot?.opened || level.mean_sd_effective_from || lastHistoryAt;
+    // Mỗi lần đổi dải có mốc riêng dù giá trị trùng với một dải trước đó.
+    const activeFrom = level.mean_sd_effective_from || currentLot?.opened || lastHistoryAt;
     const currentRow = hasCurrent(level)
       ? [build({ mean: level.mean, sd: level.sd, qcLotId: level.qc_lot_id, lot: currentLot?.lot_no, low: level.low, high: level.high, source: level.applied }, true, activeFrom, currentLot?.exp || '', 0)]
       : [];
     const past = history
       .flatMap((entry, index) => {
-        if (repeatsCurrent(level, entry)) return [];
         const lot = lots.find((item) => item.id === entry.qcLotId);
         const from = entry.effectiveFrom || lot?.opened || (index > 0 ? (history[index - 1].at || '') : '');
         const to = entry.effectiveTo || entry.at || lot?.exp || '';

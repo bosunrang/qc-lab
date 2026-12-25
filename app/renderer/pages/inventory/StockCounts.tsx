@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { InventoryCount, InventoryData, InventoryVoucher } from '../../../shared/qc-api';
-import { countIssue } from '../../../main/domain/inventory-count';
+import { affectedCountDrafts, countIssue } from '../../../main/domain/inventory-count';
 import { reportFilenames } from '../../lib/report-filenames';
 import { inventorySheets } from '../../../main/domain/inventory-report-names';
 import { uid } from '../../../main/domain/text-utils';
@@ -12,19 +12,19 @@ import { PrintIcon } from '../../components/PrintIcon';
 import { TableTitle } from '../../components/TableTitle';
 import { normalizeSearchText } from '../../lib/search-options';
 import { downloadBlob, printHtmlToPdf } from '../../lib/export';
-import { confirmDialog, errorDialog } from '../../state/dialog-store';
+import { confirmDialog, errorDialog, reasonDialog } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
 import { CountEditor, countHeaders as headers, Difference } from './CountEditor';
 import { inventoryPrint } from './print';
 import { date, qty, StockTable, tableRows } from './Shared';
 
 type Props = { data:InventoryData; admin:boolean; write:boolean; reload:() => Promise<void> };
-const labels = { draft:'Nháp', closed:'Đã chốt', cancelled:'Đã huỷ chốt' };
-const tones = { draft:'warn', closed:'ok', cancelled:'none' };
+const labels = { draft:'Nháp', discarded:'Đã huỷ nháp', closed:'Đã chốt', cancelled:'Đã huỷ chốt' };
+const tones = { draft:'warn', discarded:'none', closed:'ok', cancelled:'none' };
 const time = (s:string) => new Date(s).toLocaleString('vi-VN');
 
 function describe(count: InventoryCount, voucher?: InventoryVoucher, cancelled?: InventoryVoucher) {
-  const state: keyof typeof labels = cancelled ? 'cancelled' : voucher ? 'closed' : 'draft';
+  const state: keyof typeof labels = count.cancelled_at ? 'discarded' : cancelled ? 'cancelled' : voucher ? 'closed' : 'draft';
   const number = voucher?.number ?? 'Nháp · ' + date(count.day);
   const counted = count.rows.filter(r => r.actual !== null);
   const differences = counted.filter(r => r.actual !== r.book);
@@ -50,7 +50,7 @@ export function StockCounts({ data, admin, write, reload }: Props) {
   },[data]);
   const term = normalizeSearchText(query);
   const visible = records.filter(({count,state,number,voucher}) => (!status || status === state) &&
-    (!term || normalizeSearchText([number,count.created_by,count.updated_by,voucher?.actor].join(' ')).includes(term) ||
+    (!term || normalizeSearchText([number,count.created_by,count.updated_by,voucher?.actor,count.cancelled_by,count.cancel_reason].join(' ')).includes(term) ||
       count.rows.some(r => normalizeSearchText(r.item_name + ' ' + r.lot).includes(term))));
   const current = records.find(r => r.count.id === selected);
   function close() { select(''); edit(false); }
@@ -89,15 +89,34 @@ function CountDetail({record,admin,write,data,edit,close,reload}:Props & {
   const [reason,setReason] = useState('');
   const [requestId] = useState(() => uid()+uid());
   const issue = useMemo(() => {
-    if (cancelled || (voucher && !admin)) return '';
+    if (count.cancelled_at || cancelled || (voucher && !admin)) return '';
     if (count.row_version !== openedVersion) return 'Phiếu vừa được cập nhật. Đóng và mở lại để kiểm tra trước khi xác nhận.';
     return countIssue(data,count);
   },[data,count,openedVersion,cancelled,voucher,admin]);
-  const {busy,run} = useAsyncAction(async () => {
+  const {busy,run} = useAsyncAction(async (discard = false) => {
+    if (count.cancelled_at || count.row_version !== openedVersion) return;
+    if (discard) {
+      if (!write || voucher) return;
+      const why = await reasonDialog({title:'Huỷ nháp kiểm kê',label:'Lý do huỷ nháp',minLength:1,confirmLabel:'Huỷ nháp',
+        message:'Huỷ nháp ngày ' + date(count.day) + ' của ' + count.updated_by + '? Phiếu vẫn được lưu để tra cứu, tồn kho giữ nguyên.'});
+      if (!why) return;
+      try {
+        const result = await window.qcApi.saveInventory({requestId,revision:data.revision,
+          draft:{kind:'cancelCountDraft',id:count.id,reason:why}});
+        if (!result.ok) throw Error(result.error.message);
+        showToast('Đã huỷ nháp kiểm kê.');
+        await reload();
+        close();
+      } catch (e) { await errorDialog((e as Error).message,{title:'Chưa huỷ được nháp kiểm kê'}); }
+      return;
+    }
     if (!admin || cancelled || issue || (voucher && !reason.trim())) return;
+    const affected = voucher ? [] : affectedCountDrafts(data,count);
+    const warning = affected.length ? ' Các nháp cần đối chiếu sau khi chốt gồm ' +
+      affected.map(c => date(c.day) + ' · ' + c.updated_by + ' · ' + time(c.updated_at)).join(', ') + '.' : '';
     const confirm = await confirmDialog(voucher
       ? 'Huỷ điều chỉnh của ' + number + ' từ ngày kiểm kê và tính lại các giao dịch sau đó?'
-      : 'Chốt ' + count.rows.length + ' lô, trong đó ' + differences + ' lô chênh lệch. Kho sẽ điều chỉnh theo thực đếm và khoá giao dịch của các lô này đến hết ngày ' + date(count.day) + '.', {
+      : 'Chốt ' + count.rows.length + ' lô, trong đó ' + differences + ' lô chênh lệch. Kho sẽ điều chỉnh theo thực đếm và khoá giao dịch của các lô này đến hết ngày ' + date(count.day) + '.' + warning, {
       title:voucher ? 'Huỷ chốt kiểm kê' : 'Chốt kiểm kê', danger:!!voucher,
       confirmLabel:voucher ? 'Xác nhận huỷ chốt' : 'Xác nhận chốt',cancelLabel:'Xem lại',
     });
@@ -112,7 +131,8 @@ function CountDetail({record,admin,write,data,edit,close,reload}:Props & {
     } catch (e) { await errorDialog((e as Error).message,{title:'Chưa cập nhật được phiếu kiểm kê'}); }
   });
   const creator = count.created_by !== count.updated_by && 'Lập phiếu · ' + count.created_by + ' · ' + time(count.created_at);
-  const info = [
+  const discarded = count.cancelled_at && 'Huỷ nháp · ' + count.cancelled_by + ' · ' + time(count.cancelled_at) + ' · ' + count.cancel_reason;
+  const info = [discarded,
     'Ngày kiểm kê ' + date(count.day), labels[state], creator, 'Người kiểm kê ' + count.updated_by + ' · ' + time(count.updated_at),
     voucher && 'Duyệt bởi ' + voucher.actor + ' · ' + time(voucher.created_at),
     cancelled && 'Huỷ bởi ' + cancelled.actor + ' · ' + time(cancelled.created_at) + ' · ' + cancelled.note,
@@ -142,8 +162,9 @@ function CountDetail({record,admin,write,data,edit,close,reload}:Props & {
         <button className="btn ghost stock-item-remove" disabled={busy || !!issue || !reason.trim()} onClick={() => run()}>Huỷ chốt</button>
       </> : <>
         <button className="btn ghost" disabled={busy} onClick={close}>Đóng</button>
-        {write && !voucher && <button className="btn ghost" disabled={busy} onClick={edit}>Sửa nháp</button>}
-        {admin && !voucher && <button className="btn teal" disabled={busy || !!issue} onClick={() => run()}>Chốt kiểm kê</button>}
+        {write && state === 'draft' && <button className="btn ghost stock-item-remove" disabled={busy || count.row_version !== openedVersion} onClick={() => run(true)}>Huỷ nháp</button>}
+        {write && state === 'draft' && <button className="btn ghost" disabled={busy} onClick={edit}>Sửa nháp</button>}
+        {admin && state === 'draft' && <button className="btn teal" disabled={busy || !!issue} onClick={() => run()}>Chốt kiểm kê</button>}
         {admin && voucher && !cancelled && <button className="btn ghost stock-item-remove" disabled={busy || !!issue} onClick={() => setCancelling(true)}>Huỷ chốt</button>}
       </>}
     </>}>
@@ -157,6 +178,7 @@ function CountDetail({record,admin,write,data,edit,close,reload}:Props & {
         { label:'In PDF',icon:<PrintIcon />,run:()=>output(true) },
       ]}/>
     </div>
+    {discarded && <div className="hint">{discarded}</div>}
     {cancelled ? <div className="hint">Huỷ chốt · {cancelled.actor} · {time(cancelled.created_at)} · {cancelled.note}</div>
       : cancelling && <label className="field">Lý do huỷ chốt<input maxLength={1000} disabled={busy} value={reason} onChange={e => setReason(e.target.value)} /></label>}
     {issue && <div role="alert" className="hint">{issue}</div>}

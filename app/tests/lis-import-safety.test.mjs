@@ -109,6 +109,21 @@ test('LIS: lô song song hợp lệ nhận đúng lô và Mean/SD ứng viên', 
   assert.equal(createEntryHandlers(f.db).queryPoints(f.assay.id, 1).length, 0);
 });
 
+test('LIS: máy ngừng hoạt động không nhận QC, bản tin còn trong hàng chờ để nhận sau khi bật máy', async (t) => {
+  const f = fixture(t);
+  const item = f.record();
+  f.db.prepare('UPDATE instruments SET active=0 WHERE id=?').run(f.assay.instrument_id);
+  assert.equal((await f.receive(item)).error?.code, 'instrument-inactive');
+  assert.equal(f.count('lis_imports'), 0);
+  assert.equal(f.count('qc_points'), 0);
+  assert.deepEqual(f.state.calls, []);
+  assert.deepEqual(f.state.queue, [item]);
+  f.db.prepare('UPDATE instruments SET active=1 WHERE id=?').run(f.assay.instrument_id);
+  must(await f.lis.importResult({ data: { record: item } }, f.actor));
+  assert.equal(f.count('qc_points'), 1);
+  assert.deepEqual(f.state.queue, []);
+});
+
 test('LIS: kỳ khoá giữ nguyên hàng chờ, không tạo dấu vết nhận hoặc báo imported', async (t) => {
   const f = fixture(t);
   must(confirmLock(createReportHandlers(f.db), { ym: '2026-08', note: 'Kiểm tra LIS' }, f.actor));

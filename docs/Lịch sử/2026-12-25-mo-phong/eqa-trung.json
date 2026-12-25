@@ -1,0 +1,95 @@
+{
+  "scope": "Hồ sơ tạm riêng, không dùng để ký tháng. Dữ liệu và PDF đều mô phỏng.",
+  "steps": [
+    "Chạy eqaFlow để nhập ba tệp VEQAS, ký sơ khởi và phân tích, áp dụng Bias cho Glucose ở hai mức.",
+    "Mở Phân tích ngoại kiểm, nhập lại VEQAS_BC99_10_10-01_99999_AU480.pdf trên máy AU480-A.",
+    "Giữ nguyên tệp, đổi Mã mẫu từ 10-01 thành 10-02, chọn Xem trước rồi Bổ sung vào đợt.",
+    "Mở kỳ 2026-11 trong Six Sigma, chọn Glucose, mở Bias mức 1, Lấy từ ngoại kiểm, Áp dụng Bias%."
+  ],
+  "expected": "Cảnh báo tệp đã nhập cho chính máy và đợt này, tránh tự tính hai lần một mẫu khi thay mã.",
+  "preview": "Đợt này đã có trong app (đang có: AU480-A). Lần nhập này bổ sung máy mới, kết quả của các máy đã có giữ nguyên.",
+  "sources": [
+    {
+      "operation": "append",
+      "sample": "10-02",
+      "name": "VEQAS_BC99_10_10-01_99999_AU480.pdf",
+      "sha256": "336308689ddfee96d016382084f2d0a0f4a931c2fa67cf62fbebe2c1410a3fdc",
+      "reportCode": "202610990001"
+    },
+    {
+      "operation": "import",
+      "sample": "10-01",
+      "name": "VEQAS_BC99_10_10-01_99999_AU480.pdf",
+      "sha256": "336308689ddfee96d016382084f2d0a0f4a931c2fa67cf62fbebe2c1410a3fdc",
+      "reportCode": "202610990001"
+    }
+  ],
+  "signaturesBefore": 2,
+  "signaturesAfter": 0,
+  "before": [
+    {
+      "level": 1,
+      "n": 3,
+      "cv": 2.034190510862424,
+      "bias": 1,
+      "rms": 1.7320508075688772,
+      "sem": 1,
+      "sigma": 4.424364361125803
+    },
+    {
+      "level": 2,
+      "n": 3,
+      "cv": 2.0341905108624365,
+      "bias": 1,
+      "rms": 1.7320508075688772,
+      "sem": 1,
+      "sigma": 4.424364361125776
+    }
+  ],
+  "unchanged": [
+    {
+      "level": 1,
+      "n": 3,
+      "cv": 2.034190510862424,
+      "bias": 1,
+      "rms": 1.7320508075688772,
+      "sem": 1,
+      "sigma": 4.424364361125803
+    },
+    {
+      "level": 2,
+      "n": 3,
+      "cv": 2.0341905108624365,
+      "bias": 1,
+      "rms": 1.7320508075688772,
+      "sem": 1,
+      "sigma": 4.424364361125776
+    }
+  ],
+  "after": [
+    {
+      "level": 1,
+      "n": 4,
+      "cv": 2.034190510862424,
+      "bias": 0.5,
+      "rms": 1.5811388300841898,
+      "sem": 0.8660254037844386,
+      "sigma": 4.670162381188348
+    },
+    {
+      "level": 2,
+      "n": 4,
+      "cv": 2.0341905108624365,
+      "bias": 0.5,
+      "rms": 1.5811388300841898,
+      "sem": 0.8660254037844386,
+      "sigma": 4.6701623811883195
+    }
+  ],
+  "reproduced": true,
+  "evidence": [
+    "minh-chung/eqa-trung-xem-truoc.png",
+    "minh-chung/eqa-trung-bias.png"
+  ],
+  "setup": "Hai máy AU480-A và EasyLyte-B, tám xét nghiệm. Riêng Glucose chạy 30 ngày tháng 11/2026, hai mức luân phiên 4,90 và 5,10 mmol/L, 14,70 và 15,30 mmol/L. TEa 10%."
+}

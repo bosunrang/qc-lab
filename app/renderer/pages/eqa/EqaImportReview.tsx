@@ -75,10 +75,12 @@ export function EqaImportReview({ item, onClose, onBack, onImported, backLabel =
   async function submit() {
     setBusy(true); setError('');
     try {
-      const result = await importRound({ ...previewInput, replaceReason, expectedVersion: preview?.existing?.row_version });
+      const result = await importRound({ ...previewInput, replaceReason, expectedVersion: preview?.existing?.row_version,
+        expectedMappingFingerprint: preview?.mapping_fingerprint });
       setBusy(false);
       if (!result.ok) {
         await errorDialog(result.error.message, { title: 'Chưa nhập được đợt ngoại kiểm' });
+        if (result.error.code === 'stale-mapping' || result.error.code === 'stale') setMappings(previous => ({ ...previous }));
         return;
       }
       // Đợt có thể chứa cả máy nhập từ trước. Chỉ mở thẳng khi lượt này có đúng một máy.
@@ -119,18 +121,26 @@ export function EqaImportReview({ item, onClose, onBack, onImported, backLabel =
             ariaLabel="Kết quả ngoại kiểm trên PDF" description="Kết quả trên PDF" />}
           {source.errors.length > 0 && <div className="alert rej eqa-pre" role="alert">{source.errors.join('\n')}</div>}
           {!!source.warnings?.length && <div className="alert warn eqa-pre">{source.warnings.join('\n')}</div>}
-          {preview?.existing && (
+          {preview?.complete_provider && <div className="alert warn">Chương trình cùng tên chưa có đơn vị tổ chức. Ghi đợt này sẽ bổ sung đơn vị “{preview.round.provider}” từ PDF vào chương trình đã có. Hãy đối chiếu trước khi ghi.</div>}
+          {preview?.existing && !preview.round_errors.length && (
             <div className="eqa-replace">
               {preview.existing.unchanged ? (
                 <div className="alert info">Số liệu trùng khớp kết quả đang lưu của đợt này. Ghi sẽ không tạo phiên bản mới và không làm thay đổi phiếu xem xét đã ký.</div>
               ) : preview.existing.needs_reason ? (
                 <div className="alert warn">
+                  {preview.existing.renamed.map(({ instrument, from, to }) => <div key={instrument + from}>
+                    Tệp PDF này đã nhập trên {instrument} với mã mẫu {from}. Ghi sẽ đổi mã mẫu {from} thành {to}, không cộng thêm mẫu. Nếu đã ký phiếu có mẫu này, cần ký lại.</div>)}
+                  {preview.existing.dropped.map((label) => <div key={label}>Không giữ lại kết quả cũ của {label}.</div>)}
                   {preview.existing.status === 'cancelled'
                     ? `Đợt này đã có trong app nhưng đã huỷ. Nhập lại sẽ mở lại đợt với phiên bản ${preview.existing.version + 1}${preview.existing.instruments.length ? `; kết quả cũ của ${preview.existing.instruments.join(', ')} được giữ, trừ đúng máy và mẫu có trong lần nhập này` : ''}.`
-                    : `Đợt này đã có kết quả của ${preview.existing.replaces.join(', ')}. Nhập lại thay kết quả của đúng máy và mẫu đó bằng phiên bản ${preview.existing.version + 1}; phiên bản cũ vẫn được giữ trong CSDL.`}
+                    : preview.existing.replaces.length > 0 && `Đợt này đã có kết quả của ${preview.existing.replaces.join(', ')}. Nhập lại thay kết quả của đúng máy và mẫu đó bằng phiên bản ${preview.existing.version + 1}; phiên bản cũ vẫn được giữ trong CSDL.`}
                 </div>
               ) : (
-                <div className="alert info">Đợt này đã có trong app (đang có: {preview.existing.instruments.join(', ') || 'chưa có máy nào'}). Lần nhập này bổ sung máy mới, kết quả của các máy đã có giữ nguyên.{preview.existing.reviewed_all && ' Phiếu xem xét "Tất cả máy" đã ký của đợt sẽ cần ký lại để bao gồm máy mới; phiếu đã ký riêng từng máy vẫn giữ hiệu lực.'}</div>
+                <div className="alert info">Đợt này đã có trong app (đang có: {preview.existing.instruments.join(', ') || 'chưa có máy nào'}).
+                  {preview.existing.updated_instruments.length
+                    ? ` Bổ sung mẫu trên ${preview.existing.updated_instruments.join(', ')}. Nếu đã ký phiếu riêng cho máy được bổ sung mẫu, cần ký lại phiếu đó.`
+                    : ' Lần nhập này bổ sung máy mới, kết quả của các máy đã có giữ nguyên.'}
+                  {preview.existing.reviewed_all && ' Phiếu xem xét "Tất cả máy" đã ký của đợt sẽ cần ký lại.'}</div>
               )}
               {preview.existing.needs_reason && (
                 <div className="field">

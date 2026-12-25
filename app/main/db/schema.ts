@@ -13,7 +13,7 @@ import { eqaRoundNumber } from '../domain/eqa/evaluation';
 import { eqaNceSourceKey, type EqaSourceKeyInput } from '../domain/eqa/source-key';
 
 /** Phiên bản schema hiện tại = `version` của bước cuối trong `MIGRATIONS`. */
-export const SCHEMA_VERSION = 24;
+export const SCHEMA_VERSION = 27;
 
 const LIS_IMPORTS_SQL = `
 CREATE TABLE IF NOT EXISTS lis_imports (
@@ -284,6 +284,8 @@ CREATE TABLE IF NOT EXISTS qc_points (
   voided_at TEXT NOT NULL DEFAULT '',
   voided_by TEXT NOT NULL DEFAULT '',
   entry_seq INTEGER NOT NULL DEFAULT 0, -- thứ tự nhập, xem POST_MIGRATION_SQL
+  run_context TEXT NOT NULL DEFAULT '',
+  run_level_count INTEGER NOT NULL DEFAULT 0,
   -- Lần chạy của điểm bị loại lúc huỷ: JSON {rules, rejectedLevels}; rỗng nếu
   -- không. Giữ bằng chứng run bị loại sau khi huỷ/nhập lại (N4, migration 9).
   void_rejection_json TEXT NOT NULL DEFAULT ''
@@ -391,6 +393,7 @@ CREATE TABLE IF NOT EXISTS nce_records (
   effectiveness_criteria TEXT NOT NULL DEFAULT '',
   effectiveness_review_due TEXT NOT NULL DEFAULT '',
   owner_user_id TEXT NOT NULL DEFAULT '',
+  owner_name_snapshot TEXT NOT NULL DEFAULT '',
   due_date TEXT NOT NULL DEFAULT '',
   reported_by_user_id TEXT NOT NULL DEFAULT '',
   reported_by_name TEXT NOT NULL DEFAULT '',
@@ -436,6 +439,7 @@ CREATE TABLE IF NOT EXISTS nce_actions (
   kind TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   owner_user_id TEXT NOT NULL DEFAULT '',
+  owner_name_snapshot TEXT NOT NULL DEFAULT '',
   due_date TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'open',
   done_at TEXT NOT NULL DEFAULT '',
@@ -663,6 +667,7 @@ CREATE TABLE IF NOT EXISTS inventory_vouchers (
   id TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, number TEXT NOT NULL COLLATE NOCASE UNIQUE,
   day TEXT NOT NULL, kind TEXT NOT NULL, recipient TEXT NOT NULL, note TEXT NOT NULL, actor TEXT NOT NULL,
   created_at TEXT NOT NULL, reverse_of TEXT UNIQUE REFERENCES inventory_vouchers(id), correction TEXT NOT NULL DEFAULT '',
+  correction_result TEXT NOT NULL DEFAULT '',
   replaces_id TEXT REFERENCES inventory_vouchers(id),
   row_version INTEGER NOT NULL DEFAULT 1, source_id TEXT UNIQUE, source_row INTEGER NOT NULL DEFAULT 0,
   batch_id TEXT NOT NULL DEFAULT '', source_name TEXT NOT NULL DEFAULT '', source_json TEXT NOT NULL DEFAULT ''
@@ -670,6 +675,7 @@ CREATE TABLE IF NOT EXISTS inventory_vouchers (
 CREATE TABLE IF NOT EXISTS inventory_lines (
   id TEXT PRIMARY KEY, voucher_id TEXT NOT NULL REFERENCES inventory_vouchers(id), position INTEGER NOT NULL,
   lot_id TEXT NOT NULL REFERENCES inventory_lots(id), item_name TEXT NOT NULL, delta INTEGER NOT NULL,
+  expiry_snapshot TEXT,
   UNIQUE(voucher_id,position)
 );
 CREATE INDEX IF NOT EXISTS inventory_line_lot ON inventory_lines(lot_id);
@@ -688,6 +694,7 @@ CREATE TABLE IF NOT EXISTS inventory_batches (
 CREATE TABLE IF NOT EXISTS inventory_counts (
   id TEXT PRIMARY KEY, day TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
   updated_by TEXT NOT NULL, updated_at TEXT NOT NULL, lines_json TEXT NOT NULL,
+  cancelled_by TEXT NOT NULL DEFAULT '', cancelled_at TEXT NOT NULL DEFAULT '', cancel_reason TEXT NOT NULL DEFAULT '',
   voucher_id TEXT UNIQUE REFERENCES inventory_vouchers(id), row_version INTEGER NOT NULL DEFAULT 1
 );
 
@@ -808,9 +815,9 @@ CREATE INDEX IF NOT EXISTS idx_rule_config_history_scope ON rule_config_history(
  * thiếu cột này); dòng chèn kèm sẵn số (phục hồi backup mới) giữ nguyên. */
 const POST_MIGRATION_SQL = `
 CREATE INDEX IF NOT EXISTS idx_qc_points_entry_seq ON qc_points(entry_seq);
--- Thứ tự nhập theo lần chạy (\`runEntrySeqs\`, chạy ở mọi lần đánh giá sau khi
--- đã đổi cấu hình luật): chỉ mục phủ đủ cột nên không phải đọc từng dòng của
--- bảng. Bộ 5 năm (2026-11-03): một lượt nhập điểm 630 → 280 ms. Cố ý để
+-- Kiểm tra điểm của cùng luồng nằm ngoài các mức hiển thị.
+CREATE INDEX IF NOT EXISTS idx_qc_points_context ON qc_points(test_id, run_context, date) WHERE voided=0;
+-- Thứ tự nhập theo lần chạy (\`runEntrySnapshots\`). Cố ý để
 -- entry_seq đứng trước date: chỉ mục bắt đầu bằng (test_id, date) làm SQLite
 -- bỏ \`idx_qc_points_lot_active\` cho câu đọc theo lô có ORDER BY date
 -- (test \`qc-points-index\`).
@@ -1073,6 +1080,71 @@ const MIGRATIONS: Migration[] = [
     name: 'Phiếu kiểm kê theo lô và mốc chốt cuối ngày',
     up(db) {
       db.exec("CREATE INDEX IF NOT EXISTS inventory_count_days ON inventory_vouchers(day) WHERE kind='count'");
+    },
+  },
+  {
+    version: 25,
+    name: 'Giữ nhóm lô và số mức của lần chạy QC',
+    up(db) {
+      addColumnIfMissing(db, 'qc_points', 'run_context', "TEXT NOT NULL DEFAULT ''");
+      addColumnIfMissing(db, 'qc_points', 'run_level_count', 'INTEGER NOT NULL DEFAULT 0');
+      // Giữ cách đánh giá trước nâng cấp nếu các điểm chỉ thuộc các lô
+      // đang gán và luồng song song hiện mở. Không suy đoán các đợt đã kết thúc.
+      const tests = db.prepare("SELECT DISTINCT test_id FROM qc_points WHERE run_context=''").all() as { test_id: string }[];
+      if (!tests.length) return;
+      const levels = db.prepare(`SELECT tl.level, l.id, l.lot_no FROM test_levels tl
+        JOIN qc_lots l ON l.id=tl.qc_lot_id JOIN lot_groups lg ON lg.id=l.group_id
+        WHERE tl.test_id=? AND lg.active<>0 AND lg.status NOT IN ('stopped','planned') ORDER BY tl.level`);
+      const parallel = db.prepare(`SELECT DISTINCT l.id,l.lot_no,l.level FROM lot_transitions tr
+        JOIN qc_panel_tests pt ON pt.panel_id=tr.panel_id AND pt.test_id=?
+        JOIN test_levels tl ON tl.test_id=pt.test_id AND tl.qc_lot_id=tr.from_lot_id
+        JOIN qc_lots l ON l.id=tr.to_lot_id AND l.level=tl.level
+        JOIN json_each(CASE WHEN json_valid(tr.criteria_json) THEN tr.criteria_json END) c
+        WHERE tr.status='active' AND c.type='object' AND json_extract(c.value,'$.testId')=pt.test_id
+          AND json_extract(c.value,'$.level')=tl.level AND json_extract(c.value,'$.sd')>0`);
+      const lots = db.prepare(`SELECT p.level, p.lot,
+          EXISTS (SELECT 1 FROM lot_transitions tr JOIN qc_lots l ON tr.to_lot_id=l.id
+            WHERE l.lot_no=p.lot AND l.level=p.level AND tr.status='accepted') AS transitioned
+        FROM (SELECT DISTINCT level,lot FROM qc_points WHERE test_id=?) p`);
+      const freeze = db.prepare(`UPDATE qc_points SET run_context=?,run_level_count=? WHERE test_id=? AND level=? AND lot=?
+        AND run_context='' AND run_level_count=0`);
+      for (const { test_id } of tests) {
+        const active = levels.all(test_id) as { level: number; id: string; lot_no: string }[];
+        const candidates = parallel.all(test_id) as typeof active;
+        if (!active.length || candidates.length !== new Set(candidates.map(l => l.level)).size) continue;
+        const all = [...active, ...candidates];
+        if (lots.all(test_id).some(p => p.transitioned || all.filter(l => l.level === p.level && l.lot_no === p.lot).length !== 1)) continue;
+        const mainKey = JSON.stringify(['main', ...active.map(l => l.id)]);
+        const parallelKey = JSON.stringify(['parallel', ...candidates.map(l => l.id).sort()]);
+        for (const lot of all) freeze.run(active.includes(lot) ? mainKey : parallelKey, active.length, test_id, lot.level, lot.lot_no);
+      }
+    },
+  },
+  {
+    version: 26,
+    name: 'Giữ tên người nhận hồ sơ và hành động NCE khi bàn giao',
+    up(db) {
+      // Dữ liệu cũ chỉ có mã tài khoản. Lấy tên còn tra được đúng theo
+      // mã đó, tuyệt đối không nối bằng tên đăng nhập có thể đã cấp lại.
+      addColumnIfMissing(db, 'nce_records', 'owner_name_snapshot', "TEXT NOT NULL DEFAULT ''");
+      addColumnIfMissing(db, 'nce_actions', 'owner_name_snapshot', "TEXT NOT NULL DEFAULT ''");
+      db.exec(`UPDATE nce_records SET owner_name_snapshot=COALESCE((
+        SELECT COALESCE(NULLIF(name,''),username) FROM users WHERE users.id=nce_records.owner_user_id
+      ),'') WHERE owner_user_id<>'' AND owner_name_snapshot=''`);
+      db.exec(`UPDATE nce_actions SET owner_name_snapshot=COALESCE((
+        SELECT COALESCE(NULLIF(name,''),username) FROM users WHERE users.id=nce_actions.owner_user_id
+      ),'') WHERE owner_user_id<>'' AND owner_name_snapshot=''`);
+    },
+  },
+  {
+    version: 27,
+    name: 'Lưu hạn dùng khi sửa lô, huỷ nháp kiểm kê và kết quả xử lý đề nghị sửa phiếu',
+    up(db) {
+      addColumnIfMissing(db, 'inventory_lines', 'expiry_snapshot', 'TEXT');
+      addColumnIfMissing(db, 'inventory_vouchers', 'correction_result', "TEXT NOT NULL DEFAULT ''");
+      for (const column of ['cancelled_by', 'cancelled_at', 'cancel_reason']) {
+        addColumnIfMissing(db, 'inventory_counts', column, "TEXT NOT NULL DEFAULT ''");
+      }
     },
   },
 ];

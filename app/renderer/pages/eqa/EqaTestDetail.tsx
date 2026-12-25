@@ -130,7 +130,7 @@ export function EqaTestDetail({ testId, onBack, onOpenTest, onOpenRound }: {
   return <div className="eqa-test">
     <div className="eqa-round-bar">
       <BackButton onBack={onBack} />
-      <div className="eqa-round-title"><h2>{view ? `${view.test_name} · ${view.instrument_name}` : 'Phân tích xét nghiệm'}</h2>{view?.unit && <span className="pill">{view.unit}</span>}</div>
+      <div className="eqa-round-title"><h2>{view ? `${view.test_name} · ${view.instrument_name}` : 'Phân tích xét nghiệm'}</h2>{view?.unit && <span className="pill">Danh mục · {view.unit}</span>}</div>
       {/* Phạm vi của chuỗi nằm cùng hàng tiêu đề: hai ô ngắn không cần cả một thẻ. */}
       {view && <div className="eqa-series-scope" role="group" aria-label="Phạm vi chuỗi ngoại kiểm">
         <select id="eqa-series-program" aria-label="Chương trình" title={program ? `${program.label} · ${program.rounds} đợt` : undefined} value={seriesProgramId} disabled={programs.length < 2} onChange={(e) => changeProgram(e.target.value)}>
@@ -179,7 +179,7 @@ export function EqaTestDetail({ testId, onBack, onOpenTest, onOpenRound }: {
           </div>
           <div className="dayseg" role="group" aria-label="Chỉ số biểu đồ"><button type="button" className={mode === 'z' ? 'on' : ''} aria-pressed={mode === 'z'} onClick={() => setMode('z')}>z-score</button><button type="button" className={mode === 'pct' ? 'on' : ''} aria-pressed={mode === 'pct'} onClick={() => setMode('pct')}>% lệch / TEa</button></div>
         </div><div className="eqa-section-body">
-          <EqaSeriesChart points={points} selectedId={selected?.result_id} onSelect={selectPoint} mode={mode} config={view.config} unit={view.unit}>
+          <EqaSeriesChart points={points} selectedId={selected?.result_id} onSelect={selectPoint} mode={mode} config={view.config}>
             <details className="eqa-details eqa-series-basis"><summary>Căn cứ đánh giá chuỗi</summary><p className="eqa-note">{mode === 'z' ? `Cảnh báo khi |z| > ${view.config.z_warn}, không chấp nhận khi |z| ≥ ${view.config.z_reject}` : 'Nét đứt: ±TEa của PXN tại từng mẫu; điểm xám: chưa khai TEa'}
               {' · '}{span === 'year' ? `Đang xem năm ${year}; tín hiệu chuỗi vẫn tính trên toàn bộ ${program?.rounds ?? 0} đợt của chương trình` : `Tín hiệu chuỗi tính trên ${program?.rounds ?? 0} đợt của chương trình`}
               {' · '}Ngưỡng điểm J {view.j_limit}.</p></details>
@@ -190,10 +190,10 @@ export function EqaTestDetail({ testId, onBack, onOpenTest, onOpenRound }: {
           <h2>Kết quả từng đợt <span className="count" aria-live="polite">{filter === 'all' ? totals.total : `${tablePoints.length}/${totals.total}`}</span></h2>
           <EqaResultFilter value={filter} onChange={setFilter} attentionCount={attentionCount} totals={totals} label="Lọc kết quả từng đợt theo đánh giá" />
         </div>
-            <div className="eqa-section-body">{!tablePoints.length ? <EmptyState size="compact" title={filter === 'all' ? 'Chưa có kết quả trong phạm vi này' : 'Không có kết quả phù hợp bộ lọc'} /> : <div className="eqa-table-wrap eqa-results-scroll" tabIndex={0} role="region" aria-label="Vùng cuộn kết quả từng đợt"><table className="eqa-table eqa-center-rest"><thead><tr><th>Đợt / mẫu</th><th>Kết quả<span className="eqa-sub">{view.unit}</span></th><th>Giá trị ấn định<span className="eqa-sub">{view.unit}</span></th><th>z</th><th>Đánh giá</th><th aria-label="Thao tác" /></tr></thead><tbody>
+            <div className="eqa-section-body">{!tablePoints.length ? <EmptyState size="compact" title={filter === 'all' ? 'Chưa có kết quả trong phạm vi này' : 'Không có kết quả phù hợp bộ lọc'} /> : <div className="eqa-table-wrap eqa-results-scroll" tabIndex={0} role="region" aria-label="Vùng cuộn kết quả từng đợt"><table className="eqa-table eqa-center-rest"><thead><tr><th>Đợt / mẫu</th><th>Kết quả</th><th>Giá trị ấn định</th><th>z</th><th>Đánh giá</th><th aria-label="Thao tác" /></tr></thead><tbody>
               {tablePoints.map(({ row: p, notes, attention }) => <tr key={p.result_id} data-eqa-attention={attention} className={p.result_id === selected?.result_id ? 'is-selected' : undefined}>
                 <td><button type="button" className="eqa-test-link" aria-pressed={p.result_id === selected?.result_id} onClick={() => selectPoint(p)}>{roundLabel(p)}{p.sample ? ` · ${p.sample}` : ''}</button><span className="eqa-sub">{vnDate(p.report_date, '—')}</span></td>
-                <td className="table-emphasis">{rawNum(p.result)}</td><td className="table-emphasis">{rawNum(p.assigned)}</td><td className="table-emphasis">{numText(p.z)}</td>
+                <td className="table-emphasis">{rawNum(p.result)} {p.unit}</td><td className="table-emphasis">{rawNum(p.assigned)} {p.unit}</td><td className="table-emphasis">{numText(p.z)}</td>
                 <td>
                   <EqaAssessmentTags cls={p.class} notes={notes} />
                   {p.within_tea === false && <div className="eqa-sub"><TeaTag row={p} /></div>}

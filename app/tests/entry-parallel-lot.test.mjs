@@ -58,6 +58,12 @@ assert.equal(stored.lot, 'NEW-202');
 assert.equal(stored.qc_mean, 20);
 assert.equal(stored.qc_sd, 2);
 
+db.prepare('UPDATE instruments SET active=0 WHERE id=?').run(instrument.id);
+const blocked = entry.addPoint({ data: { testId: test.id, level: 1, date: '2026-09-03', lotNo: 'NEW-202', val: 20 } }, actor);
+assert.equal(blocked.error?.code, 'instrument-inactive', 'Máy đã ngừng cũng phải chặn lô song song');
+assert.deepEqual(entry.listParallelColumns(test.id)[0].points.map(p => p.id), [parallelPoint.data.id]);
+db.prepare('UPDATE instruments SET active=1 WHERE id=?').run(instrument.id);
+
 const forged = entry.addPoint({ data: { testId: test.id, level: 1, date: '2026-09-03', lotNo: 'LOT-KHONG-HOP-LE', val: 20 } }, actor);
 assert.equal(forged.ok, false);
 assert.equal(forged.error.code, 'invalid-parallel-lot');

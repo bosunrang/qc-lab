@@ -135,7 +135,7 @@ function scatterContent(result: ReagentComparisonResult, lotOld?: string, lotNew
         yLabel={`Lô mới (${lotNew || 'mới'})`}
       />
       <line x1={scale.px(low)} y1={scale.py(low)} x2={scale.px(high)} y2={scale.py(high)} stroke={COLOR.muted} strokeWidth="1.4" strokeDasharray="5 4" />
-      <line x1={scale.px(low)} y1={scale.py(result.pb.a + result.pb.b * low)} x2={scale.px(high)} y2={scale.py(result.pb.a + result.pb.b * high)} stroke={COLOR.teal} strokeWidth="2" />
+      {result.pb && <line x1={scale.px(low)} y1={scale.py(result.pb.a + result.pb.b * low)} x2={scale.px(high)} y2={scale.py(result.pb.a + result.pb.b * high)} stroke={COLOR.teal} strokeWidth="2" />}
       {result.o.map((value, index) => (
         <circle key={index} cx={scale.px(value)} cy={scale.py(result.n[index])} r="4.5" fill={COLOR.teal} fillOpacity="0.78" stroke={CHART_SURFACE} strokeWidth="1.2" />
       ))}

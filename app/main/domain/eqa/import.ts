@@ -5,7 +5,7 @@
 // Main KHÔNG tin dữ liệu renderer đã đọc: `checkEqaImport` ép kiểu, kiểm và
 // tính lại toàn bộ trước khi xem trước lẫn khi ghi.
 import {
-  EQA_CLASS_LABEL, EQA_DEFAULT_CONFIG, EQA_PEER_LEVELS, eqaClass, eqaNormalize, eqaPct, eqaProviderCheck, eqaRoundZ, eqaRoundNumber, eqaSuggestTests, eqaZ,
+  EQA_CLASS_LABEL, EQA_DEFAULT_CONFIG, EQA_PEER_LEVELS, canonicalEqaRound, eqaClass, eqaNormalize, eqaPct, eqaProviderCheck, eqaRoundZ, eqaRoundNumber, eqaSuggestTests, eqaZ,
   type EqaCatalogTest, type EqaClass, type EqaConfig, type EqaPeer, type EqaProviderCheck,
 } from './evaluation';
 import type { EqaImportPreview, EqaSourceFileDraft } from '../../../shared/qc-api';
@@ -17,6 +17,7 @@ export interface EqaRoundInput {
 }
 
 export interface EqaRowInput {
+  zFromSummary?: boolean;
   instrumentId?: string;
   /** Vị trí trong nguồn ("tệp · trang 5"), để báo lỗi đúng chỗ. */
   ref: string;
@@ -28,7 +29,9 @@ export interface EqaRowInput {
 }
 
 /** `errors` chặn ghi (đọc sai/thiếu, file khác đợt); `warnings` chỉ để người dùng kiểm lại. */
-export interface EqaParsedSource { round: EqaRoundInput; rows: EqaRowInput[]; errors: string[]; warnings?: string[]; files?: EqaSourceFileDraft[] }
+export interface EqaParsedSource { round: EqaRoundInput; rows: EqaRowInput[]; errors: string[]; warnings?: string[]; files?: EqaSourceFileDraft[];
+  /** Ngày báo cáo là ngày tạo tệp vì báo cáo không ghi ngày phát hành. */
+  reportDateFromFile?: boolean }
 
 // ------------------------------------------------------------ ép kiểu
 
@@ -58,7 +61,7 @@ function year(value: unknown): number | null {
 function eqaRoundSignature(r: EqaRoundInput): string {
   const code = eqaNormalize(r.programCode), unit = eqaNormalize(r.unitCode);
   const program = code && unit ? [code, unit] : [code, unit, eqaNormalize(r.program), eqaNormalize(r.provider)];
-  return [...program, eqaNormalize(r.round), r.year ?? ''].join('|');
+  return [...program, eqaNormalize(canonicalEqaRound(r.round)), r.year ?? ''].join('|');
 }
 
 /** Chia các file đã đọc thành từng đợt để nhập nhiều đợt một lần (ví dụ 12
@@ -94,7 +97,8 @@ export function mergeEqaSources(sources: readonly EqaParsedSource[], names: read
     const instrumentId = s.rows[0]?.instrumentId;
     if (!instrumentId || s.files?.length !== 1 || !s.rows.every(r => r.instrumentId === instrumentId)) return s.files || [];
     const { reportCode, reportDate, assignedLevel } = s.round;
-    return [{ ...s.files[0], report: { instrumentId, samples: [...new Set(s.rows.map(r => r.sample))], reportCode, reportDate, assignedLevel } }];
+    return [{ ...s.files[0], report: { instrumentId, samples: [...new Set(s.rows.map(r => r.sample))], reportCode, reportDate, assignedLevel,
+      ...(s.reportDateFromFile !== undefined && { reportDateFromFile: s.reportDateFromFile }) } }];
   });
   return { round: base.round, rows, errors, warnings, ...(files.length ? { files } : {}) };
 }
@@ -132,7 +136,7 @@ function cleanRound(raw: unknown): EqaRoundInput {
   const r = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   return {
     program: text(r.program), provider: text(r.provider), programCode: text(r.programCode, 60), unitCode: text(r.unitCode, 60),
-    year: year(r.year), round: text(r.round, 40), reportCode: text(r.reportCode, 60),
+    year: year(r.year), round: canonicalEqaRound(text(r.round, 40)), reportCode: text(r.reportCode, 60),
     reportDate: eqaDate(r.reportDate), assignedLevel: text(r.assignedLevel, 60),
   };
 }
@@ -152,6 +156,7 @@ function cleanRow(raw: unknown, index: number): EqaRowInput {
   return {
     ref: text(r.ref, 120) || `dòng ${index + 1}`, code: text(r.code, 80), instrument: text(r.instrument, 120),
     instrumentId: text(r.instrumentId, 120) || undefined,
+    ...(r.zFromSummary === true && { zFromSummary: true }),
     sample: text(r.sample, 40), unit: text(r.unit, 40), result: num(r.result), assigned: num(r.assigned), sigmaP: num(r.sigmaP),
     zProvider: num(r.zProvider), method: text(r.method, 120), peerGroup: text(r.peerGroup, 120), peer: cleanPeer(r.peer),
   };
@@ -262,6 +267,7 @@ export function checkEqaImport(input: { round?: unknown; rows?: unknown }, ctx: 
   const rows: EqaCheckedRow[] = rawRows.slice(0, MAX_ROWS).map((raw, i) => {
     const row = cleanRow(raw, i);
     const errors: string[] = [], warnings: string[] = [];
+    if (row.zFromSummary) warnings.push('Thiếu z-score ở trang chi tiết. Dùng z-score nhà cung cấp từ bảng tổng hợp đã đối chiếu.');
     if (!row.code) errors.push('thiếu mã thông số');
     if (!row.instrument) errors.push('thiếu máy');
     if (row.result === null || row.assigned === null) errors.push('kết quả hoặc giá trị ấn định không phải số');

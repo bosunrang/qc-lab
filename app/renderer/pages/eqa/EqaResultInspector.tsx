@@ -15,7 +15,7 @@ export function EqaResultInspector({ selection, onOpenRound, onOpenTest, onClose
   const result = view?.results.find((r) => r.test_id === selection.testId && (selection.resultId ? r.id === selection.resultId : r.sample === (selection.sample ?? '')));
   const source = view && result ? eqaReportSource(view, result.instrument_id, result.sample) : null;
   const unit = (value: string) => (result?.unit && value !== '—' ? `${value} ${result.unit}` : value);
-  const teaText = !result || result.tea_pct === null ? 'Chưa khai TEa'
+  const teaText = !result || result.tea_pct === null ? result?.tea_note || 'Chưa khai TEa'
     : `${teaDisplay(result, 1).limit} · ${result.within_tea === null ? 'chưa đủ dữ liệu đối chiếu' : result.within_tea ? 'trong TEa' : 'vượt TEa'}`;
   const zDiscrepancy = result?.provider_check === 'mismatch' || result?.provider_check === 'swapped';
   const hasSignals = !!(result?.trend?.signals.length || result?.trend?.unsuccessful);
@@ -36,7 +36,8 @@ export function EqaResultInspector({ selection, onOpenRound, onOpenTest, onClose
                 ['σp', unit(rawNum(result.sigma_p))],
               ]} /></div>
             <div className="eqa-facts-group"><h4 className="eqa-facts-title">So với TEa của PXN</h4>
-              <Facts items={[['% lệch', teaDisplay(result, 1).deviation], ['TEa', teaText]]} /></div>
+              <Facts items={[['% lệch', teaDisplay(result, 1).deviation], ['TEa', teaText]]} />
+              {result.tea_pct !== null && result.tea_note && <p className="eqa-note">{result.tea_note}</p>}</div>
             {hasSignals && <TrendTags signals={result.trend?.signals ?? []} unsuccessful={result.trend?.unsuccessful ?? false} />}
             {!result.trend ? <span className="hint-inline">Chưa có dữ liệu đánh giá chuỗi</span>
               : !result.trend.enough ? <span className="hint-inline">Chưa đủ số đợt để kết luận về xu hướng</span>
@@ -45,7 +46,7 @@ export function EqaResultInspector({ selection, onOpenRound, onOpenTest, onClose
               <p className="eqa-note">{EQA_PROVIDER_CHECK_LABEL[result.provider_check]}</p>
               <Facts items={[
                 ['z nhà cung cấp', numText(result.z_provider)], ['z tính lại', numText(result.z)],
-                ['Phương pháp', result.method || '—'], ['Nhóm thiết bị', result.peer_group || '—'],
+                ['Phương pháp', result.method || '—'], ['Nhóm so sánh', result.peer_group || '—'],
                 ['Máy', result.instrument_name],
               ]} />
               {result.assigned_check?.uncertain && <p className="eqa-note">Giá trị ấn định kém chắc chắn · z′ = {numText(result.assigned_check.z_prime)}.</p>}

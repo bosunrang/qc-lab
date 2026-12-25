@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type {
-  LabProfile, IpcResult, LisGatewaySettings, LisQueueRecord, FirebaseSettings,
+  LabProfile, IpcResult, LisGatewaySettings, LisQueueRecord, LisQueue, FirebaseSettings,
   FirebaseConnectResult, FirebaseSyncResult, StorageInfo, BackupFileSummary,
   BackupStatus, OperationModeState,
 } from '../../shared/qc-api';
@@ -27,7 +27,7 @@ interface SettingsState {
   backup: BackupStatus | null;
   lis: LisGatewaySettings | null;
   lisError: string;
-  lisQueue: { pending: LisQueueRecord[]; unresolved: LisQueueRecord[] } | null;
+  lisQueue: LisQueue | null;
   firebase: FirebaseSettings | null;
 
   /** Nạp mọi dữ liệu trang Cài đặt cần, dùng khi mở trang và khi làm mới. */
@@ -45,18 +45,19 @@ interface SettingsState {
 
   loadLis: () => Promise<void>;
   saveLis: (data: { enabled: boolean; url: string; token: string }) => Promise<IpcResult<LisGatewaySettings>>;
-  pullLisQueue: () => Promise<IpcResult<{ pending: LisQueueRecord[]; unresolved: LisQueueRecord[] }>>;
+  pullLisQueue: () => Promise<IpcResult<LisQueue>>;
   importLisResult: (record: LisQueueRecord) => Promise<IpcResult<{ pointId: string; gatewayWarning?: string }>>;
   rejectLisResult: (messageId: string) => Promise<IpcResult<{ messageId: string }>>;
 
   loadFirebase: () => Promise<void>;
   connectFirebase: (data: { labCode?: string; email?: string; password?: string; config?: string }) => Promise<IpcResult<FirebaseConnectResult>>;
-  syncFirebase: (direction: 'push' | 'pull') => Promise<IpcResult<FirebaseSyncResult>>;
+  syncFirebase: (direction: 'push' | 'pull' | 'retry') => Promise<IpcResult<FirebaseSyncResult>>;
   disconnectFirebase: () => Promise<IpcResult<null>>;
 }
 
 let queueVersion = 0;
 let lisVersion = 0;
+let profileVersion = 0;
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   profile: null,
   storage: null,
@@ -72,11 +73,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     ]);
   },
 
-  load: async () => set({ profile: await window.qcApi.getLabProfile() }),
+  load: async () => {
+    const request = ++profileVersion;
+    const profile = await window.qcApi.getLabProfile();
+    if (request === profileVersion) set({ profile });
+  },
   loadStorage: async () => set({ storage: await window.qcApi.getStorageInfo() }),
   save: async (data) => {
     const result = await window.qcApi.saveLabProfile({ data });
-    if (result.ok) set({ profile: result.data });
+    if (result.ok) { ++profileVersion; set({ profile: result.data }); }
     return result;
   },
 
@@ -94,7 +99,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     // Phục hồi thay gần như MỌI bảng: nạp lại cả hồ sơ đơn vị lẫn dung lượng.
     // Main đã kết thúc phiên (`signedOut`) thì không nạp: các kênh đọc sẽ ném
     // "Chưa đăng nhập." và nuốt mất kết quả có đường dẫn bản an toàn.
-    if (result.ok && !result.data.signedOut) await get().loadAll();
+    if (result.ok) {
+      if (result.data.signedOut) {
+        ++profileVersion; ++lisVersion; ++queueVersion;
+        set({ profile: null, lis: null, lisQueue: null, firebase: null });
+      } else await get().loadAll();
+    }
     return result;
   },
   resetOperationalData: async () => {
@@ -140,7 +150,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   importLisResult: async (record) => {
     const result = await window.qcApi.importLisResult({ data: { record } });
     // Làm mới hàng chờ TỪ NGUỒN THẬT thay vì tự suy đoán trạng thái mới.
-    if (result.ok) await get().pullLisQueue();
+    if (result.ok || result.error.code === 'lis-target-changed' || result.error.code === 'lis-decision-conflict') await get().pullLisQueue();
     return result;
   },
   rejectLisResult: async (messageId) => {
@@ -152,7 +162,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   loadFirebase: async () => set({ firebase: await window.qcApi.getFirebaseSettings() }),
   connectFirebase: async (data) => {
     const result = await window.qcApi.connectFirebase({ data });
-    await get().loadFirebase();
+    if (result.ok && result.data.preRestoreSnapshotPath) await get().loadAll();
+    else await get().loadFirebase();
     return result;
   },
   syncFirebase: async (direction) => {

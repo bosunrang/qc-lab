@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { currentReviewKey } from './helpers/review-key.mjs';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { ensureUser, must } from './helpers/nce-flow.mjs';
@@ -64,10 +65,11 @@ function scenario(t) {
     },
     rename() {
       must(config.saveInstrument({ id: instrument.id, expectedVersion: instrument.edit_version, data: { name: 'Máy B' } }, admin), 'đổi tên máy');
-      must(config.saveTest({ id: assay.id, data: { name: 'Glucose mới', instrumentId: instrument.id, unit: 'mg/dL' } }, admin), 'đổi thông tin xét nghiệm');
+      assert.equal(config.saveTest({ id: assay.id, data: { name: 'Glucose mới', instrumentId: instrument.id, unit: 'mg/dL' } }, admin).error?.code, 'test-history');
+      must(config.saveTest({ id: assay.id, data: { name: 'Glucose mới', instrumentId: instrument.id, unit: 'mmol/L' } }, admin), 'đổi tên xét nghiệm');
     },
     sign(conclusion, note, actor = admin) {
-      return must(report.signQcMonthlyReview({ data: { ym: YM, conclusion, note } }, actor), 'ký biên bản');
+      return must(report.signQcMonthlyReview({ data: { ym: YM, expectedReview: currentReviewKey(report, YM), conclusion, note } }, actor), 'ký biên bản');
     },
     snapshot: (id) => db.prepare('SELECT summary_json FROM qc_month_reviews WHERE id=?').get(id).summary_json,
     replaceSnapshot(id, raw) {
@@ -99,7 +101,7 @@ test('in lại đúng số liệu, việc còn tồn, chữ ký và biểu mẫu
   assert.ok(secondData.open_items.includes(secondNce.record.nce_id));
   assert.equal(secondData.rows[0].instrument_name, 'Máy B');
   assert.equal(secondData.rows[0].test_name, 'Glucose mới');
-  assert.equal(secondData.rows[0].unit, 'mg/dL');
+  assert.equal(secondData.rows[0].unit, 'mmol/L');
   const second = fixture.sign('action', 'Kiểm tra nhật ký vận hành thiết bị B.', reviewer);
 
   const read = (id) => must(fixture.report.getQcMonthlyReviewSignedCopy(YM, id), 'lấy bản ký để in lại');

@@ -79,10 +79,10 @@ export function TargetsTab() {
   const lotNumbers = levelLots.map((lot) => lot.lot_no).join(' / ') || '—';
 
   function toggleTargetRow(box: HTMLInputElement) {
-    const row = box.closest('.target-row');
+    const row = box.closest<HTMLElement>('.target-row');
     if (!row) return;
     row.querySelectorAll<HTMLInputElement>(`input[data-target-field]:not(${targetFieldSelector('use')})`)
-      .forEach((input) => { input.disabled = !box.checked; });
+      .forEach((input) => { input.disabled = !box.checked || row.dataset.lab === 'true'; });
   }
 
   function targetCheckAll(on: boolean) {
@@ -105,6 +105,7 @@ export function TargetsTab() {
       const lotId = row.getAttribute('data-lot') || '';
       const current = (levelsByTestId[testId] || []).find((item) => item.level === level);
       if (!use || use.disabled || !lotId) continue;
+      if (use.checked && row.dataset.lab === 'true') continue;
       if (!use.checked) {
         if (current?.qc_lot_id && current.qc_lot_id === lotId) {
           unlink.push({ testId, level, mean: current.mean, sd: current.sd, low: current.low, high: current.high });
@@ -113,7 +114,7 @@ export function TargetsTab() {
       }
       const test = testsById.get(testId);
       if (!test) continue;
-      const result = readTarget(row);
+      const result = readTarget(row, current?.qc_lot_id === lotId ? current : plannedFor(testId, lotId) ?? current);
       if (!result || 'error' in result) {
         const code = result?.error;
         const field = code === 'invalid-range' || code === 'invalid-limits'
@@ -136,39 +137,61 @@ export function TargetsTab() {
     }
 
     const switching = picked.filter((item) => item.switching);
+    const future = picked.filter(item => !levelsByTestId[item.testId]?.some(r => r.level === level && r.qc_lot_id === item.qcLotId));
+    const liveEdits = picked.length - future.length;
     let mode: 'switch' | 'planned' = 'switch';
-    if (switching.length) {
+    if (switching.length || (future.length && selectedGroup?.status === 'planned')) {
       const choice = await choiceDialog({
         title: `Áp dụng nhóm lô ${selectedGroup?.name || ''}?`,
-        message: `${switching.length} dòng (${switching.map((item) => item.name).join(', ')}) hiện đang dùng một nhóm lô khác. Chọn cách áp dụng Mean/SD vừa nhập:`,
+        message: `Có ${switching.length} xét nghiệm đang dùng lô khác và ${future.length - switching.length} xét nghiệm chưa gán lô. Chọn cách lưu Mean/SD.`,
         options: [
-          { key: 'planned', label: 'Dự kiến', variant: 'ghost', hint: 'chỉ lưu lại Mean/SD đã nhập cho nhóm lô mới, chưa áp dụng — nhóm lô đang dùng vẫn tiếp tục như bình thường.' },
-          { key: 'switch', label: 'Chuyển qua nhóm lô này', variant: 'teal', hint: 'áp dụng ngay cho các dòng trên, nhóm lô đang dùng trước đó sẽ được đánh dấu "Đã dừng" (vẫn xem/nhập được nếu cần, không bị khoá).' },
+          { key: 'planned', label: 'Dự kiến', variant: 'ghost', hint: `Lưu dự kiến ${future.length} dòng. Không áp dụng hoặc gỡ lô đang dùng.` },
+          { key: 'switch', label: 'Chuyển qua nhóm lô này', variant: 'teal', hint: `Áp dụng ngay ${picked.length} dòng và gỡ ${unlink.length} liên kết lô. Nhóm cũ chỉ dừng khi không còn mức nào sử dụng.` },
         ],
       });
       if (!choice) return;
       mode = choice === 'planned' ? 'planned' : 'switch';
     }
-    const unlinkNotice = unlink.length ? ` Lần lưu này sẽ gỡ lô của ${unlink.length} xét nghiệm đã bỏ chọn.` : '';
-    if (!await reauthDialog({ title: 'Xác thực Mean/SD', message: 'Nhập lại mật khẩu trước khi lưu Mean/SD cho lô QC.' + unlinkNotice })) return;
+    const planning = mode === 'planned';
+    const notice = planning
+      ? `Lưu dự kiến ${future.length} dòng. Không áp dụng ngay hoặc gỡ lô.` + (liveEdits + unlink.length ? ` Có ${liveEdits + unlink.length} thay đổi trên lô hiện hành chưa được lưu.` : '')
+      : `Áp dụng ngay ${picked.length} dòng và gỡ ${unlink.length} liên kết lô.`;
+    if (!await reauthDialog({ title: 'Xác thực Mean/SD', message: notice + ' Nhập lại mật khẩu để lưu.' })) return;
 
     setSaving(true);
     try {
       const items = [
-        ...picked.map(item => ({ ...item, planned: mode === 'planned' && item.switching })),
-        ...unlink.map(item => ({ ...item, qcLotId: '', planned: false })),
+        ...(planning ? future : picked).map(item => ({ ...item, planned: planning })),
+        ...(planning ? [] : unlink).map(item => ({ ...item, qcLotId: '', planned: false })),
       ].map(({ testId, qcLotId, planned, mean, sd, low, high }) => ({
         testId, qcLotId, planned, mean, sd, low, high,
         expectedLotId: levelsByTestId[testId]?.find(row => row.level === level)?.qc_lot_id ?? null,
+        expectedLevelVersion: levelsByTestId[testId]?.find(row => row.level === level)?.edit_version ?? null,
+        expectedPlanVersion: plannedFor(testId, qcLotId)?.edit_version ?? null,
       }));
       const result = await saveTargetMatrix({ level, items });
       if (!result.ok) {
+        if (result.error.code === 'stale' || result.error.code === 'stale-lot') {
+          // Đọc riêng để đối chiếu. Nạp đè vào kho dữ liệu sẽ xoá nháp đang sửa.
+          const plans = await window.qcApi.listPlannedTargets();
+          const conflicts = await Promise.all(items.map(async item => {
+            const live = (await window.qcApi.listTestLevels(item.testId)).find(r => r.level === level);
+            const plan = plans.find(r => r.test_id === item.testId && r.level === level && r.qc_lot_id === item.qcLotId);
+            const changedPlan = (plan?.edit_version ?? null) !== item.expectedPlanVersion;
+            if (!changedPlan && (live?.edit_version ?? null) === item.expectedLevelVersion) return '';
+            const saved = changedPlan ? plan : live;
+            const lot = lots.find(r => r.id === saved?.qc_lot_id)?.lot_no;
+            return `${testsById.get(item.testId)?.name} · ${changedPlan ? 'Dự kiến' : 'Hiện hành'} · Lô ${lot ?? '—'} · Mean/SD mới ${saved?.mean ?? '—'}/${saved?.sd ?? '—'} · Nháp ${item.mean ?? '—'}/${item.sd ?? '—'}`;
+          }));
+          await errorDialog([result.error.message, ...conflicts.filter(Boolean), 'Nháp vẫn còn trên bảng. Mở lại thẻ Mean/SD để nạp dữ liệu mới.'].join('\n'), { title: 'Mean/SD đã thay đổi' });
+          return;
+        }
         await errorDialog(result.error.message, { title: 'Chưa lưu được Mean/SD' });
         return;
       }
       if (mode === 'planned') {
         await infoDialog(
-          <>Đã lưu mức {level} cho <strong>{switching.length} xét nghiệm</strong>. Khi bắt đầu dùng nhóm lô mới, hãy chọn <strong>Kích hoạt</strong> trong thẻ <strong>Lô &amp; Nhóm QC</strong>.</>,
+          <>Đã lưu dự kiến mức {level} cho <strong>{result.data.saved} xét nghiệm</strong>. Để áp dụng, chọn <strong>{selectedGroup?.inUse ? 'Áp dụng dự kiến' : 'Kích hoạt nhóm lô'}</strong> trong thẻ <strong>Lô &amp; Nhóm QC</strong>.</>,
           { type: 'success', title: 'Đã lưu Mean/SD dự kiến' },
         );
         return;
@@ -227,11 +250,17 @@ export function TargetsTab() {
               // Số DỰ KIẾN (nếu có) là thứ phải hiện trong 4 ô, không phải số
               // của lô đang chạy: người dùng vào lại nhóm lô này chính là để
               // xem/sửa số mình đã chuẩn bị.
-              const planned = rowLot ? plannedFor(test.id, rowLot.id) : undefined;
+              const savedPlan = rowLot ? plannedFor(test.id, rowLot.id) : undefined;
+              const planned = linkedLot ? undefined : savedPlan;
+              const lab = !!linkedLot && target?.applied === 'lab';
               const status = !loaded
                 ? <b className="tag none">Đang tải…</b>
                 : locked
                 ? <b className="tag none">Lô đã hết dùng</b>
+                : lab
+                ? <b className="tag ok" title="Chỉnh hoặc hoàn dải tại Nhập QC & Biểu đồ">Dải PXN{savedPlan ? ' · Còn dự kiến cũ' : ''}</b>
+                : linkedLot && savedPlan
+                ? <b className="tag warn" title="Đang hiển thị Mean/SD hiện hành. Lô này vẫn còn bản dự kiến cũ.">Đã gán · Còn dự kiến cũ</b>
                 : planned
                 ? <b className="tag warn">Dự kiến · chờ kích hoạt</b>
                 : !target?.qc_lot_id
@@ -245,14 +274,14 @@ export function TargetsTab() {
               const ready = shownMean != null && shownSd != null && shownSd > 0;
               const low = shown?.low ?? (ready ? Number((shownMean - k * shownSd).toPrecision(15)) : null);
               const high = shown?.high ?? (ready ? Number((shownMean + k * shownSd).toPrecision(15)) : null);
-              const key = [test.id, level, lotId, locked, !!planned, target?.qc_lot_id, shownMean, shownSd, low, high].join(':');
-              return <div className={`target-row${matches ? '' : ' is-filtered-out'}`} key={key} data-test={test.id} data-lot={lotId} data-decimals={decimals} data-k={k}>
+              const key = [test.id, level, lotId, locked, lab, !!planned, target?.qc_lot_id, shownMean, shownSd, low, high].join(':');
+              return <div className={`target-row${matches ? '' : ' is-filtered-out'}`} key={key} data-test={test.id} data-lot={lotId} data-lab={lab} data-decimals={decimals} data-k={k}>
               <label className="lot-assay-check" title={locked ? 'Lô QC đã hết dùng' : ''}><input data-target-field="use" type="checkbox" disabled={locked} defaultChecked={checked} onChange={(e) => toggleTargetRow(e.currentTarget)} aria-label={`Dùng Mean/SD mức ${level} cho ${test.name}`} /><span /></label>
               <div className="lot-assay-name"><b title={test.name}>{test.name}</b><small>{test.unit || 'Chưa có đơn vị'}</small></div>
-              <input data-target-field="mean" data-field={`mean:${test.id}`} type="number" step="any" disabled={!checked} defaultValue={targetInputText(shownMean, decimals)} placeholder="Trung bình" aria-label={`Trung bình mục tiêu mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'target')} />
-              <input data-target-field="low" data-field={`low:${test.id}`} type="number" step="any" disabled={!checked} defaultValue={targetInputText(low, decimals)} placeholder="Giới hạn dưới" aria-label={`Giới hạn dưới mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'limits')} />
-              <input data-target-field="high" data-field={`high:${test.id}`} type="number" step="any" disabled={!checked} defaultValue={targetInputText(high, decimals)} placeholder="Giới hạn trên" aria-label={`Giới hạn trên mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'limits')} />
-              <input data-target-field="sd" data-field={`sd:${test.id}`} type="number" step="any" disabled={!checked} defaultValue={targetInputText(shownSd, decimals)} placeholder="Độ lệch chuẩn" aria-label={`Độ lệch chuẩn mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'target')} />
+              <input data-target-field="mean" data-field={`mean:${test.id}`} type="number" step="any" disabled={!checked || lab} defaultValue={targetInputText(shownMean, decimals)} placeholder="Trung bình" aria-label={`Trung bình mục tiêu mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'target')} />
+              <input data-target-field="low" data-field={`low:${test.id}`} type="number" step="any" disabled={!checked || lab} defaultValue={targetInputText(low, decimals)} placeholder="Giới hạn dưới" aria-label={`Giới hạn dưới mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'limits')} />
+              <input data-target-field="high" data-field={`high:${test.id}`} type="number" step="any" disabled={!checked || lab} defaultValue={targetInputText(high, decimals)} placeholder="Giới hạn trên" aria-label={`Giới hạn trên mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'limits')} />
+              <input data-target-field="sd" data-field={`sd:${test.id}`} type="number" step="any" disabled={!checked || lab} defaultValue={targetInputText(shownSd, decimals)} placeholder="Độ lệch chuẩn" aria-label={`Độ lệch chuẩn mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'target')} />
               <span>{status}</span>
             </div>;
             })}

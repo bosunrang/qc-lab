@@ -1,0 +1,57 @@
+{
+  "scope": "Hai hồ sơ Electron tạm riêng, mỗi hồ sơ có hai máy và tám xét nghiệm giả lập. Chỉ thay đổi trường Đơn vị tổ chức khi lập lịch.",
+  "steps": [
+    "Gọi eqaTimelineFlow trên hai hồ sơ mới, lần lượt với tham số thứ hai false và true.",
+    "Lập lịch ĐỢT 10 năm 2026, máy AU480-A, loại mẫu Sinh hóa, ngày chạy 10/10, hạn 15/10. Nhập đúng tên chương trình như trên báo cáo. Lần thứ nhất bỏ trống Đơn vị tổ chức, lần thứ hai dùng đúng tên trong PDF.",
+    "Nhập cùng PDF VEQAS mẫu 10-01 cho Glucose. Mở Lịch rồi Danh sách để đối chiếu trạng thái.",
+    "Mở Báo cáo, chọn máy AU480-A. Nhập ngày nhận báo cáo 06/10/2026, ngày truyền đạt 20/09/2026. Thử ký, sửa ngày nhận thành 23/10, thử ký, sửa ngày truyền đạt thành 24/10, ký và đọc lại lịch sử."
+  ],
+  "withoutProvider": {
+    "receivedError": "Ngày nhận báo cáo không được trước ngày phát hành 23/10/2026 của báo cáo trong phạm vi ký.",
+    "communicationError": "Ngày truyền đạt không được trước ngày nhận báo cáo 23/10/2026.",
+    "program": "CHƯƠNG TRÌNH NGOẠI KIỂM TRA SINH HOA MO PHONG",
+    "providerInSchedule": "TRUNG TAM KIEM CHUAN XET NGHIEM MO PHONG",
+    "providerInPdf": "TRUNG TAM KIEM CHUAN XET NGHIEM MO PHONG",
+    "programCount": 1,
+    "file": "VEQAS_BC99_10_10-01_99999_AU480.pdf",
+    "reportCode": "202610990001",
+    "instrument": "AU480-A",
+    "linked": true,
+    "status": "reported",
+    "runDate": "2026-10-10",
+    "dueDate": "2026-10-15",
+    "communicationDate": "2026-10-24",
+    "receivedDate": "2026-10-23",
+    "reportDate": "2026-10-23",
+    "signed": true,
+    "current": true
+  },
+  "withProvider": {
+    "receivedError": "Ngày nhận báo cáo không được trước ngày phát hành 23/10/2026 của báo cáo trong phạm vi ký.",
+    "communicationError": "Ngày truyền đạt không được trước ngày nhận báo cáo 23/10/2026.",
+    "program": "CHƯƠNG TRÌNH NGOẠI KIỂM TRA SINH HOA MO PHONG",
+    "providerInSchedule": "TRUNG TAM KIEM CHUAN XET NGHIEM MO PHONG",
+    "providerInPdf": "TRUNG TAM KIEM CHUAN XET NGHIEM MO PHONG",
+    "programCount": 1,
+    "file": "VEQAS_BC99_10_10-01_99999_AU480.pdf",
+    "reportCode": "202610990001",
+    "instrument": "AU480-A",
+    "linked": true,
+    "status": "reported",
+    "runDate": "2026-10-10",
+    "dueDate": "2026-10-15",
+    "communicationDate": "2026-10-24",
+    "receivedDate": "2026-10-23",
+    "reportDate": "2026-10-23",
+    "signed": true,
+    "current": true
+  },
+  "unlinked": false,
+  "datesAccepted": false,
+  "evidence": [
+    "minh-chung/eqa-lich-trong.png",
+    "minh-chung/eqa-lich-khop.png",
+    "minh-chung/eqa-pdf.png",
+    "minh-chung/eqa-ngay.png"
+  ]
+}

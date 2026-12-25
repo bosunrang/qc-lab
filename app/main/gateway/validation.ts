@@ -75,10 +75,18 @@ export function tokenDraft(input: unknown): { role: GatewayRole; sourceId: strin
   return { role, sourceId: role === 'ingest' ? sourceId(data.sourceId) : '', label: text(data.label, 'label', 120) };
 }
 
-export function decision(input: unknown): { messageId: string; status: 'imported' | 'rejected'; by: string; note: string } {
-  const data = object(input, ['messageId', 'status', 'by', 'note']);
+export function reservation(input: unknown) {
+  const data = object(input, ['messageId', 'mappingVersion', 'owner']);
+  return { messageId: text(data.messageId, 'messageId', 200), mappingVersion: text(data.mappingVersion, 'mappingVersion', 80),
+    owner: text(data.owner, 'owner', 80) };
+}
+
+export function decision(input: unknown) {
+  const data = object(input, ['messageId', 'status', 'by', 'note', 'mappingVersion', 'owner', 'sourceId', 'sourceMessageId']);
   if (data.status !== 'imported' && data.status !== 'rejected') throw new GatewayError(400, 'invalid-status', 'Chỉ nhận trạng thái imported hoặc rejected.');
-  return { messageId: text(data.messageId, 'messageId', 200), status: data.status, by: text(data.by, 'by', 200), note: text(data.note, 'note', 1000, true) };
+  return { messageId: text(data.messageId, 'messageId', 200), status: data.status, by: text(data.by, 'by', 200), note: text(data.note, 'note', 1000, true),
+    mappingVersion: text(data.mappingVersion, 'mappingVersion', 80, true), owner: text(data.owner, 'owner', 80, true),
+    sourceId: text(data.sourceId, 'sourceId', 80, true), sourceMessageId: text(data.sourceMessageId, 'sourceMessageId', 200, true) };
 }
 
 export function integer(value: unknown, field: string, min: number, max: number): number {

@@ -35,6 +35,7 @@ import { resolveSigmaTea, sigmaOperationalTeaSource, sigmaLabLevelTeas, teaCrite
 import { governingSigmaLevel } from '../lib/sigma-workflow';
 import { AddSigmaPeriodModal } from './sigma/AddSigmaPeriodModal';
 import { SigmaPercentInput } from './sigma/SigmaPercentInput';
+import { createSigmaEditQueue, type SigmaEditResult } from './sigma/sigma-edit-queue';
 import { SigmaTeaFields, type TeaConfigPatch } from './sigma/SigmaTeaFields';
 import { BiasModal } from './sigma/BiasModal';
 import { CohortModal } from './sigma/CohortModal';
@@ -182,6 +183,7 @@ export function SigmaPage() {
   const displayPeriod = filteredPeriods.find((period) => period.id === selectedPeriodId)
     ?? filteredPeriods[filteredPeriods.length - 1];
   const displayed = useRef(displayPeriod);
+  const [beginEdit] = useState(createSigmaEditQueue);
   displayed.current = displayPeriod;
   const displayPeriodId = displayPeriod?.id;
   useEffect(() => {
@@ -274,14 +276,14 @@ export function SigmaPage() {
     if (error) await errorDialog(error);
   }
 
-  async function commitCv(period: SigmaPeriodView, level: number, value: string): Promise<boolean> {
+  async function commitCv(period: SigmaPeriodView, level: number, value: string): Promise<SigmaEditResult> {
     const previous = period.levels.find(item => item.level === level)!;
     if (value === editablePercent(previous.cv) || (value !== '' && Number(value) === previous.cv)) return true;
     if (previous.cvSource === 'iqc-cohort' && !await confirmDialog('Chuyển CV sang nhập tay? Nguồn lô và xác nhận rà soát IQC của mức này sẽ được gỡ.', { title: 'Đổi nguồn CV', confirmLabel: 'Chuyển sang nhập tay' })) return false;
     const result = await saveOwnedPeriod(period,
       levelsPayloadFrom(period, level, { cv: value === '' ? undefined : Number(value), cvSource: 'manual', cohortN: undefined, sourceLot: '', sourceStart: '', sourceEnd: '', cohortStatus: '' }));
-    if (!result.ok) { await errorDialog(result.error.message); return false; }
-    return true;
+    if (!result.ok) { await errorDialog(result.error.message); return result.error.code === 'stale-sigma-period' ? 'conflict' : false; }
+    return result.data;
   }
 
   /** Kỳ mới chụp cấu hình đang hiệu lực tại thời điểm tạo. Người dùng có thể
@@ -297,14 +299,14 @@ export function SigmaPage() {
     });
   }
 
-  async function commitBias(period: SigmaPeriodView, level: number, value: string): Promise<boolean> {
+  async function commitBias(period: SigmaPeriodView, level: number, value: string): Promise<SigmaEditResult> {
     const previous = period.levels.find(item => item.level === level)!;
     if (value === editablePercent(previous.biasEqa) || (value !== '' && Number(value) === previous.biasEqa)) return true;
     if (previous.eqaRounds.length && !await confirmDialog('Thay các vòng EQA bằng Bias nhập tay? Để giữ chi tiết từng vòng, hãy dùng nút Chi tiết.', { title: 'Đổi nguồn Bias', confirmLabel: 'Chuyển sang nhập tay' })) return false;
     const result = await saveOwnedPeriod(period,
-      levelsPayloadFrom(period, level, { biasEqa: value === '' ? undefined : Number(value), eqaRounds: [] }));
-    if (!result.ok) { await errorDialog(result.error.message); return false; }
-    return true;
+      levelsPayloadFrom(period, level, { biasEqa: value === '' ? undefined : Number(value), eqaRounds: [], replaceEqaWithManual: previous.eqaRounds.some(r => r.eqaResultId) }));
+    if (!result.ok) { await errorDialog(result.error.message); return result.error.code === 'stale-sigma-period' ? 'conflict' : false; }
+    return result.data;
   }
 
   const header = <>
@@ -419,7 +421,7 @@ export function SigmaPage() {
                   return <button type="button" key={p.id} className={`sg-period-history-item${p.id === displayPeriod.id ? ' is-selected' : ''}`}
                     aria-pressed={p.id === displayPeriod.id} onClick={() => setSelectedPeriodId(p.id)}>
                     <b>Kỳ {vnPeriod(p.period)}</b>
-                    <span>{complete ? p.levels.map((lv) => `M${lv.level} σ ${formatSigma(lv.sigma?.sigma)}`).join(' · ') : 'Chưa đủ dữ liệu Sigma'}</span>
+                    <span>{p.levels.some(lv => lv.cvIssue) ? 'Cần rà soát CV' : complete ? p.levels.map((lv) => `M${lv.level} σ ${formatSigma(lv.sigma?.sigma)}`).join(' · ') : 'Chưa đủ dữ liệu Sigma'}</span>
                   </button>;
                 })}
               </div>
@@ -444,15 +446,18 @@ export function SigmaPage() {
                         {(conversion || displayPeriod.teaSource === 'clia') && <span>{conversion ? 'Mean quy đổi' : 'Mean mục tiêu'}: {meanText}</span>}
                       </div>
                       <div className="sg-level-cell" role="cell">
-                        <div className="sg-level-input-row"><SigmaPercentInput key={`cv-${displayPeriod.id}-${lv.level}`} kind="cv" period={displayPeriod} level={lv.level} value={lv.cv} disabled={!writable} onCommit={commitCv} />{writable && <button className="btn ghost" title={`Chọn CV IQC theo lô cho Kỳ ${vnPeriod(displayPeriod.period)}`} onClick={() => openCohorts(displayPeriod)}><DownloadIcon />Nạp lô</button>}</div>
+                        <div className="sg-level-input-row"><SigmaPercentInput key={`cv-${displayPeriod.id}-${lv.level}`} kind="cv" period={displayPeriod} level={lv.level} value={lv.cv} disabled={!writable || lv.targetMean === 0} beginEdit={beginEdit} onCommit={commitCv} />{writable && <button className="btn ghost" title={`Chọn CV IQC theo lô cho Kỳ ${vnPeriod(displayPeriod.period)}`} onClick={() => openCohorts(displayPeriod)}><DownloadIcon />Nạp lô</button>}</div>
                         <span className="sg-level-source" title={lv.cvSource === 'iqc-cohort' ? `CV lấy từ lô ${lv.sourceLot}, ${lv.cohortN ?? 0} điểm (${vnDate(lv.sourceStart)}–${vnDate(lv.sourceEnd)})` : undefined}>{cvSource}</span>
                         {lv.cvSource === 'iqc-cohort' && <span className="sg-level-source">{lv.cohortStale ? 'Dữ liệu nền đã đổi — cần nạp lại' : lv.cohortReviewed ? `Đã rà soát: ${lv.cohortReviewBy}` : 'Chưa xác nhận rà soát IQC'}</span>}
                       </div>
                       <div className="sg-level-cell" role="cell">
-                        <div className="sg-level-input-row"><SigmaPercentInput key={`bias-${displayPeriod.id}-${lv.level}`} kind="bias" period={displayPeriod} level={lv.level} value={lv.biasEqa} disabled={!writable} onCommit={commitBias} />{writable && <button className="btn ghost" title={`Nhập hoặc rà soát các vòng EQA/EQC cho mức ${lv.level}`} onClick={() => setBiasModal({ period: displayPeriod, level: lv })}><CalcIcon />Chi tiết</button>}</div>
+                        <div className="sg-level-input-row"><SigmaPercentInput key={`bias-${displayPeriod.id}-${lv.level}`} kind="bias" period={displayPeriod} level={lv.level} value={lv.biasEqa} disabled={!writable} beginEdit={beginEdit} onCommit={commitBias} />{writable && <button className="btn ghost" title={`Nhập hoặc rà soát các vòng EQA/EQC cho mức ${lv.level}`} onClick={() => setBiasModal({ period: displayPeriod, level: lv })}><CalcIcon />Chi tiết</button>}</div>
                         <span className="sg-level-source">{biasSource}</span>
                       </div>
-                      <div className="sg-level-cell sg-level-sigma" role="cell"><b style={{ color: zone.c }}>{formatSigma(lv.sigma?.sigma)}</b><span style={{ color: zone.c }}>{lv.sigma ? zone.label : `Thiếu ${missingSigmaInputs(lv).join(', ')}`}</span></div>
+                      <div className="sg-level-cell sg-level-sigma" role="cell">
+                        <b style={{ color: zone.c }}>{formatSigma(lv.sigma?.sigma)}</b>
+                        <span style={{ color: zone.c }}>{lv.sigma ? zone.label : lv.cvIssue ?? `Thiếu ${missingSigmaInputs(lv).join(', ')}`}</span>
+                      </div>
                     </div>;
                   })}
                 </div>
@@ -501,7 +506,9 @@ export function SigmaPage() {
             // target riêng từng mức) chỉ lưu cho đúng mức đang mở (SB-4b).
             const result = rounds.some((round) => round.eqaResultId)
               ? await saveOwnedPeriod(biasModal.period, biasModal.period.levels.map(levelPayload), rounds, windowMonths)
-              : await saveOwnedPeriod(biasModal.period, levelsPayloadFrom(biasModal.period, biasModal.level.level, { eqaRounds: rounds, biasEqa: undefined }));
+              : await saveOwnedPeriod(biasModal.period, levelsPayloadFrom(biasModal.period, biasModal.level.level, {
+                eqaRounds: rounds, biasEqa: undefined, replaceEqaWithManual: biasModal.level.eqaRounds.some(r => r.eqaResultId),
+              }));
             if (result.ok) setBiasModal(null);
             return result;
           }}
@@ -541,7 +548,7 @@ export function SigmaPage() {
         <CohortModal period={cohortModal.period} cohorts={cohortModal.cohorts} onClose={() => setCohortModal(null)} onSubmit={async (choices, cohortReviewed) => {
           const levels = levelsPayloadFrom(cohortModal.period, -1, {}).map((level) => {
             const cohort = choices[level.level];
-            return cohort && cohort.cv != null && cohort.cv > 0
+            return cohort
               ? { ...level, refreshCohort: true, cohortReviewed, cohortFingerprint: cohort.fingerprint, targetMean: cohort.targetMean ?? undefined, cv: cohort.cv, cvSource: 'iqc-cohort' as const, cohortN: cohort.n, sourceLot: cohort.lot, sourceStart: cohort.start, sourceEnd: cohort.end, cohortStatus: cohort.status }
               : level;
           });

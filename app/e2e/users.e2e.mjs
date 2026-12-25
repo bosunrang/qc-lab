@@ -63,7 +63,7 @@ test('Người dùng: tạo tài khoản qua hộp thoại và sửa thẻ truy 
     await create.waitFor({ state: 'hidden' });
     await page.setViewportSize({ width: 1440, height: 1000 });
     const row = table.getByRole('row', { name: /ktv-layout/ });
-    await row.getByRole('cell', { name: 'Nhập QC & Biểu đồ', exact: true }).waitFor();
+    await row.getByRole('cell', { name: /^Nhập QC & Biểu đồ\s+Cấu hình tiêu chí QC.*ký xem xét nội kiểm tháng/ }).waitFor();
     for (const width of [670, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
       const actions = await row.locator('.user-row-actions').evaluate(group => {
@@ -101,7 +101,7 @@ test('Người dùng: tạo tài khoản qua hộp thoại và sửa thẻ truy 
     await edit.getByRole('checkbox', { name: 'Tổng quan', exact: true }).check();
     await save.click();
     await edit.waitFor({ state: 'hidden' });
-    await row.getByRole('cell', { name: 'Tổng quan, Nhập QC & Biểu đồ', exact: true }).waitFor();
+    await row.getByRole('cell', { name: /^Tổng quan, Nhập QC & Biểu đồ\s+Cấu hình tiêu chí QC.*ký xem xét nội kiểm tháng/ }).waitFor();
     await row.getByText('Nguyễn Thị Lan', { exact: true }).waitFor();
     await row.getByText('NTL', { exact: true }).waitFor();
     const changed = await page.evaluate(async id => (await window.qcApi.listUsers()).data.find(u => u.id === id), newUser.id);

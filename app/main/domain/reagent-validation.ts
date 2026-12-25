@@ -1,4 +1,6 @@
 import { cleanText } from './text-utils';
+import { validLocalDate } from './local-date';
+import { reagentFiniteCell } from './reagent-stats';
 
 export interface ReagentMetadataInput {
   reagent?: unknown; lotOld?: unknown; lotNew?: unknown; date?: unknown; operator?: unknown;
@@ -11,7 +13,7 @@ export interface PreparedReagentMetadata {
 
 export type ReagentMetadataValidation =
   | { ok: true; data: PreparedReagentMetadata }
-  | { ok: false; error: { code: 'invalid-bias-target' | 'invalid-alpha'; message: string } };
+  | { ok: false; error: { code: 'invalid-bias-target' | 'invalid-alpha' | 'invalid-coverage' | 'invalid-date'; message: string } };
 
 export function prepareReagentMetadata(input: ReagentMetadataInput, existing?: Partial<PreparedReagentMetadata>): PreparedReagentMetadata {
   const biasTargetNum = Number(input.biasTarget);
@@ -32,7 +34,7 @@ export function prepareReagentMetadata(input: ReagentMetadataInput, existing?: P
     unit: text('unit', 40),
     biasTarget: input.biasTarget == null || input.biasTarget === '' || !Number.isFinite(biasTargetNum) ? (existing?.biasTarget ?? 6) : biasTargetNum,
     alpha: input.alpha == null || input.alpha === '' || !Number.isFinite(alphaNum) ? (existing?.alpha ?? 0.05) : alphaNum,
-    coverageConfirmed: has('coverageConfirmed') ? !!input.coverageConfirmed : !!existing?.coverageConfirmed,
+    coverageConfirmed: has('coverageConfirmed') ? input.coverageConfirmed === true : existing?.coverageConfirmed === true,
   };
 }
 
@@ -43,13 +45,19 @@ export function prepareReagentMetadata(input: ReagentMetadataInput, existing?: P
  */
 export function validateReagentMetadata(input: ReagentMetadataInput, existing?: Partial<PreparedReagentMetadata>): ReagentMetadataValidation {
   const has = (field: keyof ReagentMetadataInput) => Object.prototype.hasOwnProperty.call(input, field);
-  const positive = (value: unknown) => Number.isFinite(Number(value)) && Number(value) > 0;
+  const positive = (value: unknown) => (reagentFiniteCell(value) ?? 0) > 0;
+  if (has('coverageConfirmed') && typeof input.coverageConfirmed !== 'boolean') {
+    return { ok: false, error: { code: 'invalid-coverage', message: 'Trạng thái xác nhận độ bao phủ không hợp lệ.' } };
+  }
+  if (has('date') && input.date !== '' && (typeof input.date !== 'string' || !validLocalDate(input.date))) {
+    return { ok: false, error: { code: 'invalid-date', message: 'Ngày thực hiện không hợp lệ.' } };
+  }
   if (has('biasTarget') && input.biasTarget !== '' && input.biasTarget != null && !positive(input.biasTarget)) {
     return { ok: false, error: { code: 'invalid-bias-target', message: 'Bias mong muốn phải là số lớn hơn 0.' } };
   }
   if (has('alpha') && input.alpha !== '' && input.alpha != null) {
-    const alpha = Number(input.alpha);
-    if (!Number.isFinite(alpha) || alpha <= 0 || alpha >= 0.5) {
+    const alpha = reagentFiniteCell(input.alpha);
+    if (alpha == null || alpha <= 0 || alpha >= 0.5) {
       return { ok: false, error: { code: 'invalid-alpha', message: 'Mức ý nghĩa α phải lớn hơn 0 và nhỏ hơn 0,5.' } };
     }
   }

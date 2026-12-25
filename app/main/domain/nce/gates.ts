@@ -8,7 +8,7 @@ import { checklistMissing } from './checklist';
 import { nceRiskScore, nceTierMissing } from './tier';
 import { ncePatientImpactCoverageMissing, ncePatientImpactMissing, type NceSuspectWindow } from './patient-impact';
 import { nceTechnicalAssessmentMissing } from './technical-assessment';
-import { latestActionDoneDate, nceEffectivenessBasis } from './actions';
+import { effectivenessFollowupProblem, latestActionDoneDate, nceEffectivenessBasis } from './actions';
 import type { NceRerunResult } from './rerun';
 import { NCE_DRAFT_BLANK } from './containment-draft';
 
@@ -88,7 +88,8 @@ export function nceEqaCauseMissing(dossier: { causeStatus: NceDossier['causeStat
 
 export function iqcContainmentMissing(dossier: Pick<NceDossier, 'holdResults' | 'containmentNote'>): NceMissing[] {
   const missing: NceMissing[] = [];
-  if (dossier.holdResults === false) missing.push({ code: 'hold-iqc', message: 'Nội kiểm ngoài kiểm soát phải dừng/giữ kết quả liên quan cho đến khi đánh giá xong.' });
+  if (dossier.holdResults === null) missing.push({ code: 'hold', message: 'Chưa ghi có dừng/giữ kết quả liên quan hay không.' });
+  else if (!dossier.holdResults) missing.push({ code: 'hold-iqc', message: 'Nội kiểm ngoài kiểm soát phải dừng/giữ kết quả liên quan cho đến khi đánh giá xong.' });
   if (textLength(dossier.containmentNote) < 10) missing.push({ code: 'containment', message: 'Ghi phạm vi kết quả đã giữ, thiết bị/khu vực bị ảnh hưởng và người đã được thông báo.' });
   else if (dossier.containmentNote.includes(NCE_DRAFT_BLANK)) missing.push({ code: 'containment-blank', message: `Bổ sung các chỗ ${NCE_DRAFT_BLANK} trong phạm vi kiểm soát và thông báo (giữ kết quả từ lúc nào, đã báo cho ai).` });
   return missing;
@@ -106,7 +107,7 @@ export function nceReleaseMissing(
 ): NceMissing[] {
   if (dossier.status !== 'open') return [{ code: 'status', message: 'Chỉ cho chạy lại hồ sơ đang xử lý.' }];
   const missing: NceMissing[] = [];
-  if (dossier.holdResults === null) missing.push({ code: 'hold', message: 'Chưa ghi có dừng/giữ kết quả liên quan hay không.' });
+  if (dossier.holdResults === null && dossier.source !== 'iqc') missing.push({ code: 'hold', message: 'Chưa ghi có dừng/giữ kết quả liên quan hay không.' });
   missing.push(...checklistMissing(dossier.source, dossier.checklist, dossier.eqaLinked));
   // Ngoại kiểm: phân loại nguyên nhân là căn cứ của phạm vi rà soát bệnh nhân (N-12).
   if (dossier.eqaLinked) missing.push(...nceEqaCauseMissing(dossier));
@@ -139,18 +140,26 @@ export function nceContentMissing(dossier: NceDossier, suspect?: NceSuspectWindo
   if (!nceRiskScore(dossier.riskSeverity, dossier.riskProbability) || !dossier.riskLevel) add('risk', 'Chưa đánh giá nguy cơ ban đầu (mức độ, khả năng xảy ra, phân loại).');
   else if (textLength(dossier.riskBasis) < 5) add('risk-basis', 'Ghi căn cứ phân loại nguy cơ theo SOP.');
   missing.push(...checklistMissing(dossier.source, dossier.checklist, dossier.eqaLinked));
-  if (dossier.eqaLinked) {
-    missing.push(...nceEqaCauseMissing(dossier, false));
-    missing.push(...ncePatientImpactMissing(dossier.patientImpacts, dossier.source, dossier));
-  }
+  if (dossier.eqaLinked) missing.push(...nceEqaCauseMissing(dossier, false));
+  if (dossier.source === 'iqc') missing.push(...iqcContainmentMissing(dossier));
+  missing.push(...ncePatientImpactMissing(dossier.patientImpacts, dossier.source, dossier));
   missing.push(...nceTechnicalAssessmentMissing(dossier));
   missing.push(...nceTierMissing(dossier));
+  if (dossier.lateEvidenceCount) {
+    if (dossier.technicalAssessments.at(-1)?.lateEvidenceCount !== dossier.lateEvidenceCount) add('technical-late', 'Xác minh lại kỹ thuật với lần QC bị loại vừa bổ sung.');
+    if (dossier.patientImpacts.at(-1)?.lateEvidenceCount !== dossier.lateEvidenceCount) add('patient-late', 'Đánh giá lại ảnh hưởng bệnh nhân với lần QC bị loại vừa bổ sung.');
+  }
   missing.push(...ncePatientImpactCoverageMissing(dossier.patientImpacts.at(-1), suspect ?? null));
 
   const live = dossier.actions.filter((action) => action.status !== 'cancelled');
   const open = live.filter((action) => action.status === 'open');
   if (open.length) add('actions-open', `Còn ${open.length} hành động chưa hoàn thành (hoàn thành hoặc huỷ có lý do).`);
 
+  const last = dossier.effectivenessReviews.at(-1);
+  if (last?.result === 'effective') {
+    const followup = effectivenessFollowupProblem(dossier.actions, dossier.effectivenessReviews.slice(0, -1), last.reviewedAt);
+    if (followup) add('effectiveness-' + followup.code, followup.message);
+  }
   if (dossier.tier === 'capa') {
     if (!dossier.causeStatus) add('cause', 'Chưa kết luận nguyên nhân (đã xác định, nghi ngờ hoặc chưa xác định).');
     else if (dossier.causeStatus === 'undetermined') {
@@ -158,7 +167,6 @@ export function nceContentMissing(dossier: NceDossier, suspect?: NceSuspectWindo
     } else if (!dossier.causeCategory || textLength(dossier.causeText) < 10) add('cause-text', 'Ghi nhóm nguyên nhân và mô tả nguyên nhân (ít nhất 10 ký tự).');
     if (!live.some((action) => action.kind === 'corrective' && action.status === 'done')) add('corrective', 'Tầng CAPA phải có ít nhất một hành động khắc phục đã hoàn thành.');
     if (textLength(dossier.effectivenessCriteria) < 10) add('criteria', 'Chưa đặt tiêu chí đánh giá hiệu lực.');
-    const last = dossier.effectivenessReviews.at(-1);
     if (!last) add('effectiveness', 'Chưa đánh giá hiệu lực hành động khắc phục.');
     else if (last.result !== 'effective') add('effectiveness-not-effective', last.result === 'ineffective'
       ? 'Lần đánh giá gần nhất kết luận không hiệu quả: bổ sung hành động và đánh giá lại.'
@@ -176,7 +184,9 @@ export function nceContentMissing(dossier: NceDossier, suspect?: NceSuspectWindo
  * huỷ sau khi cho chạy lại). Báo ngay từ lúc nộp, không đợi tới bước duyệt. */
 function nceRecheckMissing(releaseRecheck: NceRerunResult | null | undefined): NceMissing[] {
   if (!releaseRecheck || releaseRecheck.ok) return [];
-  return releaseRecheck.problems.map((p) => ({ code: `recheck-${p.code}`, message: `Bằng chứng rerun không còn hợp lệ: ${p.message.replace(/\.$/, '')}. Nhập lại điểm QC của đúng lần chạy rerun đó` }));
+  return releaseRecheck.problems.map((p) => ({ code: `recheck-${p.code}`, message: p.code === 'rerun-unattached-failure'
+    ? p.message
+    : `Bằng chứng rerun không còn hợp lệ: ${p.message.replace(/\.$/, '')}. Nhập lại điểm QC của đúng lần chạy rerun đó` }));
 }
 
 /** `releaseRecheck`: kết quả `checkNceRerun()` cho lần rerun đã chốt, trên dữ liệu

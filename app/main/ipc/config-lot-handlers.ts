@@ -5,10 +5,11 @@ import type { Db } from '../db/sqlite-like';
 // Kiểu dữ liệu trả về lấy từ HỢP ĐỒNG dùng chung, không khai lại: trước
 // 2026-09-10 các hàm này khai `IpcResult<unknown>` nên renderer tin vào
 // một hình dạng mà không gì bảo đảm.
-import type { LotGroup, LotTransition, PlannedTarget, QcLot } from '../../shared/qc-api';
+import type { ActivateLotGroupDraft, LotGroup, LotTransition, PlannedTarget, QcLot } from '../../shared/qc-api';
 import { cleanId, cleanText, uid, sameText } from '../domain/text-utils';
 import { validateTestLevel, validateLot, validateLotGroup, validateLotTransition, type LotInput, type LotGroupInput, type LotTransitionInput, type PreparedLotTransition } from '../domain/manage-validation';
 import { isPeriodLocked } from '../db/period-locks';
+import { targetVersion } from '../domain/target-version';
 import { type IpcResult, nowIso } from './shared';
 import { writeCommand, type WriteTx } from './write-command';
 import { commitKeepingRejectedRuns } from './pending-runs-guard';
@@ -16,7 +17,7 @@ import { ymOfDate } from '../domain/period-lock-validation';
 import { isLotGroupInUse } from '../db/lot-groups';
 import { activationCandidates, applyLotGroupActivation, replacedGroupsOf } from '../db/lot-activation';
 import { applyLotTransitionCascade } from '../db/lot-transition';
-import { listParallelColumns } from './parallel-columns';
+import { listParallelColumns, parallelTransitionConflict } from './parallel-columns';
 import { parallelRunStats, parallelStatsText, PARALLEL_MIN_DAYS, PARALLEL_MIN_RESULTS } from '../domain/parallel-acceptance';
 
 type PlannedInput = { items?: { testId: unknown; level: unknown; qcLotId: unknown; mean: unknown; sd: unknown; low: unknown; high: unknown }[];
@@ -110,7 +111,8 @@ export function createLotConfigHandlers(db: Db) {
   // đang vận hành): đây là đường chuẩn bị trước cho một nhóm lô mới tinh.
 
   function listPlannedTargets(): PlannedTarget[] {
-    return db.prepare('SELECT * FROM planned_targets ORDER BY test_id, level').all() as PlannedTarget[];
+    const rows = db.prepare('SELECT * FROM planned_targets ORDER BY test_id, level').all() as PlannedTarget[];
+    return rows.map(row => ({ ...row, edit_version: targetVersion(row)! }));
   }
 
   const savePlannedTargets = writeCommand(db, 'savePlannedTargets', 'admin', (
@@ -125,6 +127,11 @@ export function createLotConfigHandlers(db: Db) {
   // ---- Lô QC ("Lô & nhóm lô QC") ----
   function listLots() {
     return db.prepare('SELECT * FROM qc_lots ORDER BY lot_no').all();
+  }
+
+  // Điểm QC nhận dạng lô bằng cặp mức và số lô, kể cả điểm đã huỷ và kỳ khoá.
+  function hasLotPoints(level: number, lotNo: string) {
+    return !!db.prepare('SELECT 1 FROM qc_points WHERE level=? AND lot=? LIMIT 1').get(level, lotNo);
   }
 
   /** Kế hoạch đổi số lô: ĐẾM điểm QC sẽ bị viết lại + soi kỳ đã khoá, KHÔNG
@@ -166,10 +173,20 @@ export function createLotConfigHandlers(db: Db) {
       if (before.level !== level && db.prepare('SELECT 1 FROM test_levels WHERE qc_lot_id=? LIMIT 1').get(id)) {
         return { ok: false, error: { code: 'level-in-use', message: 'Lô QC đang gắn với xét nghiệm nên không thể đổi mức QC. Hãy bỏ gán lô trong Mean/SD trước.' } };
       }
+      if (before.level !== level && (hasLotPoints(before.level, before.lot_no)
+        || db.prepare('SELECT 1 FROM planned_targets WHERE qc_lot_id=? LIMIT 1').get(id)
+        || db.prepare(`SELECT 1 FROM test_levels t JOIN json_each(CASE WHEN json_valid(t.mean_sd_history_json) THEN t.mean_sd_history_json END) h
+          WHERE json_extract(h.value,'$.qcLotId')=? LIMIT 1`).get(id)
+        || db.prepare('SELECT 1 FROM lot_transitions WHERE from_lot_id=? OR to_lot_id=? LIMIT 1').get(id, id))) {
+        return { ok: false, error: { code: 'level-in-use', message: 'Không thể đổi mức vì lô có điểm QC, lịch sử, Mean/SD dự kiến hoặc hồ sơ chuyển tiếp. Hãy kiểm tra các liên kết của lô.' } };
+      }
     }
     const sameLevelLots = db.prepare('SELECT id, lot_no FROM qc_lots WHERE level=?').all(level) as { id: string; lot_no: string }[];
     if (sameLevelLots.some(row => row.id !== id && sameText(row.lot_no, lotNo))) {
       return { ok: false, error: { code: 'duplicate-lot', message: 'Số lô QC này đã tồn tại ở cùng mức QC.' } };
+    }
+    if ((before?.level !== level || before.lot_no !== lotNo) && hasLotPoints(level, lotNo)) {
+      return { ok: false, error: { code: 'duplicate-lot', message: 'Số lô và mức này đã có điểm QC lịch sử. Hãy dùng số lô khác để giữ đúng nguồn gốc điểm.' } };
     }
     if (id) {
       // Đổi số lô thì ghi lại nhãn lô trên MỌI điểm QC cũ của lô đó, trong
@@ -253,8 +270,29 @@ export function createLotConfigHandlers(db: Db) {
     const result = validateLotGroup(input.data, fallbackName);
     if (!result.ok) return { ok: false, error: { code: result.code, message: result.message } };
     const { name, manufacturer, material, catalog, note, active, status, lotIds } = result.data;
+    // Ảnh chụp nhóm cũ có thể chứa lô thuộc nhóm khác ở hiện tại.
+    // Chỉ đổi tên, tuyệt đối không gán lại các lô từ ảnh chụp.
+    const archived = id && db.prepare("SELECT 1 FROM lot_groups WHERE id=? AND (active=0 OR archived_lot_ids_json<>'')").get(id);
+    if (archived) {
+      const groups = listLotGroups();
+      const snapshot = groups.find(group => group.id === id)!;
+      if (snapshot.lotIds.length !== lotIds.length || lotIds.some(lotId => !snapshot.lotIds.includes(lotId))) {
+        return { ok: false, error: { code: 'archived-group', message: 'Chỉ có thể đổi tên nhóm đã lưu trữ. Danh sách lô được giữ theo lịch sử.' } };
+      }
+      if (snapshot.name === name) return w.noChange(snapshot);
+      if (groups.some(group => group.id !== id && sameText(group.name, name))) {
+        return { ok: false, error: { code: 'duplicate-group', message: 'Tên nhóm lô này đã tồn tại.' } };
+      }
+      w.commit(tx => {
+        db.prepare('UPDATE lot_groups SET name=? WHERE id=?').run(name, id);
+        tx.audit('Sửa nhóm lô QC', `Đổi tên nhóm lưu trữ "${snapshot.name}" thành "${name}"`, name);
+        tx.changed(['lot_groups']);
+      });
+      return { ok: true, data: { ...snapshot, name } };
+    }
     const knownLots = new Set(lotRows.map(r => r.id));
     const validLotIds = lotIds.filter(l => knownLots.has(l));
+    if (validLotIds.length !== lotIds.length) return { ok: false, error: { code: 'missing-lot', message: 'Có lô đã bị xoá. Hãy mở lại nhóm và kiểm tra danh sách lô.' } };
     if (validLotIds.length < 2) return { ok: false, error: { code: 'not-enough-lots', message: 'Nhóm lô QC cần ít nhất 2 lô hợp lệ.' } };
     const otherGroups = (db.prepare('SELECT id, name FROM lot_groups WHERE id!=?').all(id || '') as { id: string; name: string }[]);
     const validLotIdSet = new Set(validLotIds);
@@ -307,7 +345,12 @@ export function createLotConfigHandlers(db: Db) {
 
   // ---- Chuyển tiếp lô ----
   function listLotTransitions() {
-    return db.prepare('SELECT * FROM lot_transitions ORDER BY start_date DESC').all();
+    const rows = db.prepare('SELECT * FROM lot_transitions ORDER BY start_date DESC').all() as LotTransition[];
+    // Chỉ đọc cảnh báo cho hồ sơ cũ bị trùng, không tự đổi trạng thái.
+    return rows.map(row => {
+      const conflict = row.status === 'active' && parallelTransitionConflict(db, row);
+      return conflict ? { ...row, parallel_conflict: conflict } : row;
+    });
   }
 
   const LOT_TRANSITION_STATUS_TEXT: Record<string, string> = {
@@ -322,8 +365,8 @@ export function createLotConfigHandlers(db: Db) {
     const { panelId, fromLotId, toLotId, startDate, note } = result.data;
     const panel = db.prepare('SELECT id, name FROM qc_panels WHERE id=?').get(panelId) as { id: string; name: string } | undefined;
     if (!panel) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy Panel QC.' } };
-    const fromLot = db.prepare('SELECT id, lot_no, level, group_id, opened, exp FROM qc_lots WHERE id=?').get(fromLotId) as { id: string; lot_no: string; level: number; group_id: string | null; opened: string; exp: string } | undefined;
-    const toLot = db.prepare('SELECT id, lot_no, level, opened, exp FROM qc_lots WHERE id=?').get(toLotId) as { id: string; lot_no: string; level: number; opened: string; exp: string } | undefined;
+    const fromLot = db.prepare('SELECT id, lot_no, level, group_id, opened, exp, depleted FROM qc_lots WHERE id=?').get(fromLotId) as { id: string; lot_no: string; level: number; group_id: string | null; opened: string; exp: string; depleted: number } | undefined;
+    const toLot = db.prepare('SELECT id, lot_no, level, opened, exp, depleted FROM qc_lots WHERE id=?').get(toLotId) as { id: string; lot_no: string; level: number; opened: string; exp: string; depleted: number } | undefined;
     if (!fromLot || !toLot) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy lô QC đã chọn.' } };
     if (fromLot.level !== toLot.level) return { ok: false, error: { code: 'different-levels', message: 'Lô cũ và lô mới phải cùng mức QC để chuyển tiếp.' } };
 
@@ -336,9 +379,12 @@ export function createLotConfigHandlers(db: Db) {
     const status = typeof input.data.status === 'string' && input.data.status
       ? result.data.status
       : existing ? (existing.status as PreparedLotTransition['status']) : 'planned';
-    if (existing?.status === 'accepted' && (status !== 'accepted' || panelId !== existing.panel_id
-      || fromLotId !== existing.from_lot_id || toLotId !== existing.to_lot_id)) {
+    const changedPair = existing && (panelId !== existing.panel_id || fromLotId !== existing.from_lot_id || toLotId !== existing.to_lot_id);
+    if (existing?.status === 'accepted' && (status !== 'accepted' || changedPair)) {
       return { ok: false, error: { code: 'accepted-immutable', message: 'Hồ sơ đã áp dụng lô mới. Không thể đổi Panel QC, cặp lô hoặc trạng thái.' } };
+    }
+    if (status === 'accepted' && changedPair) {
+      return { ok: false, error: { code: 'transition-changed', message: 'Panel QC hoặc cặp lô đã thay đổi. Hãy lưu ở trạng thái Đang chạy song song và kiểm tra dữ liệu đúng lô trước khi chấp nhận.' } };
     }
     const dup = db.prepare('SELECT id FROM lot_transitions WHERE panel_id=? AND from_lot_id=? AND to_lot_id=? AND id!=?')
       .get(panelId, fromLotId, toLotId, input.id || '');
@@ -346,9 +392,24 @@ export function createLotConfigHandlers(db: Db) {
 
     const finalChanged = (status === 'accepted' || status === 'rejected') && (!existing || existing.status !== status);
     const criteria = input.data.criteria || [];
+    if (!Array.isArray(criteria)) return { ok: false, error: { code: 'invalid-criteria', message: 'Danh sách Mean/SD ứng viên không hợp lệ.' } };
     let parallelSummary = '';
 
+    // Yêu cầu bật hồ sơ khác có thể đến sau khi lô nguồn đã được thay thế.
+    if (status === 'active' && (fromLot.depleted || toLot.depleted)) {
+      const lot = fromLot.depleted ? fromLot : toLot;
+      return { ok: false, error: { code: 'depleted-lot', message: `Lô ${lot.lot_no} đã hết dùng. Hãy chọn lại lô trước khi chạy song song.` } };
+    }
+    // Kiểm tra cả lúc duyệt để chặn hồ sơ trùng đã có từ phiên bản cũ.
+    if (status === 'active' || (status === 'accepted' && existing?.status === 'active')) {
+      const conflict = parallelTransitionConflict(db, {
+        id: existing?.id || '', panel_id: panelId, from_lot_id: fromLotId, criteria_json: JSON.stringify(criteria),
+      });
+      if (conflict) return { ok: false, error: { code: 'parallel-conflict', message: conflict } };
+    }
+
     if (status === 'accepted' && finalChanged) {
+      if (toLot.depleted) return { ok: false, error: { code: 'depleted-lot', message: 'Lô mới đã hết dùng. Hãy chọn lại lô.' } };
       const panelTests = db.prepare(`SELECT t.id, t.name FROM tests t
         JOIN qc_panel_tests pt ON pt.test_id=t.id WHERE pt.panel_id=?
         ORDER BY pt.position, pt.rowid`).all(panelId) as { id: string; name: string }[];
@@ -359,17 +420,35 @@ export function createLotConfigHandlers(db: Db) {
       // Mean có thể bằng 0 hoặc âm (ví dụ Base excess); chỉ SD bắt buộc >0.
       // Mean chỉ cần là số hữu hạn (`Number.isFinite`), không kiểm
       // `mean > 0`. Điều kiện cũ làm hồ sơ hợp lệ không thể được chấp nhận.
-      const missing = rows.filter((row) => !criteria.some((c) => c.testId === row.t.id
-        && c.level === row.level!.level && Number.isFinite(Number(c.mean))
-        && Number.isFinite(Number(c.sd)) && Number(c.sd) > 0));
+      // Chỉ duyệt đúng tập xét nghiệm còn dùng lô cũ trong Panel hiện tại.
+      const eligible = new Set(rows.map(row => row.t.id));
+      const seen = new Set<string>();
+      for (const item of criteria) {
+        if (!item || !eligible.has(item.testId) || item.level !== fromLot.level || seen.has(item.testId)) {
+          return { ok: false, error: { code: 'stale-criteria', message: 'Danh sách ứng viên trùng hoặc không còn khớp với Panel và lô cũ. Hãy mở lại hồ sơ để đối chiếu.' } };
+        }
+        if (!Number.isFinite(item.mean) || !Number.isFinite(item.sd) || item.sd <= 0) continue;
+        const checked = validateTestLevel(item);
+        if (!checked.ok) return { ok: false, error: { code: checked.code, message: checked.message } };
+        seen.add(item.testId);
+      }
+      const missing = rows.filter(row => !seen.has(row.t.id));
       if (missing.length) {
         return { ok: false, error: { code: 'missing-target', message: `Chưa thể chấp nhận lô mới: ${missing.map((row) => row.t.name).join(', ')} chưa có Mean/SD hợp lệ cho lô ${toLot.lot_no}. Hãy điền đủ ở bảng Mean/SD phía trên rồi lưu lại.` } };
       }
+      if (criteria.length !== rows.length) return { ok: false, error: { code: 'invalid-criteria', message: 'Mỗi xét nghiệm chỉ được có một bộ Mean/SD hợp lệ.' } };
+      // Chuyển tiếp sẽ lưu trữ lô cũ cho toàn hệ thống, kể cả ngoài Panel này.
+      const otherTests = (db.prepare(`SELECT t.id, t.name, i.name AS machine FROM test_levels tl
+        JOIN tests t ON t.id=tl.test_id JOIN instruments i ON i.id=t.instrument_id
+        WHERE tl.qc_lot_id=?`).all(fromLotId) as { id: string; name: string; machine: string }[])
+        .filter(row => !eligible.has(row.id));
+      if (otherTests.length) return { ok: false, error: { code: 'shared-lot',
+        message: `Lô ${fromLot.lot_no} còn được dùng ngoài Panel bởi ${otherTests.map(row => row.name + ' (' + row.machine + ')').join(', ')}. Hãy kiểm tra các liên kết này trước khi chuyển lô.` } };
       // N12: đếm đúng các kết quả của cột song song ở Nhập QC, đánh giá theo
       // Mean/SD ứng viên đang lưu cùng lúc này.
       const parallelStats = rows.map((row) => {
-        const column = existing ? listParallelColumns(db, row.t.id, { transitionId: existing.id, criteria })
-          .find((item) => item.transitionId === existing.id && item.level === row.level!.level) : undefined;
+        const column = existing?.status === 'active' ? listParallelColumns(db, row.t.id, { transitionId: existing.id, criteria })
+          .find((item) => item.transitionId === existing.id && item.lotId === toLotId && item.level === row.level!.level) : undefined;
         const stats = parallelRunStats(column?.points || []);
         return { stats, text: parallelStatsText(`${row.t.name} M${row.level!.level}`, stats) };
       });
@@ -410,7 +489,7 @@ export function createLotConfigHandlers(db: Db) {
       const detail = `${panel.name}: ${fromLot.lot_no} → ${toLot.lot_no} · ${LOT_TRANSITION_STATUS_TEXT[status]}`;
       tx.audit(existing ? 'Sửa hồ sơ chuyển lô' : 'Thêm hồ sơ chuyển lô', detail, panel.name);
       if (cascade) tx.audit('Áp dụng chuyển tiếp lô', `${panel.name} · ${fromLot.lot_no} → ${toLot.lot_no} · ${criteria.length} xét nghiệm · Dữ liệu song song: ${parallelSummary}`, panel.name);
-      tx.changed(cascade ? ['lot_transitions', 'qc_lots', 'lot_groups', 'test_levels', 'tests'] : ['lot_transitions']);
+      tx.changed(cascade ? ['lot_transitions', 'qc_lots', 'lot_groups', 'test_levels', 'tests', 'planned_targets'] : ['lot_transitions']);
       return savedId;
     });
     if (!saved.ok) return saved;
@@ -422,7 +501,7 @@ export function createLotConfigHandlers(db: Db) {
    * — xoá thẳng sẽ để lại mức QC trỏ vào lô không còn tồn tại. Xoá được thì dọn luôn các hồ sơ chuyển lô còn dở dang trỏ tới nó. */
   const removeLot = writeCommand(db, 'removeLot', 'admin', (w, input: { id: unknown }): IpcResult<{ id: string }> => {
     const id = String(input.id || '');
-    const existing = db.prepare('SELECT id, lot_no FROM qc_lots WHERE id=?').get(id) as { id: string; lot_no: string } | undefined;
+    const existing = db.prepare('SELECT id, lot_no, level FROM qc_lots WHERE id=?').get(id) as { id: string; lot_no: string; level: number } | undefined;
     if (!existing) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy lô QC.' } };
     const usedByLevel = (db.prepare('SELECT COUNT(*) as c FROM test_levels WHERE qc_lot_id=?').get(id) as { c: number }).c;
     if (usedByLevel) {
@@ -431,6 +510,9 @@ export function createLotConfigHandlers(db: Db) {
     const accepted = (db.prepare("SELECT COUNT(*) as c FROM lot_transitions WHERE (from_lot_id=? OR to_lot_id=?) AND status='accepted'").get(id, id) as { c: number }).c;
     if (accepted) {
       return { ok: false, error: { code: 'used-by-accepted-transition', message: 'Lô QC này có hồ sơ chuyển tiếp đã kết luận (đã áp vào cấu hình/Mean-SD). Không thể xoá lô trực tiếp — nếu thực sự cần, hãy xử lý hồ sơ chuyển tiếp đó trước.' } };
+    }
+    if (hasLotPoints(existing.level, existing.lot_no)) {
+      return { ok: false, error: { code: 'lot-has-points', message: 'Lô đã có điểm QC. Cần giữ lô để truy xuất lịch sử, kể cả khi điểm đã huỷ.' } };
     }
     try {
       w.commit((tx) => {
@@ -488,17 +570,32 @@ export function createLotConfigHandlers(db: Db) {
   });
 
 
-  const activateLotGroup = writeCommand(db, 'activateLotGroup', 'admin', (w, input: { id: unknown }): IpcResult<{ status: 'applied' | 'already-active' | 'unready'; applied: number; stoppedGroups: string[] }> => {
+  const activateLotGroup = writeCommand(db, 'activateLotGroup', 'admin', (w, input: ActivateLotGroupDraft): IpcResult<{ status: 'applied' | 'already-active' | 'unready'; applied: number; stoppedGroups: string[] }> => {
     const id = String(input.id || '');
-    const group = db.prepare('SELECT id, name FROM lot_groups WHERE id=?').get(id) as { id: string; name: string } | undefined;
+    const group = db.prepare('SELECT id, name, active FROM lot_groups WHERE id=?').get(id) as { id: string; name: string; active: number } | undefined;
     if (!group) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy nhóm lô QC.' } };
-    const lots = db.prepare('SELECT id, lot_no, level, opened FROM qc_lots WHERE group_id=?').all(id) as
+    if (!group.active) return { ok: false, error: { code: 'archived-group', message: 'Không thể kích hoạt nhóm đã lưu trữ.' } };
+    const available = db.prepare('SELECT id, lot_no, level, opened FROM qc_lots WHERE group_id=? AND depleted=0').all(id) as
       { id: string; lot_no: string; level: number; opened: string }[];
-    if (!lots.length) return { ok: false, error: { code: 'empty-group', message: 'Nhóm lô này chưa có lô QC nào.' } };
-
-    const candidates = activationCandidates(db, lots);
+    if (!available.length) return { ok: false, error: { code: 'empty-group', message: 'Nhóm này không có lô QC còn sử dụng.' } };
+    const selection = input.selectedLotIds;
+    const lots = Array.isArray(selection) ? available.filter(lot => selection.includes(lot.id)) : available;
+    if (selection !== undefined && (!Array.isArray(selection) || lots.length !== selection.length
+      || lots.length !== new Set(lots.map(lot => lot.level)).size
+      || lots.length !== new Set(available.map(lot => lot.level)).size)) {
+      return { ok: false, error: { code: 'invalid-selection', message: 'Hãy chọn lại đúng một lô còn dùng cho mỗi mức QC trong nhóm.' } };
+    }
+    const candidates = activationCandidates(db, lots, input.plannedOnly === true);
+    const destinations = new Set<string>();
+    for (const candidate of candidates) {
+      if (destinations.has(candidate.levelId)) {
+        return { ok: false, error: { code: 'ambiguous-target', message: `Một xét nghiệm có nhiều lô đích ở Mức ${candidate.level}. Hãy chọn một lô trước khi kích hoạt.` } };
+      }
+      destinations.add(candidate.levelId);
+    }
 
     if (!candidates.length) {
+      if (input.plannedOnly) return { ok: false, error: { code: 'unready', message: 'Các lô đã chọn không có Mean/SD dự kiến cần áp dụng.' } };
       // Không có gì mới để áp: nếu nhóm đang thực sự được dùng (có mức nào
       // trỏ vào lô của nó) thì chỉ cần gỡ nhãn "đã dừng".
       if (!lotGroupInUse(lots.map(lot => lot.id))) {

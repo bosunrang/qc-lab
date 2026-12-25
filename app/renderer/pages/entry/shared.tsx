@@ -54,7 +54,7 @@ export function formatQcValue(val: number, decimals: number): string {
  * cùng một điểm hiện "Z = +3,80s · Đạt" — Z nói theo dải mới còn kết luận
  * vẫn theo dải cũ. */
 export function zText(point: QcPointView, level: { mean: number | null; sd: number | null }): string {
-  if ('chartZ' in point && point.chartZ === null) return '—';
+  if ('chartZ' in point) return typeof point.chartZ === 'number' ? qcZText(point.chartZ, 's') : '—';
   const z = pointZ({ val: point.val, qcMean: point.qc_mean, qcSd: point.qc_sd }, level.mean, level.sd);
   return qcZText(z, 's');
 }

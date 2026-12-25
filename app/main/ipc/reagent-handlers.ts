@@ -4,7 +4,7 @@ import {
   validateReagentMetadata, prepareReagentRows, DEFAULT_REAGENT_NAME, cleanQuickValueType, addQuickValue, DEFAULT_SAMPLE_TYPES,
   type ReagentMetadataInput, type QuickValueType,
 } from '../domain/reagent-validation';
-import { calculateReagentComparison, RC_MIN_PAIRS, type ReagentComparisonResult } from '../domain/reagent-stats';
+import { calculateReagentComparison, reagentFiniteCell, RC_MIN_PAIRS, type ReagentComparisonResult } from '../domain/reagent-stats';
 import { type IpcResult } from './shared';
 import { sha256Hex } from '../domain/sha256';
 import { checkEditVersion, writeCommand } from './write-command';
@@ -38,9 +38,9 @@ function toView(row: ReagentComparisonRow): ReagentComparisonView {
   const rows = prepareReagentRows(rawRows);
   const result = calculateReagentComparison({
     rows,
-    test: { biasTarget: row.bias_target ?? 6, alpha: row.alpha ?? 0.05, coverageConfirmed: !!row.coverage_confirmed },
+    test: { biasTarget: row.bias_target ?? 6, alpha: row.alpha ?? 0.05, coverageConfirmed: row.coverage_confirmed === 1 },
   }, RC_MIN_PAIRS);
-  return { ...row, edit_version: comparisonVersion(row), rows, result };
+  return { ...row, coverage_confirmed: row.coverage_confirmed === 1 ? 1 : 0, edit_version: comparisonVersion(row), rows, result };
 }
 
 export function createReagentHandlers(db: Db) {
@@ -79,7 +79,7 @@ export function createReagentHandlers(db: Db) {
       reagent: existing.reagent, lotOld: existing.lot_old, lotNew: existing.lot_new, date: existing.date,
       operator: existing.operator, sampleType: existing.sample_type, unit: existing.unit,
       biasTarget: existing.bias_target ?? 6, alpha: existing.alpha ?? 0.05,
-      coverageConfirmed: !!existing.coverage_confirmed,
+      coverageConfirmed: existing.coverage_confirmed === 1,
     });
     if (!validation.ok) return validation;
     const meta = validation.data;
@@ -107,8 +107,8 @@ export function createReagentHandlers(db: Db) {
     const existing = db.prepare('SELECT * FROM reagent_tests WHERE id=?').get(id) as ReagentComparisonRow | undefined;
     if (!existing) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy phép so sánh.' } };
     // Chỉ khôi phục dữ liệu cũ khi đọc. Gói ghi sai không được thay cả bảng bằng năm dòng trắng.
-    if (!Array.isArray(payload.rows) || payload.rows.some(row => !Array.isArray(row) || row.length !== 2
-      || row.some(value => typeof value !== 'string' || (value !== '' && (!value.trim() || !Number.isFinite(Number(value))))))) {
+    if (!Array.isArray(payload.rows) || !payload.rows.length || payload.rows.some(row => !Array.isArray(row) || row.length !== 2
+      || row.some(value => typeof value !== 'string' || (value !== '' && reagentFiniteCell(value) === null)))) {
       return { ok: false, error: { code: 'invalid-rows', message: 'Mỗi mẫu cần hai ô kết quả dạng số hoặc để trống.' } };
     }
     const rows = prepareReagentRows(payload.rows);
@@ -130,6 +130,7 @@ export function createReagentHandlers(db: Db) {
     const count = (db.prepare('SELECT COUNT(*) as c FROM reagent_tests').get() as { c: number }).c;
     if (count <= 1) return { ok: false, error: { code: 'last-comparison', message: 'Phải giữ lại ít nhất 1 phép so sánh.' } };
     w.commit((tx) => {
+      checkComparison(id, objectInput(input).expectedVersion);
       db.prepare('DELETE FROM reagent_tests WHERE id=?').run(id);
       tx.audit('Xoá phép so sánh hoá chất', `Xoá "${existing.reagent}"`, existing.reagent);
       tx.changed(['reagent_tests']);
@@ -183,6 +184,7 @@ export function createReagentHandlers(db: Db) {
     const items = readQuickList(type);
     const index = Number(payload.index);
     if (!Number.isInteger(index) || index < 0 || index >= items.length) return { ok: false, error: { code: 'invalid-index', message: 'Không tìm thấy giá trị cần xoá.' } };
+    if (payload.value !== items[index]) return { ok: false, error: { code: 'stale', message: 'Danh sách đã thay đổi. Hãy mở lại và chọn đúng giá trị cần xoá.' } };
     const [removed] = items.splice(index, 1);
     w.commit((tx) => {
       writeQuickList(type, items);

@@ -57,6 +57,7 @@ export function prepareFiles(files: readonly ImportFile[], instruments: readonly
       ...(report.samplePerFile ? { sample: sample.trim() } : {}),
     })),
     errors: withoutYearNotice(report.errors), warnings: withoutYearNotice(report.warnings), files: report.files,
+    reportDateFromFile: report.reportDateFromFile,
   }));
   const groups = groupEqaSources(sources);
   const duplicateInstrument = groups.some(group => hasDuplicateSample(group.indices, sources));

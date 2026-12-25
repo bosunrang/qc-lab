@@ -10,6 +10,32 @@ import { cloudBackupData } from '../domain/cloud-backup';
 
 export interface FirebasePayload { _format: 'qclab-firebase'; _ts: number; _client: string; backup: BackupEnvelope; }
 
+/** RTDB có thể lược bỏ null và mảng rỗng. Lưu nguyên JSON theo từng khối
+ * nhỏ hơn giới hạn một chuỗi, không để RTDB diễn giải từng cột SQLite. */
+export function encodeFirebasePayload(payload: FirebasePayload): string {
+  const json = JSON.stringify(payload.backup);
+  const chunks: string[] = [];
+  for (let start = 0; start < json.length;) {
+    let end = Math.min(start + 1024 * 1024, json.length);
+    // Không cắt đôi một ký tự Unicode nằm đúng ranh giới hai khối.
+    if (end < json.length && /[\ud800-\udbff]/.test(json[end - 1])) end--;
+    chunks.push(json.slice(start, end));
+    start = end;
+  }
+  return JSON.stringify({ _format: payload._format, _ts: payload._ts, _client: payload._client, _version: 2, chunks });
+}
+
+export function decodeFirebasePayload(value: unknown): unknown {
+  const row = value as { _format?: unknown; _version?: unknown; chunks?: unknown };
+  if (row?._format !== 'qclab-firebase' || row._version === undefined) return value;
+  if (row._version !== 2 || !Array.isArray(row.chunks) || !row.chunks.every(chunk => typeof chunk === 'string')) return {};
+  try {
+    const { chunks, ...header } = row;
+    return { ...header, backup: JSON.parse(chunks.join('')) };
+  }
+  catch { return {}; }
+}
+
 /** Giới hạn cỡ MỘT lần ghi qua REST của Firebase Realtime Database. */
 export const FIREBASE_MAX_WRITE_BYTES = 256 * 1024 * 1024;
 /** Vượt tỉ lệ này thì cảnh báo trước khi chạm giới hạn. */
@@ -35,6 +61,7 @@ export interface PushRequest {
   dbPath: string;
   /** URL ghi của RTDB (đã kèm token), do main dựng; `null` = chỉ dựng và đo. */
   uploadUrl: string | null;
+  ifMatch?: string;
 }
 export type PushResponse =
   | { ok: true; bytes: number; ts: number; checksum: string; ratio: number }

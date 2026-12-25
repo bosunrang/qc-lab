@@ -17,7 +17,7 @@ function detailRow(row: QcMonthlyReviewRow) {
   const mean = decimal(row.decimal_places);
   return {
     values: [
-      row.instrument_name, row.test_name, `M${row.level}`, (row.lot || '—') + (row.target_changed ? ' · Đã đổi đích' : ''), row.n, row.accepted, row.rejected,
+      row.instrument_name, row.unit ? `${row.test_name} (${row.unit})` : row.test_name, `M${row.level}`, (row.lot || '—') + (row.target_changed ? ' · Đã đổi đích' : ''), row.n, row.accepted, row.rejected,
       numeric(row.mean), numeric(row.sd), numeric(row.cv), numeric(row.target_mean), numeric(row.target_cv),
       numeric(row.shift_sd), numeric(row.bias_pct), row.voided,
     ],
@@ -42,7 +42,7 @@ export async function buildMonthlyReviewWorkbook({ data, identity, signature }: 
   if (!identity) note(MISSING_REVIEW_IDENTITY);
   if (data.open_items) note('Việc còn tồn: ' + data.open_items);
 
-  if ((data.pending_runs?.length ?? 0) > 5) {
+  if ((data.pending_runs?.length ?? 0) > 0) {
     note('Lần chạy chưa lập hồ sơ tại thời điểm xem xét');
     for (const line of pendingRunDetails(data)) note(line);
   }
@@ -76,7 +76,7 @@ export async function buildMonthlyReviewWorkbook({ data, identity, signature }: 
   if (data.missingMachineDetails) emptySection(appendix, MISSING_MACHINE_DETAILS);
   else if (data.nce.length) {
     table(appendix, ['Hồ sơ', 'Xét nghiệm', 'Loại sai số', 'Trạng thái'], data.nce.map(row => ({
-      values: [row.nce_id, row.test_name, row.error_class || '—', nceStatusText(row.status)],
+      values: [row.nce_id, [row.instrument_name, row.test_name].filter(Boolean).join(' · '), row.error_class || '—', nceStatusText(row.status)],
     })), 24, [1, 3, 9, 12]);
   } else emptySection(appendix, NO_REVIEW_NCE);
 

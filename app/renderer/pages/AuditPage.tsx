@@ -15,8 +15,7 @@ import { MoreActions } from '../components/MoreActions';
 import { SpreadsheetIcon } from '../components/BtnIcons';
 import { TableTitle } from '../components/TableTitle';
 import { useBusinessDay } from '../lib/useBusinessDay';
-import { roleLabel } from '../lib/permissions';
-import { auditActionLabel, formatAuditDateTimeVN, formatAuditDetailVN } from '../../main/domain/audit-format';
+import { auditActionLabel, auditActorKey, auditActorLabels, auditRoleLabel, formatAuditDateTimeVN, formatAuditDetailVN } from '../../main/domain/audit-format';
 import { auditSizeWarning, updateAuditDateRange } from '../../main/domain/audit-filter';
 import type { ActivityArchivePreview } from '../../shared/qc-api';
 import { downloadCsv, matchesArchivedCsv } from '../lib/export';
@@ -25,9 +24,9 @@ import { AsyncButton } from '../components/AsyncButton';
 const AUTO_VERIFY_MAX = 5000;
 
 export function AuditPage() {
-  const { result, revision, error, query, actors, actorKey, period, from, to, load, setQuery, setActor,
+  const { result, revision, error, filtering, query, actors, actorKey, period, from, to, load, setQuery, setActor,
     setRange, setPage, clearFilters, exportCsv, verifyChainNow } = useAuditStore(useShallow(s => ({
-      result: s.result, revision: s.revision, error: s.error, query: s.query, actors: s.actors, actorKey: s.actorKey,
+      result: s.result, revision: s.revision, error: s.error, filtering: s.filtering, query: s.query, actors: s.actors, actorKey: s.actorKey,
       period: s.period, from: s.from, to: s.to, load: s.load, setQuery: s.setQuery,
       setActor: s.setActor, setRange: s.setRange, setPage: s.setPage,
       clearFilters: s.clearFilters, exportCsv: s.exportCsv, verifyChainNow: s.verifyChainNow,
@@ -103,6 +102,7 @@ export function AuditPage() {
   }
 
   const hasFilter = !!(query || actorKey || period !== 'all');
+  const { labels, codes } = auditActorLabels(actors);
   const sizeWarning = auditSizeWarning(result.total);
   const warning = chain && !chain.ok
     ? `Nhật ký có dấu hiệu bị sửa ở dòng thứ ${chain.brokenIndex + 1}. ${chain.reason}`
@@ -137,7 +137,7 @@ export function AuditPage() {
               <option value="">Tất cả người dùng</option>
               {actorKey && !actors.some(a => a.actor_key === actorKey) && <option value={actorKey}>Người dùng ngoài danh sách</option>}
               {actors.map(a => <option key={a.actor_key} value={a.actor_key}>
-                {a.user || a.username || 'Hệ thống'}{a.username && a.user ? ' · @' + a.username : ''}
+                {labels.get(a.actor_key)}
               </option>)}
             </select>
             <input className="search-input" type="search" aria-label="Tìm trong nhật ký hoạt động"
@@ -151,26 +151,28 @@ export function AuditPage() {
               icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M3 4h18v5H3zM5 9v11h14V9m-10 4h6" /></svg> },
           ]} />
         </div>
-        <div className="audit-table-wrap" ref={tableWrap}>
+        <div className="audit-table-wrap" ref={tableWrap} aria-busy={filtering}>
           <table className="audit-table">
             <thead><tr><th scope="col">Thời gian</th><th scope="col">Người dùng</th><th scope="col">Hành động</th><th scope="col">Đối tượng</th><th scope="col">Chi tiết</th></tr></thead>
             <tbody>
-              {result.rows.map(a => (
+              {!filtering && result.rows.map(a => (
                 <tr key={a.id}>
                   <td><div className="audit-time-cell"><span className="audit-seq">#{a.seq}</span><span className="audit-time">{formatAuditDateTimeVN(a.ts)}</span></div></td>
-                  <td><b>{a.user || a.username || 'Hệ thống'}</b><div className="hint">{roleLabel(a.role)}{a.username ? ` · @${a.username}` : ''}</div></td>
+                  <td><b>{a.user || a.username || 'Hệ thống'}</b><div className="hint">{auditRoleLabel(a)}{a.username ? ` · @${a.username}` : ''}</div>
+                    {codes.has(auditActorKey(a)) && <div className="hint">{codes.get(auditActorKey(a))}</div>}</td>
                   <td><span className="pill">{auditActionLabel(a.type)}</span></td>
                   <td title={result.targetLabels?.[a.id] ? a.target : undefined}>{result.targetLabels?.[a.id] || a.target || <span className="hint">—</span>}</td>
-                  <td className="audit-detail">{a.detail ? formatAuditDetailVN(a.detail) : <span className="hint">—</span>}</td>
+                  <td className="audit-detail">{a.detail ? formatAuditDetailVN(a.detail, a.type) : <span className="hint">—</span>}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {!error && !result.rows.length && <EmptyState title={hasFilter ? 'Không có dữ liệu phù hợp' : 'Chưa có hoạt động'}>
+          {filtering && <div className="hint" role="status">Đang lọc nhật ký…</div>}
+          {!filtering && !error && !result.rows.length && <EmptyState title={hasFilter ? 'Không có dữ liệu phù hợp' : 'Chưa có hoạt động'}>
             {hasFilter ? 'Thử xoá bộ lọc hoặc chọn khoảng ngày khác.' : 'Các thao tác được ghi nhận sẽ xuất hiện tại đây.'}
           </EmptyState>}
         </div>
-        <Pagination footer page={result.page} pageCount={result.pageCount} from={result.resultFrom} to={result.resultTo}
+        {!filtering && <Pagination footer page={result.page} pageCount={result.pageCount} from={result.resultFrom} to={result.resultTo}
           total={result.filteredCount} unit="dòng" label="Phân trang nhật ký" onPageChange={setPage}
           footerContent={!error && (
             <span className="audit-integrity-status" role="status">
@@ -183,7 +185,7 @@ export function AuditPage() {
               {!!result.total && !checking && (warning || (!chain && result.total > AUTO_VERIFY_MAX)) &&
                 <button type="button" className="btn ghost sm" onClick={verify}>Kiểm tra chuỗi hash</button>}
             </span>
-          )} />
+          )} />}
       </section>
     </div>
     {archiving && <ArchiveModal onClose={() => setArchiving(false)} />}

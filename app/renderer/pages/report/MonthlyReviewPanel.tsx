@@ -55,7 +55,7 @@ function MonthlyReviewFollowup({ review }: { review: QcMonthlyReview }) {
       {nce.length > 0 && hasPending && <h3 className="monthly-review-followup-title">Hồ sơ NCE đã lập</h3>}
       {nce.length > 0 && <ul className="monthly-review-nce-list">
         {nce.map((row) => <li key={row.nce_id}>
-          <span>{row.nce_id}</span><span>{row.test_name}</span><span>{nceStatusText(row.status)}</span>
+          <span>{row.nce_id}</span><span>{[row.instrument_name, row.test_name].filter(Boolean).join(' · ')}</span><span>{nceStatusText(row.status)}</span>
         </li>)}
       </ul>}
     </div>
@@ -115,9 +115,10 @@ export function MonthlyReviewPanel({ thisMonth, ym, onChange, busy, setBusy }: {
       if (!active || !result.ok) return;
       const names = new Map<string, string>();
       let legacy = false;
-      for (const row of result.data.data.rows) {
+      const snapshot = result.data.data;
+      for (const row of [...snapshot.rows, ...snapshot.nce, ...(snapshot.pending_runs ?? []), ...(snapshot.machine_summaries ?? [])]) {
         if (row.instrument_id == null) legacy = true;
-        else names.set(row.instrument_id, row.instrument_name);
+        else names.set(row.instrument_id, row.instrument_name ?? '');
       }
       setHistory({ id: signatureId, names, legacy });
     }).catch(() => { /* Lệnh xuất đọc lại bản ký và báo lỗi nếu vẫn chưa đọc được. */ });
@@ -125,14 +126,15 @@ export function MonthlyReviewPanel({ thisMonth, ym, onChange, busy, setBusy }: {
   }, [ym, signatureId]);
   const signed = history?.id === signatureId ? history : undefined;
   const machines = useMemo(() => {
-    const names = new Map((shown?.rows ?? []).map(row => [row.instrument_id ?? row.instrument_name, row.instrument_name]));
+    const entries = [...(shown?.rows ?? []), ...(shown?.machine_summaries ?? [])];
+    const names = new Map(entries.map(row => [row.instrument_id ?? row.instrument_name, row.instrument_name]));
     for (const [id, name] of signed?.names ?? []) if (!names.has(id)) names.set(id, name);
     return [...names.entries()];
-  }, [shown?.rows, signed]);
+  }, [shown?.rows, shown?.machine_summaries, signed]);
   const machineIndex = machines.findIndex(([id]) => id === selectedMachine);
   const machine = machines[machineIndex]?.[1] ?? null;
   const visibleGroups = machine === null ? groups : groups.filter(group => (group.id ?? group.name) === selectedMachine);
-  const onlyHistorical = machine !== null && !visibleGroups.length;
+  const onlyHistorical = machine !== null && !visibleGroups.length && !shown?.machine_summaries?.some(item => item.instrument_id === selectedMachine);
   const unavailable = selectedMachine !== null && machine !== null && signed && (signed.legacy || !signed.names.has(selectedMachine));
 
   async function sign() {
@@ -166,7 +168,8 @@ export function MonthlyReviewPanel({ thisMonth, ym, onChange, busy, setBusy }: {
     } finally { setBusy(false); }
   }
 
-  const exportDisabled = !shown || reviewLoading || !!reviewError || busy || !!unavailable;
+  const missingSelection = selectedMachine !== null && machineIndex < 0;
+  const exportDisabled = !shown || reviewLoading || !!reviewError || busy || !!unavailable || missingSelection;
   async function exportReview(format: 'pdf' | 'xlsx') {
     if (!shown) return;
     setBusy(true);
@@ -217,13 +220,14 @@ export function MonthlyReviewPanel({ thisMonth, ym, onChange, busy, setBusy }: {
           <PeriodFields prefix="review" ym={ym} thisMonth={thisMonth} disabled={busy} onChange={onChange} />
           <div className="field monthly-review-machine-filter">
             <label htmlFor="review-machine">Máy xét nghiệm</label>
-            <select id="review-machine" disabled={busy || reviewLoading || !machines.length} value={machineIndex}
+            <select id="review-machine" disabled={busy || reviewLoading || (!machines.length && !missingSelection)} value={machineIndex}
               onChange={event => setSelectedMachine(machines[Number(event.target.value)]?.[0] ?? null)}>
-              <option value={-1}>Tất cả máy</option>
+              {missingSelection && <option value={-1} disabled>Chọn lại máy</option>}
+              <option value={missingSelection ? -2 : -1}>Tất cả máy</option>
               {machines.map(([id, name], index) => {
                 const old = signed?.names.get(id);
                 const suffix = old !== undefined && old !== name ? ' · Khi ký: ' + machineLabel(old)
-                  : old !== undefined && !groups.some(group => group.id === id) ? ' · Chỉ có trong bản ký' : '';
+                  : old !== undefined && !shown?.machine_summaries?.some(summary => summary.instrument_id === id) && !groups.some(group => group.id === id) ? ' · Chỉ có trong bản ký' : '';
                 return <option key={id} value={index}>{machineLabel(name)}{suffix}</option>;
               })}
             </select>
@@ -257,7 +261,7 @@ export function MonthlyReviewPanel({ thisMonth, ym, onChange, busy, setBusy }: {
           {unavailable && <p className="hint" role="status">{signed?.legacy ? 'Bản ký cũ chưa lưu mã máy.' : 'Máy này không có trong lần ký đã chọn.'} Chọn Tất cả máy để xuất biên bản đã ký.</p>}
           {machine !== null && !unavailable && <p className="hint">PDF và Excel chỉ gồm máy đã chọn. Danh sách NCE trên màn hình và chữ ký áp dụng cho tất cả máy trong tháng.</p>}
           {latest && <p className="hint">Bảng bên dưới hiển thị số liệu hiện tại. PDF và Excel dùng nội dung của lần ký được chọn.</p>}
-          {latest && shown.signature_stale && <p className="monthly-review-stale" role="alert">Số liệu đã đổi sau lần ký cuối. Cần ký lại trước khi khoá kỳ.</p>}
+          {latest && shown.signature_stale && <p className="monthly-review-stale" role="alert">Số liệu đã đổi hoặc bản ký cuối không đọc được. Cần ký lại trước khi khoá kỳ.</p>}
           {onlyHistorical ? <p className="hint">Máy chỉ có số liệu trong bản ký đã chọn. Bạn có thể in hoặc xuất Excel để xem.</p>
             : <MonthlyReviewTable key={JSON.stringify([ym, selectedMachine])} ym={ym} machines={visibleGroups} />}
           <MonthlyReviewFollowup key={ym} review={shown} />

@@ -70,6 +70,11 @@ test('xuất bản sao lưu, xoá dữ liệu thử và phục hồi từ bản 
       };
     }, backupPath);
     await openPage(page, 'Cài đặt & Kết nối');
+    // KN15 · Giữ phiên qua nhiều lần thay dữ liệu, kiểm tra chính ô có thể lưu.
+    const lab = page.locator('#labName');
+    await lab.fill('Đơn vị trong bản sao');
+    await page.getByRole('button', { name: 'Lưu thông tin', exact: true }).click();
+    await page.getByText('Đã lưu cài đặt.', { exact: true }).waitFor();
 
     // Huỷ hộp thoại lưu: không có tệp, không có thông báo.
     await app.evaluate(() => { globalThis.__cancelNext = true; });
@@ -85,21 +90,27 @@ test('xuất bản sao lưu, xoá dữ liệu thử và phục hồi từ bản 
     const { save } = await app.evaluate(() => globalThis.__dialogs);
     assert.match(save.at(-1), /^qclab-backup-\d{4}-\d{2}-\d{2}\.sqlite$/, 'tên gợi ý của hộp thoại lưu');
 
+    await lab.fill('Nháp sắp bỏ');
     await page.getByRole('button', { name: 'Xoá sạch dữ liệu' }).click();
+    await page.getByText(/bỏ các thay đổi chưa lưu/).waitFor();
     await confirmIn(page, 'Xoá sạch dữ liệu thử', 'Xoá sạch');
     await reauth(page);
     const reset = await closeInfo(page, 'Đã xoá');
     const resetSnapshot = reset.match(/Bản sao lưu trước khi xoá: (.+)$/m)?.[1].trim();
     assert.ok(resetSnapshot && existsSync(resetSnapshot), 'main chốt bản an toàn trước khi xoá');
     assert.deepEqual(await testNames(page), [], 'xét nghiệm đã bị xoá');
+    assert.equal(await lab.inputValue(), '');
 
     const restoreSnapshot = await restoreFrom(app, page, resetSnapshot);
+    assert.equal(await lab.inputValue(), 'Đơn vị trong bản sao');
     assert.deepEqual(await testNames(page), [testName], 'phục hồi bản an toàn trước khi xoá lấy lại đúng dữ liệu gốc');
 
     await restoreFrom(app, page, restoreSnapshot);
+    assert.equal(await lab.inputValue(), '');
     assert.deepEqual(await testNames(page), [], 'bản an toàn trước khi phục hồi giữ đúng trạng thái sau khi xoá');
 
     await restoreFrom(app, page, backupPath);
+    assert.equal(await lab.inputValue(), 'Đơn vị trong bản sao');
     assert.deepEqual(await testNames(page), [testName], 'bản xuất tay vẫn phục hồi được dữ liệu');
 
     // Phiên vẫn dùng được sau phục hồi: mở trang khác không lỗi.

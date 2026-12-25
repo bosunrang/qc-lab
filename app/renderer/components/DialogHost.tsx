@@ -49,7 +49,13 @@ export function DialogHost() {
     }}>
       <div className={`modal confirm-modal${dialog.kind === 'info' ? ' info-modal' : ''}`} data-icon={icon}
         ref={boxRef} role={icon === 'error' || qc ? 'alertdialog' : 'dialog'} aria-modal="true"
-        aria-labelledby="dialog-title" aria-describedby={qc ? 'dialog-message dialog-qc' : 'dialog-message'} tabIndex={-1}>
+        aria-labelledby="dialog-title" aria-describedby={qc ? 'dialog-message dialog-qc' : 'dialog-message'} tabIndex={-1}
+        onKeyDown={e => {
+          // Sau khi bấm vào nội dung thông báo, chính khung có thể nhận phím thay cho nút.
+          if (dialog.kind !== 'info' || e.target !== e.currentTarget || e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+          e.preventDefault();
+          closeDialog();
+        }}>
         <div className="confirm-modal-h">
           <button type="button" className="modal-close" aria-label="Đóng hộp thoại" onClick={closeDialog}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19" /></svg>
@@ -78,7 +84,7 @@ function Actions({ children }: { children: ReactNode }) {
 function DialogControls({ dialog }: { dialog: OpenDialog }) {
   switch (dialog.kind) {
     case 'info':
-      return <Actions><button type="button" className="btn teal" onClick={closeDialog}>Đã hiểu</button></Actions>;
+      return <Actions><button type="button" className="btn teal" autoFocus onClick={closeDialog}>Đã hiểu</button></Actions>;
     case 'confirm': {
       const { confirmLabel = 'Xác nhận', cancelLabel, cancelAsBack, danger = true, qcWarning } = dialog.opts;
       const accept = () => dialog.resolve(true);
@@ -164,7 +170,7 @@ function ReauthForm({ onResolve }: { onResolve: (ok: boolean) => void }) {
   return (
     <>
       <p className="dialog-hint">Tài khoản: <strong>{accountLabel}</strong></p>
-      <form className="dialog-field" onSubmit={(e) => { e.preventDefault(); if (!busy) submit(); }}>
+      <form id="reauth-form" className="dialog-field" onSubmit={(e) => { e.preventDefault(); if (!busy) submit(); }}>
         {/* Giữ ô tên đăng nhập để trình duyệt không tự điền vào ô tìm kiếm phía sau.
          * Ẩn phần bao để chiều rộng mặc định của input không làm tràn hộp thoại. */}
         <span className="sr-only" aria-hidden="true">
@@ -182,7 +188,7 @@ function ReauthForm({ onResolve }: { onResolve: (ok: boolean) => void }) {
       </form>
       <Actions>
         <button type="button" className="btn ghost" onClick={closeDialog}>Huỷ</button>
-        <button type="button" className="btn teal" disabled={busy} onClick={submit}>Xác thực</button>
+        <button type="submit" form="reauth-form" className="btn teal" disabled={busy}>Xác thực</button>
       </Actions>
     </>
   );

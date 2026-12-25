@@ -14,6 +14,7 @@ let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 interface AuditState {
   result: ActivityPage;
+  filtering: boolean;
   revision: number;
   /** Thông báo khi main từ chối đọc nhật ký (vai trò không phải quản trị).
    * Giữ ở store thay vì nuốt lỗi: trang phải NÓI RA vì sao bảng trống, không
@@ -40,6 +41,7 @@ interface AuditState {
 
 export const useAuditStore = create<AuditState>((set, get) => ({
   result: EMPTY_PAGE,
+  filtering: false,
   revision: 0,
   error: '',
   query: '',
@@ -60,31 +62,31 @@ export const useAuditStore = create<AuditState>((set, get) => ({
       if (epoch !== loadEpoch) return;
       if (!result.ok) {
         refreshActors = true;
-        set({ result: EMPTY_PAGE, actors: [], error: result.error.message });
+        set({ result: EMPTY_PAGE, filtering: false, actors: [], error: result.error.message });
         return;
       }
       const { actors, ...data } = result.data;
       const revision = get().revision + (refreshActors ? 1 : 0);
       refreshActors = false;
-      set({ result: data, revision, actors: actors ?? get().actors, page: data.page, error: '' });
+      set({ result: data, filtering: false, revision, actors: actors ?? get().actors, page: data.page, error: '' });
     } catch {
       if (epoch !== loadEpoch) return;
       refreshActors = true;
-      set({ result: EMPTY_PAGE, actors: [], error: 'Không tải được nhật ký hoạt động.' });
+      set({ result: EMPTY_PAGE, filtering: false, actors: [], error: 'Không tải được nhật ký hoạt động.' });
     }
   },
   setQuery: (query) => {
     // Tránh quét toàn bộ nhật ký theo từng phím và bỏ kết quả cũ ngay khi đổi từ khoá.
     ++loadEpoch;
     clearTimeout(searchTimer);
-    set({ query, page: 1 });
+    set({ query, page: 1, filtering: true, result: { ...EMPTY_PAGE, total: get().result.total }, error: '' });
     if (query) searchTimer = setTimeout(() => get().load(), 220);
     else void get().load();
   },
-  setActor: (actorKey) => { set({ actorKey, page: 1 }); get().load(); },
-  setRange: (period, from, to) => { set({ period, from, to, page: 1 }); get().load(); },
-  setPage: (page) => { set({ page }); get().load(); },
-  clearFilters: () => { set({ query: '', actorKey: '', period: 'all', from: '', to: '', page: 1 }); get().load(); },
+  setActor: (actorKey) => { set({ actorKey, page: 1, filtering: true }); void get().load(); },
+  setRange: (period, from, to) => { set({ period, from, to, page: 1, filtering: true }); void get().load(); },
+  setPage: (page) => { set({ page, filtering: true }); void get().load(); },
+  clearFilters: () => { set({ query: '', actorKey: '', period: 'all', from: '', to: '', page: 1, filtering: true }); void get().load(); },
   // Bản CSV nghiệp vụ là toàn bộ chuỗi audit, không theo bộ lọc đang xem.
   exportCsv: () => window.qcApi.exportActivityCsv({}),
   previewArchive: (months) => window.qcApi.previewArchiveActivity({ data: { months } }),

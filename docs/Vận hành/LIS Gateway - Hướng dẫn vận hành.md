@@ -168,6 +168,8 @@ hình trước khi thử lại. Phần tự đọc/gửi lại từ LIS thuộc 
 |---|---|---|
 | `GET /health` | Tất cả | `{ok:true,mode:"gateway",version:1}` |
 | `GET /api/v1/qc-results?status=pending&limit=500` | app/admin | `{items:[...],nextCursor:null hoặc UUID}` |
+| `POST /api/v1/qc-results/reserve` | app/admin | `{messageId, mappingVersion, owner}` giữ bản tin trước khi ghi |
+| `POST /api/v1/qc-results/release` | app/admin | `{messageId, mappingVersion, owner}` trả lại khi chưa ghi |
 | `POST /api/v1/qc-results/decide` | app/admin | `{messageId:"UUID",status:"imported hoặc rejected",by:"Tên người dùng",note:"Tuỳ chọn"}` |
 | `GET /api/v1/status` | app/admin | Số bản tin theo trạng thái và số ánh xạ |
 | `GET /api/v1/mappings` | admin | Danh sách ánh xạ |
@@ -188,11 +190,24 @@ Nên Bỏ định kỳ các bản tin không dùng để hàng chờ không phì
 Trường `by` của quyết định tối đa 200 ký tự, `note` tối đa 1000 ký tự, đều
 một dòng. QC Lab tự gộp khoảng trắng và cắt họ tên người dùng cho vừa giới hạn.
 
-Nhận/Bỏ là trạng thái cuối, không xoá cứng. Xác nhận lại cùng trạng thái
-trả 200; đổi từ imported sang rejected hoặc ngược lại trả 409. QC Lab ghi
-điểm và dấu vết trong cùng transaction trước khi xác nhận; nếu mất xác
-nhận, lần làm mới hàng chờ sẽ thử lại mà không tạo thêm điểm. Gateway vẫn
-chấp nhận xác nhận sau khi ánh xạ bị đổi/tắt để không kẹt dấu vết đã lưu.
+Nên nâng cấp Gateway và QC Lab cùng đợt. Nếu Gateway cũ thiếu
+`resolved.mappingVersion`, QC Lab cảnh báo trước khi nhận. Với bản cũ,
+chỉ xử lý hàng chờ trên một máy và giữ nguyên ánh xạ trong lúc nhận.
+Cơ chế giữ bản tin giữa nhiều máy cần cả hai bên đã cập nhật.
+
+Khi nhấn Nhận, QC Lab đọc lại bản tin và so với nguồn, kết quả và đích đã
+xem. Gateway giữ bản tin cho máy nhận theo `owner` và phiên bản ánh xạ.
+Trong thời gian giữ, máy khác không thể Bỏ hoặc nhận bản tin đó.
+QC Lab ghi điểm và biên nhận trong cùng giao dịch, sau đó gửi quyết định
+`imported` kèm `owner`, `mappingVersion`, `sourceId` và `sourceMessageId`.
+Gateway lưu đích theo phiên bản đã giữ kể cả khi ánh xạ đã đổi.
+
+Nếu mất kết nối, mở lại hàng chờ trên chính máy nhận rồi bấm Làm mới.
+Máy chưa ghi điểm sẽ trả bản tin để người dùng xem lại. Máy đã có biên
+nhận sẽ thử xác nhận lại theo từng nhóm, kể cả khi Gateway đã chuyển
+bản tin khỏi hàng chờ. Nếu được báo xung đột, đối chiếu mã bản tin,
+máy, xét nghiệm, mức và lô trước khi xử lý. Khi cần loại điểm đã lưu,
+dùng chức năng huỷ QC để giữ lịch sử. Nhận và Bỏ là trạng thái cuối.
 
 Mỗi thao tác ghi kiểm quyền, kiểm dữ liệu thuần, ghi transaction kèm nhật
 ký rồi thông báo thay đổi trong tiến trình. Lỗi ghi nhật ký rollback cả

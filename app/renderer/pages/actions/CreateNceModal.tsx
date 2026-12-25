@@ -18,7 +18,7 @@ import { canUserAccessPage } from '../../lib/permissions';
 import { withDeadline } from '../../lib/async-deadline';
 import { sendClientError } from '../../lib/unhandled-errors';
 import { useFormError } from '../../lib/useFormError';
-import { errorDialog } from '../../state/dialog-store';
+import { confirmDialog, errorDialog } from '../../state/dialog-store';
 import { NCE_PHASE_LABEL, NCE_SOURCE_LABEL } from '../../../main/domain/nce/labels';
 import type { EqaNceEvidence, NceConfigView, NceDossierView, NceQueueRowView, NceSource } from '../../../shared/qc-api';
 import { nceRunLabel } from '../../../main/domain/nce/presentation';
@@ -52,12 +52,19 @@ function IncidentSummary({ run, evidence }: { run: NceCreatePrefill | null; evid
   return <div className="nce-create-summary">
     <div className="nce-create-line"><strong>{run.testName}</strong><span className="tag rej">Bị loại</span></div>
     <p className="nce-meta">{machine && <>{machine} · </>}{nceRunLabel(run)}
-      {run.rejectedLevels.map(item => <span key={item.point_id}> · Mức {item.level} · Lô {item.lot || '—'}{item.rules.length > 0 && <> · Luật {item.rules.join(', ')}</>}</span>)}
+      {run.rejectedLevels.map(item => <span key={item.point_id}> · Mức {item.level} · Lô {item.lot || '—'}
+        {item.run_rejected_by?.length ? <> · Bổ sung do lần chạy bị loại ở mức {item.run_rejected_by.join(', ')}</>
+          : item.rules.length > 0 && <> · Luật {item.rules.join(', ')}</>}</span>)}
     </p>
   </div>;
 }
 
-export function CreateNceModal({ prefill, eqaPrefill, onClose, onCreated }: { prefill: NceCreatePrefill | null; eqaPrefill?: EqaNceEvidence; onClose: () => void; onCreated: (dossier: NceDossierView) => void }) {
+function describeEqa(e: EqaNceEvidence) {
+  return `${e.result.test_name} · ${e.result.instrument_name} · ${e.round.round}/${e.round.year} · Mẫu ${e.result.sample || '—'} · z=${e.result.z_official}. ${e.reasons.join('; ')}.`;
+}
+
+export function CreateNceModal({ prefill, eqaPrefill: originalEvidence, onClose, onCreated }: { prefill: NceCreatePrefill | null; eqaPrefill?: EqaNceEvidence; onClose: () => void; onCreated: (dossier: NceDossierView) => void }) {
+  const [eqaPrefill, setEqaPrefill] = useState(originalEvidence);
   const today = usePageDay();
   const { users, create, load } = useNceStore(useShallow((s) => ({ users: s.users, create: s.create, load: s.load })));
   const tests = useManageStore((s) => s.tests);
@@ -65,7 +72,7 @@ export function CreateNceModal({ prefill, eqaPrefill, onClose, onCreated }: { pr
   const [source, setSource] = useState<NceSource>(eqaPrefill ? 'eqa' : prefill ? 'iqc' : 'instrument');
   const [phase, setPhase] = useState<'pre' | 'exam' | 'post'>('exam');
   const [testId, setTestId] = useState(eqaPrefill?.result.test_id || prefill?.testId || '');
-  const [description, setDescription] = useState(eqaPrefill ? `${eqaPrefill.result.test_name} · ${eqaPrefill.result.instrument_name} · ${eqaPrefill.round.round}/${eqaPrefill.round.year} · Mẫu ${eqaPrefill.result.sample || '—'} · z=${eqaPrefill.result.z_official}. ${eqaPrefill.reasons.join('; ')}.` : prefill ? prefill.summary : '');
+  const [description, setDescription] = useState(eqaPrefill ? describeEqa(eqaPrefill) : prefill ? prefill.summary : '');
   const [eqaRunDate, setEqaRunDate] = useState(eqaPrefill?.run_date || '');
   const [correction, setCorrection] = useState('');
   const [hold, setHold] = useState<'' | 'yes' | 'no'>('');
@@ -112,6 +119,19 @@ export function CreateNceModal({ prefill, eqaPrefill, onClose, onCreated }: { pr
         description, correction, holdResults: hold === 'yes', detectedAt, ownerUserId, dueDate: dueDate || undefined,
       }), 30_000);
       if (!result.ok) {
+        if (result.error.code === 'eqa-stale' && eqaPrefill) {
+          try {
+            const fresh = await withDeadline(() => window.qcApi.getEqaCorrectiveEvidence({ resultId: eqaPrefill.result.id, runDate: eqaRunDate }), 30_000);
+            if (!fresh.reasons.length) { setOperationError('Kết quả này không còn tín hiệu cần điều tra. Kiểm tra lại hàng chờ.'); return; }
+            if (await confirmDialog(`${describeEqa(fresh)}\n\nKiểm tra lại mô tả trước khi lập hồ sơ. Các nội dung đã nhập được giữ lại.`,
+              { title: 'Căn cứ ngoại kiểm đã thay đổi', confirmLabel: 'Dùng căn cứ mới' })) {
+              setDescription(previous => previous.replace(describeEqa(eqaPrefill), describeEqa(fresh)));
+              setEqaPrefill(fresh);
+              setOperationError(`Đã cập nhật căn cứ. ${fresh.reasons.join('. ')}. Kiểm tra lại mô tả rồi bấm Lập hồ sơ.`);
+            }
+          } catch (error) { setOperationError(error instanceof Error ? error.message : result.error.message); }
+          return;
+        }
         if (result.error.code === 'internal-error') throw new Error(result.error.message);
         if (formError.handle(result.error)) return;
         await errorDialog(result.error.message, { title: 'Chưa lập được hồ sơ' });

@@ -122,7 +122,7 @@ function biasSource(level: SigmaLevelResult): string {
 }
 
 function designCells(level: SigmaLevelResult): [string, string, string] {
-  if (!level.sigma) return ['—', 'Chưa đủ CV/Bias/TEa', 'Chưa đánh giá'];
+  if (!level.sigma) return ['—', level.cvIssue ?? 'Chưa đủ CV/Bias/TEa', 'Chưa đánh giá'];
   if (!sigmaDesignEligible(level) || !level.qualityDesign) {
     return ['Chưa đưa gợi ý', designBlockedReason(level), 'Không dùng để đề xuất QC'];
   }

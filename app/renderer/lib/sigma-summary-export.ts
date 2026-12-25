@@ -50,6 +50,7 @@ export function teaText(period: SigmaPeriodView): string | number {
 }
 
 export function qcDesign(level: SigmaLevelResult | undefined): string {
+  if (level?.cvIssue) return level.targetMean === 0 ? 'Mean đích = 0' : 'Rà soát CV';
   return level?.qualityDesign ? `N=${level.qualityDesign.n}, R=${level.qualityDesign.r}` : '—';
 }
 

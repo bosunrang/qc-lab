@@ -1,0 +1,45 @@
+{
+  "pages": [
+    "dash",
+    "entry",
+    "westgard",
+    "sigma",
+    "inventory",
+    "reagent",
+    "eqa",
+    "actions",
+    "report",
+    "manage",
+    "users",
+    "audit",
+    "settings"
+  ],
+  "roles": {
+    "technician": 9,
+    "viewer": 8
+  },
+  "errors": [],
+  "totals": {
+    "points": 482,
+    "accepted": 480,
+    "rejected": 2,
+    "voided": 1,
+    "voided_rejected": 0,
+    "rejected_runs": 1,
+    "nce": 1,
+    "nce_open": 0
+  },
+  "audit": {
+    "ok": true,
+    "checked": 1015,
+    "unhashed": 0,
+    "brokenIndex": -1,
+    "reason": ""
+  },
+  "fixtureFetches": 1,
+  "checks": [
+    "Tách phiên và dữ liệu dù cả hai tài khoản trùng tên đăng nhập",
+    "Tải lại giữ điểm mới",
+    "Đăng xuất, tải lại và đăng nhập bằng mật khẩu mẫu"
+  ]
+}

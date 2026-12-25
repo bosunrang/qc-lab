@@ -19,11 +19,13 @@ import { preserveSigmaTeaHistory } from '../db/sigma-tea-history';
 import { selectSigmaEqaBias, resolveSigmaEqaWindow, SIGMA_EQA_EXCLUSION_LABEL, type SigmaEqaBiasSelection, type SigmaEqaSample } from '../domain/sigma-eqa-bias';
 import { createEqaHandlers } from './eqa-handlers';
 import { eqaNceSourceKey } from './eqa-corrective-reader';
+import { createEqaSourceLookup, repeatedEqaPdfResults } from '../domain/eqa/report-source';
 
 const PERIOD_RE = /^\d{4}-\d{2}$/;
 const TEA_SOURCES = new Set(['lab', 'eflm', 'clia', 'ricos']);
 
 export interface SigmaLevelInput {
+  replaceEqaWithManual?: boolean;
   refreshCohort?: boolean; cohortReviewed?: boolean; cohortFingerprint?: string;
   level: number; tea?: unknown; targetMean?: unknown; cv?: unknown; biasEqa?: unknown; eqaRounds?: unknown[]; uCref?: unknown; uCal?: unknown; muBiasMode?: 'include' | 'exclude';
   cvSource?: 'manual' | 'iqc-cohort'; cohortN?: unknown; sourceLot?: unknown; sourceStart?: unknown; sourceEnd?: unknown; cohortStatus?: unknown;
@@ -35,6 +37,7 @@ export interface SigmaPeriodInput { testId: unknown; period: unknown; tea?: unkn
 export interface SigmaEqaRound { lab: number; target: number; bias: number; eqaResultId?: string; label?: string }
 
 export interface SigmaLevelResult {
+  cvIssue?: string;
   eqaWindowMonths?: number;
   teaConversion?: SigmaLevelResultView['teaConversion'];
   muBiasMode?: 'include' | 'exclude'; cohortReviewed?: boolean; cohortReviewBy?: string; cohortReviewAt?: string; cohortStale?: boolean; teaCriterion?: string;
@@ -108,8 +111,8 @@ function readStoredLevels(raw: string): StoredLevel[] {
   return parsed.map((level) => {
     const normalized = normalizeEqaRounds(level.eqaRounds);
     const candidateTea = finiteNumber(level.tea, NaN);
-    const candidateTarget = finiteNumber(level.targetMean, NaN);
-    return { ...level, tea: Number.isFinite(candidateTea) && candidateTea > 0 ? candidateTea : null, targetMean: Number.isFinite(candidateTarget) && candidateTarget !== 0 ? candidateTarget : null, eqaRounds: normalized.ok ? normalized.rounds : [] };
+    const candidateTarget = level.targetMean == null || level.targetMean === '' ? NaN : finiteNumber(level.targetMean, NaN);
+    return { ...level, tea: Number.isFinite(candidateTea) && candidateTea > 0 ? candidateTea : null, targetMean: Number.isFinite(candidateTarget) ? candidateTarget : null, eqaRounds: normalized.ok ? normalized.rounds : [] };
   });
 }
 
@@ -136,7 +139,8 @@ function computeLevel(stored: StoredLevel, periodTea: number | null, resolveLeve
     resolvedBasis = basis;
     return basis.value;
   };
-  const tea = resolvePeriodTea(stored, periodTea, () => fromSource(resolveLevelTea), () => fromSource(resolveFallbackTea));
+  // Mean bằng 0 là nồng độ đã khai, không mượn TEa quy đổi ở mức khác.
+  const tea = resolvePeriodTea(stored, stored.targetMean === 0 ? null : periodTea, () => fromSource(resolveLevelTea), () => fromSource(resolveFallbackTea));
   // Metadata đi cùng chính bậc đã cung cấp TEa; snapshot không được mượn
   // Mean hiện hành để mô tả lại nồng độ lịch sử chưa từng được lưu.
   const usedBasis = stored.tea != null ? stored.teaBasis : resolvedBasis;
@@ -254,6 +258,9 @@ export function createSigmaHandlers(db: Db) {
       const hasWestgardReview = stored.some(s => s.cvSource === 'iqc-cohort'
         && typeof s.cohortFingerprint === 'string' && s.cohortFingerprint.startsWith(cohortFingerprintPrefix));
       const cohort = hasWestgardReview ? (cohortSource ??= readCohortSource(testId))(r.period) : undefined;
+      // Chỉ đối chiếu CV cũ khi còn đúng bộ điểm đã chốt. Không ghi lại hồ sơ
+      // và không đặt ngưỡng CV tối thiểu vì có thể có biến thiên thật rất nhỏ.
+      const checked = cohort && buildSigmaCohorts(cohort.points, r.period, stored.map(s => s.level), cohort.today, cohort.resolved);
       const chain = teaChain(teaResolver, r.tea_source);
       const levelCount = configuredCount || new Set(stored.map(level => level.level)).size;
       return { id: r.id, testId: r.test_id, period: r.period, revision: periodRevision(r),
@@ -272,9 +279,18 @@ export function createSigmaHandlers(db: Db) {
         if (s.cvSource === 'iqc-cohort') {
           const current = cohort?.fingerprint(s.level, s.sourceLot || '');
           result.cohortStale = current == null || s.cohortFingerprint !== current;
+          const source = !result.cohortStale && checked?.find(c => c.level === s.level && c.lot === s.sourceLot);
+          if (source && source.cv == null) result.cvIssue = source.issues[0];
+          else if (s.cohortN != null && s.cohortN < 2) result.cvIssue = 'Cần ít nhất 2 điểm để tính SD mẫu và CV';
           result.cohortReviewed = !result.cohortStale && s.cohortReview?.fingerprint === current;
           if (!result.cohortReviewed || result.cohortStatus !== 'eligible') result.qualityDesign = null;
         } else result.qualityDesign = null;
+        if (s.targetMean === 0) result.cvIssue = 'Mean mục tiêu bằng 0, không áp dụng CV và Sigma theo phần trăm';
+        if (result.cvIssue) {
+          result.cv = null;
+          result.sigma = result.mu = result.qualityDesign = null;
+          result.cohortReviewed = false;
+        }
         return result;
       }) };
     });
@@ -415,7 +431,9 @@ export function createSigmaHandlers(db: Db) {
       level: finiteNumber(lv.level, NaN),
       eqaWindowMonths: prior.find(p => p.level === finiteNumber(lv.level, NaN))?.eqaWindowMonths,
       tea: lv.tea == null || lv.tea === '' ? null : finiteNumber(lv.tea, NaN),
-      targetMean: lv.targetMean == null || lv.targetMean === '' ? null : finiteNumber(lv.targetMean, NaN),
+      targetMean: lv.targetMean == null || lv.targetMean === ''
+        ? prior.find(p => p.level === lv.level)?.targetMean ?? null
+        : finiteNumber(lv.targetMean, NaN),
       cv: lv.cv == null || lv.cv === '' ? null : finiteNumber(lv.cv, NaN),
       biasEqa: lv.biasEqa == null || lv.biasEqa === '' ? null : finiteNumber(lv.biasEqa, NaN),
       eqaRounds: (() => { const normalized = normalizeEqaRounds(lv.eqaRounds); return normalized.ok ? normalized.rounds : []; })(),
@@ -435,7 +453,8 @@ export function createSigmaHandlers(db: Db) {
     for (const level of stored) {
       if (!Number.isInteger(level.level) || level.level < 1) return { ok: false, error: { code: 'invalid-level', message: 'Mức QC không hợp lệ.' } };
       if (level.tea != null && (!Number.isFinite(level.tea) || level.tea <= 0)) return { ok: false, error: { code: 'invalid-level-tea', message: 'TEa của mức QC phải là số dương.' } };
-      if (level.targetMean != null && (!Number.isFinite(level.targetMean) || level.targetMean === 0)) return { ok: false, error: { code: 'invalid-target-mean', message: 'Mean mục tiêu của mức QC phải là số khác 0.' } };
+      if (level.targetMean != null && !Number.isFinite(level.targetMean)) return { ok: false, error: { code: 'invalid-target-mean', message: 'Mean mục tiêu của mức QC phải là số hữu hạn.' } };
+      if (level.targetMean === 0 && level.cv != null && level.cvSource !== 'iqc-cohort') return { ok: false, error: { code: 'zero-target-cv', message: `Mức ${level.level} có Mean mục tiêu bằng 0, không áp dụng CV và Sigma theo phần trăm.` } };
       if (level.cv != null && (!Number.isFinite(level.cv) || level.cv <= 0)) return { ok: false, error: { code: 'invalid-cv', message: 'CV IQC phải là số dương.' } };
       if (level.biasEqa != null && !Number.isFinite(level.biasEqa)) return { ok: false, error: { code: 'invalid-bias', message: 'Bias EQA/EQC phải là một số hợp lệ.' } };
       if (level.uCref != null && (!Number.isFinite(level.uCref) || level.uCref < 0)) return { ok: false, error: { code: 'invalid-u-cref', message: 'u(Cref) phải là số không âm.' } };
@@ -478,6 +497,7 @@ export function createSigmaHandlers(db: Db) {
         cohorts ??= listCohorts(testId, period, fromCohort.map(item => item.level));
         const found = cohorts.find((c) => c.level === level.level && c.lot === level.sourceLot);
         if (!found) return { ok: false, error: { code: 'cohort-not-found', message: `Không tìm thấy nhóm IQC của lô "${level.sourceLot || '—'}" ở mức ${level.level} trong kỳ ${period}.` } };
+        if (found.cv == null || !Number.isFinite(found.cv) || found.cv <= 0) return { ok: false, error: { code: 'cohort-cv-unavailable', message: `Mức ${level.level}, lô ${level.sourceLot}: ${found.issues[0] || 'Không tính được CV hợp lệ.'}` } };
         level.cv = found.cv;
         level.cohortN = found.n;
         level.sourceStart = found.start;
@@ -539,6 +559,17 @@ export function createSigmaHandlers(db: Db) {
         if (excluded) return { ok: false, error: { code: 'invalid-eqa-selection', message: `${source.label}: ${SIGMA_EQA_EXCLUSION_LABEL[excluded.reason]}. Lấy lại Bias từ ngoại kiểm trước khi áp dụng.` } };
         round.label = source.label;
       }
+      if (!sharedRounds && remaining.some(round => round.eqaResultId)) {
+        const manual = !level.eqaRounds.some(round => round.eqaResultId)
+          && input.levels.find(draft => draft.level === level.level)?.replaceEqaWithManual === true;
+        if (!manual) return { ok: false, error: { code: 'eqa-snapshot-incomplete', message: `Mức ${level.level} phải giữ đủ bộ mẫu đã lưu. Lấy lại từ ngoại kiểm hoặc xác nhận chuyển hẳn sang nhập tay.` } };
+      } else if (!sharedRounds && previous && seen.size && !level.eqaRounds.some(round => !round.eqaResultId)) {
+        // Sửa CV/MU giữ cả thứ tự mẫu ban đầu để kết quả cộng nhiều vòng không đổi.
+        level.eqaRounds = previous.eqaRounds;
+      }
+    }
+    if (prior.some(p => p.eqaRounds.some(r => r.eqaResultId) && !stored.some(l => l.level === p.level))) {
+      return { ok: false, error: { code: 'eqa-level-missing', message: 'Phải giữ đủ các mức đang dùng mẫu ngoại kiểm. Tải lại kỳ trước khi lưu.' } };
     }
     // Một mức không trộn mẫu ngoại kiểm với vòng nhập tay (SB-4b).
     for (const level of stored) {
@@ -599,7 +630,9 @@ export function createSigmaHandlers(db: Db) {
     const row = db.prepare('SELECT * FROM sigma_data WHERE id=?').get(id) as SigmaPeriodRow | undefined;
     if (!row || input.expectedRevision !== periodRevision(row)) return STALE_SIGMA_PERIOD;
     if (row.period === period) return w.noChange(listPeriods(row.test_id).find(item => item.id === id)!);
-    if (readStoredLevels(row.lv_json).some(level => level.cvSource === 'iqc-cohort')) return { ok: false, error: { code: 'cohort-period-fixed', message: 'Kỳ có snapshot IQC không được đổi tháng. Hãy tạo kỳ mới và nạp lại dữ liệu đúng kỳ.' } };
+    const levels = readStoredLevels(row.lv_json);
+    if (levels.some(level => level.cvSource === 'iqc-cohort')) return { ok: false, error: { code: 'cohort-period-fixed', message: 'Kỳ có snapshot IQC không được đổi tháng. Hãy tạo kỳ mới và nạp lại dữ liệu đúng kỳ.' } };
+    if (levels.some(level => level.eqaRounds.some(round => round.eqaResultId))) return { ok: false, error: { code: 'eqa-period-fixed', message: 'Kỳ đã lấy mẫu từ ngoại kiểm không được đổi tháng. Hãy tạo kỳ mới và lấy lại mẫu đúng kỳ.' } };
     const nextId = `${row.test_id}:${period}`;
     if (readPeriod(row.test_id, period)) return { ok: false, error: { code: 'duplicate-period', message: `Đã có kỳ Sigma ${period}. Hãy cập nhật kỳ hiện có.` } };
     const conflict = commitPeriod(w, row.test_id, row.period, row, (tx) => {
@@ -637,12 +670,14 @@ export function createSigmaHandlers(db: Db) {
       .all() as { eqa_source_key: string; cause_category: string }[]).map(r => [r.eqa_source_key, r.cause_category]));
     const rounds = db.prepare(`SELECT DISTINCT r.id FROM eqa_rounds r JOIN eqa_results e ON e.round_id=r.id AND e.version=r.version
       WHERE e.test_id=? AND r.status='open'`).all(testId) as { id: string }[];
-    return rounds.flatMap(({ id }) => {
-      const view = eqa.getEqaRound(id);
-      if (!view) return [];
+    const views = rounds.flatMap(({ id }) => eqa.getEqaRound(id) ?? []);
+    const repeated = repeatedEqaPdfResults(views, testId);
+    return views.flatMap((view) => {
+      const sourceOf = createEqaSourceLookup(view);
       return view.results.filter(r => r.test_id === testId).map(result => ({
+        ...(repeated.has(result.id) ? { repeatedPdf: true } : {}),
         resultId: result.id, label: `${view.round.program_name} · ${view.round.round}/${view.round.year}${result.sample ? ` · mẫu ${result.sample}` : ''}`,
-        reportDate: view.round.report_date || view.round.created_at.slice(0, 10), result: result.result, assigned: result.assigned,
+        reportDate: sourceOf(result.instrument_id, result.sample).report_date || view.round.created_at.slice(0, 10), result: result.result, assigned: result.assigned,
         assignedUncertain: !!result.assigned_check?.uncertain,
         ncCauseCategory: excludedSources.get(eqaNceSourceKey({ round: view.round, result })) ?? '',
       }));

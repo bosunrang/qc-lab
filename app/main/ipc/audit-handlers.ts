@@ -1,15 +1,14 @@
 import type { Db } from '../db/sqlite-like';
 // Hình dạng trang nhật ký lấy từ hợp đồng dùng chung (đã có `total`).
-import type { ActivityArchivePreview, ActivityPage, ActivityQuery } from '../../shared/qc-api';
+import type { ActivityArchivePreview, ActivityEntry, ActivityPage, ActivityQuery } from '../../shared/qc-api';
 import { rowToAuditEntry, setActivityAnchor, type Actor, type IpcResult, requireAdmin } from './shared';
 import { writeCommand } from './write-command';
-import { activityPageWindow, activitySearchText, type ActivityLike, type ActivityPageWindow, type ActivitySearchFields } from '../domain/audit-filter';
+import { activityPageWindow, activityMatches, type ActivityPageWindow, type ActivitySearchFields } from '../domain/audit-filter';
 import { uid, textKey } from '../domain/text-utils';
 import { localDayStartIso, validLocalDate } from '../domain/local-date';
-import { auditInventoryTarget, formatAuditDateTimeVN, formatAuditDetailVN } from '../domain/audit-format';
-import { roleLabel } from '../domain/page-roles';
+import { auditInventoryTarget, auditRoleLabel, formatAuditDateTimeVN, formatAuditDetailVN } from '../domain/audit-format';
 
-type ActivityRow = ActivityLike & { id: string };
+type ActivityRow = ActivityEntry;
 import { verifyAuditChain, type ChainVerifyResult } from '../domain/audit-chain';
 
 type AuditQueryInput = { [K in keyof ActivityQuery]?: unknown };
@@ -24,7 +23,7 @@ const actorKeySql = `CASE WHEN user_id <> '' THEN 'id:' || user_id
 const stockReferenceSql = `CASE
   WHEN type IN ('inventory.in','inventory.out','inventory.dispose','inventory.opening','inventory.count') THEN
     (SELECT group_concat(item_name, ', ') FROM inventory_lines WHERE voucher_id = activity.target)
-  WHEN type IN ('inventory.editMovement','inventory.deleteMovement','inventory.request','inventory.reverse','inventory.cancelDispose') THEN
+  WHEN type IN ('inventory.editMovement','inventory.deleteMovement','inventory.request','inventory.resolveRequest','inventory.reverse','inventory.cancelDispose') THEN
     (SELECT number FROM inventory_vouchers WHERE id = activity.target)
   WHEN type = 'inventory.usage' THEN
     (SELECT l.item_name FROM inventory_usages u JOIN inventory_lines l ON l.id = u.line_id WHERE u.id = activity.target)
@@ -44,14 +43,18 @@ function getAnchor(db: Db): string {
 
 function toCsvValue(value: unknown): string {
   const s = String(value ?? '');
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-function toCsv(rows: ActivityLike[]): string {
-  const header = ['Seq', 'Thời gian', 'Người dùng', 'Tên đăng nhập', 'Vai trò', 'Hành động', 'Đối tượng', 'Chi tiết', 'PrevHash', 'Hash'];
+/** Bản 2 giữ thứ tự các cột cũ và bổ sung mọi trường gốc chưa có hoặc đã
+ * được chuyển thành nhãn. CSV toàn bộ và đoạn lưu trữ dùng chung định dạng. */
+function toCsv(rows: ActivityRow[]): string {
+  const header = ['Seq', 'Thời gian', 'Người dùng', 'Tên đăng nhập', 'Vai trò', 'Hành động', 'Đối tượng', 'Chi tiết', 'PrevHash', 'Hash',
+    'format_version', 'id', 'ts', 'user_id', 'client_id', 'role', 'detail'];
   const lines = [header.join(',')];
   for (const r of rows) {
-    const values = [r.seq, formatAuditDateTimeVN(r.ts), r.user, r.username, roleLabel(r.role), r.type, r.target, formatAuditDetailVN(r.detail), r.prevHash, r.hash];
+    const values = [r.seq, formatAuditDateTimeVN(r.ts), r.user, r.username, auditRoleLabel(r), r.type, r.target,
+      formatAuditDetailVN(r.detail, r.type), r.prevHash, r.hash, 2, r.id, r.ts, r.userId, r.clientId, r.role, r.detail];
     lines.push(values.map(toCsvValue).join(','));
   }
   return lines.join('\n');
@@ -116,8 +119,8 @@ export function createAuditHandlers(db: Db) {
       pageWindow = activityPageWindow(count, page, pageSize);
       rows = db.prepare(`SELECT *, ${stockReferenceSql} FROM activity ${where} ORDER BY seq DESC LIMIT ? OFFSET ?`).all(...params, pageWindow.size, pageWindow.offset) as Record<string, unknown>[];
     } else {
-      const candidates = db.prepare(`SELECT id, seq, ts, user, username, role, type, target, detail, ${stockReferenceSql} FROM activity ${where} ORDER BY seq DESC`).all(...params) as (ActivitySearchFields & { id: string; stock_reference: string | null })[];
-      const matched = candidates.filter((row) => activitySearchText(row, targetLabel(row)).includes(text)).map((row) => row.id);
+      const candidates = db.prepare(`SELECT id, seq, ts, user, username, user_id AS userId, client_id AS clientId, role, type, target, detail, ${stockReferenceSql} FROM activity ${where} ORDER BY seq DESC`).all(...params) as (ActivitySearchFields & { id: string; stock_reference: string | null })[];
+      const matched = candidates.filter((row) => activityMatches(row, text, targetLabel(row))).map((row) => row.id);
       pageWindow = activityPageWindow(matched.length, page, pageSize);
       const pageIds = matched.slice(pageWindow.offset, pageWindow.offset + pageWindow.size);
       rows = [];

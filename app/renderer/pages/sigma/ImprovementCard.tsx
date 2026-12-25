@@ -1,5 +1,5 @@
 // Thẻ khuyến nghị cải thiện khi Sigma < 4 của trang Six Sigma.
-import { sigmaImprovement } from '../../../main/domain/sigma-metrics';
+import { formatImprovementLimit, sigmaImprovement } from '../../../main/domain/sigma-metrics';
 import { sigmaDesignEligible } from '../../lib/sigma-workflow';
 import { sigmaZone } from './shared';
 import type { SigmaLevelResult } from '../../../shared/qc-api';
@@ -35,8 +35,8 @@ function levelImprovement(result: SigmaLevelResult): LevelImprovement | null {
   const driver = plan.driver === 'inaccuracy' ? 'độ chệch (bias) lớn' : plan.driver === 'imprecision' ? 'độ chụm (CV) lớn' : 'cả độ chệch lẫn độ chụm';
   const acts = plan.driver === 'inaccuracy' ? BIAS_ACTS : plan.driver === 'imprecision' ? CV_ACTS : [BIAS_ACTS[0], CV_ACTS[0], BIAS_ACTS[1], CV_ACTS[1]];
   const parts: string[] = [];
-  if (plan.cvTarget > 0) parts.push(`giảm CV ≤ ${plan.cvTarget.toFixed(2)}% (hiện ${cv.toFixed(2)}%)`);
-  if (plan.biasTarget > 0) parts.push(`giảm |Bias| ≤ ${plan.biasTarget.toFixed(2)}% (hiện ${bias.toFixed(2)}%)`);
+  if (plan.cvTarget > 0) parts.push(`giảm CV ≤ ${formatImprovementLimit(plan.cvTarget)}% (hiện ${cv.toFixed(2)}%)`);
+  if (plan.biasTarget >= 0) parts.push(`giảm |Bias| ≤ ${formatImprovementLimit(plan.biasTarget)}% (hiện ${bias.toFixed(2)}%)`);
   return {
     level: result.level, sigma, fail, estimate: !sigmaDesignEligible(result),
     status: fail ? 'Phương pháp chưa đạt năng lực — cần khắc phục trước khi tin cậy kết quả.' : 'Hiệu năng cận biên — nên cải thiện để vượt 4σ.',

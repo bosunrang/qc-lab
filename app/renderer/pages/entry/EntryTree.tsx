@@ -101,7 +101,7 @@ export const EntryTree = memo(function EntryTree({ summaries, instruments, catal
           <select value={machineFilter} aria-label="Lọc danh mục theo máy"
             onChange={(e) => { setMachineFilter(e.target.value); setClosedMatches(new Set()); }}>
             <option value="">Tất cả máy</option>
-            {instruments.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+            {instruments.map((i) => <option key={i.id} value={i.id}>{i.name}{i.active === 0 ? ' (đã ngừng)' : ''}</option>)}
           </select>
         </div>
         <div role="tree">
@@ -113,6 +113,7 @@ export const EntryTree = memo(function EntryTree({ summaries, instruments, catal
                 tabIndex={0} onKeyDown={handleTreeKeyDown}
                 onClick={() => needle ? toggleMatch(machineKey) : toggleMachine(machineKey)}>
                 <span className="caret" aria-hidden="true"><TreeNodeToggleIcon open={machineOpen} /></span>{machine.name}
+                {instruments.some(i => i.id === machineKey && i.active === 0) && <span className="tag none">Đã ngừng</span>}
               </div>
               {machineOpen && Array.from(machine.groups, ([groupKey, group]) => {
                 const open = needle ? !closedMatches.has(groupKey) : openGroups.has(groupKey);

@@ -58,7 +58,7 @@ export function createDesktopOperations(h: DesktopHandlers, host: DesktopHost): 
   const { session } = host;
   // Tệp được chọn để phục hồi giữ ở đây sau bước kiểm tra, nên bước phục hồi
   // không nhận đường dẫn từ renderer.
-  let pendingRestorePath: string | null = null;
+  let pendingRestore: { filePath: string; digest: string; userId: string } | null = null;
 
   return {
     // Phiên của máy chính. Máy trạm LAN đăng nhập qua `/api/auth/login` (có
@@ -77,6 +77,7 @@ export function createDesktopOperations(h: DesktopHandlers, host: DesktopHost): 
     logout: {
       channel: 'auth:logout', lan: false,
       run: () => {
+        pendingRestore = null;
         const actor = session.get();
         if (actor) writeAudit(db, actor, 'Đăng xuất', 'Đăng xuất khỏi ứng dụng', actor.username);
         session.set(null);
@@ -122,13 +123,14 @@ export function createDesktopOperations(h: DesktopHandlers, host: DesktopHost): 
       run: async (ctx) => {
         const actor = ctx.actor();
         const denied = requireAdmin(actor); if (denied) return denied;
-        pendingRestorePath = null;
+        pendingRestore = null;
         const filePath = await host.pickBackupOpenPath();
         if (!filePath) return { ok: true as const, data: null };
         const verified = backup.verifyBackupFile(filePath, actor);
         if (!verified.ok) return verified;
-        pendingRestorePath = filePath;
-        return { ok: true as const, data: { ...verified.data, fileName: host.basename(filePath) } };
+        const { digest, ...summary } = verified.data;
+        pendingRestore = { filePath, digest, userId: actor.userId };
+        return { ok: true as const, data: { ...summary, fileName: host.basename(filePath) } };
       },
     },
     // Chỉ phục hồi đúng tệp main vừa kiểm tra; renderer chỉ chọn có giữ tài khoản hay không.
@@ -136,11 +138,11 @@ export function createDesktopOperations(h: DesktopHandlers, host: DesktopHost): 
       channel: 'backup:import', lan: false,
       run: (ctx, input) => {
         const actor = ctx.actor();
-        if (!pendingRestorePath) return { ok: false as const, error: { code: 'no-file', message: 'Chưa chọn tệp sao lưu để phục hồi.' } };
-        const filePath = pendingRestorePath;
-        pendingRestorePath = null;
+        if (!pendingRestore || pendingRestore.userId !== actor.userId) return { ok: false as const, error: { code: 'no-file', message: 'Chưa chọn tệp sao lưu để phục hồi.' } };
+        const { filePath, digest } = pendingRestore;
+        pendingRestore = null;
         const keepAccounts = !!(input && typeof input === 'object' && (input as { keepAccounts?: unknown }).keepAccounts === true);
-        const result = backup.importBackupFrom(filePath, { keepAccounts }, actor);
+        const result = backup.importBackupFrom(filePath, { keepAccounts, digest }, actor);
         // Phục hồi thay cả bảng users: tài khoản đang đăng nhập có thể không còn
         // trong dữ liệu mới. Kết thúc phiên ngay để renderer về màn đăng nhập
         // (hoặc khởi tạo quản trị) thay vì mọi lời gọi sau đó báo "Chưa đăng nhập".

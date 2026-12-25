@@ -12,9 +12,9 @@ import { numText, rawNum, roundAxisLabel, roundLabel } from './shared';
 
 type EqaSeriesPoint = EqaSeriesView['points'][number];
 
-export function EqaSeriesChart({ points, selectedId, onSelect, mode = 'z', config, unit = '', children }: {
+export function EqaSeriesChart({ points, selectedId, onSelect, mode = 'z', config, children }: {
   points: readonly EqaSeriesPoint[]; selectedId?: string; onSelect: (point: EqaSeriesPoint) => void;
-  mode?: 'z' | 'pct'; config: EqaSeriesView['config']; unit?: string; children: ReactNode;
+  mode?: 'z' | 'pct'; config: EqaSeriesView['config']; children: ReactNode;
 }) {
   const chartPoints: QcChartPoint[] = points.map((p) => ({
     date: p.report_date, runId: p.result_id, val: p.result,
@@ -54,12 +54,12 @@ export function EqaSeriesChart({ points, selectedId, onSelect, mode = 'z', confi
           return <>
             <b>{p.round} / {p.year}{p.sample ? ` · Mẫu ${p.sample}` : ''}</b>
             <div>Ngày báo cáo: {vnDate(p.report_date, '—')}</div>
-            <div>Kết quả: <strong>{rawNum(p.result)} {unit}</strong></div>
-            <div>Giá trị ấn định: {rawNum(p.assigned)} {unit}</div>
+            <div>Kết quả: <strong>{rawNum(p.result)} {p.unit}</strong></div>
+            <div>Giá trị ấn định: {rawNum(p.assigned)} {p.unit}</div>
             <div>z-score: <strong>{numText(p.z)}</strong></div>
             <div>% lệch: {pair.deviation} · TEa: {pair.limit}</div>
             <div>Đánh giá ngoại kiểm: {EQA_CLASS_LABEL[p.class]}</div>
-            {mode === 'pct' && <div>Đối chiếu TEa: {p.tea_pct === null ? 'Chưa khai TEa' : p.within_tea === null ? 'Chưa đủ dữ liệu đối chiếu' : p.within_tea ? 'Trong TEa' : 'Vượt TEa'}</div>}
+            {mode === 'pct' && <div>Đối chiếu TEa: {p.tea_pct === null ? p.tea_note || 'Chưa khai TEa' : p.within_tea === null ? 'Chưa đủ dữ liệu đối chiếu' : p.within_tea ? 'Trong TEa' : 'Vượt TEa'}</div>}
             {p.unsuccessful && <div>Chuỗi xét nghiệm: Không thành công</div>}
             {!!p.signals.length && <div className="muted">Tín hiệu: {p.signals.map((s) => EQA_SIGNAL_LABEL[s]).join('; ')}</div>}
           </>;

@@ -14,7 +14,7 @@ import { useInvalidField } from '../../lib/useInvalidField';
 import { useStoreInvalidation } from '../../lib/useStoreInvalidation';
 import { confirmDialog, reportFormError } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
-import { EQA_SAMPLE_TYPES, unusualScheduleYear } from '../../../main/domain/eqa/schedule';
+import { EQA_SAMPLE_TYPES, eqaScheduleLocked, unusualScheduleYear } from '../../../main/domain/eqa/schedule';
 import { useEqaProgramLabels } from './useEqaScope';
 import type { EqaAssigneeOption, EqaScheduleRow } from '../../../shared/qc-api';
 
@@ -66,6 +66,7 @@ export function EqaScheduleModal({ row, initialDueDate = '', initialYear, onClos
   const errorId = useInvalidField(formRef, err);
   // Máy đã nộp không gỡ được ở đây (main cũng chặn); máy ngừng hoạt động chỉ
   // hiện khi đợt đang có nó.
+  const locked = !!row && eqaScheduleLocked(row);
   const submittedIds = new Set(row?.instruments.filter((m) => m.submitted_at || m.reported).map((m) => m.instrument_id) ?? []);
   const machines = instruments.filter((i) => i.active === 1 || machineIds.has(i.id));
 
@@ -112,7 +113,7 @@ export function EqaScheduleModal({ row, initialDueDate = '', initialYear, onClos
           <div className="assay-card-body eqa-form-info">
             <div className="field">
               <label htmlFor="eqa-s-program">Chương trình</label>
-              <select id="eqa-s-program" name="programId" value={programId} onChange={(e) => pickProgram(e.target.value)}>
+              <select id="eqa-s-program" name="programId" value={programId} disabled={locked} onChange={(e) => pickProgram(e.target.value)}>
                 {programs.map((p) => <option key={p.id} value={p.id}>{programLabels.get(p.id) ?? p.name}</option>)}
                 <option value={NEW_PROGRAM}>Chương trình mới…</option>
               </select>
@@ -136,8 +137,8 @@ export function EqaScheduleModal({ row, initialDueDate = '', initialYear, onClos
                 </select>
               </div>
               <div className="eqa-form-round">
-                <div className="field"><label htmlFor="eqa-s-round">Đợt</label><input id="eqa-s-round" name="round" defaultValue={row?.round ?? ''} placeholder="Ví dụ: ĐỢT 11" /></div>
-                <div className="field"><label htmlFor="eqa-s-year">Năm</label><input id="eqa-s-year" name="year" type="number" defaultValue={row?.year ?? initialYear} /></div>
+                <div className="field"><label htmlFor="eqa-s-round">Đợt</label><input id="eqa-s-round" name="round" readOnly={locked} defaultValue={row?.round ?? ''} placeholder="Ví dụ: ĐỢT 11" /></div>
+                <div className="field"><label htmlFor="eqa-s-year">Năm</label><input id="eqa-s-year" name="year" type="number" readOnly={locked} defaultValue={row?.year ?? initialYear} /></div>
               </div>
             </div>
             <div className="grid2">

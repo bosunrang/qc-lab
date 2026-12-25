@@ -26,7 +26,7 @@ function setup(z = 0.5) {
     source: 'pdf', sourceName: 'veqas.pdf', mappings: [{ code: 'GLUC', instrument: 'Máy A', testId: assay.id }] };
   const round = must(eqa.importEqaRound({ data: input }, admin)).round;
   const scope = { programId: round.program_id, year: round.year, roundId: round.id };
-  const draft = (report, kind = 'preliminary_review', extra = {}) => ({ scope: report.scope, expectedFingerprint: report.fingerprint, kind,
+  const draft = (report, kind = 'preliminary_review', extra = {}) => ({ scope: report.scope, expectedFingerprint: report.fingerprint, expectedReviewId: report.reviews[0]?.id ?? '', kind,
     conclusion: 'Đã đối chiếu toàn bộ kết quả với báo cáo.', communication: 'Đã truyền đạt cho các nhân viên liên quan.', warningNote: '', receivedDate: today, nextReviewDate: '', alternatives: [], ...extra });
   return { db, c, eqa, round, assay, machine, scope, input, draft };
 }
@@ -46,7 +46,8 @@ test('xem xét: kiểm quyền trước dữ liệu, xác thực ô nhập, ngư
     must(eqa.reviewEqaReport({ data: draft(signed) }, tech));
     db.prepare("UPDATE users SET capabilities_json='[]' WHERE id='tech'").run();
     assert.equal(eqa.reviewEqaReport({ data: draft(signed) }, tech).error.code, 'forbidden');
-    const analysis = must(eqa.reviewEqaReport({ data: draft(signed, 'analysis_review') }, admin));
+    assert.equal(eqa.reviewEqaReport({ data: draft(signed, 'analysis_review') }, admin).error.code, 'stale');
+    const analysis = must(eqa.reviewEqaReport({ data: draft(eqa.getEqaReport(scope), 'analysis_review') }, admin));
     assert.equal(analysis.reviews.length, 3);
     assert.equal(db.prepare("SELECT COUNT(*) n FROM activity WHERE type='Xem xét báo cáo ngoại kiểm'").get().n, 3);
     const stored = JSON.parse(db.prepare("SELECT payload_json FROM eqa_decisions WHERE type='preliminary_review'").get().payload_json);
@@ -289,6 +290,8 @@ test('gộp PDF vẫn truy đúng máy, mẫu và mã băm, không gán tệp th
     assert.equal(eqa.importEqaRound({ data: invalid }, admin).error.code, 'source-files');
     assert.equal(must(eqa.previewEqaImport({ data: batch([...files].reverse()) })).existing.unchanged, true);
     const extra = { ...files[2], rows: [{ ...files[2].rows[0], sample: 'M3' }] };
+    assert.equal(eqa.importEqaRound({ data: batch([files[1], extra]) }, admin).error.code, 'replace-reason', 'đổi mã mẫu của PDF đã nhập phải có lý do');
+    extra.files = [{ fileName: '3.pdf', sha256: '3'.repeat(64), creationDate: '' }];
     const appended = must(eqa.importEqaRound({ data: batch([files[1], extra]) }, admin));
     assert.equal(appended.results.length, 4);
     assert.equal(eqa.getEqaReport(reportB.scope).fingerprint, reportB.fingerprint);
@@ -498,8 +501,8 @@ test('mở phiếu đã ký dùng ảnh chụp và chữ ký đúng thời đi�
   try {
     const original = eqa.getEqaReport(scope);
     const first = must(eqa.reviewEqaReport({ data: draft(original) }, admin)).reviews[0];
-    const analysis = must(eqa.reviewEqaReport({ data: draft(original, 'analysis_review', { conclusion: 'Nhận định phân tích lần đầu đã ký.' }) }, admin)).reviews[0];
-    must(eqa.reviewEqaReport({ data: draft(original, 'analysis_review', { conclusion: 'Nhận định phân tích lần sau đã thay đổi.' }) }, admin));
+    const analysis = must(eqa.reviewEqaReport({ data: draft(eqa.getEqaReport(scope), 'analysis_review', { conclusion: 'Nhận định phân tích lần đầu đã ký.' }) }, admin)).reviews[0];
+    must(eqa.reviewEqaReport({ data: draft(eqa.getEqaReport(scope), 'analysis_review', { conclusion: 'Nhận định phân tích lần sau đã thay đổi.' }) }, admin));
     const before = db.prepare('SELECT payload_json FROM eqa_decisions WHERE id=?').get(analysis.id).payload_json;
     const preliminary = eqa.getEqaReport(scope, first.id);
     assert.equal(eqaPaperModel(preliminary).preliminary.signed, true);

@@ -349,6 +349,18 @@ const operationalSource = [
   { testId: 'T4', testName: 'Không có nhóm lô', levels: [] },
   { testId: 'T5', testName: 'Panel tắt', levels: [level()] },
 ];
+test('TQ01–02 · Loại máy ngừng và giữ vi phạm của mức chưa chạy lại', () => {
+  const item = { testId: 'A', instrumentId: 'one', levels: [
+    level({ latest: { date: '2026-09-01', runId: '2', val: 100 } }),
+    level({ level: 2, latestRunRejectedBy: [1] }),
+  ] };
+  assert.deepEqual(operationalDashboardSummaries([{ ...item, instrumentActive: false }],
+    [{ id: 'A', active: 1 }], [{ id: 'P', active: 1, testIds: ['A'] }]), []);
+  const model = buildDashboardViewModel([item], []);
+  assert.equal(model.devices[0].rejected, 1);
+  assert.equal(item.levels[1].latestVerdict, 'ok');
+});
+
 const operational = operationalDashboardSummaries(
   operationalSource,
   [

@@ -6,8 +6,10 @@ import type { Db } from '../db/sqlite-like';
 // Kiểu dữ liệu trả về lấy từ HỢP ĐỒNG dùng chung, không khai lại: trước
 // 2026-09-10 các hàm này khai `IpcResult<unknown>` nên renderer tin vào
 // một hình dạng mà không gì bảo đảm.
-import type { Instrument, QcPanel, TargetMatrixDraft, Test, TestLevel } from '../../shared/qc-api';
+import type { Instrument, PlannedTarget, QcPanel, TargetMatrixDraft, Test, TestLevel } from '../../shared/qc-api';
+import { targetVersion } from '../domain/target-version';
 import { preparePlannedChanges } from './config-lot-handlers';
+import { parallelTransitionConflict } from './parallel-columns';
 import { cleanId, cleanText, uid, sameText } from '../domain/text-utils';
 import { validateInstrument, validateTest, validateTestLevel, appendMeanSdHistory, validatePanel, type InstrumentInput, type TestInput, type PreparedTest, type TestLevelInput, type PanelInput } from '../domain/manage-validation';
 import { parseRuleScopes, serializeRuleScopes, parseRuleActions, effectiveRuleConfigList, NOT_RETROACTIVE_NOTE, type RuleScopesMap } from '../domain/rule-config';
@@ -26,6 +28,25 @@ import { preserveSigmaTeaHistory } from '../db/sigma-tea-history';
 
 export function createCatalogConfigHandlers(db: Db) {
   const lotGroupInUse = (lotIds: string[]): boolean => isLotGroupInUse(db, lotIds);
+
+  // Các hồ sơ cũ tra máy và đơn vị theo test_id. Đổi trực tiếp sẽ gán
+  // nhãn mới cho số cũ, kể cả kết quả đã huỷ và bản xem xét của kỳ khoá.
+  function wouldRelabelHistory(id: string, oldMachine: unknown, oldUnit: unknown, next: PreparedTest) {
+    if (oldMachine === next.instrumentId && String(oldUnit ?? '').normalize('NFC') === next.unit.normalize('NFC')) return false;
+    return !!db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM qc_points WHERE test_id=?)
+      OR EXISTS (SELECT 1 FROM eqa_results WHERE test_id=?)
+      OR EXISTS (SELECT 1 FROM sigma_data WHERE test_id=?)
+      OR EXISTS (SELECT 1 FROM nce_records WHERE test_id=?)
+      OR EXISTS (SELECT 1 FROM test_levels WHERE test_id=? AND (mean IS NOT NULL OR sd IS NOT NULL
+        OR low IS NOT NULL OR high IS NOT NULL OR mfg_mean IS NOT NULL OR mfg_sd IS NOT NULL OR mean_sd_history_json<>'[]'))
+      OR EXISTS (SELECT 1 FROM planned_targets WHERE test_id=?)
+      OR EXISTS (SELECT 1 FROM lot_transitions tr
+        JOIN json_each(CASE WHEN json_valid(tr.criteria_json) THEN tr.criteria_json END) criterion
+        WHERE criterion.type='object' AND json_extract(criterion.value,'$.testId')=?)
+      `).get(id, id, id, id, id, id, id);
+  }
+  const historyError = { ok: false, error: { code: 'test-history',
+    message: 'Xét nghiệm đã có hồ sơ hoặc thông số QC. Giữ nguyên máy và đơn vị của dữ liệu cũ. Hãy tạo cấu hình mới nếu thay đổi máy hoặc đơn vị đo.' } } as const;
 
   function instrumentView(row: Instrument): Instrument {
     const { id, name, manufacturer, model, serial, section, active } = row;
@@ -54,7 +75,9 @@ export function createCatalogConfigHandlers(db: Db) {
         checkEditVersion(input.expectedVersion, readInstrument(id)?.edit_version);
         db.prepare('UPDATE instruments SET name=?,manufacturer=?,model=?,serial=?,section=?,active=? WHERE id=?')
           .run(name, manufacturer, model, serial, section, active ? 1 : 0, id);
-        const changes = [[existing.name, name, 'Tên'], [existing.serial, serial, 'Sê-ri'], [existing.section, section, 'Khoa']]
+        const status = (enabled: boolean) => enabled ? 'Đang hoạt động' : 'Ngừng hoạt động';
+        const changes = [[existing.name, name, 'Tên'], [existing.serial, serial, 'Sê-ri'], [existing.section, section, 'Khoa'],
+          [status(existing.active === 1), status(active), 'Trạng thái']]
           .filter(([old, next]) => old !== next).map(([old, next, field]) => field + ': ' + (old || '—') + ' → ' + (next || '—'));
         tx.audit('Sửa máy xét nghiệm', ['Cập nhật máy ' + name, ...changes].join(' · '), name);
         tx.changed(['instruments']);
@@ -118,22 +141,25 @@ export function createCatalogConfigHandlers(db: Db) {
       return { ok: false, error: { code: 'missing-instrument', message: 'Có máy xét nghiệm đã chọn không còn tồn tại.' } };
     }
 
-    const assignmentIds = [...new Set((Array.isArray(input.data.assignmentIds) ? input.data.assignmentIds : [])
+    const assignmentIds = [...new Set((input.id && Array.isArray(input.data.assignmentIds) ? input.data.assignmentIds : [])
       .map(cleanId).filter(Boolean))];
     if (input.id && !assignmentIds.includes(input.id)) assignmentIds.push(input.id);
     // Nếu người dùng bấm "Thêm" rồi chọn một analyte đã có trên máy khác,
     // tự nối vào đúng danh mục hiện hữu thay vì tạo một nhóm trùng tên.
-    if (!input.id && !assignmentIds.length) {
+    let matchingAnalyte = '';
+    if (!input.id) {
+      // Thêm xét nghiệm chỉ tạo dòng trên máy đã chọn. Giữ mã danh mục chung
+      // nhưng không đưa máy cũ vào tập sửa, kể cả khi tên và đơn vị khớp.
       const name = cleanText(input.data.name).trim();
       const unit = cleanText(input.data.unit).trim();
       const teaRefKey = cleanText(input.data.teaRefKey, 80).trim();
-      const catalogMatches = db.prepare('SELECT id, name, unit, tea_ref_key FROM tests').all() as
-        { id: string; name: string; unit: string; tea_ref_key: string }[];
+      const catalogMatches = db.prepare('SELECT analyte_id, name, unit, tea_ref_key FROM tests').all() as
+        { analyte_id: string; name: string; unit: string; tea_ref_key: string }[];
       for (const row of catalogMatches) {
         const matchesCatalog = teaRefKey
           ? row.tea_ref_key === teaRefKey
           : sameText(row.name, name) && sameText(row.unit, unit);
-        if (matchesCatalog) assignmentIds.push(row.id);
+        if (matchesCatalog && row.analyte_id) { matchingAnalyte = row.analyte_id; break; }
       }
     }
     const existingAssignments = assignmentIds.length
@@ -163,12 +189,17 @@ export function createCatalogConfigHandlers(db: Db) {
     }
 
     const firstExisting = existingAssignments[0];
-    const analyteId = cleanId(input.data.analyteId)
+    const analyteId = cleanId(matchingAnalyte) || cleanId(input.data.analyteId)
       || cleanId(firstExisting?.analyte_id)
       || cleanId(input.data.teaRefKey)
       || cleanId(uid());
     const savedIds: string[] = [];
     const preserveExisting = input.data.preserveExistingAssignments === true;
+    if (!preserveExisting) for (const row of existingAssignments) {
+      const next = prepared.find(item => item.instrumentId === row.instrument_id)?.data;
+      if (next && input.data.unit === undefined) next.unit = String(row.unit ?? '');
+      if (next && wouldRelabelHistory(String(row.id), row.instrument_id, row.unit, next)) return historyError;
+    }
     // Form nhiều máy cũng có thể ngừng dùng các cấu hình đã có. Kiểm cả lần
     // lưu trong một giao dịch để không cập nhật dở các máy trước khi bị chặn.
     const leavesOperation = !preserveExisting && existingAssignments.some((row) => row.active
@@ -229,9 +260,11 @@ export function createCatalogConfigHandlers(db: Db) {
     if (!result.ok) return { ok: false, error: { code: result.code, message: result.message } };
     const { name, unit, decimalPlaces, tea, section, teaSource, teaRefKey, operationalTeaSource, method, reagent, cusumOn, cusumK, cusumH, active } = result.data;
     if (id) {
-      const existing = db.prepare('SELECT id, instrument_id, active, operational_tea_source FROM tests WHERE id=?').get(id) as
-        { id: string; instrument_id: string; active: number; operational_tea_source: string } | undefined;
+      const existing = db.prepare('SELECT id, instrument_id, unit, active, operational_tea_source FROM tests WHERE id=?').get(id) as
+        { id: string; instrument_id: string; unit: string; active: number; operational_tea_source: string } | undefined;
       if (!existing) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy xét nghiệm cần cập nhật.' } };
+      const unit = input.data.unit === undefined ? existing.unit : result.data.unit;
+      if (wouldRelabelHistory(id, existing.instrument_id, existing.unit, { ...result.data, unit })) return historyError;
       const source = input.data.operationalTeaSource == null ? existing.operational_tea_source : operationalTeaSource;
       let removedPanelMemberships = 0;
       // Ngừng dùng hoặc đổi máy đưa xét nghiệm ra khỏi vận hành: giữ lần chạy
@@ -286,9 +319,9 @@ export function createCatalogConfigHandlers(db: Db) {
    * trả VỀ ĐỦ (Bảng Mean/SD và Lịch sử cần thấy cả mức đã dừng); chỗ nào cần
    * "thiết kế QC đang chạy" thì lọc theo cờ. */
   function listTestLevels(testId: string) {
-    const rows = db.prepare('SELECT * FROM test_levels WHERE test_id=? ORDER BY level').all(testId) as unknown as (Record<string, unknown> & { level: number })[];
+    const rows = db.prepare('SELECT * FROM test_levels WHERE test_id=? ORDER BY level').all(testId) as TestLevel[];
     const operational = new Set(listOperationalLevels(db, testId).map((row) => row.level));
-    return rows.map((row) => ({ ...row, operational: operational.has(row.level) ? 1 : 0 })) as unknown as TestLevel[];
+    return rows.map((row): TestLevel => ({ ...row, edit_version: targetVersion(row)!, operational: operational.has(row.level) ? 1 : 0 }));
   }
 
 
@@ -331,9 +364,13 @@ export function createCatalogConfigHandlers(db: Db) {
     // Trang "Lịch sử dữ liệu" đọc `mean_sd_history_json` — chốt giá trị CŨ
     // vào lịch sử trước khi ghi đè, không âm thầm mất dấu vết thay đổi target.
     const today = isoLocalDate();
+    if (existing?.applied === 'lab' && qcLotId && existing.qc_lot_id === qcLotId
+      && (existing.mean !== mean || existing.sd !== sd || existing.low !== low || existing.high !== high)) {
+      return { ok: false, error: { code: 'lab-range-protected', message: 'Lô đang dùng dải PXN. Vào Nhập QC & Biểu đồ để thiết lập lại dải hoặc hoàn dải trước khi sửa Mean/SD.' } };
+    }
     // Đổi lô của một mức đưa lô cũ ra khỏi vận hành: giữ lần chạy bị loại chưa
     // lập hồ sơ NCE trong hàng chờ (R03). Chỉ sửa Mean/SD thì không phải đọc hàng chờ.
-    const lotWillChange = !!existing && existing.qc_lot_id !== (qcLotId || null);
+    const lotWillChange = (existing?.qc_lot_id ?? null) !== (qcLotId || null);
     const apply = (tx: WriteTx) => {
       if (existing) {
         const lotChanged = existing.qc_lot_id !== (qcLotId || null);
@@ -354,10 +391,11 @@ export function createCatalogConfigHandlers(db: Db) {
           : existing.mean_sd_history_json;
         // Nếu đang dùng dải NSX, giá trị vừa lưu là mốc để quy trình
         // "Hoàn dải" phục hồi; dải PXN giữ nguyên mốc NSX dự phòng.
-        const mfgMean = existing.applied === 'mfg' ? mean : existing.mfg_mean;
-        const mfgSd = existing.applied === 'mfg' ? sd : existing.mfg_sd;
-        db.prepare('UPDATE test_levels SET mean=?,sd=?,low=?,high=?,qc_lot_id=?,mfg_mean=?,mfg_sd=?,mean_sd_history_json=?,mean_sd_effective_from=? WHERE id=?')
-          .run(mean, sd, low, high, qcLotId || null, mfgMean, mfgSd, historyJson, nextEffectiveFrom, levelId);
+        const applied = lotChanged ? 'mfg' : existing.applied;
+        const mfgMean = applied === 'mfg' ? mean : existing.mfg_mean;
+        const mfgSd = applied === 'mfg' ? sd : existing.mfg_sd;
+        db.prepare('UPDATE test_levels SET mean=?,sd=?,low=?,high=?,qc_lot_id=?,mfg_mean=?,mfg_sd=?,applied=?,mean_sd_history_json=?,mean_sd_effective_from=? WHERE id=?')
+          .run(mean, sd, low, high, qcLotId || null, mfgMean, mfgSd, applied, historyJson, nextEffectiveFrom, levelId);
       } else {
         db.prepare("INSERT INTO test_levels(id,test_id,level,mean,sd,low,high,qc_lot_id,mfg_mean,mfg_sd,applied,mean_sd_effective_from) VALUES (?,?,?,?,?,?,?,?,?,?,'mfg',?)")
           .run(levelId, testId, level, mean, sd, low, high, qcLotId || null, mean, sd, selectedLot?.opened || today);
@@ -366,11 +404,12 @@ export function createCatalogConfigHandlers(db: Db) {
       // hết nghĩa — giữ lại sẽ thành số mồ côi, và lần kích hoạt nhóm sau đó
       // áp đè một giá trị cũ hơn cả giá trị vừa lưu.
       if (qcLotId) db.prepare('DELETE FROM planned_targets WHERE test_id=? AND level=? AND qc_lot_id=?').run(testId, level, qcLotId);
-      if (existing && qcLotId && existing.qc_lot_id && existing.qc_lot_id !== qcLotId) {
-        syncLotGroupStatusAfterMove(existing.qc_lot_id, qcLotId, today);
+      if (qcLotId && existing?.qc_lot_id !== qcLotId) {
+        syncLotGroupStatusAfterMove(existing?.qc_lot_id || '', qcLotId, today);
       }
       tx.audit(existing ? 'Sửa mức QC' : 'Thêm mức QC', `Mức ${level} của xét nghiệm "${test.name}": Mean=${mean ?? '—'} SD=${sd ?? '—'}`, test.name);
-      return db.prepare('SELECT * FROM test_levels WHERE id=?').get(levelId) as TestLevel;
+      const row = db.prepare('SELECT * FROM test_levels WHERE id=?').get(levelId) as TestLevel;
+      return { ...row, edit_version: targetVersion(row)! };
     };
     return { ok: true, data: { lotWillChange, apply } };
   }
@@ -402,6 +441,7 @@ export function createCatalogConfigHandlers(db: Db) {
     for (const item of input.items) {
       const testId = cleanId(item?.testId);
       if (!testId || seen.has(testId) || typeof item.planned !== 'boolean' || typeof item.qcLotId !== 'string'
+        || ![item.expectedLevelVersion, item.expectedPlanVersion].every(value => value === null || typeof value === 'string')
         || ![item.mean, item.sd, item.low, item.high].every(value => value === null || Number.isFinite(value))) {
         return { ok: false, error: { code: 'invalid-row', message: 'Dòng Mean/SD thiếu dữ liệu, sai định dạng hoặc trùng xét nghiệm.' } };
       }
@@ -423,6 +463,16 @@ export function createCatalogConfigHandlers(db: Db) {
     const future = planned.length ? preparePlannedChanges(db, { items: planned }, w.actor.username || w.actor.name || '') : null;
     if (future && !future.ok) return future;
     const apply = (tx: WriteTx) => {
+      // Kiểm tra toàn bộ phiên bản trước khi ghi dòng đầu tiên, kể cả khi mã lô giữ nguyên.
+      const currentLevel = db.prepare('SELECT * FROM test_levels WHERE test_id=? AND level=?');
+      const currentPlan = db.prepare('SELECT * FROM planned_targets WHERE test_id=? AND level=? AND qc_lot_id=?');
+      for (const item of input.items) {
+        const testId = cleanId(item.testId);
+        const live = currentLevel.get(testId, input.level) as TestLevel | undefined;
+        const plan = currentPlan.get(testId, input.level, cleanId(item.qcLotId)) as PlannedTarget | undefined;
+        checkEditVersion(item.expectedLevelVersion ?? 'absent', targetVersion(live) ?? 'absent');
+        checkEditVersion(item.expectedPlanVersion ?? 'absent', targetVersion(plan) ?? 'absent');
+      }
       // Ghi nhật ký có phát tín hiệu sao lưu, nên chờ đủ các dòng kể cả khi chỉ sửa số.
       const audits: Parameters<WriteTx['audit']>[] = [];
       const batch: WriteTx = { ...tx, audit: (...args) => { audits.push(args); } };
@@ -517,6 +567,14 @@ export function createCatalogConfigHandlers(db: Db) {
     let panelId = id;
     if (id && !db.prepare('SELECT id FROM qc_panels WHERE id=?').get(id)) {
       return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy Panel QC cần cập nhật.' } };
+    }
+    if (id) {
+      const running = db.prepare(`SELECT id, panel_id, from_lot_id, criteria_json FROM lot_transitions
+        WHERE panel_id=? AND status='active'`).all(id) as { id: string; panel_id: string; from_lot_id: string; criteria_json: string }[];
+      for (const transition of running) {
+        const conflict = parallelTransitionConflict(db, transition, validTestIds);
+        if (conflict) return { ok: false, error: { code: 'parallel-conflict', message: conflict } };
+      }
     }
     if (!id) panelId = cleanId(uid());
     // Tắt Panel hoặc bỏ xét nghiệm khỏi Panel đang chạy có thể đưa xét nghiệm

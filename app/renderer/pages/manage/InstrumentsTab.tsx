@@ -99,8 +99,9 @@ export function InstrumentsTab({ createRequest = 0, onCreateRequestHandled }: { 
                 <div className="field"><label htmlFor="instrument-serial">Số sê-ri</label><input id="instrument-serial" name="serial" defaultValue={editing !== 'new' ? editing.serial : ''} /></div>
               </FieldRow>
               <label className="rcfg-check instrument-active">
-                <input type="checkbox" name="active" defaultChecked={editing === 'new' || editing.active === 1} /> Máy đang hoạt động
+                <input type="checkbox" name="active" aria-describedby="instrument-active-hint" defaultChecked={editing === 'new' || editing.active === 1} /> Máy đang hoạt động
               </label>
+              <div className="hint" id="instrument-active-hint">Khi ngừng máy, bạn vẫn xem được lịch sử QC. Ứng dụng sẽ chặn nhập kết quả mới, kể cả từ LIS.</div>
             </form>
           </Modal>
         )}

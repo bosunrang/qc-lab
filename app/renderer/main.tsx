@@ -20,7 +20,9 @@ async function start(): Promise<void> {
   // điều kiện là `location.port === '3200'`, nên máy chủ chạy ở cổng khác
   // (test end-to-end) mở nhầm bản xem trước sql.js và bị CSP chặn WASM.
   const lan = !import.meta.env.DEV && location.protocol.startsWith('http') && typeof window.qcApi === 'undefined';
-  if (lan) window.qcApi = createLanHttpApi();
+  if (lan) window.qcApi = createLanHttpApi(undefined, undefined, () => {
+    showToast('Đã kết nối lại. Dữ liệu có thể đã thay đổi. Hãy đối chiếu bản nháp trước khi lưu.', 'warn');
+  });
   setLanStation(lan);
   // Chờ bản xem trước mở SQLite bằng WASM. Electron đã có API từ preload.
   const preview = !lan && await installBrowserMockIfNeeded();

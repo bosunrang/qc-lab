@@ -6,7 +6,7 @@ import { reportFilenames } from '../../lib/report-filenames';
 import { inventorySheets } from '../../../main/domain/inventory-report-names';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { RowActionIcon } from '../../components/RowActionButton';
-import { confirmDialog, errorDialog } from '../../state/dialog-store';
+import { confirmDialog, errorDialog, reasonDialog } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
 import { Modal } from '../../components/Modal';
 import { StatCard } from '../../components/StatCard';
@@ -114,11 +114,13 @@ export function VoucherDetail({ data, voucher:v, origin, admin, write, close, ed
   const compact = !multiple && ordinary && !!item && !!lot;
   const canCopy = write && ordinary && !!item?.active && !!lot;
   const correct = write && !linked && !used && (admin || !v.correction);
-  const lock = (ordinary || v.kind === 'dispose') && lot && countLocks(data).get(lot.id);
+  const locks = countLocks(data);
+  const lock = (ordinary || v.kind === 'dispose' || v.kind === 'opening') && lot && locks.get(lot.id);
   const locked = lock && v.day <= lock.day;
   const canChange = correct && admin && ordinary && !!lot && !locked;
   const canSelect = multiple && ordinary && write;
-  const canRequest = correct && !admin;
+  const canRequest = correct && !admin && (ordinary || v.kind === 'dispose' || v.kind === 'opening') &&
+    !lines.some(l => v.day <= (locks.get(l.lot_id)?.day ?? ''));
   // Phiếu xuất huỷ được huỷ tại ngày gốc nên cũng tuân theo mốc chốt kiểm kê.
   const canReverse = correct && admin && (v.kind === 'opening' || (v.kind === 'dispose' && !locked));
   const target = multiple ? 'dòng ' + original?.position : 'phiếu';
@@ -135,7 +137,23 @@ export function VoucherDetail({ data, voucher:v, origin, admin, write, close, ed
     else repeat(start);
   }
 
-  const { busy,run:remove } = useAsyncAction(async () => {
+  const { busy:resolving,run:resolve } = useAsyncAction(async (outcome: 'rejected' | 'adjustment') => {
+    if (!admin || !v.correction) return;
+    const adjustment = outcome === 'adjustment';
+    const label = adjustment ? 'Chuyển sang phiếu bù' : 'Từ chối';
+    const reason = await reasonDialog({title:label + ' · ' + v.number,label:'Lý do xử lý',minLength:1,confirmLabel:label,
+      message:adjustment ? 'Đóng đề nghị và giữ nguyên phiếu gốc. Cần lập phiếu bù riêng để điều chỉnh tồn kho.'
+        : 'Từ chối đề nghị sửa và giữ nguyên phiếu gốc?'});
+    if (!reason) return;
+    try {
+      const result = await window.qcApi.saveInventoryAdmin({requestId:uid() + uid(),revision:data.revision,
+        draft:{kind:'resolveRequest',voucherId:v.id,outcome,reason}});
+      if (!result.ok) throw Error(result.error.message);
+      showToast('Đã xử lý đề nghị sửa phiếu ' + v.number + '.');
+      removed();
+    } catch (e) { await errorDialog((e as Error).message,{title:'Chưa xử lý được đề nghị sửa phiếu'}); }
+  });
+  const { busy:removing,run:remove } = useAsyncAction(async () => {
     if (!canChange || !item || !lot) return;
     const confirmed = await confirmDialog(
       `Xoá giao dịch ${v.kind === 'in' ? 'nhập' : 'xuất'} ${qty(Math.abs(original.delta))} ${item.unit} ${original.item_name}${lot.lot ? ' · Lô ' + lot.lot : ''}? ` +
@@ -152,6 +170,7 @@ export function VoucherDetail({ data, voucher:v, origin, admin, write, close, ed
     } catch (e) { await errorDialog((e as Error).message,{title:'Chưa xoá được giao dịch'}); }
   });
 
+  const busy = resolving || removing;
   const recorded = new Date(origin.created_at).toLocaleString('vi-VN');
   const authors = <>
     <div><dt>Người tạo phiếu</dt><dd>{origin.actor || '—'}</dd></div>
@@ -190,7 +209,7 @@ export function VoucherDetail({ data, voucher:v, origin, admin, write, close, ed
         <div><dt>Mã hàng</dt><dd>{item.source_code || item.code}</dd></div>
         <div><dt>Nhóm</dt><dd>{item.category}</dd></div>
         {!!item.track_lot && <div><dt>Số lô</dt><dd>{lot.lot || '—'}</dd></div>}
-        {!!item.track_expiry && <div><dt>Hạn dùng</dt><dd>{date(lot.expiry)}</dd></div>}
+        {!!item.track_expiry && <div><dt>Hạn dùng</dt><dd>{date(original.expiry_snapshot ?? lot.expiry)}</dd></div>}
         {authors}
         <div className="stock-wide"><dt>Ghi chú</dt><dd><MovementNote line={original} note={v.note} /></dd></div>
         {v.recipient && <div className="stock-wide"><dt>Nơi nhận</dt><dd>{v.recipient}</dd></div>}
@@ -207,7 +226,13 @@ export function VoucherDetail({ data, voucher:v, origin, admin, write, close, ed
     {lock && locked && !linked && <div className="hint">Lô đã chốt kiểm kê ngày {date(lock.day)} · {lock.number}</div>}
     {v.kind === 'count' && !linked && <div className="hint">Xem số thực đếm và quản lý phiếu tại thẻ Kiểm kê.</div>}
     {v.source_id && <div className="hint">Excel · Dòng {v.source_row} · {v.source_name} · {v.source_id}</div>}
-    {v.correction && <div>Đề nghị sửa · {v.correction}</div>}
+    {v.correction_result && <div className="hint" style={{whiteSpace:'pre-line'}}>Kết quả xử lý · {v.correction_result}</div>}
+    {v.correction && <div className="stock-meta">Đề nghị sửa · {v.correction}
+      {admin && <>
+        <button className="btn ghost" disabled={busy} onClick={() => resolve('rejected')}>Từ chối</button>
+        <button className="btn ghost" disabled={busy} onClick={() => resolve('adjustment')}>Chuyển sang phiếu bù</button>
+      </>}
+    </div>}
     {used && <div className="hint">Phiếu đã ghi sổ sử dụng nên không thể sửa hoặc xoá.</div>}
     {!compact && <section className="config-shell-main">
       <StockTable key={v.id} active={index} clearSelection={() => detail(v.id)}
@@ -218,7 +243,7 @@ export function VoucherDetail({ data, voucher:v, origin, admin, write, close, ed
           aria-label={'Chọn dòng ' + l.position + ' · ' + l.item_name} disabled={busy}
           onClick={() => detail(v.id,l.id)}>{l.item_name}</button> : <b>{l.item_name}</b>;
         const lotCell = l.is_first_out ? <>{lot.lot}<div><MovementNote line={l} note="" /></div></> : lot.lot || '—';
-        return [name,lotCell,date(lot.expiry),item.unit,<b>{qty(l.delta)}</b>];
+        return [name,lotCell,date(l.expiry_snapshot ?? lot.expiry),item.unit,<b>{qty(l.delta)}</b>];
       })} />
     </section>}
   </Modal>;

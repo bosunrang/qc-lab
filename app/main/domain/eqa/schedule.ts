@@ -6,6 +6,18 @@
 // đã có báo cáo của trung tâm > đã nộp > quá hạn > chưa nộp.
 import { cleanId, cleanText } from '../text-utils';
 import { eqaRoundNumber } from './evaluation';
+import type { EqaScheduleRow } from '../../../shared/qc-api';
+import { isoLocalDate } from '../local-date';
+
+/** Dùng ngày địa phương của máy chủ cho cả lịch chung lẫn từng máy trạm. */
+export function eqaSubmittedDate(stamp: string) {
+  return stamp && Number.isFinite(Date.parse(stamp)) ? isoLocalDate(new Date(stamp)) : '';
+}
+
+/** Cùng điều kiện khoá khi xoá lịch hoặc chuyển chương trình, năm, đợt. */
+export function eqaScheduleLocked(row: EqaScheduleRow) {
+  return row.status === 'reported' || row.status === 'submitted' || row.instruments.some(m => m.submitted_at || m.reported);
+}
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 

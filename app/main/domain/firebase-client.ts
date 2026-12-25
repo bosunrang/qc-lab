@@ -1,4 +1,5 @@
 import type { FirebaseConfig } from './firebase-validation';
+import { encodeFirebasePayload } from '../sync/firebase-payload';
 
 /** `idToken` sống khoảng 1 giờ (`expiresAt`, ms); `refreshToken` dùng để xin
  * token mới mà không cần mật khẩu (GV6). */
@@ -7,7 +8,7 @@ export interface FirebaseSession { idToken: string; refreshToken: string; uid: s
 /** Lỗi đổi token cho thấy phiên không dùng lại được nữa (refresh token hết hạn,
  * bị thu hồi, tài khoản bị khoá/xoá): phải kết nối lại bằng mật khẩu. */
 export class FirebaseSessionExpiredError extends Error {}
-export type FetchLike = (input: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+export type FetchLike = (input: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; headers?: Pick<Headers, 'get'>; text(): Promise<string> }>;
 
 /** `expiresIn` (giây, dạng chuỗi) → mốc hết hạn; thiếu thì coi như 1 giờ. */
 function expiresAtOf(expiresIn: string | undefined, now = Date.now()): number {
@@ -60,24 +61,30 @@ export function createFirebaseClient(fetchImpl: FetchLike = fetch as unknown as 
   const urlOf = (config: FirebaseConfig, labCode: string, token: string) =>
     `${config.databaseURL}/qclab-shared/${encodeURIComponent(labCode)}.json?auth=${encodeURIComponent(token)}`;
 
-  async function read(config: FirebaseConfig, labCode: string, token: string): Promise<unknown> {
-    const response = await fetchImpl(urlOf(config, labCode, token));
+  async function read(config: FirebaseConfig, labCode: string, token: string, saveVersion?: (etag: string) => void): Promise<unknown> {
+    const response = await fetchImpl(urlOf(config, labCode, token), saveVersion ? { headers: { 'X-Firebase-ETag': 'true' } } : {});
     const text = await response.text();
     if (!response.ok) throw errorMessage('Không thể đọc Firebase Realtime Database', text, response.status);
+    if (saveVersion) {
+      const version = response.headers?.get('etag');
+      if (!version) throw new Error('Firebase không trả về phiên bản dữ liệu. Chưa thể đồng bộ an toàn.');
+      saveVersion(version);
+    }
     try { return JSON.parse(text); } catch { throw new Error('Firebase trả về JSON không hợp lệ.'); }
   }
 
   /** Ghi một chuỗi JSON đã dựng sẵn (đã đo cỡ trước khi gửi, xem
    * `sync/firebase-payload.ts`), không stringify lại lần nữa. */
-  async function writeJson(config: FirebaseConfig, labCode: string, token: string, json: string): Promise<void> {
+  async function writeJson(config: FirebaseConfig, labCode: string, token: string, json: string, ifMatch?: string): Promise<void> {
     const response = await fetchImpl(urlOf(config, labCode, token), {
-      method: 'PUT', headers: { 'content-type': 'application/json' }, body: json,
+      method: 'PUT', headers: { 'content-type': 'application/json', ...(ifMatch ? { 'If-Match': ifMatch } : {}) }, body: json,
     });
     const text = await response.text();
+    if (response.status === 412) throw new Error('Bản trên Firebase đã thay đổi. Hãy đối chiếu lại trước khi đồng bộ.');
     if (!response.ok) throw errorMessage('Không thể ghi Firebase Realtime Database', text, response.status);
   }
 
-  return { signIn, refresh, read, writeJson, uploadUrl: urlOf };
+  return { signIn, refresh, read, writeJson, uploadUrl: urlOf, encode: encodeFirebasePayload };
 }
 
 

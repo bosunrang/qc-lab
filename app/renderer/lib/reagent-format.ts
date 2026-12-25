@@ -5,8 +5,10 @@
 //     "130.650", "-1.300".
 // Trộn 2 chỗ này là lệch hàng loạt dòng chữ, nên giữ riêng.
 export const fmt = (value: unknown, decimals = 2): string => {
+  if (value == null) return '—';
   const n = Number(value);
   if (!Number.isFinite(n)) return '—';
+  if (n !== 0 && Number(n.toFixed(decimals)) === 0) return n.toExponential(2);
   return String(Number(n.toFixed(decimals)));
 };
 export const fmtFixed = (value: unknown, decimals = 3): string => {
@@ -14,11 +16,9 @@ export const fmtFixed = (value: unknown, decimals = 3): string => {
   return Number.isFinite(n) ? n.toFixed(decimals) : '–';
 };
 
-export const fmtT = (value: unknown): string => {
-  const n = Number(value);
-  return Number.isFinite(n) ? Number(n.toFixed(4)).toString() : (n > 0 ? '+∞' : '−∞');
-};
-export const equation = (slope: number, intercept: number) =>
-  `y = ${fmt(slope, 4)}x ${intercept >= 0 ? '+' : '−'} ${fmt(Math.abs(intercept), 4)}`;
+export const fmtT = (value: unknown) => value == null ? 'Không tính được' : fmt(value, 4);
+export const equation = (slope: number | null, intercept: number | null) =>
+  slope == null || intercept == null ? 'Không ước lượng được'
+    : `y = ${fmt(slope, 4)}x ${intercept >= 0 ? '+' : '−'} ${fmt(Math.abs(intercept), 4)}`;
 
 export const MIN_PAIRS = 5;

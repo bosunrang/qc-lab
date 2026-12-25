@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { DateField } from '../../components/DateField';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
 import { useNceStore } from '../../store/nce-store';
+import { confirmDialog } from '../../state/dialog-store';
 import { controlValue, findFieldControl, formErrorFrom, pickField, type FieldErrorMap, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
 import type { NceDossierView, NceUserOption } from '../../../shared/qc-api';
@@ -37,11 +38,13 @@ export function useMissingEditor(props: SectionProps, name: MissingTarget['edito
 type Patch = Record<string, unknown>;
 
 const IDENTITY_FIELD_ERRORS: FieldErrorMap = {
+  'hold-iqc': 'idHold', 'containment': 'idContainment', 'containment-blank': 'idContainment',
   'missing-description': 'idDesc', 'missing-correction': 'idCorr', 'invalid-hold': 'idHold',
   'invalid-phase': 'idPhase', 'missing-owner': 'idOwner',
   'invalid-due-date': 'idDue', 'due-before-detected': 'idDue',
 };
 const TIER_FIELD_ERRORS: FieldErrorMap = {
+  'tier-capa-required': 'tierSel',
   'invalid-tier': 'tierSel', 'invalid-risk-scale': ['riskS', 'riskP'], 'invalid-risk-level': 'riskL',
 };
 const CAUSE_FIELD_ERRORS: FieldErrorMap = {
@@ -73,9 +76,17 @@ export function useEditor<T extends Patch>(props: SectionProps, stage: NceStage,
     // Trường còn "chưa xác định" (null, ví dụ chưa ghi có giữ kết quả hay
     // không) thì không gửi: main chỉ nhận giá trị đã chọn.
     const patch = Object.fromEntries(Object.entries(draft).filter(([, value]) => value !== null));
+    const { record } = props.dossier;
+    const confirmContainment = stage === 'identity' && record.source === 'iqc' && record.status === 'released'
+      && (patch.holdResults !== !!record.hold_results || patch.containmentNote !== record.containment_note || patch.correction !== record.correction);
+    if (confirmContainment) {
+      const problem = iqcContainmentMissing({ holdResults: patch.holdResults === true, containmentNote: String(patch.containmentNote ?? '') })[0];
+      if (problem) { setFieldError({ fields: [problem.code === 'hold-iqc' ? 'idHold' : 'idContainment'], message: problem.message }); return; }
+      if (!(await confirmDialog('Căn cứ xử lý tức thời hoặc phạm vi giữ kết quả đã thay đổi sau khi cho hoạt động trở lại. Bạn xác nhận quyết định vẫn phù hợp với nội dung mới?', { title: 'Xác nhận lại phạm vi kiểm soát', confirmLabel: 'Xác nhận và lưu', cancelAsBack: true, danger: false }))) return;
+    }
     // Phiên bản thuộc BẢN NHÁP, không lấy phiên bản vừa được tự nạp lại:
     // người khác sửa trong lúc mở form thì main phải trả `stale`.
-    if (await props.run((base) => update({ ...base, expectedVersion: props.versionFor(draftVersion), patch }), {
+    if (await props.run((base) => update({ ...base, expectedVersion: props.versionFor(draftVersion), patch, confirmContainment }), {
       handleValidationError: (error) => {
         const root = formRoot.current;
         if (!root || root.closest('.nce-stage[hidden]')) return false;

@@ -30,7 +30,15 @@ export function lisGatewayKey(url: string): string { return url.replace('://loca
 export function lisMessageFingerprint(record: LisQueueRecord): string {
   const message = record.message;
   return JSON.stringify([message.analyzerId, message.testCode, message.qcLevel, message.qcLotCode ?? '',
-    message.value, message.unit ?? '', message.measuredAt, message.runId ?? '']);
+    message.value, message.unit ?? '', message.measuredAt, message.runId ?? '', message.operator ?? '',
+    record.source?.sourceId ?? '', record.source?.messageId ?? '']);
+}
+
+/** Tên ánh xạ và mã đích đều là một phần của quyết định người dùng đã xem. */
+export function lisTargetFingerprint(record: LisQueueRecord): string {
+  const target = record?.resolved;
+  return JSON.stringify([target?.ok, target?.mappingVersion, target?.qclabTestId, target?.level,
+    target?.lot, target?.displayName, record?.message?.unit]);
 }
 
 /** Ánh xạ 1 bản ghi ĐÃ KHỚP CẤU HÌNH (`resolved.ok===true`) của gateway sang

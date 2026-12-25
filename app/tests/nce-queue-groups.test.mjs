@@ -3,7 +3,16 @@
 // lọc theo một xét nghiệm; chia trang theo số dòng, nhóm giữ tổng của cả hàng chờ.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { queuePage, queueTestOptions, selectQueue } from '../renderer/pages/actions/queue-groups.ts';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+
+const server = await createServer({
+  configFile: false, root: fileURLToPath(new URL('../renderer', import.meta.url)), logLevel: 'error', appType: 'custom',
+  server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true, include: [] },
+});
+let queuePage, queueTestOptions, selectQueue;
+try { ({ queuePage, queueTestOptions, selectQueue } = await server.ssrLoadModule('/pages/actions/queue-groups.ts')); }
+finally { await server.close(); }
 
 const row = (testId, testName, date, n = 1) => ({ test_id: testId, test_name: testName, date, run_id: `${date}-${n}`, rejected_levels: [], record: null, attach_to: null });
 const rows = [
@@ -11,6 +20,12 @@ const rows = [
   row('c', 'Cholesterol', '2026-11-05'), row('c', 'Cholesterol', '2026-11-09'), row('c', 'Cholesterol', '2026-11-07'),
   row('t', 'TSH', '2026-11-06'),
 ];
+
+test('N16: lần 10 đứng đầu nhóm và đưa nhóm lên trước nhóm có lần 9', () => {
+  const runs = Array.from({ length: 10 }, (_, i) => row('t', 'TSH', '2026-09-02', i + 1));
+  const first = queuePage([row('a', 'ALT', '2026-09-02', 9), ...runs], 1);
+  assert.deepEqual(first.groups[0].rows.map(r => r.run_id), [10, 9, 8, 7, 6, 5].map(n => '2026-09-02-' + n));
+});
 
 test('nhóm có lần chạy gần nhất lên đầu, trong nhóm mới nhất trước', () => {
   const view = queuePage(rows, 1);

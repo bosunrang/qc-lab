@@ -8,7 +8,7 @@ interface UsersState {
   load: () => Promise<void>;
   create: (input: Parameters<QcApi['createUser']>[0]['data']) => Promise<IpcResult<PublicUser>>;
   update: (id: string, input: Parameters<QcApi['updateUser']>[0]['data'], expectedVersion: string) => Promise<IpcResult<PublicUser>>;
-  remove: (id: string) => Promise<IpcResult<{ id: string }>>;
+  remove: (id: string, expectedVersion: string) => Promise<IpcResult<{ id: string }>>;
   resetPassword: (id: string, newPassword: string) => Promise<IpcResult<{ id: string }>>;
 }
 
@@ -33,7 +33,7 @@ export const useUsersStore = create<UsersState>((set, get) => ({
   // Trang Người dùng nạp lại danh sách qua useStoreInvalidation sau khi ghi thành công.
   create: data => window.qcApi.createUser({ data }),
   update: (id, data, expectedVersion) => window.qcApi.updateUser({ id, data, expectedVersion }),
-  remove: id => window.qcApi.deleteUser({ id }),
+  remove: (id, expectedVersion) => window.qcApi.deleteUser({ id, expectedVersion }),
   resetPassword: (id, newPassword) => window.qcApi.resetUserPassword({ id, data: { newPassword } }),
 }));
 

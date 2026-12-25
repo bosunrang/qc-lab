@@ -9,8 +9,8 @@ const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { createInventoryHandlers } = require('../../app-dist/main/ipc/inventory-handlers.js');
 const { applySchema } = require('../../app-dist/main/db/schema.js');
-const { availableStock, movementBalances, stockLedger, stockAmount, daysLeft } = require('../../app-dist/main/domain/inventory.js');
-const { countIssue } = require('../../app-dist/main/domain/inventory-count.js');
+const { availableStock, catalogNames, movementBalances, outgoingLots, selectedLotOnDay, stockLedger, stockAmount, daysLeft } = require('../../app-dist/main/domain/inventory.js');
+const { affectedCountDrafts, countIssue } = require('../../app-dist/main/domain/inventory-count.js');
 const { dumpAllTables, recordsLostByRestore, restoreAllTables, restoreAllTablesFromFile } = require('../../app-dist/main/db/table-io.js');
 const { writeSafetySnapshot } = require('../../app-dist/main/db/sqlite-backup.js');
 
@@ -880,4 +880,210 @@ test('kho · không cho nhập giao dịch từ báo cáo Excel kể cả khi k�
   await reject(await book.xlsx.writeBuffer());
   assert.equal(copies(),0);
   assert.deepEqual(data(),before);
+});
+
+test('kho K01 · sửa riêng hạn nhập đầu, giữ hạn cũ kể cả sau xoá và chặn xuất quá hạn mới', t => {
+  const {db,save,api,request,data,total} = setup(t);
+  const itemId = save(product);
+  const voucherId = save(voucher('in',[row(itemId,10)]));
+  const lineId = data().lines[0].id;
+  const line = {...row(itemId,10,'0001','2025-01-02'),expiryReason:'Đối chiếu tem lô'};
+  const edit = {kind:'editMovement',voucherId,lineId,line,day:'2025-01-02',note:'Đã đối chiếu'};
+  assert.equal(api.post(request(edit),tech).ok,false);
+  assert.throws(() => save({...edit,line:{...line,expiry:'2025-01-01'}}),/ngày nhập/);
+  assert.equal(data().lots[0].expiry,'2099-12-31');
+  const replaced = save(edit);
+  assert.deepEqual(total(),[10000]);
+  assert.equal(data().lots[0].expiry,'2025-01-02');
+  assert.equal(stockLedger(data(),'',data().today).archived[0].lot.expiry,'2099-12-31');
+  assert.throws(() => save(voucher('out',[line],'2025-01-03')),/hết hạn/);
+  assert.throws(() => save(voucher('out',[row(itemId,1)],'2025-01-03')),/2025-01-02/);
+  assert.match(db.prepare("SELECT detail FROM activity WHERE type='inventory.correctExpiry'").get().detail,
+    /2099-12-31 → 2025-01-02 · Đối chiếu tem lô/);
+  save({kind:'deleteMovement',voucherId:replaced,lineId:data().lines.find(l => l.voucher_id === replaced).id});
+  assert.deepEqual(total(),[]);
+  const fresh = row(itemId,3,'0001','2025-01-04');
+  save(voucher('in',[fresh]));
+  assert.deepEqual(total(),[3000]);
+  assert.equal(data().lots[0].expiry,fresh.expiry);
+  const archived = stockLedger(data(),'',data().today).archived;
+  assert.equal(archived.length,2);
+  assert.equal(archived.find(e => e.voucher.id === voucherId).lot.expiry,'2099-12-31');
+  assert.equal(archived.find(e => e.voucher.id === replaced).lot.expiry,'2025-01-02');
+});
+
+test('kho K01 · không đổi hạn khi đã có xuất, nháp hoặc chốt kiểm kê', t => {
+  const {save,data} = setup(t);
+  const itemId = save(product);
+  const voucherId = save(voucher('in',[row(itemId,10)]));
+  const line = row(itemId,10,'0001','2025-01-04');
+  const edit = {kind:'editMovement',voucherId,lineId:data().lines[0].id,line,day:'2025-01-02',note:'Đối chiếu'};
+  const draft = save({kind:'countDraft',id:'',day:'2025-01-03',rows:[{lotId:data().lots[0].id,quantity:'10',note:''}]});
+  assert.throws(() => save(edit),/nháp kiểm kê/);
+  save({kind:'cancelCountDraft',id:draft,reason:'Đếm lại'});
+  save(voucher('out',[row(itemId,2)],'2025-01-03'));
+  assert.throws(() => save(edit),/XK-000002/);
+  save(voucher('count',[row(itemId,8)],'2025-01-04'));
+  assert.throws(() => save(edit),/chốt kiểm kê/);
+  assert.equal(data().lots[0].expiry,'2099-12-31');
+});
+
+test('kho K02 · đổi ngày xuất và huỷ giữ B dù A có hạn gần hơn, bắt chọn lại nếu B không đủ điều kiện', t => {
+  const {save,data} = setup(t);
+  const id = save(product);
+  save(voucher('in',[row(id,10,'A','2025-01-04')],'2025-01-01'));
+  save(voucher('in',[row(id,10,'B','2025-01-05')],'2025-01-02'));
+  const ledger = stockLedger(data(),'',data().today);
+  const choices = (day,dispose) => outgoingLots(ledger,movementBalances(ledger,day),id,day,dispose);
+  for (const dispose of [false,true]) {
+    assert.deepEqual(choices('2025-01-03',dispose).map(l => l.lot),['A','B']);
+    const next = choices('2025-01-02',dispose);
+    assert.equal(selectedLotOnDay('B',next),'B');
+    assert.equal(selectedLotOnDay(null,next),null);
+    const missing = selectedLotOnDay('B',choices('2025-01-01',dispose));
+    assert.equal(missing,'');
+    assert.equal(selectedLotOnDay(missing,next),'');
+  }
+  assert.equal(selectedLotOnDay('B',choices('2025-01-06',false)),'');
+  assert.equal(selectedLotOnDay('B',choices('2025-01-06',true)),'B');
+});
+
+test('kho K03 · giữ tồn thực, giới hạn theo lần xuất sau đó và khoá đến hết ngày chốt', t => {
+  const {save,data} = setup(t);
+  const id = save(product);
+  const day = '2025-01-02';
+  save(voucher('in',[row(id,10)],day));
+  save(voucher('out',[row(id,7)],'2025-01-03'));
+  save(voucher('in',[row(id,7)],'2025-01-04'));
+  const before = stockLedger(data(),'',day).lots[0];
+  assert.deepEqual([before.end,availableStock(before,day)],[10000,3000]);
+  const today = data().today;
+  save(voucher('count',[row(id,10)],today));
+  for (const at of [day,today]) {
+    const lot = stockLedger(data(),'',at).lots[0];
+    assert.deepEqual([lot.end,availableStock(lot,at)],[10000,0]);
+    assert.throws(() => save(voucher('out',[row(id,1)],at)),/chốt kiểm kê/);
+  }
+});
+
+test('kho K04 · đối chiếu tên, tên cũ và đơn vị NFC, nêu các mã trùng cũ mà không nhập gộp', async t => {
+  const {db,api,data,save} = setup(t);
+  const id = save(product);
+  save(voucher('in',[row(id,4)]));
+  const name = product.name.normalize('NFD');
+  const unit = product.unit.normalize('NFD');
+  assert.throws(() => save({...product,code:'002',name,unit}),/001/);
+  save({...product,id,name:'Vật tư khác',unit});
+  assert.throws(() => save({...product,code:'003',name,unit}),/001/);
+  const ExcelJS = require('exceljs');
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet('Product_Master');
+  sheet.addRow(['STT','Tên sản phẩm','ĐVT','Mã hàng','Nhóm']);
+  sheet.addRow([1,name,unit,'N','Chung']);
+  const input = {content:(await book.xlsx.writeBuffer()).toString('base64')};
+  const preview = (await api.preview(input,admin)).data;
+  assert.deepEqual([preview.ready,preview.new_items,preview.duplicates],[true,0,1]);
+  const second = save({...product,code:'002',name:'Mặt hàng khác'});
+  save(voucher('in',[row(second,6)]));
+  db.prepare('UPDATE inventory_items SET name=? WHERE id=?').run(name,second);
+  const before = data();
+  const matches = catalogNames(before).get(product.name);
+  assert.deepEqual(matches.map(i => i.code).sort(),['001','002']);
+  const review = (await api.preview(input,admin)).data;
+  assert.equal(review.ready,false);
+  assert.match(review.catalog_rows[0].error,/001/);
+  assert.match(review.catalog_rows[0].error,/002/);
+  assert.deepEqual(data(),before);
+});
+
+test('kho K05 · cảnh báo nháp trùng, huỷ được nháp đã kẹt nhưng giữ người huỷ, lý do và số đếm', t => {
+  const {db,save,api,request,data,total} = setup(t);
+  const id = save(product);
+  save(voucher('in',[row(id,10)]));
+  const draft = {kind:'countDraft',id:'',day:data().today,rows:[{lotId:data().lots[0].id,quantity:'10',note:''}]};
+  const first = save(draft);
+  const second = save(draft);
+  assert.deepEqual(affectedCountDrafts(data(),data().counts.find(c => c.id === first)).map(c => c.id),[second]);
+  save({kind:'closeCount',id:first});
+  assert.throws(() => save({kind:'closeCount',id:second}),/chốt kiểm kê/);
+  const cancel = {kind:'cancelCountDraft',id:second,reason:'Trùng nháp cùng ngày'};
+  assert.throws(() => save({...cancel,id:first}),/đang lưu nháp/);
+  assert.throws(() => save({...cancel,reason:' '}),/lý do/);
+  assert.equal(api.post(request(cancel),viewer).ok,false);
+  const command = request(cancel);
+  const result = api.post(command,tech);
+  assert.ok(result.ok,result.error?.message);
+  assert.deepEqual(api.post(command,tech),result);
+  const discarded = data().counts.find(c => c.id === second);
+  assert.ok(discarded.cancelled_at);
+  assert.deepEqual([discarded.cancelled_by,discarded.cancel_reason,discarded.rows[0].actual],[tech.name,cancel.reason,10000]);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM activity WHERE type='inventory.cancelCountDraft'").get().n,1);
+  assert.throws(() => save({...draft,id:second}),/đang lưu nháp/);
+  assert.throws(() => save({kind:'closeCount',id:second}),/có thể chốt/);
+  assert.throws(() => save(cancel),/đang lưu nháp/);
+  assert.deepEqual(total(),[10000]);
+});
+
+test('kho K06 · từ chối, chấp nhận khi sửa, đề nghị đang chờ lúc chốt chuyển phiếu bù và chặn gửi mới', t => {
+  const {db,save,api,request,data,total} = setup(t);
+  const id = save(product);
+  const voucherId = save(voucher('in',[row(id,10)]));
+  const lineId = data().lines[0].id;
+  const ask = {kind:'request',voucherId,reason:'Kiểm tra lại số lượng'};
+  const reject = {kind:'resolveRequest',voucherId,outcome:'rejected',reason:'Đúng số lượng'};
+  const source = () => data().vouchers.find(v => v.id === voucherId);
+  assert.equal(api.post(request(ask),tech).ok,true);
+  assert.equal(api.post(request(reject),tech).ok,false);
+  assert.equal(api.save(request(reject),tech).ok,false);
+  assert.throws(() => save({...reject,reason:' '}),/lý do/);
+  save(reject);
+  assert.equal(source().correction,'');
+  assert.match(source().correction_result,/Từ chối · Đúng số lượng/);
+  assert.throws(() => save(reject),/không có đề nghị/);
+  assert.equal(api.post(request(ask),tech).ok,true);
+  const revised = save({kind:'editMovement',voucherId,lineId,line:row(id,9),day:'2025-01-02',note:''});
+  assert.equal(source().correction,'');
+  assert.match(source().correction_result,/Từ chối[\s\S]*Chấp nhận · Sửa dòng/);
+  assert.equal(api.post(request({...ask,voucherId:revised}),tech).ok,true);
+  save(voucher('count',[row(id,9)],data().today));
+  save({...reject,voucherId:revised,outcome:'adjustment',reason:'Đã khoá kỳ'});
+  const closed = data().vouchers.find(v => v.id === revised);
+  assert.equal(closed.correction,'');
+  assert.match(closed.correction_result,/Chuyển sang phiếu bù · Đã khoá kỳ/);
+  assert.match(api.post(request({...ask,voucherId:revised}),tech).error.message,/chốt kiểm kê/);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM activity WHERE type='inventory.resolveRequest'").get().n,3);
+  assert.deepEqual(total(),[9000]);
+});
+
+test('kho · nâng từ lược đồ 26, sao lưu và phục hồi cả hạn gốc, nháp đã huỷ và kết quả xử lý', t => {
+  const {db,save,data} = setup(t);
+  const id = save(product);
+  const voucherId = save(voucher('in',[row(id,10)]));
+  const lineId = data().lines[0].id;
+  const draft = save({kind:'countDraft',id:'',day:data().today,rows:[{lotId:data().lots[0].id,quantity:'10',note:''}]});
+  save({kind:'request',voucherId,reason:'Xem hạn dùng'});
+  db.exec(`ALTER TABLE inventory_lines DROP COLUMN expiry_snapshot;
+    ALTER TABLE inventory_counts DROP COLUMN cancelled_at;
+    ALTER TABLE inventory_counts DROP COLUMN cancelled_by;
+    ALTER TABLE inventory_counts DROP COLUMN cancel_reason;
+    ALTER TABLE inventory_vouchers DROP COLUMN correction_result;
+    UPDATE app_meta SET value='26' WHERE key='schemaVersion';`);
+  applySchema(db);
+  assert.equal(data().lines[0].expiry_snapshot,null);
+  assert.equal(data().counts[0].cancelled_at,'');
+  assert.match(data().vouchers[0].correction,/Xem hạn dùng/);
+  save({kind:'cancelCountDraft',id:draft,reason:'Đếm lại'});
+  save({kind:'editMovement',voucherId,lineId,line:row(id,10,'0001','2025-01-04'),day:'2025-01-02',note:'Theo nhãn gốc'});
+  const snapshot = data();
+  assert.match(snapshot.vouchers[0].correction_result,/Chấp nhận/);
+  assert.equal(snapshot.lines.find(l => l.id === lineId).expiry_snapshot,'2099-12-31');
+  assert.equal(snapshot.counts[0].cancel_reason,'Đếm lại');
+  const dir = mkdtempSync(join(tmpdir(),'qc-stock-version-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const sql = setup(t);
+  restoreAllTablesFromFile(sql.db,writeSafetySnapshot(db,dir,'inventory-27'));
+  assert.deepEqual(sql.data(),snapshot);
+  const json = setup(t);
+  restoreAllTables(json.db,dumpAllTables(db));
+  assert.deepEqual(json.data(),snapshot);
 });

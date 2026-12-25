@@ -1,0 +1,286 @@
+{
+  "errors": [],
+  "checks": [
+    "Đăng nhập quản trị bằng Enter.",
+    "Đã cấu hình hai máy, tám xét nghiệm và 16 bộ Mean/SD gắn lô.",
+    "Bảng Mean/SD hiển thị Potassium mức 1 đúng 3.70, 3.40, 4.00 và 0.15.",
+    "Enter khi để trống mật khẩu không ghi dữ liệu. Enter với mật khẩu đúng chỉ đổi Sodium và giữ nguyên dải Potassium.",
+    "Dừng máy khi đang nhập mức 2 giữ điểm mức 1, ẩn ô nhập và nút Thêm, chặn ghi lùi ngày. Bật lại cho nhập mới.",
+    "Nhập 6 điểm bằng biểu mẫu. Biểu đồ hiển thị đủ 3 điểm mỗi mức, Westgard xác nhận đúng hai biên ±2 SD và điểm tại Mean."
+  ],
+  "findings": [
+    "Sau khi nhập dải bằng hai giới hạn, cùng giá trị 3.40 tại biên −2 SD chuyển từ Đạt sang Cảnh báo.",
+    "Lặp lại 3.40 kèm mức 2 bằng 6.50 gây loại cả lần chạy, đẩy vào hàng chờ NCE."
+  ],
+  "setup": {
+    "machines": [
+      "AU480-A",
+      "EasyLyte-B"
+    ],
+    "panels": [
+      {
+        "name": "Sinh hoá",
+        "count": 5
+      },
+      {
+        "name": "Điện giải",
+        "count": 3
+      }
+    ],
+    "assays": [
+      "Glucose",
+      "Creatinine",
+      "Urea",
+      "ALT",
+      "AST",
+      "Sodium",
+      "Potassium",
+      "Chloride"
+    ],
+    "targets": 16
+  },
+  "date": "2026-12-25",
+  "target": {
+    "mean": "3.70",
+    "low": "3.40",
+    "high": "4.00",
+    "sd": "0.15"
+  },
+  "emptyPassword": "Mật khẩu không đúng.",
+  "savedMean": 140.2,
+  "tooltip": "Mean 3.70 · SD 0.1500 · ±2SD 3.40 – 4.00",
+  "stopped": {
+    "refused": "instrument-inactive",
+    "inputs": 0,
+    "extraRuns": 0,
+    "visible": [
+      "3.40"
+    ],
+    "pendingLevelSaved": 0
+  },
+  "charts": [
+    {
+      "chart": "Biểu đồ Levey-Jennings lô ION-2611-L1, 3 điểm QC trong khoảng xem.",
+      "count": "3 điểm",
+      "values": [
+        "3.70",
+        "0.3000",
+        "8.11%",
+        "3.70",
+        "0.1500"
+      ]
+    },
+    {
+      "chart": "Biểu đồ Levey-Jennings lô ION-2611-L2, 3 điểm QC trong khoảng xem.",
+      "count": "3 điểm",
+      "values": [
+        "6.50",
+        "0.0000",
+        "0.00%",
+        "6.50",
+        "0.1200"
+      ]
+    }
+  ],
+  "westgard": [
+    [
+      {
+        "date": "24/12/2026",
+        "val": "3.70",
+        "z": "+0.00s",
+        "verdict": "Đạt",
+        "rules": "—"
+      },
+      {
+        "date": "23/12/2026",
+        "val": "4.00",
+        "z": "+2.00s",
+        "verdict": "Đạt",
+        "rules": "—"
+      },
+      {
+        "date": "22/12/2026",
+        "val": "3.40",
+        "z": "-2.00s",
+        "verdict": "Đạt",
+        "rules": "—"
+      }
+    ],
+    [
+      {
+        "date": "24/12/2026",
+        "val": "6.50",
+        "z": "+0.00s",
+        "verdict": "Đạt",
+        "rules": "—"
+      },
+      {
+        "date": "23/12/2026",
+        "val": "6.50",
+        "z": "+0.00s",
+        "verdict": "Đạt",
+        "rules": "—"
+      },
+      {
+        "date": "22/12/2026",
+        "val": "6.50",
+        "z": "+0.00s",
+        "verdict": "Đạt",
+        "rules": "—"
+      }
+    ]
+  ],
+  "limits": {
+    "display": {
+      "mean": "3.70",
+      "low": "3.40",
+      "high": "4.00",
+      "sd": "0.15"
+    },
+    "stored": {
+      "mean": 3.7,
+      "sd": 0.15000000000000002,
+      "low": 3.4,
+      "high": 4
+    },
+    "westgard": [
+      {
+        "date": "25/12/2026",
+        "val": "3.40",
+        "z": "<-2.00s",
+        "verdict": "Cảnh báo",
+        "rules": "1-2s"
+      },
+      {
+        "date": "24/12/2026",
+        "val": "3.70",
+        "z": "+0.00s",
+        "verdict": "Đạt",
+        "rules": "—"
+      },
+      {
+        "date": "23/12/2026",
+        "val": "4.00",
+        "z": "+2.00s",
+        "verdict": "Đạt",
+        "rules": "—"
+      },
+      {
+        "date": "22/12/2026",
+        "val": "3.40",
+        "z": "-2.00s",
+        "verdict": "Đạt",
+        "rules": "—"
+      }
+    ],
+    "points": [
+      {
+        "date": "2026-12-22",
+        "val": 3.4,
+        "mean": 3.7,
+        "sd": 0.15,
+        "z": -2,
+        "verdict": "ok",
+        "rules": []
+      },
+      {
+        "date": "2026-12-23",
+        "val": 4,
+        "mean": 3.7,
+        "sd": 0.15,
+        "z": 2,
+        "verdict": "ok",
+        "rules": []
+      },
+      {
+        "date": "2026-12-24",
+        "val": 3.7,
+        "mean": 3.7,
+        "sd": 0.15,
+        "z": 0,
+        "verdict": "ok",
+        "rules": []
+      },
+      {
+        "date": "2026-12-25",
+        "val": 3.4,
+        "mean": 3.7,
+        "sd": 0.15000000000000002,
+        "z": -2.0000000000000013,
+        "verdict": "warn",
+        "rules": [
+          "1-2s"
+        ]
+      }
+    ]
+  },
+  "repeat": {
+    "westgard": [
+      [
+        {
+          "date": "25/12/2026",
+          "val": "3.40",
+          "z": "<-2.00s",
+          "verdict": "Loại bỏ",
+          "rules": "1-2s\n2-2s"
+        },
+        {
+          "date": "25/12/2026",
+          "val": "3.40",
+          "z": "<-2.00s",
+          "verdict": "Cảnh báo",
+          "rules": "1-2s\n↩\n2-2s"
+        }
+      ],
+      [
+        {
+          "date": "25/12/2026",
+          "val": "6.50",
+          "z": "+0.00s",
+          "verdict": "Đạt\nLần chạy bị loại ở Mức 1",
+          "rules": "—"
+        },
+        {
+          "date": "25/12/2026",
+          "val": "6.50",
+          "z": "+0.00s",
+          "verdict": "Đạt",
+          "rules": "—"
+        }
+      ]
+    ],
+    "queue": [
+      {
+        "date": "2026-12-25",
+        "runId": "2026-12-25-2",
+        "levels": [
+          {
+            "level": 1,
+            "rules": [
+              "1-2s",
+              "2-2s"
+            ]
+          }
+        ]
+      }
+    ],
+    "sigma": [
+      {
+        "level": 1,
+        "status": "out-of-control",
+        "unresolved": 1
+      },
+      {
+        "level": 2,
+        "status": "out-of-control",
+        "unresolved": 1
+      }
+    ]
+  },
+  "reproduce": [
+    "Mở hồ sơ tạm có Potassium mức 1 Mean 3.70 và SD 0.15, mức 2 Mean 6.50 và SD 0.12.",
+    "Nhập 3.40, 4.00, 3.70 ở mức 1 trong ba ngày trước. Mức 2 đều bằng 6.50.",
+    "Tại Cấu hình chung, Mean/SD, sửa giới hạn dưới mức 1 thành 3.39 rồi nhập lại 3.40, giữ giới hạn trên 4.00. Lưu và xác thực bằng Enter.",
+    "Ở ngày hiện tại, nhập 3.40 và 6.50. Kiểm tra Westgard rồi nhấn Thêm để nhập lại đúng hai mức này, đối chiếu hàng chờ NCE và Sigma."
+  ]
+}

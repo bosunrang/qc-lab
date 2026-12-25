@@ -6,6 +6,10 @@ import { StatCard } from './StatCard';
 import { ReagentChart } from './ReagentChart';
 
 function verdictOf(result: ReagentComparisonResult): { cls: string; icon: string; title: string; desc: string } {
+  if (result.bias == null) return {
+    cls: 'mid', icon: '!', title: 'Chưa thể kết luận theo %Bias',
+    desc: 'Không tính được độ chệch tương đối. Kiểm tra trung bình lô cũ và đối chiếu tiêu chí của phòng xét nghiệm.',
+  };
   const calibrationWarning = !result.passR2 || !result.passSlope;
   if (result.level === 'ok') {
     return {
@@ -44,7 +48,7 @@ export function StatsPanel({ result }: { result: ReagentComparisonResult | null 
         <div className="rc-stats-content">
           <div className="rc-stat-kpis">
             <StatCard label="Hệ số tương quan (Pearson r)" value={fmt(result.r, 4)} sub={<>R² = {fmt(result.fit.r2, 4)}</>} tone="accent" />
-            <StatCard label="%Bias" value={<>{fmt(result.bias, 3)}%</>} sub={<>Mong muốn &lt; {fmt(result.biasT, 3)}%</>} tone={result.passBias ? 'emphasis' : 'danger'} />
+            <StatCard label="%Bias" value={result.bias == null ? '—' : fmt(result.bias, 3) + '%'} sub={<>Mong muốn &lt; {fmt(result.biasT, 3)}%</>} tone={result.passBias ? 'emphasis' : 'danger'} />
             <StatCard label="P (hai phía / two-tail)" value={fmt(result.p2, 4)} sub={<>α = {fmt(result.alpha, 4)}</>} tone="accent" />
           </div>
           <div className="rc-stat-section">
@@ -75,8 +79,8 @@ export function StatsPanel({ result }: { result: ReagentComparisonResult | null 
                 <StatRow label="R² (OLS)" value={fmt(result.fit.r2, 5)} />
               </div>
               <div>
-                <StatRow label="Passing-Bablok" value={equation(result.pb.b, result.pb.a)} />
-                <StatRow label="Chênh lệch tương đối TB theo cặp (Mean abs. rel. diff.)" value={`${fmt(result.mard, 3)}%`} />
+                <StatRow label="Passing-Bablok" value={result.pb ? equation(result.pb.b, result.pb.a) : 'Không ước lượng được'} />
+                <StatRow label="Chênh lệch tương đối TB theo cặp (Mean abs. rel. diff.)" value={result.mard == null ? '—' : `${fmt(result.mard, 3)}%`} />
               </div>
             </div>
           </div>
@@ -99,13 +103,15 @@ export function CriteriaPanel({ result }: { result: ReagentComparisonResult | nu
   // ĐỊNH (ĐẠT/KHÔNG ĐẠT), còn lại chỉ mô tả (TỐT/LƯU Ý).
   const criteria: [boolean, boolean, string, string][] = [
     [result.passBias, true, 'Độ chệch trong giới hạn cho phép (tiêu chí quyết định)',
-      `%Bias = ${fmt(result.bias, 3)}% ${result.passBias ? '<' : '≥'} ${fmt(result.biasT, 3)}% mong muốn`],
+      result.bias == null ? 'Không tính được %Bias theo trung bình lô cũ.'
+        : `%Bias ≈ ${fmt(result.bias, 3)}%. Giá trị gốc ${result.passBias ? 'dưới' : 'bằng hoặc vượt'} ngưỡng ${result.biasT}%.`],
     [result.enoughN, true, 'Đủ cỡ mẫu sàng lọc (tiêu chí quyết định)',
       `n = ${result.N} ${result.enoughN ? '≥' : '<'} 20 cặp hợp lệ`],
     [result.coverage, true, 'Bao phủ khoảng đo / điểm quyết định (tiêu chí quyết định)',
       result.coverage ? 'Đã xác nhận theo SOP' : 'Chưa xác nhận theo SOP'],
     [result.passP, false, 'Không khác biệt có ý nghĩa thống kê (mô tả)',
-      `P(two-tail) = ${fmt(result.p2, 4)} ${result.passP ? '>' : '≤'} α = ${fmt(result.alpha, 4)}; không dùng riêng để chấp nhận lô`],
+      result.p2 == null ? 'Không tính được kiểm định t vì chênh lệch giữa các cặp không có độ phân tán.'
+        : `P(two-tail) = ${fmt(result.p2, 4)} ${result.passP ? '>' : '≤'} α = ${fmt(result.alpha, 4)}. Cần đối chiếu thêm các tiêu chí khác.`],
     [result.passR2, false, 'Tương quan chặt chẽ (mô tả)',
       `R² = ${fmt(result.fit.r2, 4)}; cần ≥ 0,95 để xem là tương quan chặt`],
     [result.passSlope, false, 'Độ dốc hồi quy chấp nhận được (mô tả)',

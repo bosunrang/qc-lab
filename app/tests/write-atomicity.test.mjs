@@ -87,7 +87,7 @@ test('tài khoản: tạo, sửa, đặt lại mật khẩu, xoá đều nguyên
   await assertAtomicAsync(db, ['users'], 'createUser', () => auth.createUser({ data: { username: 'ktv2', name: 'Trần B', role: 'technician', password: 'ktv-pass-123' } }, actor));
   assertAtomic(db, ['users'], 'updateUser', () => auth.updateUser({ id: user.id, expectedVersion: user.edit_version, data: { name: 'Tên mới', role: 'technician', active: true } }, actor));
   await assertAtomicAsync(db, ['users'], 'resetPassword', () => auth.resetPassword({ id: user.id, data: { newPassword: 'mat-khau-moi-9' } }, actor));
-  assertAtomic(db, ['users'], 'deleteUser', () => auth.deleteUser({ id: user.id }, actor));
+  assertAtomic(db, ['users'], 'deleteUser', () => auth.deleteUser({ id: user.id, expectedVersion: user.edit_version }, actor));
 });
 
 test('NCE: tạo, sửa, hành động, quyết định, cho chạy lại, huỷ đều nguyên tử; mã không trùng khi có khoảng trống', () => {
@@ -147,7 +147,7 @@ test('so sánh hoá chất, khoá kỳ, hồ sơ đơn vị, LIS đều nguyên 
   reagent.createComparison({ data: { name: 'Ure' } }, admin);
   assertAtomic(db, ['reagent_tests'], 'reagent.create', () => reagent.createComparison({ data: { name: 'Mới' } }, admin));
   assertAtomic(db, ['reagent_tests'], 'reagent.saveRows', () => reagent.saveRows({ id: comparison.id, expectedVersion: comparison.edit_version, rows: [['1', '2']] }, admin));
-  assertAtomic(db, ['reagent_tests'], 'reagent.remove', () => reagent.removeComparison({ id: comparison.id }, admin));
+  assertAtomic(db, ['reagent_tests'], 'reagent.remove', () => reagent.removeComparison({ id: comparison.id, expectedVersion: comparison.edit_version }, admin));
   assertAtomic(db, ['app_meta'], 'reagent.addQuickValue', () => reagent.addQuickListValue({ type: 'operator', value: 'KTV A' }, admin));
 
   assertAtomic(db, ['period_locks'], 'report.lockPeriod', () => confirmLock(report, { ym: '2026-03', note: 'chốt kỳ' }, admin));

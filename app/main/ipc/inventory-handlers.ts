@@ -51,7 +51,30 @@ export function createInventoryHandlers(db: Db, backup?: () => string) {
           return movement.id;
         }
         const data = readInventory(db);
+        const expiries = d.kind === 'in' || d.kind === 'editMovement' ? new Map(data.lots.map(l => [l.id,l.expiry])) : null;
+        const original = 'voucherId' in d ? data.vouchers.find(v => v.id === d.voucherId) : undefined;
+        const pending = original?.correction;
+        const previousHistory = original?.correction_result ?? '';
         const id = applyInventory(db, data, d, w.actor.name);
+        if (expiries) for (const lot of data.lots) {
+          const previous = expiries.get(lot.id);
+          if (previous !== undefined && previous !== lot.expiry && (d.kind === 'in' || d.kind === 'editMovement')) {
+            const inputLine = 'line' in d ? d.line : d.lines.find(l => l.itemId === lot.item_id && l.lot.trim() === lot.lot);
+            const reason = (inputLine?.expiryReason || d.note).trim();
+            const item = data.items.find(i => i.id === lot.item_id);
+            tx.audit('inventory.correctExpiry','Sửa hạn dùng · ' + item?.name + ' · lô ' + lot.lot + ' · ' + previous + ' → ' + lot.expiry + ' · ' + reason,lot.id);
+          }
+        }
+        if (pending && original && !original.correction) {
+          const result = original.correction_result.slice(previousHistory.length + (previousHistory ? 1 : 0));
+          tx.audit('inventory.resolveRequest','Xử lý đề nghị · ' + original.number + ' · ' + result,original.id);
+        }
+        if (d.kind === 'resolveRequest') return id;
+        if (d.kind === 'cancelCountDraft') {
+          const count = data.counts.find(c => c.id === id)!;
+          tx.audit('inventory.cancelCountDraft','Huỷ nháp kiểm kê · ' + count.day + ' · ' + d.reason.trim(), id);
+          return id;
+        }
         if (d.kind === 'countDraft') {
           tx.audit('inventory.countDraft', 'Lưu nháp kiểm kê · ' + d.day + ' · ' + d.rows.length + ' lô', id);
           return id;
@@ -83,7 +106,7 @@ export function createInventoryHandlers(db: Db, backup?: () => string) {
 
   const save = writeCommand<[Command], string>(db, 'inventory:admin', 'admin', apply);
   const post = writeCommand<[Command], string>(db, 'inventory:save', 'write', (w, input) => {
-    if (!['in','out','usage','request','countDraft'].includes(input?.draft?.kind)) return failure(new Error('Chỉ được nhập xuất, lưu nháp kiểm kê, ghi sử dụng hoặc đề nghị sửa.'));
+    if (!['in','out','usage','request','countDraft','cancelCountDraft'].includes(input?.draft?.kind)) return failure(new Error('Chỉ được nhập xuất, lưu hoặc huỷ nháp kiểm kê, ghi sử dụng hoặc đề nghị sửa.'));
     return apply(w, input);
   });
 

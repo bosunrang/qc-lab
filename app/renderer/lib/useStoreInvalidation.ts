@@ -15,7 +15,7 @@ export function useStoreInvalidation(tables: string[], testId: string | undefine
   useEffect(() => {
     const watched = tablesKey.split(',').filter(Boolean);
     return window.qcApi.onStoreChanged((payload) => {
-      if (!payload.tables.some((t) => watched.includes(t))) return;
+      if (!payload.tables.some((t) => t === '*' || watched.includes(t))) return;
       if (testId && payload.testIds.length && !payload.testIds.includes(testId)) return;
       onChangeRef.current();
     });

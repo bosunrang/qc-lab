@@ -5,7 +5,7 @@
 // Tín hiệu là "cần xem xét", không tự gán kiểu sai số (H-04). Bộ tín hiệu thu
 // gọn để hạn chế báo động giả trên hàng chục chuỗi (H-05); không dùng RSZ/SSZ
 // làm tiêu chí vì RSZ có thể che hai z lớn trái dấu (RSC AMC TB16).
-import { eqaAssignedLevel, eqaClass, eqaRoundZ, type EqaClass, type EqaConfig, type EqaPeer, type EqaPeerLevel, EQA_DEFAULT_CONFIG } from './evaluation';
+import { canonicalEqaRound, eqaAssignedLevel, eqaClass, eqaRoundZ, type EqaClass, type EqaConfig, type EqaPeer, type EqaPeerLevel, EQA_DEFAULT_CONFIG } from './evaluation';
 
 /** Giá trị tạm chờ SOP (EQA-REVIEW mục 6). */
 export interface EqaSeriesConfig { jLimit: number; minPoints: number }
@@ -68,7 +68,12 @@ function seriesOrder(a: EqaSeriesInput, b: EqaSeriesInput): number {
   return a.year - b.year || a.roundNo - b.roundNo || (a.reportDate || '').localeCompare(b.reportDate || '')
     || a.round.localeCompare(b.round, 'vi') || a.sample.localeCompare(b.sample, 'vi', { numeric: true });
 }
-const roundKey = (point: EqaSeriesInput) => point.roundId || `${point.year}|${point.roundNo}|${point.round}`;
+function roundKey(point: EqaSeriesInput) {
+  // Hai hồ sơ RIQAS cũ khác cách ghi số vẫn chỉ đóng góp một đợt vào tín hiệu.
+  const label = canonicalEqaRound(point.round);
+  if (/^CYCLE \d+ SAMPLE \d+$/.test(label)) return `${point.year}|${label}`;
+  return point.roundId || `${point.year}|${point.roundNo}|${point.round}`;
+}
 /** Thứ tự in tín hiệu, dùng chung cho chuỗi và danh sách "Cần chú ý". */
 export const EQA_SIGNAL_ORDER: readonly EqaSignal[] = ['reject', 'two_of_three', 'six_same_side', 'j_score'];
 

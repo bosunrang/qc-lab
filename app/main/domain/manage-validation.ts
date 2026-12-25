@@ -1,4 +1,5 @@
 import { cleanId, cleanText, finiteNumber, sameText } from './text-utils';
+import { validLocalDate } from './local-date';
 
 export interface InstrumentInput {
   name?: unknown;
@@ -291,6 +292,15 @@ export function prepareLot(input: LotInput = {}): PreparedLot {
 export function validateLot(input: LotInput): ValidationResult<PreparedLot> {
   const cleaned = prepareLot(input);
   if (!cleaned.lotNo) return { ok: false, code: 'missing-lot-no', message: 'Nhập số lô.' };
+  if (String(input.opened ?? '').trim() && !validLocalDate(String(input.opened).trim())) {
+    return { ok: false, code: 'invalid-opened', message: 'Ngày mở lô không hợp lệ.' };
+  }
+  if (String(input.exp ?? '').trim() && !validLocalDate(String(input.exp).trim())) {
+    return { ok: false, code: 'invalid-exp', message: 'Hạn sử dụng không hợp lệ.' };
+  }
+  if (cleaned.opened && cleaned.exp && cleaned.opened > cleaned.exp) {
+    return { ok: false, code: 'invalid-exp', message: 'Hạn sử dụng phải từ ngày mở lô trở đi.' };
+  }
   return { ok: true, data: cleaned };
 }
 

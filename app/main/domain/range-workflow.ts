@@ -1,4 +1,5 @@
-import { stats, westgard, type StatsResult } from './westgard-engine';
+import { westgard } from './westgard-engine';
+import { observedStats } from './observed-stats';
 import { WG_RULE_BY_ID } from './westgard-rules';
 import type { RangeCandidateView } from '../../shared/qc-api';
 
@@ -12,7 +13,11 @@ export interface RangeCandidatePoint {
   runRejected?: boolean;
 }
 
-export interface RangeCandidateStats extends StatsResult {
+export interface RangeCandidateStats {
+  n: number;
+  m: number;
+  sd: number | null;
+  cv: number | null;
   /** Số ngày độc lập của các điểm ĐƯỢC TÍNH (không thuộc lần chạy bị loại). */
   days: number;
   /** Số điểm thuộc lần chạy bị loại — đã bỏ khỏi phép tính. */
@@ -31,15 +36,13 @@ export interface RangeCandidateStats extends StatsResult {
 export function evaluateRangeCandidate(points: readonly RangeCandidatePoint[]): RangeCandidateStats | null {
   const isRejected = (point: RangeCandidatePoint) => point.runRejected || point.verdict === 'rej';
   const included = points.filter((point) => !isRejected(point));
-  const calculated = stats(included.map((point) => point.val));
-  if (!calculated) return null;
-  const days = new Set(included.map((point) => point.date)).size;
+  const { n, mean, sd, cv, days } = observedStats(included);
+  if (mean == null) return null;
   return {
-    ...calculated,
-    days,
+    n, m: mean, sd, cv, days,
     rejected: points.length - included.length,
     warnings: included.filter((point) => point.verdict === 'warn').length,
-    eligible: calculated.n >= 20 && days >= 20 && calculated.sd > 0,
+    eligible: n >= 20 && days >= 20 && sd != null && Number.isFinite(sd) && sd > 0,
   };
 }
 
@@ -58,8 +61,8 @@ export interface ManualRangeDeviation {
   exceeds: boolean;
 }
 
-export function manualRangeDeviation(proposed: { mean: number; sd: number }, manual: { mean: number; sd: number }): ManualRangeDeviation | null {
-  if (!(proposed.sd > 0) || !(manual.sd > 0) || !Number.isFinite(proposed.mean) || !Number.isFinite(manual.mean)) return null;
+export function manualRangeDeviation(proposed: { mean: number; sd: number | null }, manual: { mean: number; sd: number | null }): ManualRangeDeviation | null {
+  if (proposed.sd == null || manual.sd == null || !(proposed.sd > 0) || !(manual.sd > 0) || !Number.isFinite(proposed.mean) || !Number.isFinite(manual.mean)) return null;
   const sdRatio = manual.sd / proposed.sd;
   const meanShiftSd = Math.abs(manual.mean - proposed.mean) / proposed.sd;
   return { sdRatio, meanShiftSd, exceeds: sdRatio > MANUAL_SD_RATIO_LIMIT || meanShiftSd > MANUAL_MEAN_SHIFT_LIMIT_SD };
@@ -118,7 +121,7 @@ export function needsStabilityReview(evidence: RangeEvidence): boolean {
  * chỉnh tay so với số liệu quan sát. Không làm tròn trước khi so sánh. */
 export function rangeDeviations(candidate: RangeCandidateView, manual?: { mean: number; sd: number }) {
   const { current, proposed } = candidate;
-  const againstCurrent = (next: { mean: number; sd: number } | null) =>
+  const againstCurrent = (next: { mean: number; sd: number | null } | null) =>
     next && current.mean != null && current.sd != null ? manualRangeDeviation({ mean: current.mean, sd: current.sd }, next) : null;
   const proposal = againstCurrent(proposed);
   const chosen = manual ? againstCurrent(manual) : null;

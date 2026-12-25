@@ -8,6 +8,7 @@
 //
 // Toàn bộ phép tính đến từ `calculateReagentComparison()` ở main — trang
 // này chỉ trình bày, không tự tính lại thống kê nào.
+import { reagentFiniteCell } from '../../main/domain/reagent-stats';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useCatalog } from '../lib/useCatalog';
@@ -50,7 +51,7 @@ function QuickPickerModal({ type, onPick, onClose }: { type: 'operator' | 'sampl
   const actions = useMemo(() => ({
     loadItems: () => window.qcApi.listReagentQuickValues({ type }),
     addItem: (value: string) => window.qcApi.addReagentQuickValue({ type, value }),
-    removeItem: (index: number) => window.qcApi.removeReagentQuickValue({ type, index }),
+    removeItem: (index: number, value: string) => window.qcApi.removeReagentQuickValue({ type, index, value }),
   }), [type]);
   return <QuickValuePicker label={label} {...actions} onPick={onPick} onClose={onClose} />;
 }
@@ -129,6 +130,7 @@ export function ReagentPage() {
   // Chỉ nối tiếp các lượt lưu của chính biểu mẫu, không lấy phiên bản từ lần tải nền.
   type Save = Promise<IpcResult<ReagentComparisonView>>;
   const queue = useRef(new Map<string, { base: string; saved: Save }>());
+  const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(() => new Set());
   const metaFocus = useRef<string | null>(null);
   const pendingWrites = useRef(new Set<Promise<IpcResult<ReagentComparisonView>>>());
 
@@ -166,10 +168,14 @@ export function ReagentPage() {
   useEffect(() => { void loadList(); }, [loadList]);
   useStoreInvalidation(['reagent_tests'], undefined, loadList);
 
-  const current = useMemo(
-    () => store.comparisons.find((c) => c.id === currentId) ?? store.comparisons[0] ?? null,
+  const selection = useMemo(
+    () => currentId ? store.comparisons.find((c) => c.id === currentId) : store.comparisons[0],
     [store.comparisons, currentId],
   );
+  // Cố định lựa chọn mặc định trước khi sửa tên làm đổi thứ tự danh sách.
+  useLayoutEffect(() => {
+    if (selection && !currentId) setCurrentId(selection.id);
+  }, [selection, currentId]);
 
   if (listState.state !== 'ready') {
     return (
@@ -180,19 +186,25 @@ export function ReagentPage() {
     );
   }
 
-  if (!current) {
+  if (!selection) {
     return (
       <div>
         <PageHeader title="So sánh hoá chất" subtitle="Sàng lọc định lượng · hồi quy mô tả · Bland-Altman · phê duyệt theo SOP" />
-        <div className="panel"><EmptyState>Chưa có phép so sánh nào. Tạo mới để bắt đầu.</EmptyState></div>
+        <div className="panel"><EmptyState>{currentId
+          ? <>Phép so sánh đang chọn không còn trong danh sách. <button className="btn ghost" onClick={() => setCurrentId('')}>Chọn lại</button></>
+          : 'Chưa có phép so sánh nào. Tạo mới để bắt đầu.'}</EmptyState></div>
       </div>
     );
   }
 
+  const current = selection;
   const comparisonId = current.id;
   const draft = drafts[comparisonId];
   const rowsDraft = draft?.rows ?? current.rows;
   const result = current.result;
+  const coverageBlocked = !!draft || savingIds.has(comparisonId) || !!listState.error;
+  const unsavedRows = draft && (rowsDraft.length !== current.rows.length
+    || rowsDraft.some(([oldValue, newValue], i) => oldValue !== current.rows[i][0] || newValue !== current.rows[i][1]));
   function enqueue(base: string, save: (version: string) => Save) {
     const previous = queue.current.get(comparisonId);
     const saved = trackWrite(previous ? previous.saved.then(result => {
@@ -200,8 +212,12 @@ export function ReagentPage() {
       return save(previous.base === base ? result.data.edit_version : base);
     }) : save(base));
     queue.current.set(comparisonId, { base, saved });
+    if (!previous) setSavingIds(new Set(queue.current.keys()));
     void saved.then(result => {
-      if (queue.current.get(comparisonId)?.saved === saved) queue.current.delete(comparisonId);
+      if (queue.current.get(comparisonId)?.saved === saved) {
+        queue.current.delete(comparisonId);
+        setSavingIds(new Set(queue.current.keys()));
+      }
       if (result.ok) {
         if (metaFocus.current === base) metaFocus.current = result.data.edit_version;
         setDrafts(prev => prev[comparisonId]?.version === base
@@ -211,6 +227,9 @@ export function ReagentPage() {
     return saved;
   }
   const meta = async (data: Record<string, unknown>) => {
+    // Xác nhận phải gắn với bản đã xem. Không nối nó sau một lượt ghi đang
+    // chờ, vì lượt ghi ấy có thể trả về phiên bản mới mà người dùng chưa thấy.
+    if ('coverageConfirmed' in data && (coverageBlocked || queue.current.has(comparisonId))) return;
     const base = metaFocus.current ?? current.edit_version;
     metaFocus.current = null;
     const saved = await enqueue(base, version => store.saveMetadata(current.id, data, version));
@@ -225,7 +244,7 @@ export function ReagentPage() {
   function commitRequired(input: HTMLInputElement, field: 'reagent' | 'biasTarget' | 'alpha') {
     return meta({ [field]: field === 'reagent' || input.value === '' ? input.value : Number(input.value) });
   }
-  const wp = { disabled: !writable };
+  const wp = { disabled: !writable || !!draft?.stale };
 
   function updateCell(rowIndex: number, col: 0 | 1, value: string) {
     const rows = rowsDraft.slice();
@@ -252,9 +271,16 @@ export function ReagentPage() {
     });
   }
 
+  function removePair(index: number) {
+    const remaining = rowsDraft.filter((_, i) => i !== index);
+    // Giữ một dòng nhập trống khi xoá mẫu cuối. IPC vẫn từ chối gói rỗng
+    // để một yêu cầu thiếu dữ liệu không thể xoá toàn bộ số đo.
+    return commitRows(remaining.length ? remaining : [['', '']]);
+  }
+
   async function removeCurrent() {
     if (!(await confirmDialog(`Xoá phép so sánh "${current.reagent}"? Dữ liệu đã nhập sẽ mất.`, { title: 'Xoá phép so sánh', intent: 'delete', danger: true, confirmLabel: 'Xoá phép so sánh' }))) return;
-    const r = await store.remove(current.id);
+    const r = await store.remove(current.id, current.edit_version);
     if (!r.ok) await errorDialog(r.error.message);
     else setCurrentId('');
   }
@@ -331,27 +357,27 @@ export function ReagentPage() {
             <div className="field rc-field"><label htmlFor="rc-lot-new">Số lô mới</label><MetadataInput {...wp} id="rc-lot-new" aria-label="Số lô mới" defaultValue={current.lot_new} onCommit={(input) => meta({ lotNew: input.value })} /></div>
             <div className="field rc-field rc-date-field">
               <label htmlFor="rc-date">Ngày thực hiện</label>
-              <DateField id="rc-date" value={current.date} disabled={!writable} onChange={(v) => meta({ date: v })} />
+              <DateField id="rc-date" value={current.date} {...wp} onChange={(v) => meta({ date: v })} />
             </div>
             <div className="field rc-field">
               <label htmlFor="rc-operator">Người thực hiện</label>
               <div className="rc-quick-field">
                 <MetadataInput {...wp} id="rc-operator" defaultValue={current.operator} placeholder="Họ tên" onCommit={(input) => meta({ operator: input.value })} />
-                <button type="button" className="rc-icon-btn" disabled={!writable} onClick={() => setQuickType('operator')} title="Chọn nhanh người thực hiện" aria-label="Chọn nhanh người thực hiện"><ReagentToolIcon type="user" /></button>
+                <button type="button" className="rc-icon-btn" {...wp} onClick={() => setQuickType('operator')} title="Chọn nhanh người thực hiện" aria-label="Chọn nhanh người thực hiện"><ReagentToolIcon type="user" /></button>
               </div>
             </div>
             <div className="field rc-field">
               <label htmlFor="rc-sample-type">Loại mẫu</label>
               <div className="rc-quick-field">
                 <MetadataInput {...wp} id="rc-sample-type" defaultValue={current.sample_type} placeholder="Loại mẫu" onCommit={(input) => meta({ sampleType: input.value })} />
-                <button type="button" className="rc-icon-btn" disabled={!writable} onClick={() => setQuickType('sampleType')} title="Chọn nhanh loại mẫu" aria-label="Chọn nhanh loại mẫu"><ReagentToolIcon type="sample" /></button>
+                <button type="button" className="rc-icon-btn" {...wp} onClick={() => setQuickType('sampleType')} title="Chọn nhanh loại mẫu" aria-label="Chọn nhanh loại mẫu"><ReagentToolIcon type="sample" /></button>
               </div>
             </div>
             <div className="field rc-field"><label htmlFor="rc-bias-target">Bias mong muốn (%)</label><MetadataInput {...wp} id="rc-bias-target" aria-label="Bias mong muốn (%)" type="number" step="any" defaultValue={current.bias_target ?? 6} onCommit={(input) => commitRequired(input, 'biasTarget')} /></div>
             <div className="field rc-field"><label htmlFor="rc-alpha">Mức ý nghĩa (α, alpha)</label><MetadataInput {...wp} id="rc-alpha" aria-label="Mức ý nghĩa (alpha)" type="number" step="any" defaultValue={current.alpha ?? 0.05} onCommit={(input) => commitRequired(input, 'alpha')} /></div>
             <div className="field rc-field rc-coverage-cell">
-              <label className="rc-coverage-check">
-                <input {...wp} type="checkbox" checked={!!current.coverage_confirmed} onChange={(e) => meta({ coverageConfirmed: e.target.checked })} />
+              <label className="rc-coverage-check" title={coverageBlocked ? 'Cần lưu và đối chiếu dữ liệu trước khi xác nhận độ bao phủ.' : undefined}>
+                <input type="checkbox" disabled={!writable || coverageBlocked} checked={!unsavedRows && !!current.coverage_confirmed} onChange={(e) => meta({ coverageConfirmed: e.target.checked })} />
                 <span>Mẫu đã bao phủ khoảng đo và/hoặc điểm quyết định lâm sàng theo SOP</span>
               </label>
             </div>
@@ -377,9 +403,8 @@ export function ReagentPage() {
               <div></div>
             </div>
             {rowsDraft.map((row, i) => {
-              const o = Number(row[0]);
-              const nv = Number(row[1]);
-              const both = Number.isFinite(o) && Number.isFinite(nv) && row[0] !== '' && row[1] !== '';
+              const o = reagentFiniteCell(row[0]), nv = reagentFiniteCell(row[1]);
+              const both = o !== null && nv !== null;
               const dif = both ? o - nv : null;
               return (
                 <div className="rc-pair-row" data-rc-row={i} key={`${rowsDraft.length}-${i}`}>
@@ -389,7 +414,7 @@ export function ReagentPage() {
                   <div className={both ? 'rc-calc' : 'rc-calc is-empty'}>{both ? fmtFixed((o + nv) / 2) : '–'}</div>
                   <div className={dif == null ? 'rc-calc is-empty' : 'rc-calc dif'}>{dif != null ? fmtFixed(dif) : '–'}</div>
                   {writable
-                    ? <RowActionButton kind="delete" label={`Xoá dòng mẫu ${i + 1}`} onClick={() => commitRows(rowsDraft.filter((_, j) => j !== i))} />
+                    ? <RowActionButton kind="delete" label={`Xoá dòng mẫu ${i + 1}`} disabled={draft?.stale || (rowsDraft.length === 1 && !row[0] && !row[1])} onClick={() => removePair(i)} />
                     : <span></span>}
                 </div>
               );
@@ -397,8 +422,8 @@ export function ReagentPage() {
           </div>
           {writable && (
             <div className="rc-pair-actions">
-              <button className="btn ghost sm" onClick={() => commitRows([...rowsDraft, ['', '']])}>+ Thêm mẫu</button>{' '}
-              <button className="btn ghost sm" onClick={async () => { if (await confirmDialog('Xoá toàn bộ dữ liệu đã nhập của phép so sánh này?', { title: 'Xoá dữ liệu', intent: 'delete', danger: true, confirmLabel: 'Xoá dữ liệu' })) commitRows([['', ''], ['', ''], ['', ''], ['', ''], ['', '']]); }}>Xoá dữ liệu</button>
+              <button className="btn ghost sm" disabled={draft?.stale} onClick={() => commitRows([...rowsDraft, ['', '']])}>+ Thêm mẫu</button>{' '}
+              <button className="btn ghost sm" disabled={draft?.stale} onClick={async () => { if (await confirmDialog('Xoá toàn bộ dữ liệu đã nhập của phép so sánh này?', { title: 'Xoá dữ liệu', intent: 'delete', danger: true, confirmLabel: 'Xoá dữ liệu' })) commitRows([['', ''], ['', ''], ['', ''], ['', ''], ['', '']]); }}>Xoá dữ liệu</button>
             </div>
           )}
           <div className="hint rc-pair-hint">
@@ -407,7 +432,7 @@ export function ReagentPage() {
         </div>
       </div>
 
-      {!draft?.error && <>
+      {!draft?.error && !unsavedRows && <>
       <StatsPanel result={result} />
       <CriteriaPanel result={result} />
 

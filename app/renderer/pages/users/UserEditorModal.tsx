@@ -12,7 +12,7 @@ import { reportFormError } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
 import { useAuthStore } from '../../store/auth-store';
 import { useUsersStore } from '../../store/users-store';
-import { CAPABILITY_OPTIONS, userAccessChanges } from './user-access';
+import { CAPABILITY_OPTIONS, CAPABILITY_SCOPE, userAccessChanges } from './user-access';
 
 const USER_FIELD_ERRORS: FieldErrorMap = {
   'missing-username': 'username', 'invalid-username': 'username', 'duplicate-username': 'username',
@@ -166,15 +166,18 @@ export function UserEditorModal({ user, current = false, onClose }: { user?: Pub
         </div>
         {!current && <>
           <PageAccess role={role} selected={selected} onChange={changeSelection} />
+          {!selected.has('actions') && user?.open_assignments?.some(item => item.type === 'nce') &&
+            <p className="alert warn" role="status">Tài khoản đang nhận việc NCE nhưng không mở được thẻ Khắc phục sự cố với lựa chọn này. Cần bàn giao hoặc bố trí người ghi thay theo SOP.</p>}
           <section className="user-access-section">
             <h4 id="userCapLabel">Quyền nghiệp vụ</h4>
             {role === 'admin' ? <p className="hint">Quản trị viên có tất cả quyền nghiệp vụ.</p>
               : role === 'viewer' ? <p className="hint">Tài khoản chỉ xem không có quyền nghiệp vụ.</p>
               : <div className="user-capability-grid" role="group" aria-labelledby="userCapLabel">
+                  <p className="hint">Mỗi tác vụ cần quyền mở thẻ tương ứng.</p>
                   {CAPABILITY_OPTIONS.map(([id, label]) => (
                     <label key={id} className="user-check">
                       <input type="checkbox" checked={granted.has(id)} onChange={e => setGranted(withChecked(granted, id, e.target.checked))} />
-                      <span>{label}</span>
+                      <span><span>{label}</span> <span className="hint">{CAPABILITY_SCOPE[id]}</span></span>
                     </label>
                   ))}
                 </div>}

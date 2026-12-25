@@ -58,7 +58,7 @@ function RangeForm({ mode, testId, testName, unit, rangeCandidate, decimals, onC
   const [justification, setJustification] = useState('');
   const [rangeSelection, setRangeSelection] = useState<'proposed' | 'manual'>('proposed');
   const [rangeManualMean, setRangeManualMean] = useState(() => (proposed ? proposed.mean.toFixed(decimals) : ''));
-  const [rangeManualSd, setRangeManualSd] = useState(() => (proposed ? proposed.sd.toFixed(4) : ''));
+  const [rangeManualSd, setRangeManualSd] = useState(() => (proposed?.sd?.toFixed(4) ?? ''));
   const formIssue = useFormError({
     'reason-too-short': 'rangeReasonInput',
     'incomplete-manual-range': ['rangeManualMean', 'rangeManualSd'],

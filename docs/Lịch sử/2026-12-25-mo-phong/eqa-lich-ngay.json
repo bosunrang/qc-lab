@@ -1,0 +1,53 @@
+{
+  "scope": "Hai hồ sơ Electron tạm riêng, mỗi hồ sơ có hai máy và tám xét nghiệm giả lập. Chỉ thay đổi trường Đơn vị tổ chức khi lập lịch.",
+  "steps": [
+    "Gọi eqaTimelineFlow trên hai hồ sơ mới, lần lượt với tham số thứ hai false và true.",
+    "Lập lịch ĐỢT 10 năm 2026, máy AU480-A, loại mẫu Sinh hóa, ngày chạy 10/10, hạn 15/10. Nhập đúng tên chương trình như trên báo cáo. Lần thứ nhất bỏ trống Đơn vị tổ chức, lần thứ hai dùng đúng tên trong PDF.",
+    "Nhập cùng PDF VEQAS mẫu 10-01 cho Glucose. Mở Lịch rồi Danh sách để đối chiếu trạng thái.",
+    "Mở Báo cáo, chọn máy AU480-A. Nhập ngày nhận báo cáo 06/10/2026, ngày truyền đạt 20/09/2026, ghi nhận xét và thông tin truyền đạt, ký xem xét sơ khởi rồi đọc lại lịch sử."
+  ],
+  "withoutProvider": {
+    "program": "CHƯƠNG TRÌNH NGOẠI KIỂM TRA SINH HOA MO PHONG",
+    "providerInSchedule": "",
+    "providerInPdf": "TRUNG TAM KIEM CHUAN XET NGHIEM MO PHONG",
+    "programCount": 2,
+    "file": "VEQAS_BC99_10_10-01_99999_AU480.pdf",
+    "reportCode": "202610990001",
+    "instrument": "AU480-A",
+    "linked": false,
+    "status": "overdue",
+    "runDate": "2026-10-10",
+    "dueDate": "2026-10-15",
+    "communicationDate": "2026-09-20",
+    "receivedDate": "2026-10-06",
+    "reportDate": "2026-10-23",
+    "signed": true,
+    "current": true
+  },
+  "withProvider": {
+    "program": "CHƯƠNG TRÌNH NGOẠI KIỂM TRA SINH HOA MO PHONG",
+    "providerInSchedule": "TRUNG TAM KIEM CHUAN XET NGHIEM MO PHONG",
+    "providerInPdf": "TRUNG TAM KIEM CHUAN XET NGHIEM MO PHONG",
+    "programCount": 1,
+    "file": "VEQAS_BC99_10_10-01_99999_AU480.pdf",
+    "reportCode": "202610990001",
+    "instrument": "AU480-A",
+    "linked": true,
+    "status": "reported",
+    "runDate": "2026-10-10",
+    "dueDate": "2026-10-15",
+    "communicationDate": "2026-09-20",
+    "receivedDate": "2026-10-06",
+    "reportDate": "2026-10-23",
+    "signed": true,
+    "current": true
+  },
+  "unlinked": true,
+  "datesAccepted": true,
+  "evidence": [
+    "minh-chung/eqa-lich-trong.png",
+    "minh-chung/eqa-lich-khop.png",
+    "minh-chung/eqa-pdf.png",
+    "minh-chung/eqa-ngay.png"
+  ]
+}
