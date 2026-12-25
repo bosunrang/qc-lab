@@ -297,8 +297,8 @@ export function drawMdcChart(periods: SigmaPeriodView[], levels: number[]): stri
     legendX += 34 + context.measureText(label).width + 18;
   }
   context.setLineDash([]);
-  context.fillStyle = SIGMA_CHART_COLORS.axisText; context.font = 'bold 10px Arial'; context.textAlign = 'center'; context.fillText('CV / TEA (%)', left + plotWidth / 2, height - 7);
-  context.save(); context.translate(14, top + plotHeight / 2); context.rotate(-Math.PI / 2); context.fillText('|BIAS| / TEA (%)', 0, 0); context.restore();
+  context.fillStyle = SIGMA_CHART_COLORS.axisText; context.font = 'bold 10px Arial'; context.textAlign = 'center'; context.fillText('CV / TEa (%)', left + plotWidth / 2, height - 7);
+  context.save(); context.translate(14, top + plotHeight / 2); context.rotate(-Math.PI / 2); context.fillText('|BIAS| / TEa (%)', 0, 0); context.restore();
   return canvas.toDataURL('image/png').split(',')[1] || null;
 }
 

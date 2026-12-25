@@ -16,7 +16,7 @@ import { loadPrintIdentity } from '../../lib/print-document';
 import { buildIqcPrintHtml, iqcChartSeries } from '../../lib/iqc-report';
 import { vnDate } from '../../lib/format';
 import { useManageStore } from '../../store/manage-store';
-import { errorDialog } from '../../state/dialog-store';
+import { errorDialog, infoDialog } from '../../state/dialog-store';
 import { ReportDate } from './ReportFields';
 import { useIqcLotGroup } from './useIqcLotGroup';
 
@@ -94,6 +94,11 @@ export function DailyReportPanel({ today, summaries, admin }: DailyReportProps) 
 
   async function exportReport(format: 'pdf' | 'xlsx') {
     if (disabled) return;
+    // Báo cáo PDF chỉ dựng cho một xét nghiệm. Nút vẫn bấm được để nói rõ việc cần làm.
+    if (format === 'pdf' && allTests) {
+      await infoDialog('Chọn một xét nghiệm để in PDF. Muốn lấy tất cả xét nghiệm, dùng Xuất Excel.', { title: 'Chưa chọn xét nghiệm', type: 'warn' });
+      return;
+    }
     setBusy(true);
     try {
       const [identity] = await Promise.all([loadPrintIdentity('iqc'), document.fonts.ready]);
@@ -179,8 +184,7 @@ export function DailyReportPanel({ today, summaries, admin }: DailyReportProps) 
             <span><b>Kèm phụ lục NCE</b><small>{allTests ? 'Excel · Mỗi xét nghiệm một trang tính' : 'Áp dụng cho PDF và Excel'}</small></span>
           </label>
           <div className="report-actions">
-            <button className="btn teal" disabled={disabled || allTests} title={allTests ? 'Chọn một xét nghiệm để in PDF' : undefined}
-              onClick={() => exportReport('pdf')}><PrintIcon />In PDF</button>
+            <button className="btn teal" disabled={disabled} onClick={() => exportReport('pdf')}><PrintIcon />In PDF</button>
             <button className="btn ghost" disabled={disabled} onClick={() => exportReport('xlsx')}><SpreadsheetIcon />Xuất Excel</button>
           </div>
         </div>

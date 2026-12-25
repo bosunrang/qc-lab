@@ -61,6 +61,12 @@ test('Bố cục mọi trang khi đổi độ phân giải và thu gọn menu', 
   await links.first().waitFor();
   assert.deepEqual((await links.allTextContents()).map(s => s.trim()), Object.keys(pages));
   const failures = [];
+  // Cửa sổ thấp vẫn thấy đủ 13 thẻ.
+  for (const [width, height] of [[1280, 720], [1280, 800], [1366, 768], [1920, 900]]) {
+    await resizeAndWaitForLayout(page, width, height);
+    assert.ok(await page.locator('#primary-navigation').evaluate(el => el.scrollHeight <= el.clientHeight), `menu phải cuộn ở ${width}×${height}`);
+    assert.ok(await links.first().evaluate(el => el.offsetHeight >= 32), 'mục menu thấp hơn 32px');
+  }
   for (const [name, selector] of Object.entries(pages)) {
     await openPage(page, name);
     await page.locator(selector).first().waitFor();
@@ -84,7 +90,10 @@ test('Bố cục mọi trang khi đổi độ phân giải và thu gọn menu', 
         const box = icon.getBoundingClientRect();
         return [row.offsetHeight, box.width, box.height, parseFloat(getComputedStyle(icon).strokeWidth)];
       });
-      assert.deepEqual(sizes, [44, 18, 18, 1.8], `${name} · ${width}px · thu gọn ${collapsed}`);
+      // Mục menu co dần khi cửa sổ thấp hơn 940px, giữ 44px ở cửa sổ cao.
+      const [itemHeight, ...icon] = sizes;
+      assert.ok(height >= 940 ? itemHeight === 44 : itemHeight >= 32 && itemHeight < 44, `${name} · cao ${height}px: mục menu ${itemHeight}px`);
+      assert.deepEqual(icon, [18, 18, 1.8], `${name} · ${width}px · thu gọn ${collapsed}`);
       const issues = await page.locator('main').evaluate(layoutProblems);
       if (issues.length) failures.push({ name, width, collapsed, issues });
     }

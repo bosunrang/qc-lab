@@ -69,6 +69,13 @@ nav{display:flex;flex:1 1 auto;flex-direction:column;overflow:auto;min-width:0;m
   border-radius:var(--radius-md);color:color-mix(in srgb,var(--sidebar-link-text) 90%,var(--sidebar-bg));
   transition:background var(--motion-fast) ease,color var(--motion-fast) ease;
 }
+/* Cửa sổ thấp: co khoảng cách và chiều cao mục để đủ 13 thẻ không phải cuộn.
+   334px là phần tên phần mềm, nhãn nhóm, khoảng cách và chân thanh điều hướng. */
+@media (max-height:940px){
+  #primary-navigation{gap:var(--space-2);}
+  #primary-navigation>div{gap:var(--space-0-5);}
+  #primary-navigation a{min-height:clamp(var(--control-h-compact),calc((100vh - 334px) / 13),var(--sidebar-item-h));}
+}
 #primary-navigation a:not(.active):hover{background:var(--sidebar-hover-bg);color:var(--sidebar-active-ink);}
 #primary-navigation a.active{background:var(--sidebar-active-bg);color:var(--sidebar-active-ink);font-weight:var(--weight-semibold);box-shadow:inset 2px 0 0 var(--sidebar-active-bar);}
 #primary-navigation .ic{display:inline-flex;align-items:center;justify-content:center;flex:none;width:var(--icon-sidebar);height:var(--icon-sidebar);color:var(--sidebar-icon);}

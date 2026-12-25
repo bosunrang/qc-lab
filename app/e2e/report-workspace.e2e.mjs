@@ -31,7 +31,11 @@ test('Excel chỉ xuất các xét nghiệm trên máy đã chọn, kể cả kh
     const pdf = page.getByRole('button', { name: 'In PDF', exact: true });
     assert.equal(await page.inputValue('#rMachineSelect'), seed.instrumentId);
     assert.equal(await input.inputValue(), 'Tất cả xét nghiệm');
-    assert.ok(await pdf.isDisabled());
+    // Chưa chọn xét nghiệm: nút vẫn bấm được và nói rõ việc cần làm.
+    await pdf.click();
+    const notice = page.getByRole('dialog', { name: 'Chưa chọn xét nghiệm' });
+    await notice.getByRole('button', { name: 'Đã hiểu', exact: true }).click();
+    await notice.waitFor({ state: 'hidden' });
     const all = await exportDailyExcel(app, page, path.join(userDataDir, 'tat-ca.xlsx'));
     assert.match(all.name, /^Báo cáo nội kiểm - Tất cả xét nghiệm - /);
     assert.deepEqual(all.workbook.worksheets.map(sheet => sheet.name), ['Glucose E2E']);

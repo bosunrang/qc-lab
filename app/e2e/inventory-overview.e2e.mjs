@@ -42,6 +42,8 @@ test('tổng quan kho · đếm đúng mặt hàng, hạn dùng theo lô và m�
       const gap = await overview.locator(':scope > section').evaluateAll(([attention, recent]) =>
         recent.getBoundingClientRect().top - attention.getBoundingClientRect().bottom);
       assert.ok(Math.abs(gap - 16) <= .5, `Hai bảng kho ở ${width}px cách nhau ${gap}px`);
+      assert.equal(await overview.locator('.rcfg-list').evaluateAll(lists => lists.filter(el => el.scrollHeight > el.clientHeight + 1).length), 0,
+        `Bảng kho ở ${width}px không có thanh cuộn dọc lồng trong trang`);
     }
     // Hai bảng phải chạm đáy khung kho cả khi chỉ có vài dòng.
     await page.setViewportSize({width:1600,height:900});

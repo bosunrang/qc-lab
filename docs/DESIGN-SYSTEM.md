@@ -30,6 +30,7 @@ Lớp 4 "bí danh tạm" (91 tên đồng nghĩa, 820 chỗ dùng) đã xoá ng�
 | Giãn chữ theo vai trò | nhãn in hoa 0,06 em, đầu cột 0,02 em | `--title-overline-tracking`, `--table-head-tracking`, `--table-head-tracking-sm` |
 | Tiêu đề | trang 24, hero 24, khung phân tích phóng to 20, panel 16, khối con 14, thẻ 13.5, overline 13 | `--title-page/hero/expanded/panel/sub/card/overline` |
 | Thanh điều hướng | mục 14 px, nhãn nhóm, dòng cổng/phiên bản và hạn dùng giấy phép 11 px, icon 18 × 18 px, nét 1.8 | `--text-base`, `--sidebar-group-font-size`, `--icon-sidebar` |
+| Chiều cao mục điều hướng | 44 px; cửa sổ thấp hơn 940 px thì co dần, không dưới 32 px, để đủ 13 thẻ không phải cuộn | `--sidebar-item-h`, `--control-h-compact` |
 | Khoảng cách | 2 / 4 / 6 / 8 / 10 / 12 / 14 / 16 / 20 / 24 / 28 / 32 / 40 / 56 / 64px | `--space-0-5` … `--space-8`, `--space-10/14/16` |
 | Bo góc | 8 px cho thành phần thông thường, 999 px cho dạng viên thuốc | `--radius-md` dùng chung cho cả `xs`, `sm` và `lg`, `--radius-full` |
 | Viền ô nhập, ô chọn, ô ngày và vùng văn bản | Mặc định `#758993` (3,65:1 trên nền trắng). Khi hệ thống yêu cầu tăng tương phản, dùng `#6F818A` (tối thiểu 3:1 trên các nền sáng của biểu mẫu) | `--input-border`, `--input-border-contrast` |

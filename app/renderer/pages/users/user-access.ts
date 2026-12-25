@@ -20,7 +20,8 @@ export function userAccessSummary(user: PublicUser) {
   const pages = PAGE_DEFS.filter(page => allowed.has(page.id));
   const capabilities = user.role === 'admin' ? [] : CAPABILITY_OPTIONS.filter(([id]) => user.capabilities.includes(id));
   return {
-    pages: pages.length === PAGE_DEFS.length ? 'Toàn bộ thẻ' : pages.map(page => page.label).join(', ') || '—',
+    pages: pages.length === PAGE_DEFS.length ? 'Toàn bộ thẻ' : `${pages.length}/${PAGE_DEFS.length} thẻ`,
+    pageNames: pages.map(page => page.label).join(', '),
     capabilities: capabilities.map(([id, label]) => `${label}. ${CAPABILITY_SCOPE[id]}`).join(' '),
   };
 }

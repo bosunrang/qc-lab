@@ -175,7 +175,7 @@ export function SigmaMdcChart({ periods }: { periods: SigmaPeriodView[] }) {
     </g>)}
     {bounds.map(({ sigma, color, label, x, y }) =>
       <text key={sigma} x={x} y={y} textAnchor="middle" fontSize="var(--text-xs)" fill={color} stroke={CHART_SURFACE} strokeWidth="3" paintOrder="stroke" strokeLinejoin="round" fontWeight="var(--weight-bold)">{label}</text>)}
-    <ChartAxes xTitle="CV / TEA (%)" yTitle="|BIAS| / TEA (%)" />
+    <ChartAxes xTitle="CV / TEa (%)" yTitle="|BIAS| / TEa (%)" />
     {groups.map(({ key, x, y, levels, nearbyLevels, results, radius: r }) => {
       const shared = levels.length > 1;
       return <g key={key}>

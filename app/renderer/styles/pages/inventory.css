@@ -37,7 +37,6 @@
   .stock-overview{display:flex;flex-direction:column;gap:var(--panel-stack-gap);overflow:auto;}
   .stock-overview .config-shell-main{flex:none;}
   .stock-overview>.config-shell-main+.config-shell-main{margin-top:0;}
-  .stock-overview .rcfg-list{max-height:50vh;}
   .stock-overview .rcfg-list>table{min-width:520px;}
 }
 :is(.stock-page,.stock-card) .rcfg-toolbar{flex-wrap:wrap;}

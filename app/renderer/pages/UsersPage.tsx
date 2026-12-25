@@ -107,14 +107,14 @@ export function UsersPage() {
               </tr></thead>
               <tbody>
                 {users.slice(from - 1, to).map((user) => {
-                  const { pages, capabilities } = userAccessSummary(user);
+                  const { pages, pageNames, capabilities } = userAccessSummary(user);
                   const current = user.id === me?.id;
                   return (
                     <tr key={user.id}>
                       <td><b>{user.name || user.username}</b>{current && <div className="hint">Đang đăng nhập</div>}</td>
                       <td>{user.username}{user.initials && <div className="hint">{user.initials}</div>}</td>
                       <td>{roleLabel(user.role)}</td>
-                      <td>{pages}{capabilities && <div className="hint">{capabilities}</div>}</td>
+                      <td><span title={pageNames}>{pages}</span>{capabilities && <div className="hint">{capabilities}</div>}</td>
                       <td>{user.active === false ? <span className="tag rej">Đã khoá</span> : <span className="tag ok">Đang hoạt động</span>}</td>
                       <td><div className="user-row-actions">
                         <UserActions user={user} current={current} onEdit={() => setEditor({ user })} onReset={() => setResetFor(user)} />
