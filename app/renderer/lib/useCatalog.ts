@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useManageStore } from '../store/manage-store';
 import { useWestgardStore } from '../store/westgard-store';
+import { onStoreChanged } from './store-events';
 
 /** Các bảng mà `listTestSummaries` đọc hoặc dùng để đánh giá Westgard: điểm,
  * xét nghiệm, Mean/SD, máy (tên hiển thị), lô, nhóm lô, Panel, chuyển lô,
@@ -82,7 +83,7 @@ export function useCatalog(keys: readonly CatalogKey[]): CatalogStatus {
   useEffect(() => {
     void loadAll();
     const revisions = new Map<CatalogKey, number>();
-    return window.qcApi.onStoreChanged((payload) => {
+    return onStoreChanged((payload) => {
       // Mỗi danh mục nạp lại đúng một lần cho một thông báo, và chỉ khi bảng
       // nó phụ thuộc có trong thông báo đó.
       for (const key of keysRef.current) {

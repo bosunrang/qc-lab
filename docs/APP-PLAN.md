@@ -169,6 +169,19 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   chức năng phục hồi. Bản an toàn cũ chưa có phần mô tả được nhận diện theo
   tên gốc và schema QC Lab. Mọi lần phục hồi vẫn kiểm tra toàn vẹn và áp dụng
   quy tắc bảo toàn hồ sơ của chế độ vận hành.
+- Máy chính tự sao lưu mỗi ngày, mặc định 17 giờ, giữ 14 bản, trong
+  `auto-backup` cạnh dữ liệu. Quản trị viên đổi giờ, số bản và thư mục trong
+  Cài đặt. Không cần ai đăng nhập; máy tắt lúc hẹn thì chạy bù sau khi mở app.
+  Tiến trình phụ (`db/auto-backup-worker.ts`) chụp bằng kết nối chỉ đọc, kiểm
+  tra toàn vẹn, chép sang thư mục đích và so mã băm rồi mới dọn bản cũ. Chỉ dọn
+  tệp `qclab-tu-dong-<tên máy>-…`. Lỗi hiện trong Cài đặt, ở khay hệ thống và
+  nhật ký; thử lại sau 30 phút. Lịch và thư mục là cấu hình riêng của máy.
+- Phiên không thao tác trong 15 phút thì tự khoá, ở cả máy chính và máy trạm;
+  quản trị viên chọn 5–60 phút hoặc không tự khoá. Main giữ đồng hồ
+  (`domain/session-lock.ts`) và cổng quyền chặn mọi thao tác khi khoá; tải lại
+  cửa sổ vẫn khoá. Màn khoá phủ lên trang đang mở nên phần đang nhập còn nguyên.
+  Chính người đang đăng nhập mở bằng mật khẩu, người khác phải đăng xuất. Mỗi
+  phiên máy trạm khoá riêng qua `/api/session/lock|touch|unlock`.
 
 ## 3. Nguyên tắc dữ liệu và nghiệp vụ
 
@@ -592,7 +605,7 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
 | Phân tích ngoại kiểm | Tổng quan, lịch, báo cáo xem xét và khắc phục: nhập PDF, đối chiếu z/nhóm so sánh, liên kết kết quả cần điều tra với hồ sơ NCE và căn cứ đã chụp |
 | Khắc phục sự cố | Hồ sơ NCE theo lần chạy: kiểm soát, cho phép hoạt động trở lại, CAPA, hiệu lực và duyệt độc lập |
 | Báo cáo & Biểu mẫu | Nội kiểm theo ngày, biên bản tháng, khoá kỳ và cấu hình biểu mẫu |
-| Cài đặt & Kết nối | Hồ sơ đơn vị, sao lưu, đồng bộ và cấu hình tích hợp |
+| Cài đặt & Kết nối | Hồ sơ đơn vị, sao lưu thủ công và tự động, tự khoá phiên, đồng bộ và cấu hình tích hợp |
 
 Hai khung Thiết lập phân tích và Tình trạng của Sigma đặt cạnh nhau và cao
 bằng nhau khi có tối đa hai mức QC và cửa sổ đủ rộng. Từ ba mức, Tình trạng

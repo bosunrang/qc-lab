@@ -46,6 +46,8 @@ type Result<N extends ApiName> = Awaited<ReturnType<QcApi[N]>>;
  * không gắn với phiên nào — cùng hành vi `requireActor()` cũ. */
 export interface CallContext {
   actor(): Actor;
+  /** Phiên đang khoá do không thao tác; cổng quyền chặn tới khi mở khoá. */
+  locked?(): boolean;
 }
 
 export interface Operation<N extends ApiName> {
@@ -65,7 +67,10 @@ export type OperationTable<N extends ApiName> = { [K in N]: Operation<K> };
  * `desktop-operations.ts`, bản xem trước tự cài ở `real-api.ts`. */
 export type SoftwareApiName = 'getLicenseStatus' | 'activateSoftware' | 'getSoftwareUpdateStatus' | 'checkSoftwareUpdate' | 'downloadSoftwareUpdate' | 'installSoftwareUpdate';
 export type HostApiName = SoftwareApiName
+  | 'getConnectionInfo'
   | 'currentUser' | 'bootstrapAdmin' | 'login' | 'logout'
+  | 'getSessionLock' | 'touchSession' | 'unlockSession'
+  | 'getAutoBackup' | 'saveAutoBackup' | 'chooseAutoBackupFolder' | 'runAutoBackup'
   | 'getFirebaseSettings' | 'connectFirebase' | 'syncFirebase' | 'disconnectFirebase'
   | 'exportTableXlsx' | 'printHtmlToPdf'
   | 'exportBackup' | 'chooseBackupFile' | 'importBackup' | 'backupStatus' | 'resetOperationalData'
@@ -99,7 +104,7 @@ export class NotSignedInError extends Error {
  * thao tác, hoặc tài khoản phải đổi mật khẩu trước. Lỗi dự kiến nên không ghi
  * log lỗi như lỗi lập trình. */
 export class AccessError extends Error {
-  constructor(readonly code: 'forbidden' | 'password-change-required' | 'activation-required', message: string) { super(message); }
+  constructor(readonly code: 'forbidden' | 'password-change-required' | 'activation-required' | 'session-locked', message: string) { super(message); }
 }
 
 /** Cổng quyền chạy trước MỌI thao tác (GV5): đọc lại tài khoản từ CSDL, chặn
@@ -111,8 +116,9 @@ export interface AccessGate {
 
 /** Ngữ cảnh đọc danh tính từ một phiên đang giữ trong bộ nhớ (máy chính,
  * bản xem trước). Đọc lại mỗi lần gọi `actor()`, không chụp lúc tạo. */
-export function sessionContext(current: () => Actor | null): CallContext {
+export function sessionContext(current: () => Actor | null, locked?: () => boolean): CallContext {
   return {
+    locked,
     actor() {
       const actor = current();
       if (!actor) throw new NotSignedInError();
@@ -130,14 +136,14 @@ export function sessionContext(current: () => Actor | null): CallContext {
 
 type DataApiName = { [K in ApiName]: Result<K> extends { ok: boolean } ? never : K }[ApiName];
 const DATA_API_NAMES = [
-  'getLicenseStatus', 'getSoftwareUpdateStatus', 'getBusinessClock',
+  'getConnectionInfo', 'getLicenseStatus', 'getSoftwareUpdateStatus', 'getBusinessClock',
   'hasAnyUsers', 'currentUser', 'listInstruments', 'listTests', 'listTestLevels', 'listPlannedTargets',
   'listRuleScopes', 'listLots', 'listLotGroups', 'listPanels', 'listLotTransitions',
   'listTeaRefs', 'queryPoints', 'getEntryWindow', 'getMachineQcDay', 'listEntryHistoryPoints', 'listVoidedEntryPoints', 'listParallelEntryColumns',
   'listPreviousEntryLotSeries', 'listTestSummaries', 'analyzeLevel', 'listRuleSettings', 'listArchivedBlocks', 'getWestgardLotScope',
   'listArchivedGroupTests', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listSigmaPeriods', 'listSigmaCohorts', 'getSigmaEqaBias', 'listNce', 'listNceQueue', 'getNce', 'listNceUsers', 'getNceConfig',
   'listReagentComparisons', 'listEqaRounds', 'listEqaSchedule', 'listEqaPrograms', 'listEqaAssignees', 'getEqaRound', 'getEqaReport', 'getEqaSeries', 'getEqaWorkload', 'getEqaInstrumentGrid', 'listEqaAttention', 'listEqaCorrective', 'getEqaCorrectiveEvidence', 'getLabProfile', 'getLoginBrand', 'getStorageInfo', 'getReportTemplateSettings', 'getWestgardPrintForm', 'getReagentPrintForm',
-  'getFirebaseSettings', 'listPeriodLocks', 'listIqcReportLotGroups', 'queryIqcReport', 'queryReport', 'getQcMonthlyReview', 'backupStatus', 'getLisSettings',
+  'getFirebaseSettings', 'listPeriodLocks', 'listIqcReportLotGroups', 'queryIqcReport', 'queryReport', 'getQcMonthlyReview', 'backupStatus', 'getLisSettings', 'getSessionLock', 'touchSession',
 ] as const satisfies readonly DataApiName[];
 // Trình biên dịch báo tên còn thiếu nếu `QcApi` có thêm hàm trả thẳng dữ liệu
 // mà danh sách trên chưa ghi.
@@ -344,6 +350,7 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     getStorageInfo: { channel: 'settings:getStorageInfo', lan: true, run: () => settings.getStorageInfo() },
     // Một chiều, chặn "Xoá sạch dữ liệu test": quản trị làm trên máy chính.
     enableOperationMode: { channel: 'settings:enableOperationMode', lan: false, run: (ctx) => settings.enableOperationMode(ctx.actor()) },
+    saveSessionLock: { channel: 'settings:saveSessionLock', lan: false, run: (ctx, input) => settings.saveSessionLock(input, ctx.actor()) },
 
     listPeriodLocks: { channel: 'report:listPeriodLocks', lan: true, run: () => report.listPeriodLocks() },
     // Chỉ trả mẫu của trang được phép in, không cấp quyền đọc toàn bộ thiết lập.
@@ -398,15 +405,15 @@ export const LAN_UNKNOWN_OPERATION = {
 /** Bộ điều phối RPC của máy trạm LAN: tra ĐÚNG tên hàm `QcApi` trong danh
  * sách `lan: true`, chạy với actor của phiên HTTP. Không xếp hàng: mỗi lời
  * gọi mang danh tính riêng nên chạy song song như IPC của máy chính. */
-export function createLanInvoker(tables: object[], gate?: AccessGate): (method: string, args: unknown[], actor: Actor) => Promise<unknown> {
+export function createLanInvoker(tables: object[], gate?: AccessGate): (method: string, args: unknown[], actor: Actor, locked?: () => boolean) => Promise<unknown> {
   // `Map` thay vì tra thuộc tính object: tên như `constructor`, `__proto__`
   // không được khớp vào prototype.
   const allowed = new Map(entriesOf(tables).filter(([, operation]) => operation.lan));
-  return async (method, args, actor) => {
+  return async (method, args, actor, locked) => {
     const operation = allowed.get(method);
     if (!operation) return LAN_UNKNOWN_OPERATION;
     try {
-      return await invokeOperation(method, operation, { actor: () => actor }, args, gate);
+      return await invokeOperation(method, operation, { actor: () => actor, locked }, args, gate);
     } catch (error) {
       // Thao tác đọc ném lỗi; qua HTTP thì gói lại kèm `readFailed` để client
       // LAN ném lại đúng lỗi, thay vì nhận một object lỗi ở chỗ chờ mảng.

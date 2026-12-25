@@ -9,10 +9,24 @@ import path from 'node:path';
 import test from 'node:test';
 import { ADMIN, TECH, bootstrapAndLogin, enterValue, launchApp, login, openPage, seedOperationalTest, selectSeededTest, todayIn, watchErrors } from './helpers.mjs';
 
+async function checkConnection(page, label, port, hostname = '') {
+  const footer = page.locator('.sidebar-footer');
+  const copy = footer.locator('.sidebar-runtime-copy');
+  await copy.getByText(label, { exact: true }).waitFor();
+  const detail = await copy.locator('span').innerText();
+  assert.ok(detail.startsWith(`Cổng ${port} · V`), detail);
+  await page.getByRole('button', { name: 'Thu gọn thanh điều hướng' }).click();
+  await copy.waitFor({ state: 'hidden' });
+  assert.equal(await footer.getAttribute('title'), [label, hostname, detail].filter(Boolean).join(' · '));
+  await page.getByRole('button', { name: 'Mở thanh điều hướng' }).click();
+  await copy.waitFor();
+}
+
 test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao tác quản trị', { timeout: 180_000 }, async () => {
   const { app, page, errors, port, userDataDir } = await launchApp();
   try {
     await bootstrapAndLogin(page);
+    await checkConnection(page, 'Máy chủ cục bộ', port);
     const seeded = await seedOperationalTest(page);
     const created = await page.evaluate((user) => window.qcApi.createUser({ data: { ...user, role: 'technician' } }), TECH);
     assert.equal(created.ok, true, JSON.stringify(created));
@@ -50,6 +64,7 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     // Chỉ đếm lỗi từ sau khi đăng nhập: trước đó `/api/session` và
     // `/api/events` trả 401 là đúng thiết kế, trình duyệt vẫn in ra console.
     const stationErrors = watchErrors(station);
+    await checkConnection(station, 'Máy trạm LAN', port, '127.0.0.1');
 
     const nav = station.getByRole('navigation', { name: 'Điều hướng chính' });
     assert.equal(await nav.getByRole('link', { name: 'Cấu hình chung' }).count(), 0, 'KTV không thấy trang quản trị');
@@ -178,6 +193,19 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     assert.equal(await mainRules.first().isDisabled(), true, 'KTV trên máy chính không đổi được luật chung');
     assert.equal(await page.getByRole('button', { name: 'Khôi phục mặc định' }).count(), 0);
     await page.locator('.wg-rules', { hasText: 'Chỉ quản trị viên đổi được.' }).waitFor();
+
+    // Hết giờ không thao tác: máy trạm khoá theo đồng hồ máy chủ, mở lại thì biểu
+    // mẫu đang sửa còn nguyên.
+    await app.evaluate(() => { const real = Date.now; Date.now = () => real() + 16 * 60_000; });
+    const blocked = await station.evaluate(() => window.qcApi.listTests().catch((error) => error.code));
+    assert.equal(blocked, 'session-locked');
+    const lock = station.locator('.session-lock');
+    await lock.waitFor();
+    await station.fill('#unlock-password', ADMIN.password);
+    await station.keyboard.press('Enter');
+    await lock.waitFor({ state: 'detached' });
+    assert.equal(await testModal.locator('[name=unit]').inputValue(), 'mmol/L nháp');
+    assert.ok((await station.evaluate(() => window.qcApi.listTests())).length > 0);
 
     assert.deepEqual(stationErrors, []);
     assert.deepEqual(errors, []);

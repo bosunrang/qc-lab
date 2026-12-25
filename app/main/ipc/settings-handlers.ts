@@ -5,6 +5,7 @@ import type { Db } from '../db/sqlite-like';
 import { prepareLabProfile, type LabProfileInput } from '../domain/settings-validation';
 import { type IpcResult, nowIso } from './shared';
 import { writeCommand } from './write-command';
+import { DEFAULT_SESSION_LOCK_MINUTES, validLockMinutes } from '../domain/session-lock';
 import { readOperationMode, writeOperationMode, type OperationModeState } from '../db/operation-mode';
 
 export interface LabProfile {
@@ -85,7 +86,29 @@ export function createSettingsHandlers(db: Db, dbPath: string) {
     return { ok: true, data: state };
   });
 
-  return { getLabProfile, getLoginBrand, saveLabProfile, getStorageInfo, enableOperationMode };
+  const readLockMinutes = db.prepare("SELECT value FROM app_meta WHERE key='sessionLockMinutes'");
+  /** Số phút không thao tác thì khoá phiên; dùng chung cho máy chính và máy trạm. */
+  function getSessionLockMinutes(): number {
+    const row = readLockMinutes.get() as { value: string } | undefined;
+    const minutes = row ? Number(row.value) : NaN;
+    return validLockMinutes(minutes) ? minutes : DEFAULT_SESSION_LOCK_MINUTES;
+  }
+
+  const saveSessionLock = writeCommand(db, 'saveSessionLock', 'admin', (w, input: { data: { minutes?: unknown } }): IpcResult<{ minutes: number }> => {
+    const minutes = input?.data?.minutes;
+    if (!validLockMinutes(minutes)) return { ok: false, error: { code: 'invalid-minutes', message: 'Thời gian tự khoá không hợp lệ.' } };
+    const before = getSessionLockMinutes();
+    if (before === minutes) return w.noChange({ minutes });
+    const label = (value: number) => (value ? `${value} phút` : 'không tự khoá');
+    w.commit((tx) => {
+      db.prepare("INSERT INTO app_meta(key,value) VALUES('sessionLockMinutes',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(minutes));
+      tx.audit('Đổi thời gian tự khoá phiên', `${label(before)} → ${label(minutes)}`, '');
+      tx.changed(['app_meta']);
+    });
+    return { ok: true, data: { minutes } };
+  });
+
+  return { getLabProfile, getLoginBrand, saveLabProfile, getStorageInfo, enableOperationMode, getSessionLockMinutes, saveSessionLock };
 }
 
 export type SettingsHandlers = ReturnType<typeof createSettingsHandlers>;

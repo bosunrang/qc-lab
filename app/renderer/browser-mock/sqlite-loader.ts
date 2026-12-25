@@ -70,15 +70,16 @@ export interface PreviewDatabase {
 
 /** Mở database của bản xem trước: nạp WASM, mở lại ảnh đã lưu (nếu có), áp
  * schema THẬT và seed các dòng khởi tạo THẬT. */
-export async function openPreviewDatabase(mode: 'preview' | 'qc' | 'lab' = 'preview'): Promise<PreviewDatabase> {
+export async function openPreviewDatabase(mode: 'preview' | 'qc' | { name: string; file: string } = 'preview'): Promise<PreviewDatabase> {
   const memoryOnly = mode === 'qc';
-  const name = mode === 'lab' ? 'qclab-lab-sample-2611' : IDB_NAME;
+  const sample = import.meta.env.DEV && typeof mode === 'object' ? mode : null;
+  const name = sample?.name ?? IDB_NAME;
   const SQL = (await initSqlJs({ locateFile: () => wasmUrl })) as unknown as SqlJsStatic;
   let saved = memoryOnly ? null : await readSnapshot(name);
-  const newLabSample = import.meta.env.DEV && mode === 'lab' && !saved;
-  if (newLabSample) {
+  const newLabSample = !!sample && !saved;
+  if (sample && newLabSample) {
     // Chỉ Vite phục vụ bộ dữ liệu giả lập. Bản Electron không đóng gói tệp này.
-    const response = await fetch('./browser-mock/phong-xet-nghiem.sqlite.gz');
+    const response = await fetch(sample.file);
     if (!response.ok || !response.body) throw new Error('Không tải được hồ sơ phòng xét nghiệm mẫu.');
     // Vite đặt Content-Encoding cho tệp .gz, trình duyệt đã giải nén khi đọc.
     saved = new Uint8Array(await response.arrayBuffer());

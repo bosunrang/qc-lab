@@ -23,6 +23,8 @@ test('giao ca · Tổng quan tự chuyển ngày, phiếu mới theo máy chủ 
   const {app,page,errors} = await launchApp();
   try {
     await bootstrapAndLogin(page);
+    // Bài này nhảy đồng hồ qua nhiều ngày, không phải người dùng bỏ máy.
+    assert.ok((await page.evaluate(() => window.qcApi.saveSessionLock({ data:{ minutes:0 } }))).ok);
     const day = await todayIn(page);
     await seedOperationalTest(page);
     await openPage(page,'Nhập QC & Biểu đồ');

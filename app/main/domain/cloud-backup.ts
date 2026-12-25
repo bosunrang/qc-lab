@@ -6,10 +6,11 @@ type TableData = Record<string, Rows | undefined>;
 
 /** Khoá `app_meta` thuộc riêng từng máy, không rời máy và không bị bản đám mây
  * ghi đè: kết nối/trạng thái Firebase của máy này, và cấu hình LIS Gateway
- * (máy nối LIS, kèm token truy cập LIS) và giấy phép gắn với mã máy. */
+ * (máy nối LIS, kèm token truy cập LIS), lịch và thư mục sao lưu tự động, và
+ * giấy phép gắn với mã máy. */
 export const MACHINE_LOCAL_META_KEYS: readonly string[] = [
   'firebaseConfig', 'firebaseEmail', 'firebaseLabCode', 'firebaseLastStatus', 'firebaseConflictPending',
-  'firebasePendingRevision', 'firebasePendingMerge', 'lastBackupAt', 'lastBackupBytes', 'lisGatewaySettings', 'lisGatewayOwner', 'softwareLicense',
+  'firebasePendingRevision', 'firebasePendingMerge', 'lastBackupAt', 'lastBackupBytes', 'autoBackup', 'autoBackupState', 'lisGatewaySettings', 'lisGatewayOwner', 'softwareLicense',
 ];
 
 /** Dữ liệu đưa lên đám mây: bỏ các khoá riêng của máy (token LIS, kết nối

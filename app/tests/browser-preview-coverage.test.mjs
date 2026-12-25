@@ -35,7 +35,8 @@ const preload = readFileSync(join(ROOT, 'main/preload.ts'), 'utf8');
 // Bổ sung 10/11/2026: kích hoạt cần định danh Windows; kiểm tra/tải/cài cập
 // nhật cần electron-updater và bộ cài NSIS. Hai hàm đọc trạng thái vẫn có
 // đường riêng rõ ràng cho bản xem trước, không giả lập giấy phép đã cấp.
-const NOT_AVAILABLE_BUDGET = 16;
+// 16 → 19: ba thao tác của sao lưu tự động ghi tệp vào thư mục trên máy.
+const NOT_AVAILABLE_BUDGET = 19;
 
 test('real-api nối handler thật, không tự cài đặt lại nghiệp vụ', () => {
   // Phải dựng handler thật từ main/ipc — đây là điều làm nên cả đợt này.

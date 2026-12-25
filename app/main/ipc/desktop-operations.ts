@@ -8,24 +8,31 @@ import { writeAudit, requireAdmin } from './shared';
 import type { Db } from '../db/sqlite-like';
 import { isoLocalDate } from '../domain/local-date';
 import type { createAuthHandlers } from './auth-handlers';
+import type { AutoBackupHandlers } from './auto-backup-handlers';
+import type { SessionLock } from '../domain/session-lock';
 import type { BackupHandlers } from './backup-handlers';
 import type { createFirebaseHandlers } from './firebase-handlers';
 import type { ExportTableInput } from '../../shared/qc-api';
-import type { HostApiName, OperationTable, SoftwareApiName } from './operations';
+import { NotSignedInError, type HostApiName, type OperationTable, type SoftwareApiName } from './operations';
 import { logEvent } from '../logging/log-sink';
 import { buildLogBundle } from '../logging/log-bundle';
 
 export interface DesktopSession {
   get(): Actor | null;
   set(actor: Actor | null): void;
+  /** Khoá do không thao tác của phiên máy chính. */
+  lock: SessionLock;
 }
 
 export interface DesktopHost {
   session: DesktopSession;
+  getLanPort(): number;
   /** Hộp thoại lưu tệp sao lưu; `null` khi người dùng huỷ. */
   pickBackupSavePath(defaultName: string): Promise<string | null>;
   /** Hộp thoại chọn tệp sao lưu để phục hồi; `null` khi người dùng huỷ. */
   pickBackupOpenPath(): Promise<string | null>;
+  /** Hộp thoại chọn thư mục sao lưu tự động; `null` khi người dùng huỷ. */
+  pickAutoBackupFolder(current: string): Promise<string | null>;
   buildXlsxBase64(input: ExportTableInput): Promise<string>;
   printHtmlToPdf(input: { html: string; defaultFileName: string; pageNumbers?: boolean }): Promise<{ ok: true; data: { path: string } } | { ok: false; error: { code: string; message: string } }>;
   basename(filePath: string): string;
@@ -44,6 +51,7 @@ export interface DesktopHandlers {
   db: Db;
   auth: ReturnType<typeof createAuthHandlers>;
   backup: BackupHandlers;
+  autoBackup: AutoBackupHandlers;
   firebase: ReturnType<typeof createFirebaseHandlers>;
 }
 
@@ -54,13 +62,14 @@ export function desktopActor(user: PublicUser, clientId = 'app-desktop'): Actor 
 }
 
 export function createDesktopOperations(h: DesktopHandlers, host: DesktopHost): OperationTable<Exclude<HostApiName, SoftwareApiName>> {
-  const { db, auth, backup, firebase } = h;
+  const { db, auth, backup, autoBackup, firebase } = h;
   const { session } = host;
   // Tệp được chọn để phục hồi giữ ở đây sau bước kiểm tra, nên bước phục hồi
   // không nhận đường dẫn từ renderer.
   let pendingRestore: { filePath: string; digest: string; userId: string } | null = null;
 
   return {
+    getConnectionInfo: { channel: 'runtime:connectionInfo', lan: false, run: () => ({ mode: 'server', port: host.getLanPort() }) },
     // Phiên của máy chính. Máy trạm LAN đăng nhập qua `/api/auth/login` (có
     // bộ đếm đăng nhập sai) và giữ phiên HTTP riêng, không bao giờ qua đây.
     // Đọc lại từ DB thay vì dựng từ actor — xem ghi chú getUser().
@@ -70,7 +79,7 @@ export function createDesktopOperations(h: DesktopHandlers, host: DesktopHost): 
       channel: 'auth:login', lan: false,
       run: async (_ctx, input) => {
         const result = await auth.login(input);
-        if (result.ok) session.set(desktopActor(result.data));
+        if (result.ok) { session.set(desktopActor(result.data)); session.lock.open(); }
         return result;
       },
     },
@@ -82,6 +91,24 @@ export function createDesktopOperations(h: DesktopHandlers, host: DesktopHost): 
         if (actor) writeAudit(db, actor, 'Đăng xuất', 'Đăng xuất khỏi ứng dụng', actor.username);
         session.set(null);
         return { ok: true as const, data: null };
+      },
+    },
+
+    // Ba dòng này chỉ cho phiên máy chính; máy trạm có tuyến HTTP riêng gắn với
+    // cookie của nó (`lan/http-server.ts`).
+    getSessionLock: { channel: 'auth:sessionLock', lan: false, run: () => session.lock.check() },
+    touchSession: { channel: 'auth:touch', lan: false, run: () => session.lock.touch() },
+    unlockSession: {
+      channel: 'auth:unlock', lan: false,
+      run: async (_ctx, input) => {
+        const actor = session.get();
+        if (!actor) throw new NotSignedInError();
+        const result = await auth.unlockSession(input, actor);
+        // Trong lúc kiểm mật khẩu, phiên có thể đã đăng xuất hoặc đổi người.
+        if (session.get() !== actor) throw new NotSignedInError();
+        if (result.ok) session.lock.open();
+        else if (result.error.code === 'unauthenticated') session.set(null);
+        return result;
       },
     },
 
@@ -154,6 +181,20 @@ export function createDesktopOperations(h: DesktopHandlers, host: DesktopHost): 
       },
     },
     backupStatus: { channel: 'backup:status', lan: true, run: () => backup.backupStatus() },
+    // Lịch và thư mục sao lưu tự động là đường dẫn trên máy chính.
+    getAutoBackup: { channel: 'backup:autoStatus', lan: false, run: (ctx) => autoBackup.getAutoBackup(ctx.actor()) },
+    saveAutoBackup: { channel: 'backup:saveAuto', lan: false, run: (ctx, input) => autoBackup.saveAutoBackup(input, ctx.actor()) },
+    chooseAutoBackupFolder: {
+      channel: 'backup:chooseAutoFolder', lan: false,
+      run: async (ctx) => {
+        const actor = ctx.actor();
+        const current = autoBackup.getAutoBackup(actor);
+        if (!current.ok) return current;
+        const folder = await host.pickAutoBackupFolder(current.data.folder);
+        return folder ? autoBackup.setAutoBackupFolder(folder, actor) : { ok: true as const, data: null };
+      },
+    },
+    runAutoBackup: { channel: 'backup:runAuto', lan: false, run: (ctx) => autoBackup.runAutoBackup(ctx.actor()) },
     // Xoá dữ liệu vận hành của cả phòng: chỉ làm trên máy chính, máy trạm LAN
     // dùng để nhập dữ liệu (người dùng chốt 2026-09-25).
     resetOperationalData: { channel: 'backup:resetAll', lan: false, run: (ctx) => backup.resetOperationalData(ctx.actor()) },

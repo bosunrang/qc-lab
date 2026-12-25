@@ -2,6 +2,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import type { ConnectionInfo } from '../../shared/qc-api';
 import { PageErrorBoundary } from './ErrorBoundary';
 import { useAuthStore } from '../store/auth-store';
 import { useSettingsStore } from '../store/settings-store';
@@ -71,9 +72,39 @@ function RuntimeIcon() {
   );
 }
 
-/** Dòng trạng thái ở chân thanh điều hướng. Phiên bản do Vite thay từ
- * `package.json` trong cả preview lẫn gói cài, không viết cứng. */
-const RUNTIME_LABEL = `Cổng 3200 · V${import.meta.env.VITE_APP_VERSION}`;
+const CONNECTION_LABELS = { server: 'Máy chủ cục bộ', station: 'Máy trạm LAN', preview: 'Bản xem thử' };
+
+function RuntimeFooter({ compact }: { compact: boolean }) {
+  const [info, setInfo] = useState<ConnectionInfo | null>(null);
+  useEffect(() => {
+    let current = true;
+    void window.qcApi.getConnectionInfo().then(value => {
+      if (current) setInfo(value);
+    }).catch(() => {
+      // Không suy đoán cổng máy chủ từ URL của cửa sổ Electron khi IPC không trả lời.
+      if (current) setInfo(null);
+    });
+    return () => { current = false; };
+  }, []);
+
+  const label = info ? CONNECTION_LABELS[info.mode] : 'Thông tin kết nối';
+  const version = `V${import.meta.env.VITE_APP_VERSION}`;
+  const detail = info?.port == null ? version : `Cổng ${info.port} · ${version}`;
+  const host = info?.mode === 'station' ? window.location.hostname : '';
+  const title = [label, host, detail].filter(Boolean).join(' · ');
+  return (
+    <div className="sidebar-footer" role="status" aria-live="polite" title={compact || host ? title : undefined}>
+      <div className="sidebar-runtime">
+        <span className="sidebar-runtime-icon"><RuntimeIcon /></span>
+        <div className="sidebar-runtime-copy">
+          <b>{label}</b>
+          <span>{detail}</span>
+        </div>
+      </div>
+      <SoftwareLicenseFooter compact={compact} />
+    </div>
+  );
+}
 
 function PageContent() {
   const { pathname } = useLocation();
@@ -137,16 +168,7 @@ export function AppShell() {
           </div>
         </div>
         <PrimaryNavigation iconOnly={iconOnly} />
-        <div className="sidebar-footer" role="status" aria-live="polite" title={iconOnly ? `Máy chủ cục bộ · ${RUNTIME_LABEL}` : undefined}>
-          <div className="sidebar-runtime">
-            <span className="sidebar-runtime-icon"><RuntimeIcon /></span>
-            <div className="sidebar-runtime-copy">
-              <b>Máy chủ cục bộ</b>
-              <span>{RUNTIME_LABEL}</span>
-            </div>
-          </div>
-          <SoftwareLicenseFooter compact={iconOnly} />
-        </div>
+        <RuntimeFooter compact={iconOnly} />
       </aside>
       <PageContent />
       <DatePickerPopup />

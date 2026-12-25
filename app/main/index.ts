@@ -1,12 +1,12 @@
 import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, nativeImage, safeStorage, shell, Tray, type MenuItemConstructorOptions, type WebContents } from 'electron';
 import { writeFile } from 'node:fs/promises';
-import { networkInterfaces } from 'node:os';
+import { hostname, networkInterfaces } from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { openDatabase } from './db/open-database';
 import { type Actor, setBroadcastWindow, setCloudChangeNotifier, setLanChangeNotifier, notifyChanged } from './ipc/shared';
 import { createBusinessOperations, createLanInvoker, errorResult, registerIpcOperations, sessionContext, type CallContext } from './ipc/operations';
-import { createDesktopOperations, desktopActor } from './ipc/desktop-operations';
+import { createDesktopOperations, desktopActor, type DesktopSession } from './ipc/desktop-operations';
 import { createAccessGate } from './ipc/access-gate';
 import { createSessionCheck } from './lan/session-check';
 import { createConfigHandlers } from './ipc/config-handlers';
@@ -23,7 +23,11 @@ import { createAuditHandlers } from './ipc/audit-handlers';
 import { createSettingsHandlers } from './ipc/settings-handlers';
 import { createReportHandlers } from './ipc/report-handlers';
 import { buildXlsxBase64, printHtmlToPdf } from './ipc/export-handlers';
+import { createAutoBackupHandlers } from './ipc/auto-backup-handlers';
 import { createBackupHandlers } from './ipc/backup-handlers';
+import type { AutoBackupRequest, AutoBackupResponse } from './db/auto-backup-file';
+import { SessionLock } from './domain/session-lock';
+import { createUtilityRunner } from './utility-runner';
 import { createLisHandlers } from './ipc/lis-handlers';
 import { createFirebaseHandlers } from './ipc/firebase-handlers';
 import { createUtilityPushRunner } from './sync/firebase-push-runner';
@@ -235,6 +239,15 @@ async function createWindow(): Promise<void> {
   const settings = createSettingsHandlers(db, dbPath);
   const report = createReportHandlers(db);
   const backup = createBackupHandlers(db, userDataDir);
+  // Bản sao lưu tự động tạo ở tiến trình phụ bằng kết nối chỉ đọc riêng.
+  const autoBackup = createAutoBackupHandlers(db, {
+    dbPath, userDataDir, hostName: hostname(),
+    run: createUtilityRunner<AutoBackupRequest, AutoBackupResponse>({
+      workerPath: path.join(__dirname, 'db', 'auto-backup-worker.js'), serviceName: 'QC Lab auto backup', timeoutMs: 30 * 60_000,
+      onTimeout: () => ({ ok: false, message: 'Quá thời gian chờ ghi bản sao lưu.' }),
+      onExit: (code) => ({ ok: false, message: `Tiến trình sao lưu dừng bất thường (mã ${code}).` }),
+    }),
+  });
   const lis = createLisHandlers(db);
   // Gói sao lưu Firebase dựng và gửi ở tiến trình phụ (đọc tệp CSDL bằng kết
   // nối chỉ đọc riêng), không chặn cửa sổ và máy trạm LAN.
@@ -261,6 +274,8 @@ async function createWindow(): Promise<void> {
   // process, không cần session token/cookie. Chỉ `login`/`logout` của máy
   // chính đổi biến này; máy trạm LAN mang actor riêng theo từng lời gọi.
   let sessionActor: Actor | null = null;
+  const sessionLock = new SessionLock(settings.getSessionLockMinutes);
+  const desktopSession: DesktopSession = { get: () => sessionActor, set: (actor) => { sessionActor = actor; }, lock: sessionLock };
   let machineCode = '', identityError = '';
   try { machineCode = readMachineCode(); } catch { identityError = 'Không đọc được mã máy. Kiểm tra quyền đọc định danh Windows rồi mở lại ứng dụng.'; }
   // Chỉ bản chạy từ mã nguồn được nhận khoá/điều kiện thử nghiệm. Biến môi
@@ -335,10 +350,13 @@ async function createWindow(): Promise<void> {
   // Mọi kênh IPC và mọi tuyến RPC của LAN sinh từ cùng các bảng này — xem
   // `ipc/operations.ts`. Không gọi `ipcMain.handle` trực tiếp ở nơi khác.
   const softwareOperations = createSoftwareOperations(db, license, updates,
-    { get: () => sessionActor, set: (actor) => { sessionActor = actor; } },
+    desktopSession,
     () => { if (INSTALLED_ON_WINDOWS) void updates.check(); });
-  const desktopOperations = createDesktopOperations({ db, auth, backup, firebase }, {
-    session: { get: () => sessionActor, set: (actor) => { sessionActor = actor; } },
+  // Chỉ nạp giao diện sau khi máy chủ đã mở cổng. Cổng LAN có thể khác cổng Vite.
+  let lanPort: number;
+  const desktopOperations = createDesktopOperations({ db, auth, backup, autoBackup, firebase }, {
+    getLanPort: () => lanPort,
+    session: desktopSession,
     pickBackupSavePath: async (defaultName) => {
       const picked = await dialog.showSaveDialog(win, {
         title: 'Xuất bản sao lưu QC Lab',
@@ -352,6 +370,12 @@ async function createWindow(): Promise<void> {
         title: 'Chọn tệp sao lưu để phục hồi',
         properties: ['openFile'],
         filters: [{ name: 'Backup QC Lab', extensions: ['sqlite', 'json'] }],
+      });
+      return picked.canceled || !picked.filePaths[0] ? null : picked.filePaths[0];
+    },
+    pickAutoBackupFolder: async (current) => {
+      const picked = await dialog.showOpenDialog(win, {
+        title: 'Chọn thư mục lưu bản sao tự động', defaultPath: current, properties: ['openDirectory', 'createDirectory'],
       });
       return picked.canceled || !picked.filePaths[0] ? null : picked.filePaths[0];
     },
@@ -379,7 +403,7 @@ async function createWindow(): Promise<void> {
   ];
   // Cổng quyền đọc lại tài khoản ở MỖI lời gọi, cho cả máy chính lẫn máy trạm.
   const accessGate = createAccessGate(db, license.allowed);
-  const desktopContext = sessionContext(() => sessionActor);
+  const desktopContext = sessionContext(() => sessionActor, () => sessionLock.blocked);
   registerIpcOperations(ipcMain, operationTables, desktopContext, accessGate);
 
   async function runTrayOperation<T>(title: string,
@@ -405,6 +429,7 @@ async function createWindow(): Promise<void> {
     actorOf: desktopActor,
     currentUser: (actor) => auth.getUser(actor.userId),
     sessionCheck: createSessionCheck(db),
+    sessionLock: { minutes: settings.getSessionLockMinutes, unlock: (input, actor) => auth.unlockSession(input as { data: { password?: unknown } }, actor) },
     invoke: createLanInvoker(operationTables, accessGate),
     staticDir: path.join(__dirname, '..', 'renderer'),
     tls: { credentials: () => lanTls.credentials, caCertificate: () => lanTls.ca.certDer },
@@ -417,7 +442,6 @@ async function createWindow(): Promise<void> {
     logEvent({ level: 'info', source: 'lan', message: `Cấp lại chứng chỉ HTTPS cho ${lanTls.credentials.ips.join(', ')}` });
   }, 60_000).unref();
   mainWindow = win;
-  let lanPort: number;
   try {
     lanPort = await lan.start(LAN_PORT);
   } catch (error) {
@@ -439,6 +463,23 @@ async function createWindow(): Promise<void> {
     checkUpdate: () => void runTrayOperation('Cập nhật QC Lab', softwareOperations.checkSoftwareUpdate, (status) =>
       status.phase === 'downloaded' ? promptInstall() : dialog.showMessageBox({ type: 'info', title: 'Cập nhật QC Lab', message: status.message })),
   });
+  // Kiểm tra lịch mỗi 5 phút; máy tắt đúng giờ hẹn thì chạy bù ở đây. Lần lỗi
+  // đầu tiên trong ngày báo ở khay vì Cài đặt có thể không ai mở.
+  let failureShown = '';
+  const backupIfDue = async () => {
+    try {
+      const result = await autoBackup.runIfDue();
+      if (!result || result.ok) return;
+      const today = new Date().toDateString();
+      if (failureShown === today) return;
+      failureShown = today;
+      tray?.displayBalloon({ iconType: 'warning', title: 'QC Lab chưa sao lưu tự động được', content: result.error.message });
+    } catch (error) {
+      logEvent({ level: 'error', source: 'app', message: `Sao lưu tự động lỗi: ${describeError(error).message}` });
+    }
+  };
+  setTimeout(() => void backupIfDue(), 2 * 60_000).unref();
+  setInterval(() => void backupIfDue(), 5 * 60_000).unref();
   win.on('close', (event) => {
     if (quitting) return;
     event.preventDefault();

@@ -6,6 +6,7 @@
 // nghiệm", hoặc nếu trang cần biết MỌI thay đổi của bảng đó bất kể testId
 // (ví dụ Dashboard/Westgard tổng quan).
 import { useEffect, useRef } from 'react';
+import { onStoreChanged } from './store-events';
 
 export function useStoreInvalidation(tables: string[], testId: string | undefined, onChange: () => void): void {
   const onChangeRef = useRef(onChange);
@@ -14,7 +15,7 @@ export function useStoreInvalidation(tables: string[], testId: string | undefine
 
   useEffect(() => {
     const watched = tablesKey.split(',').filter(Boolean);
-    return window.qcApi.onStoreChanged((payload) => {
+    return onStoreChanged((payload) => {
       if (!payload.tables.some((t) => t === '*' || watched.includes(t))) return;
       if (testId && payload.testIds.length && !payload.testIds.includes(testId)) return;
       onChangeRef.current();

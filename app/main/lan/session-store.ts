@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { SessionLock } from '../domain/session-lock';
 import type { Actor } from '../ipc/shared';
 
 /** Phiên HTTP chỉ sống tại máy chủ; trình duyệt chỉ giữ mã ngẫu nhiên trong
@@ -6,16 +7,16 @@ import type { Actor } from '../ipc/shared';
  * `stamp` là dấu vân tay mật khẩu lúc đăng nhập (GV5): máy chủ so lại ở mỗi
  * yêu cầu để thu hồi phiên khi mật khẩu đổi. `actor` được làm mới theo CSDL
  * ở mỗi yêu cầu, không giữ vai trò lúc đăng nhập. */
-export interface LanSession { token: string; actor: Actor; stamp?: string; expiresAt: number; }
+export interface LanSession { token: string; actor: Actor; stamp?: string; expiresAt: number; lock?: SessionLock; }
 
 export class LanSessionStore {
   private readonly sessions = new Map<string, LanSession>();
 
   constructor(private readonly ttlMs = 8 * 60 * 60 * 1000, private readonly now = () => Date.now()) {}
 
-  create(actor: Actor, stamp?: string): LanSession {
+  create(actor: Actor, stamp?: string, lock?: SessionLock): LanSession {
     this.purge();
-    const session: LanSession = { token: randomBytes(32).toString('base64url'), actor, stamp, expiresAt: this.now() + this.ttlMs };
+    const session: LanSession = { token: randomBytes(32).toString('base64url'), actor, stamp, expiresAt: this.now() + this.ttlMs, lock };
     this.sessions.set(session.token, session);
     return session;
   }

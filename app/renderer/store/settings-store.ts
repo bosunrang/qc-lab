@@ -2,8 +2,9 @@ import { create } from 'zustand';
 import type {
   LabProfile, IpcResult, LisGatewaySettings, LisQueueRecord, LisQueue, FirebaseSettings,
   FirebaseConnectResult, FirebaseSyncResult, StorageInfo, BackupFileSummary,
-  BackupStatus, OperationModeState,
+  BackupStatus, OperationModeState, AutoBackupStatus,
 } from '../../shared/qc-api';
+import { isLanStation } from '../lib/runtime';
 
 /** Trang Cài đặt gom 5 nhóm dữ liệu backend độc lập: hồ sơ đơn vị, dung
  * lượng, backup, LIS Gateway, Firebase.
@@ -25,6 +26,9 @@ interface SettingsState {
   profile: LabProfile | null;
   storage: StorageInfo | null;
   backup: BackupStatus | null;
+  /** `null` ở máy trạm: lịch sao lưu và thời gian tự khoá chỉ đặt trên máy chính. */
+  autoBackup: AutoBackupStatus | null;
+  lockMinutes: number | null;
   lis: LisGatewaySettings | null;
   lisError: string;
   lisQueue: LisQueue | null;
@@ -37,6 +41,11 @@ interface SettingsState {
   save: (data: { name: string; dept: string; address: string; brandTitle: string; brandSub: string; logoText?: string; logoData?: string; clearLogo?: boolean }) => Promise<IpcResult<LabProfile>>;
 
   loadBackupStatus: () => Promise<void>;
+  loadHostSettings: () => Promise<void>;
+  saveLockMinutes: (minutes: number) => Promise<IpcResult<{ minutes: number }>>;
+  saveAutoBackup: (data: { enabled: boolean; hour: number; keep: number }) => Promise<IpcResult<AutoBackupStatus>>;
+  chooseAutoBackupFolder: () => Promise<IpcResult<AutoBackupStatus | null>>;
+  runAutoBackup: () => Promise<IpcResult<AutoBackupStatus>>;
   exportBackup: () => Promise<IpcResult<{ path: string; bytes: number; points: number } | null>>;
   chooseBackupFile: () => Promise<IpcResult<BackupFileSummary | null>>;
   importBackup: (keepAccounts: boolean) => Promise<IpcResult<{ preRestoreSnapshotPath: string; signedOut?: boolean }>>;
@@ -62,13 +71,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   profile: null,
   storage: null,
   backup: null,
+  autoBackup: null,
+  lockMinutes: null,
   lis: null,
   lisQueue: null, lisError: '',
   firebase: null,
 
   loadAll: async () => {
     await Promise.all([
-      get().load(), get().loadStorage(), get().loadBackupStatus(),
+      get().load(), get().loadStorage(), get().loadBackupStatus(), get().loadHostSettings(),
       get().loadLis(), get().loadFirebase(),
     ]);
   },
@@ -86,6 +97,32 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
 
   loadBackupStatus: async () => set({ backup: await window.qcApi.backupStatus() }),
+  loadHostSettings: async () => {
+    if (isLanStation()) return;
+    const [autoBackup, lock] = await Promise.all([window.qcApi.getAutoBackup(), window.qcApi.getSessionLock()]);
+    set({ autoBackup: autoBackup.ok ? autoBackup.data : null, lockMinutes: lock.minutes });
+  },
+  saveLockMinutes: async (minutes) => {
+    const result = await window.qcApi.saveSessionLock({ data: { minutes } });
+    if (result.ok) set({ lockMinutes: result.data.minutes });
+    return result;
+  },
+  saveAutoBackup: async (data) => {
+    const result = await window.qcApi.saveAutoBackup({ data });
+    if (result.ok) set({ autoBackup: result.data });
+    return result;
+  },
+  chooseAutoBackupFolder: async () => {
+    const result = await window.qcApi.chooseAutoBackupFolder();
+    if (result.ok && result.data) set({ autoBackup: result.data });
+    return result;
+  },
+  runAutoBackup: async () => {
+    const result = await window.qcApi.runAutoBackup();
+    // Lần lỗi cũng đổi trạng thái đã lưu.
+    await Promise.all([get().loadHostSettings(), get().loadBackupStatus()]);
+    return result;
+  },
   exportBackup: async () => {
     const result = await window.qcApi.exportBackup();
     // Mốc "sao lưu gần nhất" đổi ngay sau khi xuất — nạp lại để lời nhắc sao

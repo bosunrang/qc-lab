@@ -352,6 +352,26 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     return { ok: true, data: { ok: true } };
   }
 
+  /** Mở lại phiên đang khoá bằng mật khẩu của chính người đang đăng nhập. Tài
+   * khoản vừa bị khoá hoặc xoá thì phiên kết thúc, không mở lại được. */
+  const unlockSession = writeCommandAsync(db, 'unlockSession', signedIn, async (w, input: { data: { password?: unknown } }): Promise<IpcResult<PublicUser>> => {
+    const read = () => db.prepare('SELECT * FROM users WHERE id=?').get(w.actor.userId) as UserRow | undefined;
+    const ended: IpcResult<never> = { ok: false, error: { code: 'unauthenticated', message: 'Tài khoản không còn dùng được. Vui lòng đăng nhập lại.' } };
+    const row = read();
+    if (!row?.active) return ended;
+    const checked = await checkOwnPassword(row, String(input?.data?.password || ''));
+    if (checked === 'wrong') {
+      w.commit((tx) => { tx.audit('Mở khoá phiên thất bại', `Sai mật khẩu · ${clientLabel(w.actor.clientId ?? '')}`, row.username); tx.changed(['activity']); });
+      return { ok: false, error: { code: 'wrong-password', message: 'Mật khẩu không đúng.' } };
+    }
+    if (checked !== 'ok') return tooManyAttempts(checked);
+    // Trong lúc băm, admin có thể vừa khoá tài khoản hoặc đặt lại mật khẩu.
+    const current = read();
+    if (!current?.active || current.pass_hash !== row.pass_hash) return ended;
+    w.commit((tx) => { tx.audit('Mở khoá phiên', `Tiếp tục phiên đã tự khoá · ${clientLabel(w.actor.clientId ?? '')}`, row.username); tx.changed(['activity']); });
+    return { ok: true, data: toPublicUser(current) };
+  });
+
   const changeOwnPassword = writeCommandAsync(db, 'changeOwnPassword', signedIn, async (w, input: { data: { oldPassword?: unknown; newPassword?: unknown } }): Promise<IpcResult<{ id: string }>> => {
     const actor = w.actor;
     const row = db.prepare('SELECT * FROM users WHERE id=?').get(actor.userId) as UserRow | undefined;
@@ -433,7 +453,7 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     return { ok: true, data: { id } };
   });
 
-  return { hasAnyUsers, getUser, listUsers, bootstrapAdmin, login, createUser, updateUser, deleteUser, resetPassword, setNceCapabilities, changeOwnPassword, verifyOwnPassword, setAvatar, clearAvatar };
+  return { hasAnyUsers, getUser, listUsers, bootstrapAdmin, login, createUser, updateUser, deleteUser, resetPassword, setNceCapabilities, changeOwnPassword, verifyOwnPassword, unlockSession, setAvatar, clearAvatar };
 }
 
 export type AuthHandlers = ReturnType<typeof createAuthHandlers>;

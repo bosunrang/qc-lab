@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 import type { Actor, IpcResult } from '../ipc/shared';
 import { LanSessionStore } from './session-store';
+import { SessionLock } from '../domain/session-lock';
 import { describeError, logEvent } from '../logging/log-sink';
 import { DEFAULT_LOGIN_THROTTLE, LoginThrottle, type LoginThrottleOptions } from './login-throttle';
 import { CA_DOWNLOAD_PATH, PLAIN_HTTP_PAGE } from './plain-http-page';
@@ -38,7 +39,9 @@ export interface LanServerDeps<User> {
   };
   /** Trả `{ ok:false, error:{ code:'unauthenticated' } }` khi cổng quyền thấy
    * tài khoản không còn dùng được; máy chủ đổi thành 401 và thu hồi phiên. */
-  invoke(method: string, args: unknown[], actor: Actor): Promise<unknown>;
+  invoke(method: string, args: unknown[], actor: Actor, locked?: () => boolean): Promise<unknown>;
+  /** Tự khoá phiên khi không thao tác: thời gian chờ và cách mở lại. */
+  sessionLock?: { minutes(): number; unlock(input: unknown, actor: Actor): Promise<LoginResult<User>> };
   staticDir?: string;
   tls: LanTlsSource;
 }
@@ -203,7 +206,8 @@ export class LanHttpServer<User> {
         if (!result.ok) return send(res, 401, result);
         gate.attempt.succeed();
         const actor = this.deps.actorOf(result.data, clientId);
-        const session = this.sessions.create(actor, this.deps.sessionCheck?.stampOf(actor.userId) ?? undefined);
+        const session = this.sessions.create(actor, this.deps.sessionCheck?.stampOf(actor.userId) ?? undefined,
+          this.deps.sessionLock && new SessionLock(this.deps.sessionLock.minutes));
         res.setHeader('set-cookie', `qclab_session=${session.token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=28800`);
         return send(res, 200, { ok: true, data: result.data });
       }
@@ -211,10 +215,19 @@ export class LanHttpServer<User> {
       const session = this.session(req);
       if (!session) return send(res, 401, { ok: false, error: { code: 'unauthenticated', message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.' } });
       if (req.method === 'GET' && url.pathname === '/api/session') return send(res, 200, { ok: true, data: this.deps.currentUser(session.actor) });
+      const lock = session.lock;
+      if (lock && req.method === 'GET' && url.pathname === '/api/session/lock') return send(res, 200, { ok: true, data: lock.check() });
+      if (lock && req.method === 'POST' && url.pathname === '/api/session/touch') return send(res, 200, { ok: true, data: lock.touch() });
+      if (lock && this.deps.sessionLock && req.method === 'POST' && url.pathname === '/api/session/unlock') {
+        const result = await this.deps.sessionLock.unlock(await body(req), session.actor);
+        if (result.ok) lock.open();
+        else if (result.error?.code === 'unauthenticated') { this.sessions.revoke(session.token); return send(res, 401, result); }
+        return send(res, 200, result);
+      }
       if (req.method === 'POST' && url.pathname === '/api/rpc') {
         const input = await body(req) as { method?: unknown; args?: unknown };
         if (typeof input.method !== 'string' || !Array.isArray(input.args)) return send(res, 400, { ok: false, error: { code: 'invalid-request', message: 'Yêu cầu RPC không hợp lệ.' } });
-        const result = await this.deps.invoke(input.method, input.args, session.actor) as { ok?: unknown; error?: { code?: unknown } } | null;
+        const result = await this.deps.invoke(input.method, input.args, session.actor, () => lock?.blocked ?? false) as { ok?: unknown; error?: { code?: unknown } } | null;
         // Cổng quyền thấy tài khoản không còn dùng được: thu hồi phiên và trả
         // 401 để máy trạm quay về màn đăng nhập.
         if (result?.ok === false && result.error?.code === 'unauthenticated') {

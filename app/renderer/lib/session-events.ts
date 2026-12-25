@@ -11,9 +11,16 @@ export function announceSessionEnded(): void {
   window.dispatchEvent(new Event(SESSION_ENDED_EVENT));
 }
 
-export function onSessionEnded(listener: () => void): () => void {
+/** Máy chủ LAN từ chối vì phiên đang khoá (vd một thẻ trình duyệt khác vừa hết giờ). */
+export const SESSION_LOCKED_EVENT = 'qclab:session-locked';
+export function announceSessionLocked(): void { window.dispatchEvent(new Event(SESSION_LOCKED_EVENT)); }
+export function onSessionLocked(listener: () => void): () => void { return listen(SESSION_LOCKED_EVENT, listener); }
+
+export function onSessionEnded(listener: () => void): () => void { return listen(SESSION_ENDED_EVENT, listener); }
+
+function listen(name: string, listener: () => void): () => void {
   // Test chạy store trong Node, nơi không có `window`.
   if (typeof window === 'undefined') return () => {};
-  window.addEventListener(SESSION_ENDED_EVENT, listener);
-  return () => window.removeEventListener(SESSION_ENDED_EVENT, listener);
+  window.addEventListener(name, listener);
+  return () => window.removeEventListener(name, listener);
 }

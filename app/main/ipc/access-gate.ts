@@ -20,11 +20,17 @@ const PUBLIC_CHANNELS: ReadonlySet<string> = new Set([
   'auth:hasAnyUsers', 'auth:currentUser', 'auth:bootstrapAdmin', 'auth:login', 'auth:logout',
   'settings:getLoginBrand', 'log:clientError',
   'software:getLicenseStatus', 'software:activate',
+  // Tự kiểm phiên của máy chính; phải gọi được khi phiên đang khoá.
+  'auth:sessionLock', 'auth:touch', 'auth:unlock',
 ]);
 
 /** Thêm vào các kênh công khai khi tài khoản đang phải đổi mật khẩu. */
 const PASSWORD_CHANGE_CHANNELS: ReadonlySet<string> = new Set(['auth:changeOwnPassword']);
 const UNACTIVATED_CHANNELS = new Set(['auth:hasAnyUsers', 'auth:currentUser', 'auth:logout', 'settings:getLoginBrand', 'log:clientError', 'software:getLicenseStatus', 'software:activate']);
+
+/** Vẫn chạy khi phiên đang khoá: chỉ trả ngày hiện tại, để trang bên dưới màn
+ * khoá không báo mất kết nối. */
+const LOCKED_CHANNELS: ReadonlySet<string> = new Set(['clock:businessDay']);
 
 /** Kênh → các trang được dùng nó (chỉ cần vào được một trang). Kênh không có
  * ở đây và không thuộc nhóm theo tiền tố bên dưới thì chỉ cần đăng nhập: đó
@@ -45,10 +51,11 @@ const CHANNEL_PAGES: Readonly<Record<string, readonly string[]>> = {
   'report:getTemplateSettings': ['report', 'sigma', 'eqa', 'inventory'],
   // Tổng quan nhắc hạn nộp ngoại kiểm.
   'eqa:listSchedule': ['eqa', 'dash'],
-  'settings:saveLabProfile': ['settings'], 'settings:enableOperationMode': ['settings'],
+  'settings:saveLabProfile': ['settings'], 'settings:enableOperationMode': ['settings'], 'settings:saveSessionLock': ['settings'],
   'lis:saveSettings': ['settings'], 'lis:pullQueue': ['settings'], 'lis:importResult': ['settings'], 'lis:rejectResult': ['settings'],
   'firebase:connect': ['settings'], 'firebase:sync': ['settings'], 'firebase:disconnect': ['settings'],
   'backup:export': ['settings'], 'backup:chooseFile': ['settings'], 'backup:import': ['settings'], 'backup:resetAll': ['settings'],
+  'backup:autoStatus': ['settings'], 'backup:saveAuto': ['settings'], 'backup:chooseAutoFolder': ['settings'], 'backup:runAuto': ['settings'],
   'log:openFolder': ['settings'], 'log:exportBundle': ['settings'],
   'software:checkUpdate': ['settings'], 'software:downloadUpdate': ['settings'], 'software:installUpdate': ['settings'],
 };
@@ -84,6 +91,7 @@ export function createAccessGate(db: Db, licenseAllowed: () => boolean = () => t
       if (!licenseAllowed() && !UNACTIVATED_CHANNELS.has(channel)) throw new AccessError('activation-required', 'Máy chủ QC Lab cần được kích hoạt trước khi sử dụng.');
       if (PUBLIC_CHANNELS.has(channel)) return ctx;
       const actor = ctx.actor();
+      if (ctx.locked?.() && !LOCKED_CHANNELS.has(channel)) throw new AccessError('session-locked', 'Phiên đang khoá. Mở khoá để tiếp tục.');
       const row = read.get(actor.userId) as AccessRow | undefined;
       if (!row || !row.active) throw new NotSignedInError();
       if (row.must_change_password && !PASSWORD_CHANGE_CHANNELS.has(channel)) {

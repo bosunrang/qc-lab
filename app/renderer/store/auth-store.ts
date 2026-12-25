@@ -4,7 +4,8 @@
 // quyết định quyền (mọi gate thật nằm ở main/ipc/auth-handlers.ts).
 import { create } from 'zustand';
 import type { PublicUser, IpcResult } from '../../shared/qc-api';
-import { onSessionEnded, SESSION_ENDED_MESSAGE } from '../lib/session-events';
+import { onSessionEnded, onSessionLocked, SESSION_ENDED_MESSAGE } from '../lib/session-events';
+import { pauseStoreEvents, resumeStoreEvents } from '../lib/store-events';
 
 type Status = 'checking' | 'needs-bootstrap' | 'logged-out' | 'logged-in';
 export interface AuthFormError { code: string; message: string }
@@ -14,11 +15,16 @@ interface AuthState {
   /** Chỉ bật khi đăng nhập tại cửa sổ này, không bật khi F5 khôi phục phiên. */
   signedInHere: boolean;
   user: PublicUser | null;
+  /** Phiên đang khoá do không thao tác. Main mới là nơi chặn. */
+  locked: boolean;
   error: AuthFormError | null;
   init: () => Promise<void>;
   bootstrapAdmin: (username: string, name: string, password: string) => Promise<void>;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  setLocked: (locked: boolean) => void;
+  /** Trả thông báo lỗi, hoặc `null` khi đã mở khoá. */
+  unlock: (password: string) => Promise<string | null>;
   setAvatar: (dataUrl: string) => Promise<IpcResult<{ avatar: string }>>;
   clearAvatar: () => Promise<IpcResult<{ avatar: string }>>;
   clearError: () => void;
@@ -36,13 +42,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   status: 'logged-out',
   signedInHere: false,
   user: null,
+  locked: false,
   error: null,
 
   init: async () => {
     const hasAny = await window.qcApi.hasAnyUsers();
     if (!hasAny) { set({ status: 'needs-bootstrap' }); return; }
     const user = await window.qcApi.currentUser();
-    set(user ? { status: 'logged-in', user } : { status: 'logged-out' });
+    if (!user) { set({ status: 'logged-out' }); return; }
+    get().setLocked((await window.qcApi.getSessionLock()).locked);
+    set({ status: 'logged-in', user });
   },
 
   bootstrapAdmin: async (username, name, password) => {
@@ -72,7 +81,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   logout: async () => {
     await window.qcApi.logout();
-    set({ status: 'logged-out', signedInHere: false, user: null, error: null });
+    set({ status: 'logged-out', signedInHere: false, user: null, locked: false, error: null });
+    resumeStoreEvents(false);
+  },
+
+  setLocked: (locked) => {
+    set({ locked });
+    if (locked) pauseStoreEvents();
+    else resumeStoreEvents(true);
+  },
+  unlock: async (password) => {
+    const result = await window.qcApi.unlockSession({ data: { password } });
+    if (result.ok) { set({ user: result.data }); get().setLocked(false); return null; }
+    if (result.error.code === 'unauthenticated') await get().endSession(result.error.message);
+    return result.error.message;
   },
 
   clearError: () => set({ error: null }),
@@ -83,7 +105,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   endSession: async (message) => {
-    set({ status: 'logged-out', signedInHere: false, user: null, error: { code: 'session-ended', message } });
+    set({ status: 'logged-out', signedInHere: false, user: null, locked: false, error: { code: 'session-ended', message } });
+    resumeStoreEvents(false);
     if (!(await window.qcApi.hasAnyUsers())) set({ status: 'needs-bootstrap' });
   },
 }));
@@ -92,6 +115,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 onSessionEnded(() => {
   if (useAuthStore.getState().status !== 'logged-in') return;
   void useAuthStore.getState().endSession(SESSION_ENDED_MESSAGE);
+});
+onSessionLocked(() => {
+  const { status, locked, setLocked } = useAuthStore.getState();
+  if (status === 'logged-in' && !locked) setLocked(true);
 });
 
 

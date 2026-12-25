@@ -16,6 +16,9 @@ import { BrandIdentity } from '../components/BrandIdentity';
 import { ImagePlusIcon } from '../components/BtnIcons';
 import type { LisQueueRecord } from '../../shared/qc-api';
 import { NceConfigPanel } from './settings/NceConfigPanel';
+import { AutoBackupPanel } from './settings/AutoBackupPanel';
+import { SessionLockPanel } from './settings/SessionLockPanel';
+import { isLanStation } from '../lib/runtime';
 import { auditSizeWarning } from '../../main/domain/audit-filter';
 import { formatAuditDateTimeVN } from '../../main/domain/audit-format';
 
@@ -117,7 +120,7 @@ export function SettingsPage() {
   useEffect(() => {
     setLisQueueOpen(false);
     if (!lisSavedEnabled) return;
-    const tick = () => { void pullLisQueue(); };
+    const tick = () => { if (!useAuthStore.getState().locked) void pullLisQueue(); };
     tick();
     const timer = setInterval(tick, LIS_POLL_MS);
     return () => clearInterval(timer);
@@ -498,6 +501,8 @@ export function SettingsPage() {
           )}
         </div>
       </div>
+
+      {!isLanStation() && <div className="settings-profile-grid" inert={restoring || fbBusy}><SessionLockPanel /><AutoBackupPanel /></div>}
 
       <NceConfigPanel />
 

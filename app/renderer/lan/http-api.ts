@@ -1,6 +1,7 @@
-import type { QcApi } from '../../shared/qc-api';
+import type { QcApi, SessionLockState } from '../../shared/qc-api';
 import { exportTableXlsxInBrowser, printHtmlToPdfInBrowser } from '../lib/browser-export';
-import { announceSessionEnded } from '../lib/session-events';
+import { announceSessionEnded, announceSessionLocked } from '../lib/session-events';
+import { webConnectionInfo } from '../lib/runtime';
 
 /** Lỗi khi gọi máy chủ LAN; `code` lấy từ phản hồi để nơi gọi phân biệt. */
 export class LanRequestError extends Error {
@@ -32,6 +33,7 @@ export function createLanHttpApi(fetcher: Fetcher = (path, init) => fetch(path, 
       announceSessionEnded();
       throw new LanRequestError('unauthenticated', body?.error?.message || 'Phiên đăng nhập đã kết thúc.');
     }
+    if (body?.error?.code === 'session-locked') announceSessionLocked();
     if (body?.readFailed) throw new LanRequestError(body.error?.code || 'read-failed', body.error?.message || 'Không đọc được dữ liệu từ máy chủ.');
     return body;
   }
@@ -74,6 +76,7 @@ export function createLanHttpApi(fetcher: Fetcher = (path, init) => fetch(path, 
 
   return new Proxy({} as QcApi, {
     get(_target, property: string) {
+      if (property === 'getConnectionInfo') return async () => webConnectionInfo('station', window.location);
       if (property === 'onStoreChanged') return subscribe;
       if (property === 'onUpdateInstalled') return () => undefined;
       // Màn đăng nhập hỏi trước khi có phiên. Máy trạm không bao giờ khởi tạo
@@ -93,6 +96,10 @@ export function createLanHttpApi(fetcher: Fetcher = (path, init) => fetch(path, 
         const result = await response.json() as { ok: boolean; data?: unknown };
         return result.ok ? result.data ?? null : null;
       };
+      // Khoá phiên gắn với cookie của máy trạm nên có tuyến riêng, không qua RPC.
+      if (property === 'getSessionLock') return async () => (await request('/api/session/lock') as { data: SessionLockState }).data;
+      if (property === 'touchSession') return async () => (await request('/api/session/touch', { method: 'POST', body: '{}' }) as { data: SessionLockState }).data;
+      if (property === 'unlockSession') return async (input: unknown) => request('/api/session/unlock', { method: 'POST', body: JSON.stringify(input) });
       // Xuất Excel/in PDF trên máy chính mở hộp thoại lưu tệp CỦA MÁY CHÍNH nên
       // không mở qua LAN (`lan: false`); máy trạm tự làm bằng trình duyệt của nó.
       if (property === 'exportTableXlsx') return exportTableXlsxInBrowser;

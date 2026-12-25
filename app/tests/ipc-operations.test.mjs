@@ -30,6 +30,7 @@ const {
 const { createDesktopOperations } = require('../../app-dist/main/ipc/desktop-operations.js');
 const { createSoftwareOperations } = require('../../app-dist/main/ipc/software-operations.js');
 const { createLicenseService } = require('../../app-dist/main/licensing/license-service.js');
+const { SessionLock } = require('../../app-dist/main/domain/session-lock.js');
 const { createUpdateService } = require('../../app-dist/main/updates/update-service.js');
 
 const admin = { userId: 'u-admin', username: 'admin', name: 'Quan tri', role: 'admin', clientId: 'test' };
@@ -49,13 +50,14 @@ function setup({ backup, pickOpen = async () => null, pickSave = async () => nul
   });
   let current = null;
   const printed = [];
-  const session = { get: () => current, set: (actor) => { current = actor; } };
+  const session = { get: () => current, set: (actor) => { current = actor; }, lock: new SessionLock(() => 15) };
   const desktop = createDesktopOperations({
     db, auth,
     backup: backup || { backupStatus: () => ({ lastBackupAt: null, lastBackupBytes: 0 }) },
     firebase: { settings: () => ({ connected: false }) },
   }, {
     session,
+    getLanPort: () => 58431,
     pickBackupSavePath: pickSave,
     pickBackupOpenPath: pickOpen,
     buildXlsxBase64: async () => 'eGxzeA==',
@@ -114,13 +116,14 @@ test('mỗi kênh chỉ đăng ký một lần, và handler IPC chạy bằng ph
   addTech(db);
   const handlers = new Map();
   registerIpcOperations({ handle: (channel, fn) => handlers.set(channel, fn) }, tables, sessionContext(() => session.get()));
-  assert.equal(handlers.size, 186);
+  assert.equal(handlers.size, 195);
   for (const channel of ['clock:businessDay', 'westgard:getLotScope', 'westgard:printForm', 'reagent:printForm', 'report:queryIqcReport', 'config:saveTargetMatrix']) assert.ok(handlers.has(channel), channel);
   assert.ok(![...handlers.keys()].some(channel => channel.startsWith('method:')));
 
   const signedOut = await handlers.get('nce:create')({}, NCE_INPUT);
   assert.deepEqual(signedOut, { ok: false, error: { code: 'unauthenticated', message: 'Chưa đăng nhập.' } });
   session.set(tech);
+  assert.deepEqual(await handlers.get('runtime:connectionInfo')({}), { mode: 'server', port: 58431 });
   const denied = await handlers.get('config:saveTargetMatrix')({}, { level: 1, items: [] });
   assert.equal(denied.error.code, 'forbidden');
   const saved = await handlers.get('nce:create')({}, NCE_INPUT);

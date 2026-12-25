@@ -1,0 +1,167 @@
+// Sao lưu tự động: lịch chạy và chạy bù, dọn bản cũ, tạo tệp có kiểm tra, và
+// trạng thái/nhật ký của mỗi lần chạy. Dùng CSDL tệp thật vì bản sao được chụp
+// bằng kết nối chỉ đọc riêng, đúng như tiến trình phụ của app.
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { listActivity } from './helpers/activity.mjs';
+const require = createRequire(import.meta.url);
+const main = (name) => require(`../../app-dist/main/${name}.js`);
+const { openDatabase, openExistingDatabase } = main('db/open-database');
+const { createAutoBackupFile } = main('db/auto-backup-file');
+const { createAutoBackupHandlers } = main('ipc/auto-backup-handlers');
+const { createBackupHandlers } = main('ipc/backup-handlers');
+const { MACHINE_LOCAL_META_KEYS } = main('domain/cloud-backup');
+const { DEFAULT_AUTO_BACKUP, autoBackupDue, autoBackupFileName, autoBackupPrefix, autoBackupsToRemove, parseAutoBackupConfig } = main('domain/auto-backup');
+
+const admin = { userId: 'a', username: 'admin', name: 'Quản trị', role: 'admin', clientId: 'test' };
+const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute);
+
+test('đến hạn theo giờ hẹn gần nhất đã qua, có chạy bù', () => {
+  const due = (last, now, patch = {}) => autoBackupDue({ ...DEFAULT_AUTO_BACKUP, ...patch }, last && last.toISOString(), now);
+  assert.equal(due(null, at(25, 8)), true, 'chưa có bản nào');
+  assert.equal(due(at(24, 17, 1), at(25, 16, 59)), false, 'chưa tới giờ hẹn hôm nay');
+  assert.equal(due(at(24, 17, 1), at(25, 17)), true, 'đúng giờ hẹn');
+  assert.equal(due(at(25, 17, 1), at(25, 23)), false, 'hôm nay đã chạy');
+  assert.equal(due(at(22, 17), at(25, 8)), true, 'máy tắt lúc hẹn: chạy bù buổi sáng');
+  assert.equal(due(at(28, 17), at(25, 8)), true, 'mốc ở tương lai do đồng hồ sai không chặn sao lưu');
+  assert.equal(due(null, at(25, 18), { enabled: false }), false, 'đã tắt');
+});
+
+test('cấu hình hỏng hoặc thiếu trường trở về mặc định', () => {
+  assert.deepEqual(parseAutoBackupConfig(null), DEFAULT_AUTO_BACKUP);
+  assert.deepEqual(parseAutoBackupConfig({ enabled: 'x', hour: 24, keep: 0, folder: 3 }), DEFAULT_AUTO_BACKUP);
+  assert.deepEqual(parseAutoBackupConfig({ enabled: false, hour: 0, keep: 30, folder: 'D:/x' }), { enabled: false, hour: 0, keep: 30, folder: 'D:/x' });
+});
+
+test('chỉ dọn bản tự động của đúng máy này, giữ các bản mới nhất', () => {
+  const prefix = autoBackupPrefix('MAY-XN');
+  const mine = [21, 22, 23, 24].map((day) => autoBackupFileName(prefix, at(day, 17)));
+  const other = autoBackupFileName(autoBackupPrefix('MAY-XN-2'), at(1, 17));
+  const names = [...mine, other, 'QCLab-backup.sqlite', 'before-update-1.sqlite', `${prefix}ghi-chu.sqlite`, `${mine[0]}.partial`];
+  assert.deepEqual(autoBackupsToRemove(names, prefix, 2), mine.slice(0, 2));
+  assert.deepEqual(autoBackupsToRemove(names, prefix, 7), []);
+  assert.match(autoBackupPrefix('Máy phòng 1'), /^qclab-tu-dong-[A-Za-z0-9-]+-$/);
+});
+
+function setup(t, run = createAutoBackupFile) {
+  const dir = mkdtempSync(join(tmpdir(), 'qclab-auto-backup-'));
+  const dbPath = join(dir, 'qclab.sqlite');
+  const db = openDatabase(dbPath);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  db.prepare("INSERT INTO users(id,username,name,role,active) VALUES ('a','admin','Quản trị','admin',1)").run();
+  const clock = { now: at(25, 8) };
+  const requests = [];
+  const handlers = createAutoBackupHandlers(db, {
+    dbPath, userDataDir: dir, hostName: 'MAY-XN', now: () => clock.now,
+    run: (request) => { requests.push(request); return run(request); },
+  });
+  const status = () => handlers.getAutoBackup(admin).data;
+  const audits = (type) => listActivity(db).filter((row) => row.type === type);
+  return { dir, dbPath, db, clock, handlers, requests, status, audits };
+}
+
+test('chạy theo lịch: tạo tệp dùng phục hồi được, ghi trạng thái, không chạy lại trong ngày', async (t) => {
+  const x = setup(t);
+  // Dữ liệu vừa ghi còn nằm trong tệp -wal vẫn phải có trong bản sao.
+  x.db.prepare("INSERT INTO instruments(id,name) VALUES ('m1','Máy A')").run();
+  const result = await x.handlers.runIfDue();
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const folder = join(x.dir, 'auto-backup');
+  assert.deepEqual(readdirSync(folder), ['qclab-tu-dong-MAY-XN-20261225-080000.sqlite']);
+  assert.equal(existsSync(join(x.dir, 'auto-backup-work')), false, 'không để lại thư mục tạm');
+  assert.equal(x.status().lastPath, join(folder, readdirSync(folder)[0]));
+  assert.equal(x.status().lastAt, x.clock.now.toISOString());
+  assert.equal(x.audits('Sao lưu tự động').length, 1);
+
+  const backup = createBackupHandlers(x.db, x.dir);
+  assert.equal(backup.backupStatus().lastBackupAt, x.clock.now.toISOString(), 'mốc sao lưu gần nhất tính cả bản tự động');
+  const verified = backup.verifyBackupFile(x.status().lastPath, admin);
+  assert.equal(verified.ok, true, JSON.stringify(verified));
+  const copy = openExistingDatabase(x.status().lastPath, { readOnly: true });
+  assert.equal(copy.prepare("SELECT name FROM instruments WHERE id='m1'").get().name, 'Máy A');
+  copy.close();
+
+  assert.equal(await x.handlers.runIfDue(), null);
+  x.clock.now = at(25, 17);
+  assert.equal((await x.handlers.runIfDue()).ok, true, 'tới giờ hẹn thì chạy');
+  assert.equal(readdirSync(folder).length, 2);
+});
+
+test('giữ đúng số bản đã đặt và không chạm tệp khác trong thư mục', async (t) => {
+  const x = setup(t);
+  const folder = join(x.dir, 'o-ngoai');
+  assert.equal(x.handlers.setAutoBackupFolder(folder, admin).error.code, 'folder-unwritable', 'thư mục không có thật');
+  require('node:fs').mkdirSync(folder);
+  writeFileSync(join(folder, 'tai-lieu.sqlite'), 'giữ nguyên');
+  assert.equal(x.handlers.setAutoBackupFolder(folder, admin).ok, true);
+  assert.deepEqual(readdirSync(folder), ['tai-lieu.sqlite'], 'tệp thử quyền ghi đã được xoá');
+  assert.equal(x.handlers.saveAutoBackup({ data: { enabled: true, hour: 6, keep: 7 } }, admin).ok, true);
+  for (let day = 1; day <= 9; day++) {
+    x.clock.now = at(day, 6);
+    assert.equal((await x.handlers.runIfDue()).ok, true);
+  }
+  const kept = readdirSync(folder).filter((name) => name.startsWith('qclab-tu-dong-'));
+  assert.equal(kept.length, 7);
+  assert.ok(kept[0].includes('20261203'), 'bản cũ nhất còn lại là ngày 03');
+  assert.ok(existsSync(join(folder, 'tai-lieu.sqlite')));
+});
+
+test('lỗi thì giữ nguyên bản cũ, báo trạng thái, chờ 30 phút rồi thử lại', async (t) => {
+  const x = setup(t);
+  assert.equal((await x.handlers.runIfDue()).ok, true);
+  const good = x.status().lastPath;
+  // Đường dẫn thư mục trở thành một tệp: giống ổ ngoài không dùng được.
+  const blocked = join(x.dir, 'o-ngoai');
+  require('node:fs').mkdirSync(blocked);
+  assert.equal(x.handlers.setAutoBackupFolder(blocked, admin).ok, true);
+  rmSync(blocked, { recursive: true });
+  writeFileSync(blocked, '');
+  x.clock.now = at(25, 17);
+  const failed = await x.handlers.runIfDue();
+  assert.equal(failed.error.code, 'backup-failed');
+  assert.notEqual(x.status().failure, '');
+  assert.equal(x.status().lastPath, good, 'vẫn chỉ tới bản tốt gần nhất');
+  assert.ok(existsSync(good));
+
+  x.clock.now = at(25, 17, 29);
+  assert.equal(await x.handlers.runIfDue(), null, 'chưa hết 30 phút');
+  x.clock.now = at(25, 17, 31);
+  assert.equal((await x.handlers.runIfDue()).ok, false);
+  assert.equal(x.audits('Sao lưu tự động lỗi').length, 1, 'cùng một lỗi trong ngày chỉ ghi nhật ký một lần');
+
+  rmSync(blocked);
+  require('node:fs').mkdirSync(blocked);
+  x.clock.now = at(25, 18, 5);
+  assert.equal((await x.handlers.runIfDue()).ok, true);
+  assert.equal(x.status().failure, '');
+});
+
+test('chỉ quản trị viên, kiểm dữ liệu, không chạy chồng', async (t) => {
+  let release;
+  const x = setup(t, () => new Promise((resolve) => { release = () => resolve({ ok: true, path: 'x', bytes: 1 }); }));
+  const tech = { ...admin, role: 'technician' };
+  assert.equal(x.handlers.getAutoBackup(tech).error.code, 'forbidden');
+  assert.equal(x.handlers.saveAutoBackup({ data: { enabled: false, hour: 1, keep: 7 } }, tech).error.code, 'forbidden');
+  assert.equal(x.handlers.setAutoBackupFolder(x.dir, tech).error.code, 'forbidden');
+  assert.equal((await x.handlers.runAutoBackup(tech)).error.code, 'forbidden');
+  for (const data of [{ enabled: true, hour: 24, keep: 7 }, { enabled: true, hour: 1, keep: 8 }, { enabled: 1, hour: 1, keep: 7 }, undefined]) {
+    assert.equal(x.handlers.saveAutoBackup({ data }, admin).error.code, 'invalid-schedule');
+  }
+  const first = x.handlers.runAutoBackup(admin);
+  assert.equal((await x.handlers.runAutoBackup(admin)).error.code, 'busy');
+  assert.equal(await x.handlers.runIfDue(), null);
+  release();
+  assert.equal((await first).ok, true);
+  assert.equal(x.requests.length, 1);
+});
+
+test('máy chưa có tài khoản thì chưa sao lưu; lịch là của riêng từng máy', async (t) => {
+  const x = setup(t);
+  x.db.prepare('DELETE FROM users').run();
+  assert.equal(await x.handlers.runIfDue(), null);
+  assert.ok(MACHINE_LOCAL_META_KEYS.includes('autoBackup') && MACHINE_LOCAL_META_KEYS.includes('autoBackupState'));
+});

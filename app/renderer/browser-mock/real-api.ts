@@ -18,6 +18,10 @@
 // xuất báo cáo ngay trên cổng 5174.
 import { openPreviewDatabase } from './sqlite-loader';
 import { previewLicense, previewUpdate } from '../lib/software-preview';
+import { previewMode, removeRetiredYearSample } from './preview-mode';
+import { webConnectionInfo } from '../lib/runtime';
+import { SessionLock } from '../../main/domain/session-lock';
+import { DEFAULT_AUTO_BACKUP } from '../../main/domain/auto-backup';
 import { setBrowserDbSizeSource } from '../../main/ipc/db-file-size-browser';
 import { type Actor, setBroadcastWindow, writeAudit } from '../../main/ipc/shared';
 import { createConfigHandlers } from '../../main/ipc/config-handlers';
@@ -55,10 +59,14 @@ function notAvailable(): IpcResult<never> {
 }
 
 export async function createRealBrowserApi(): Promise<QcApi> {
-  const selected = import.meta.env.DEV ? new URLSearchParams(location.search).get('demo') : null;
+  if (import.meta.env.DEV) removeRetiredYearSample();
+  const selected = import.meta.env.DEV ? previewMode(location) : 'preview';
   const demo = selected === 'qc';
-  const labSample = selected === 'lab';
-  const preview = await openPreviewDatabase(demo ? 'qc' : labSample ? 'lab' : 'preview');
+  const labSample = import.meta.env.DEV && selected === 'lab' ? {
+    name: 'qclab-lab-sample-2611', file: './browser-mock/phong-xet-nghiem.sqlite.gz',
+    title: 'Phòng xét nghiệm mô phỏng', account: { username: 'admin', password: 'Mau-QC-2611' },
+  } : null;
+  const preview = await openPreviewDatabase(demo ? 'qc' : labSample ?? 'preview');
   const db = preview.db;
   setBrowserDbSizeSource(() => db.export().length);
 
@@ -90,7 +98,7 @@ export async function createRealBrowserApi(): Promise<QcApi> {
   const auth = createAuthHandlers(db);
   const audit = createAuditHandlers(db);
   const settings = createSettingsHandlers(db, demo ? 'Dữ liệu mẫu tạm thời trong bộ nhớ'
-    : labSample ? 'IndexedDB: qclab-lab-sample-2611 (phòng xét nghiệm mô phỏng)' : PREVIEW_DB_PATH);
+    : labSample ? `IndexedDB: ${labSample.name} (${labSample.title})` : PREVIEW_DB_PATH);
   const report = createReportHandlers(db);
   // `lis-handlers.ts` không phụ thuộc `node:*` (đã kiểm) nên cấu hình LIS
   // chạy THẬT được ở đây; chỉ 3 hàm gọi HTTP ra ngoài là không, vì CSP
@@ -107,7 +115,7 @@ export async function createRealBrowserApi(): Promise<QcApi> {
   // màn hình đăng nhập — khác hẳn hành vi thật. Ghi id phiên vào
   // `sessionStorage` (sống qua F5, mất khi đóng tab) để khôi phục đúng như
   // Electron. Chỉ lưu ID, không lưu mật khẩu.
-  const SESSION_KEY = labSample ? 'qclab-lab-sample-2611-session' : 'qclab-preview-session';
+  const SESSION_KEY = labSample ? labSample.name + '-session' : 'qclab-preview-session';
   let sessionActor: Actor | null = null;
 
   function rememberSession(): void {
@@ -126,9 +134,10 @@ export async function createRealBrowserApi(): Promise<QcApi> {
       clientId: 'app-browser-preview',
     };
   }
+  const sessionLock = new SessionLock(settings.getSessionLockMinutes);
   const business = bindOperations(
     createBusinessOperations({ auth, config, audit, entry, westgard, sigma, nce, inventory, reagent, eqa, settings, report, lis }),
-    sessionContext(() => sessionActor),
+    sessionContext(() => sessionActor, () => sessionLock.blocked),
     // Cùng cổng quyền với Electron (GV5): khoá tài khoản, quyền theo trang và
     // cờ phải đổi mật khẩu có hiệu lực cả ở bản xem trước.
     createAccessGate(db),
@@ -146,6 +155,7 @@ export async function createRealBrowserApi(): Promise<QcApi> {
   } catch { /* không có sessionStorage: coi như chưa đăng nhập */ }
 
   const api = {
+    getConnectionInfo: async () => webConnectionInfo('preview', window.location),
     getLicenseStatus: async () => ({ ...previewLicense }),
     // Cần định danh Windows và bộ cài Electron thật; tab trình duyệt không
     // được nhận mã kích hoạt hoặc tự tải/chạy một bộ cài hệ điều hành.
@@ -163,7 +173,7 @@ export async function createRealBrowserApi(): Promise<QcApi> {
     },
     login: async (input) => {
       const result = await auth.login(input);
-      if (result.ok) sessionActor = toActor(result.data);
+      if (result.ok) { sessionActor = toActor(result.data); sessionLock.open(); }
       rememberSession();
       preview.persist();
       return result;
@@ -173,6 +183,15 @@ export async function createRealBrowserApi(): Promise<QcApi> {
       sessionActor = null;
       rememberSession();
       return { ok: true as const, data: null };
+    },
+    getSessionLock: async () => sessionLock.check(),
+    touchSession: async () => sessionLock.touch(),
+    unlockSession: async (input) => {
+      if (!sessionActor) return { ok: false as const, error: { code: 'unauthenticated', message: 'Chưa đăng nhập.' } };
+      const result = await auth.unlockSession(input, sessionActor);
+      if (result.ok) sessionLock.open();
+      preview.persist();
+      return result;
     },
     // Mọi thao tác nghiệp vụ: CÙNG bảng với IPC của Electron và RPC của LAN.
     ...business,
@@ -200,6 +219,11 @@ export async function createRealBrowserApi(): Promise<QcApi> {
     exportTableXlsx: exportTableXlsxInBrowser,
     printHtmlToPdf: printHtmlToPdfInBrowser,
     exportBackup: async () => notAvailable(),
+    // Trình duyệt không ghi được tệp theo lịch.
+    getAutoBackup: async () => ({ ok: true as const, data: { ...DEFAULT_AUTO_BACKUP, enabled: false, lastAt: null, lastPath: '', lastBytes: 0, failedAt: null, failure: '' } }),
+    saveAutoBackup: async () => notAvailable(),
+    chooseAutoBackupFolder: async () => notAvailable(),
+    runAutoBackup: async () => notAvailable(),
     chooseBackupFile: async () => notAvailable(),
     importBackup: async () => notAvailable(),
     resetOperationalData: async () => notAvailable(),
@@ -229,11 +253,10 @@ export async function createRealBrowserApi(): Promise<QcApi> {
   } satisfies QcApi;
 
   if (import.meta.env.DEV && labSample) {
-    document.title = 'QC Lab · Phòng xét nghiệm mô phỏng';
-    // Lần đầu mở bộ mẫu dùng tài khoản minh hoạ. Tôn trọng đăng xuất và
-    // thay đổi mật khẩu ở các lần sau, không dùng phiên của bản xem trước.
+    document.title = 'QC Lab · ' + labSample.title;
+    // Chỉ tự đăng nhập lần đầu nạp bộ mẫu được chọn, không dùng phiên của bản xem trước.
     if (preview.newLabSample) {
-      const result = await api.login({ data: { username: 'admin', password: 'Mau-QC-2611' } });
+      const result = await api.login({ data: labSample.account });
       if (!result.ok) throw new Error('Không mở được tài khoản mô phỏng.');
       await preview.flush();
     }

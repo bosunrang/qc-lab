@@ -6,6 +6,13 @@ export interface OperationModeState { enabledAt: string; enabledBy: string }
 /** Trạng thái cho panel "Quản trị dữ liệu". `activityRows` dùng để nhắc lưu
  * trữ nhật ký; `operationMode` là `null` khi chưa bật chế độ vận hành. */
 export interface BackupStatus { lastBackupAt: string | null; lastBackupBytes: number; activityRows: number; operationMode: OperationModeState | null }
+/** Lịch, thư mục và lần chạy gần nhất của sao lưu tự động. `failure` rỗng khi lần chạy cuối thành công. */
+export interface AutoBackupStatus {
+  enabled: boolean; hour: number; keep: number; folder: string;
+  lastAt: string | null; lastPath: string; lastBytes: number; failedAt: string | null; failure: string;
+}
+/** Trạng thái tự khoá của phiên đang gọi. `minutes` bằng 0 là không tự khoá. */
+export interface SessionLockState { locked: boolean; minutes: number; idleMs: number }
 /** Kết quả kiểm tra một tệp backup trước khi phục hồi. `legacy` là tệp .json
  * xuất trước khi đổi sang định dạng SQLite. */
 export interface BackupFileSummary {
@@ -1134,7 +1141,13 @@ export interface InventoryReview {
   revision: number; duplicates: number; new_items: number; ready: boolean; backup_path?: string;
 }
 
+export interface ConnectionInfo {
+  mode: 'server' | 'station' | 'preview';
+  port: number | null;
+}
+
 export interface QcApi {
+  getConnectionInfo(): Promise<ConnectionInfo>;
   getLicenseStatus(): Promise<SoftwareLicenseStatus>;
   activateSoftware(input: { data: { activationCode: string } }): Promise<IpcResult<SoftwareLicenseStatus>>;
   getSoftwareUpdateStatus(): Promise<SoftwareUpdateStatus>;
@@ -1146,6 +1159,10 @@ export interface QcApi {
   bootstrapAdmin(input: { data: { username: string; name: string; password: string } }): Promise<IpcResult<PublicUser>>;
   login(input: { data: { username: string; password: string } }): Promise<IpcResult<PublicUser>>;
   logout(): Promise<IpcResult<null>>;
+  /** Trạng thái tự khoá; `touchSession` báo người dùng vừa thao tác. */
+  getSessionLock(): Promise<SessionLockState>;
+  touchSession(): Promise<SessionLockState>;
+  unlockSession(input: { data: { password: string } }): Promise<IpcResult<PublicUser>>;
   listUsers(): Promise<IpcResult<PublicUser[]>>;
   /** `initials` giữ để tương thích API cũ nhưng bị main bỏ qua: mã luôn suy từ họ tên. */
   createUser(input: { data: { username: string; name: string; initials?: string; role: string; password: string; pagePerms?: string[]; capabilities?: string[] } }): Promise<IpcResult<PublicUser>>;
@@ -1362,6 +1379,8 @@ export interface QcApi {
   getLoginBrand(): Promise<LoginBrand>;
   saveLabProfile(input: { data: { name?: string; dept?: string; address?: string; brandTitle?: string; brandSub?: string; logoText?: string; logoData?: string; clearLogo?: boolean } }): Promise<IpcResult<LabProfile>>;
   getStorageInfo(): Promise<StorageInfo>;
+  /** Số phút không thao tác thì khoá phiên, 0 là không tự khoá. Chỉ quản trị viên, chỉ máy chính. */
+  saveSessionLock(input: { data: { minutes: number } }): Promise<IpcResult<{ minutes: number }>>;
   getWestgardPrintForm(): Promise<ReportForm>;
   getReagentPrintForm(): Promise<ReportForm>;
   getReportTemplateSettings(): Promise<ReportTemplateSettings>;
@@ -1397,6 +1416,12 @@ export interface QcApi {
   /** `signedOut`: tài khoản đang đăng nhập không có trong dữ liệu vừa phục hồi, main đã kết thúc phiên. */
   importBackup(input?: { keepAccounts?: boolean }): Promise<IpcResult<{ preRestoreSnapshotPath: string; signedOut?: boolean }>>;
   backupStatus(): Promise<BackupStatus>;
+  /** Sao lưu tự động hằng ngày. Chỉ quản trị viên, chỉ máy chính. */
+  getAutoBackup(): Promise<IpcResult<AutoBackupStatus>>;
+  saveAutoBackup(input: { data: { enabled: boolean; hour: number; keep: number } }): Promise<IpcResult<AutoBackupStatus>>;
+  /** Main mở hộp thoại chọn thư mục và lưu ngay; `data` là `null` khi huỷ. */
+  chooseAutoBackupFolder(): Promise<IpcResult<AutoBackupStatus | null>>;
+  runAutoBackup(): Promise<IpcResult<AutoBackupStatus>>;
   /** Ghi lỗi không được bắt của renderer vào tệp log của máy chính. Chỉ cửa
    * sổ Electron của máy chính gọi được; máy trạm LAN không mở kênh này. */
   reportClientError(input: { message: string; stack?: string }): Promise<IpcResult<null>>;

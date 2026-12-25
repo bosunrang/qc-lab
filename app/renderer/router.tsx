@@ -7,7 +7,9 @@ import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { AppShell } from './components/AppShell';
 import { EqaLoginReminder } from './components/EqaLoginReminder';
 import { PageHeader } from './components/PageHeader';
+import { SessionLock } from './components/SessionLock';
 import { useAuthStore } from './store/auth-store';
+import type { PublicUser } from '../shared/qc-api';
 import { PAGE_DEFS, canUserAccessPage, firstAccessPath } from './lib/permissions';
 
 // Đăng nhập và Tổng quan sẵn sàng ngay. Mỗi phân hệ còn lại chỉ nạp khi mở lần đầu.
@@ -70,6 +72,10 @@ function SessionRoutes() {
   // màn hình trước khi form đăng nhập hoàn chỉnh xuất hiện.
   if (status === 'checking') return <LoginPage />;
   if (status !== 'logged-in') return <LoginPage />;
+  return <SessionLock><SignedInRoutes user={user} signedInHere={signedInHere} /></SessionLock>;
+}
+
+function SignedInRoutes({ user, signedInHere }: { user: PublicUser | null; signedInHere: boolean }) {
   // Main chặn mọi thao tác khác tới khi đổi mật khẩu xong (GV5).
   if (user?.mustChangePassword) return <ChangePasswordPage />;
   const firstPath = firstAccessPath(user);

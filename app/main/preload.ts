@@ -4,6 +4,7 @@ import type { QcApi, SigmaTeaMode } from '../shared/qc-api';
 // Ranh giới an ninh duy nhất giữa renderer và main: chỉ lộ ra các operation
 // nghiệp vụ đặt tên rõ ràng — renderer KHÔNG có cách nào gửi SQL tự do.
 const api = {
+  getConnectionInfo: () => ipcRenderer.invoke('runtime:connectionInfo'),
   getLicenseStatus: () => ipcRenderer.invoke('software:getLicenseStatus'),
   activateSoftware: (input: unknown) => ipcRenderer.invoke('software:activate', input),
   getSoftwareUpdateStatus: () => ipcRenderer.invoke('software:getUpdateStatus'),
@@ -15,6 +16,10 @@ const api = {
   bootstrapAdmin: (input: unknown) => ipcRenderer.invoke('auth:bootstrapAdmin', input),
   login: (input: unknown) => ipcRenderer.invoke('auth:login', input),
   logout: () => ipcRenderer.invoke('auth:logout'),
+  getSessionLock: () => ipcRenderer.invoke('auth:sessionLock'),
+  touchSession: () => ipcRenderer.invoke('auth:touch'),
+  unlockSession: (input: unknown) => ipcRenderer.invoke('auth:unlock', input),
+  saveSessionLock: (input: unknown) => ipcRenderer.invoke('settings:saveSessionLock', input),
   listUsers: () => ipcRenderer.invoke('auth:listUsers'),
   createUser: (input: unknown) => ipcRenderer.invoke('auth:createUser', input),
   updateUser: (input: unknown) => ipcRenderer.invoke('auth:updateUser', input),
@@ -183,6 +188,10 @@ const api = {
   chooseBackupFile: () => ipcRenderer.invoke('backup:chooseFile'),
   importBackup: (input?: unknown) => ipcRenderer.invoke('backup:import', input),
   backupStatus: () => ipcRenderer.invoke('backup:status'),
+  getAutoBackup: () => ipcRenderer.invoke('backup:autoStatus'),
+  saveAutoBackup: (input: unknown) => ipcRenderer.invoke('backup:saveAuto', input),
+  chooseAutoBackupFolder: () => ipcRenderer.invoke('backup:chooseAutoFolder'),
+  runAutoBackup: () => ipcRenderer.invoke('backup:runAuto'),
   resetOperationalData: () => ipcRenderer.invoke('backup:resetAll'),
   enableOperationMode: () => ipcRenderer.invoke('settings:enableOperationMode'),
   getLisSettings: () => ipcRenderer.invoke('lis:getSettings'),
