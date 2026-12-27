@@ -95,32 +95,40 @@ test('Cài đặt: chữ và nút trong các thẻ quản trị không bị cắ
   } finally { await app.close(); }
 });
 
-test('So sánh hoá chất: ô để trống hoặc nhập sai trở về giá trị đang lưu', { timeout: 60_000 }, async () => {
+test('So sánh hoá chất: tiêu chí để trống hoặc nhập sai không được lưu, mở lại thấy giá trị đang lưu', { timeout: 60_000 }, async () => {
   const { app, page, errors } = await launchApp();
   try {
     await bootstrapAndLogin(page);
     await openPage(page, 'So sánh hoá chất');
     const bias = page.locator('#rc-bias-target'), alpha = page.locator('#rc-alpha');
+    const editor = page.locator('.rc-editor'), save = page.locator('.rc-save-btn');
     const stored = () => page.evaluate(async () => {
       const [row] = await window.qcApi.listReagentComparisons();
       return [row.bias_target, row.alpha];
     });
-    const shows = (selector, value) => page.waitForFunction(([s, v]) => document.querySelector(s).value === v, [selector, value]);
+    const openCriteria = async () => {
+      await page.locator('.rc-edit-btn').click();
+      await editor.locator('summary').last().click();
+    };
+    await openCriteria();
     await bias.fill('8');
-    await bias.blur();
-    await page.waitForFunction(async () => (await window.qcApi.listReagentComparisons())[0].bias_target === 8);
-    for (const [field, selector, value] of [[bias, '#rc-bias-target', '8'], [alpha, '#rc-alpha', '0.05']]) {
-      await field.fill('');
-      await field.blur();
-      await shows(selector, value);
-      assert.equal(await page.getByRole('alertdialog').count(), 0, 'để trống không báo lỗi');
-      await field.fill('-1');
-      await field.blur();
-      await page.getByText(/phải (là số )?lớn hơn 0/).first().waitFor();
-      await page.keyboard.press('Escape');
-      await shows(selector, value);
-    }
+    await save.click();
+    await editor.waitFor({ state: 'detached' });
     assert.deepEqual(await stored(), [8, 0.05]);
+    for (const [field, value] of [[bias, '8'], [alpha, '0.05']]) {
+      await openCriteria();
+      assert.equal(await field.inputValue(), value);
+      for (const wrong of ['', '-1']) {
+        await field.fill(wrong);
+        await save.click();
+        await editor.getByRole('alert').getByText('Bias phải lớn hơn 0 và α phải nằm giữa 0 và 0,5.').waitFor();
+        assert.equal(await field.inputValue(), wrong, 'giữ nguyên ô đang nhập để sửa');
+        assert.deepEqual(await stored(), [8, 0.05]);
+      }
+      await page.getByRole('button', { name: 'Đóng', exact: true }).last().click();
+      await page.getByRole('button', { name: 'Bỏ thay đổi' }).click();
+      await editor.waitFor({ state: 'detached' });
+    }
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });

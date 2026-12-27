@@ -198,5 +198,5 @@ div.dash-device-test{color:var(--text-secondary);}
   .dash-plot,.dash-main[data-empty=true] .dash-plot{height:var(--space-14);}
   .mz-values{padding-top:var(--space-2);gap:var(--space-1) var(--space-2);}
   .mz-body{padding-block:var(--space-2);}
-  .mz-scroll{grid-template-rows:minmax(120px,1fr) auto;}
+  .mz-scroll{grid-template-rows:minmax(112px,1fr) auto;}
 }

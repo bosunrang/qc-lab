@@ -300,7 +300,7 @@ for (const width of [1680, 1366, 1050]) {
           if (label === 'Kho vật tư & hoá chất') await page.locator('.stock-page .config-shell-tabs').waitFor();
           if (label === 'Nhật ký hoạt động') await page.locator('.audit-log-head').waitFor();
           if (label === 'So sánh hoá chất') {
-            await checkColors(page, '.rc-name', { 'font-weight': '--weight-bold' });
+            await checkColors(page, '.rc-name', { 'font-weight': '--title-panel-weight' });
             await checkColors(page, '.rc-pair-row input', { 'font-weight': '--weight-normal' });
           }
           await checkTypography(label, width, exportCounts[label]);
