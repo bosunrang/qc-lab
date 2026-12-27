@@ -2,7 +2,7 @@
 // tuyệt đối là nghiệp vụ lâm sàng: chỉ quy đổi khi Mean + đơn vị hợp lệ và
 // không được thay bằng nhánh Ricos một cách im lặng.
 import assert from 'node:assert/strict';
-import { findCatalog, labLevelTeas, resolveTea } from '../main/domain/sigma-tea-core.ts';
+import { findCatalog, labLevelTeas, resolveTea } from '../../app-dist/main/domain/sigma-tea-core.js';
 
 const sodium = {
   name: 'Sodium', tea_ref_key: '', unit: 'mmol/L', tea: 0,

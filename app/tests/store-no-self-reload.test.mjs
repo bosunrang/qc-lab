@@ -54,12 +54,13 @@ test('Khoá kỳ báo cáo không tự nạp lại danh sách kỳ khoá', async
   assert.deepEqual(calls, ['lockPeriod', 'unlockPeriod']);
 });
 
-test('So sánh hoá chất: sửa, lưu dòng, xoá không tự nạp; tạo mới VẪN nạp để chọn ngay mục mới', async () => {
+test('So sánh hoá chất: tạo, sửa, lưu dòng, chốt và huỷ cập nhật trực tiếp từ kết quả ghi', async () => {
   const { store, calls } = storeFrom('reagent-store.ts', 'useReagentStore', { createReagentComparison: () => ok({ id: 'r1' }) });
   await store.saveMetadata('r1', {});
   await store.saveRows('r1', []);
-  await store.remove('r1');
+  await store.finish('r1', 'v1');
+  await store.finish('r2', 'v2', 'Nhầm lô');
   assert.equal(calls.filter((name) => name === 'listReagentComparisons').length, 0, calls.join(', '));
-  await store.create('Glucose', 'mmol/L');
-  assert.deepEqual(calls.slice(-2), ['createReagentComparison', 'listReagentComparisons']);
+  await store.create({ reagent: 'Glucose', unit: 'mmol/L' });
+  assert.deepEqual(calls.slice(-3), ['closeReagentComparison', 'removeReagentComparison', 'createReagentComparison']);
 });

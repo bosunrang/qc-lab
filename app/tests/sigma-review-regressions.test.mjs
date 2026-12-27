@@ -1,3 +1,4 @@
+import { teaVersion } from './helpers/tea-config.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
@@ -197,9 +198,9 @@ test('SG05: EFLM survives source switches; old shared value is never migrated as
   const { db, sigma, assay } = scenario(t);
   // Truy vết EFLM cần ngày tra cứu (đánh giá tổng thể 2026-10-31, N8).
   const input = { testId: assay.id, source: 'eflm', tea: 10, eflmRef: 'Certificate', eflmLookupDate: '2026-09-01' };
-  assert.equal(sigma.saveTeaConfig(input, actor).ok, true);
-  sigma.saveTeaConfig({ testId: assay.id, source: 'clia', tea: 4 / 140 * 100 }, actor);
-  const restored = sigma.saveTeaConfig({ testId: assay.id, source: 'eflm' }, actor).data;
+  assert.equal(sigma.saveTeaConfig({ ...input, expectedVersion: teaVersion(db, assay.id) }, actor).ok, true);
+  sigma.saveTeaConfig({ testId: assay.id, expectedVersion: teaVersion(db, assay.id), source: 'clia', tea: 4 / 140 * 100 }, actor);
+  const restored = sigma.saveTeaConfig({ testId: assay.id, expectedVersion: teaVersion(db, assay.id), source: 'eflm' }, actor).data;
   assert.equal(restored.eflm_tea, 10); assert.equal(restored.tea, 10);
   assert.equal(resolveTea(restored, [], [], 'eflm').value, 10);
   db.exec('ALTER TABLE tests DROP COLUMN eflm_tea');
@@ -304,7 +305,7 @@ test('SG10: every Sigma write rolls back when audit fails, including rename', t 
     () => save([{ level: 1, cv: 2 }], { period: '2026-07' }),
     () => sigma.renamePeriod({ id: existing.id, period: '2026-06', expectedRevision: existing.revision }, actor),
     () => sigma.removePeriod({ data: { id: existing.id, expectedRevision: existing.revision } }, actor),
-    () => sigma.saveTeaConfig({ testId: assay.id, source: 'eflm', tea: 3 }, actor),
+    () => sigma.saveTeaConfig({ testId: assay.id, expectedVersion: teaVersion(db, assay.id), source: 'eflm', tea: 3 }, actor),
   ];
   for (const write of writes) {
     assert.throws(write, /review-audit-fail/);

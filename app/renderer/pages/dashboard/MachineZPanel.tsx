@@ -89,20 +89,18 @@ function ZChart({ data, onOpen, expanded }: {
   return <>
     <div className="mz-key">
       {levels.map(level => <span key={level} title={'Mức ' + level}><i data-level={level} />{view.dense ? 'M' : 'Mức '}{level}</span>)}
-      {view.dense ? <>
-        {groups.length > view.capacity && <div className="mz-nav" role="group" aria-label="Duyệt xét nghiệm">
-          <RowActionButton kind="previous" label="Nhóm xét nghiệm trước" disabled={!view.start}
-            onClick={() => view.move(view.start - view.capacity)} />
-          <span>XN {view.start + 1}–{view.end} / {groups.length}</span>
-          <RowActionButton kind="next" label="Nhóm xét nghiệm tiếp theo" disabled={view.end === groups.length}
-            onClick={() => view.move(view.end)} />
-        </div>}
-        <SearchSelect ariaLabel="Tìm xét nghiệm trên biểu đồ Z-score" placeholder="Tìm xét nghiệm" value="" onChange={jumpTo}
+      {groups.length > view.capacity && <div className="mz-nav" role="group" aria-label="Duyệt xét nghiệm">
+        <RowActionButton kind="previous" label="Nhóm xét nghiệm trước" disabled={!view.start}
+          onClick={() => view.move(view.start - view.capacity)} />
+        <span>XN {view.start + 1}–{view.end} / {groups.length}</span>
+        <RowActionButton kind="next" label="Nhóm xét nghiệm tiếp theo" disabled={view.end === groups.length}
+          onClick={() => view.move(view.end)} />
+      </div>}
+      {view.dense ? <SearchSelect ariaLabel="Tìm xét nghiệm trên biểu đồ Z-score" placeholder="Tìm xét nghiệm" value="" onChange={jumpTo}
           options={groups.map(({ test }) => ({
             value: test.testId, label: test.testName, keywords: test.testAbbreviation,
             detail: test.testAbbreviation && test.testAbbreviation !== test.testName ? test.testAbbreviation : undefined,
-          }))} />
-      </> :
+          }))} /> :
         <span className="hint">{groups.length} xét nghiệm{onOpen && <span> · Chọn tên để mở Levey-Jennings</span>}</span>}
     </div>
     <div className="mz-scroll" data-dense={view.dense} ref={view.scroll} onScroll={view.track}

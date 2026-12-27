@@ -1,3 +1,4 @@
+import { teaVersion } from './helpers/tea-config.mjs';
 // Bias cho Six Sigma lấy từ ngoại kiểm (docs/Nghiệp vụ/SIGMA-REVIEW-2026-11-17.md SB-1..SB-7).
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -327,7 +328,7 @@ test('SB-7: đọc và sửa CV/MU giữ các vòng, nhãn, Bias và TEa lịch 
 test('SB-4 cập nhật: Mean cohort đổi không lọc mất nguồn Bias chung', () => {
   const f = fixture();
   try {
-    must(f.sigma.saveTeaConfig({ testId: f.assay.id, source: 'eflm', tea: 10, eflmAnalyte: 'Glucose', eflmLookupDate: '2026-09-01', eflmRef: 'Nguồn EFLM kiểm thử' }, admin));
+    must(f.sigma.saveTeaConfig({ testId: f.assay.id, expectedVersion: teaVersion(f.db, f.assay.id), source: 'eflm', tea: 10, eflmAnalyte: 'Glucose', eflmLookupDate: '2026-09-01', eflmRef: 'Nguồn EFLM kiểm thử' }, admin));
     must(f.save([], { teaSource: 'eflm', levels: [{ level: 1, targetMean: 5, cv: 2, biasEqa: .5 }] }));
     const rs = f.rounds(f.view());
     must(f.c.saveTestLevel({ testId: f.assay.id, data: { level: 1, mean: 15, sd: .3 } }, admin));

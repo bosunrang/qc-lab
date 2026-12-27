@@ -146,7 +146,7 @@ test('Excel và PDF tổng hợp 24 kỳ, sáu mức QC có Sigma âm giữ đ�
         const lot = must(await api.saveLot({ data: { lotNo: 'E2E-' + level + 'A', level } }));
         must(await api.saveTestLevel({ testId, data: { level, mean: level * 10, sd: .5, qcLotId: lot.id } }));
       }
-      must(await api.saveSigmaTeaConfig({ testId, source: 'eflm', tea: 10, eflmAnalyte: 'Glucose',
+      must(await api.saveSigmaTeaConfig({ testId, expectedVersion: (await api.listTests()).find(row => row.id === testId).tea_version, source: 'eflm', tea: 10, eflmAnalyte: 'Glucose',
         eflmLookupDate: '2026-11-01', eflmRef: 'Nguồn kiểm thử giao diện' }));
       for (let month = 0; month < 24; month++) {
         const period = new Date(Date.UTC(2025, month, 1)).toISOString().slice(0, 7);
@@ -229,7 +229,7 @@ test('Sigma đúng nửa bước, MU quanh 100% và ghi chú MDC trong bản in 
         const lot = must(await api.saveLot({ data: { lotNo: 'E2E-' + level + 'A', level } }));
         must(await api.saveTestLevel({ testId, data: { level, mean: level * 10, sd: .5, qcLotId: lot.id } }));
       }
-      must(await api.saveSigmaTeaConfig({ testId, source: 'eflm', tea: 20, eflmAnalyte: 'Glucose',
+      must(await api.saveSigmaTeaConfig({ testId, expectedVersion: (await api.listTests()).find(row => row.id === testId).tea_version, source: 'eflm', tea: 20, eflmAnalyte: 'Glucose',
         eflmLookupDate: '2026-11-01', eflmRef: 'Nguồn kiểm thử giao diện' }));
       must(await api.saveSigmaPeriod({ testId, period: '2026-01', teaSource: 'eflm', tea: 20,
         levels: [4, 4, 3, 3, 3, 3].map((cv, i) => ({ level: i + 1, cv, biasEqa: [8.002, 8, 8.0015, 8, 2.01, 2][i] })) }));

@@ -66,6 +66,7 @@ export function prepareNcePatch(raw: unknown, context: Pick<NceDossier, 'source'
     const raw = text(input.effectivenessReviewDue, 20);
     out.effectivenessReviewDue = raw ? cleanDate(raw) : '';
     if (raw && !out.effectivenessReviewDue) return fail('invalid-review-due', 'Ngày dự kiến đánh giá hiệu lực không hợp lệ.');
+    if (out.effectivenessReviewDue && out.effectivenessReviewDue < context.detectedAt) return fail('invalid-review-due', 'Ngày dự kiến đánh giá hiệu lực không được trước ngày phát hiện.');
   }
   return { ok: true, data: out };
 }

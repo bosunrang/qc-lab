@@ -244,7 +244,7 @@ assert.equal(dashboardShiftStatus({ ...evaluatedShift, overdueActions: 2, warnin
 assert.equal(dashboardShiftStatus({ ...evaluatedShift, warnings: 1, missingToday: 9 }).mood, 'Có cảnh báo cần theo dõi');
 assert.equal(dashboardShiftStatus({ ...evaluatedShift, missingToday: 1 }).mood, 'Còn QC cần nhập');
 assert.equal(dashboardShiftStatus(evaluatedShift).mood, 'Đang trong kiểm soát');
-assert.equal(buildDashboardViewModel([healed.tests[0]], [{ id: 'N1' }]).mood, 'Có hồ sơ NCE quá hạn');
+assert.equal(buildDashboardViewModel([healed.tests[0]], [{ id: 'N1', overdueDays: 1 }]).mood, 'Có hồ sơ NCE quá hạn');
 
 // Không có xét nghiệm vận hành và có xét nghiệm nhưng chưa có điểm là hai trạng thái riêng.
 const empty = buildDashboardViewModel([], [{ id: 'N1' }]);

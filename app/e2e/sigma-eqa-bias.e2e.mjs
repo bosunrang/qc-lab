@@ -12,7 +12,7 @@ test('Bias ngoại kiểm: cảnh báo u/σp vẫn tính mẫu, chặn NCE thay 
       const api = window.qcApi, must = r => { if (!r.ok) throw new Error(JSON.stringify(r.error)); return r.data; };
       const machine = must(await api.saveInstrument({ data: { name: 'Máy Bias EQA' } }));
       const assay = must(await api.saveTest({ data: { name: 'Glucose', unit: 'mmol/L', instrumentId: machine.id } }));
-      must(await api.saveSigmaTeaConfig({ testId: assay.id, source: 'eflm', tea: 10, eflmAnalyte: 'Glucose', eflmLookupDate: '2026-09-01', eflmRef: 'Nguồn kiểm thử' }));
+      must(await api.saveSigmaTeaConfig({ testId: assay.id, expectedVersion: (await api.listTests()).find(row => row.id === assay.id).tea_version, source: 'eflm', tea: 10, eflmAnalyte: 'Glucose', eflmLookupDate: '2026-09-01', eflmRef: 'Nguồn kiểm thử' }));
       must(await api.saveTestLevel({ testId: assay.id, data: { level: 1, mean: 5, sd: .1 } }));
       must(await api.saveTestLevel({ testId: assay.id, data: { level: 2, mean: 15, sd: .3 } }));
       must(await api.saveSigmaPeriod({ testId: assay.id, period: '2026-09', teaSource: 'eflm', tea: 10, levels: [{ level: 1, tea: 10, targetMean: 5, cv: 2, biasEqa: .5 },

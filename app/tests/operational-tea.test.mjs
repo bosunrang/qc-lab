@@ -1,3 +1,4 @@
+import { teaVersion } from './helpers/tea-config.mjs';
 // TEa vận hành (2026-11-03): cổng Bias khi lập dải, cột "Trong TEa" của ngoại
 // kiểm và mục TEa ở danh mục xét nghiệm dùng chung một thứ tự nguồn — hồ sơ
 // TEa của PXN (theo mức, rồi TEa chung), rồi nguồn PXN đã chọn ở trang Six
@@ -7,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { must } from './helpers/nce-flow.mjs';
-import { hasLabTea, MISSING_LAB_TEA_NOTE, operationalTeaSource, operationalTeaSummary, resolveOperationalTea } from '../main/domain/sigma-tea-core.ts';
+import { hasLabTea, MISSING_LAB_TEA_NOTE, operationalTeaSource, operationalTeaSummary, resolveOperationalTea } from '../../app-dist/main/domain/sigma-tea-core.js';
 
 const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
@@ -189,13 +190,13 @@ test('Sigma và danh mục đồng bộ nguồn hai chiều, giữ EFLM và toà
     for (const [level, mean] of [[1, 140], [2, 200]]) must(config.saveTestLevel({ testId: t.id, data: { level, mean, sd: 2 } }, actor), 'mức');
     const before = must(sigma.savePeriod({ testId: t.id, period: '2026-10', teaSource: 'clia', levels: [{ level: 1, cv: 1, biasEqa: 0 }, { level: 2, cv: 1, biasEqa: 0 }] }, actor), 'kỳ');
     const originalStored = db.prepare('SELECT tea,tea_source,lv_json FROM sigma_data WHERE id=?').get(before.id);
-    const fromSigma = must(sigma.saveTeaConfig({ testId: t.id, source: 'ricos', tea: 0.73 }, actor), 'đổi từ Sigma');
+    const fromSigma = must(sigma.saveTeaConfig({ testId: t.id, expectedVersion: teaVersion(db, t.id), source: 'ricos', tea: 0.73 }, actor), 'đổi từ Sigma');
     assert.deepEqual([fromSigma.tea_source, fromSigma.operational_tea_source], ['ricos', 'ricos']);
     assert.equal(operationalTeaSummary(fromSigma, [labRef()], catalog).source, 'ricos', 'nguồn vận hành thắng hồ sơ PXN đã có');
     assert.equal(config.listTests().find(row => row.id === peer.id).operational_tea_source, 'lab', 'không đổi nguồn của máy khác');
     const fromCatalog = must(config.saveTest({ id: t.id, data: { ...draft, instrumentId: machines[0].id, operationalTeaSource: 'lab' } }, actor), 'đổi từ danh mục');
     assert.deepEqual([fromCatalog.tea_source, fromCatalog.operational_tea_source], ['lab', 'lab']);
-    const eflm = must(sigma.saveTeaConfig({ testId: t.id, source: 'eflm', tea: 5.5, eflmAnalyte: 'Sodium', eflmLookupDate: '2026-11-11', eflmRef: 'EFLM database' }, actor), 'EFLM');
+    const eflm = must(sigma.saveTeaConfig({ testId: t.id, expectedVersion: teaVersion(db, t.id), source: 'eflm', tea: 5.5, eflmAnalyte: 'Sodium', eflmLookupDate: '2026-11-11', eflmRef: 'EFLM database' }, actor), 'EFLM');
     assert.equal(resolveOperationalTea(eflm, [labRef()], catalog, 140, 1).value, 5.5);
     must(config.saveTest({ id: t.id, data: { ...draft, instrumentId: machines[0].id, operationalTeaSource: 'clia' } }, actor), 'rời EFLM');
     const back = must(config.saveTest({ id: t.id, data: { ...draft, instrumentId: machines[0].id, operationalTeaSource: 'eflm' } }, actor), 'trở về EFLM');
@@ -219,7 +220,7 @@ test('đổi nguồn giữ TEa đã có số, bổ sung kỳ còn thiếu; lỗi
     const legacyLevel = [{ level: 1, cv: 1, biasEqa: 0, targetMean: 140 }];
     db.prepare('INSERT INTO sigma_data(id,test_id,period,tea,tea_source,lv_json) VALUES (?,?,?,?,?,?)').run(legacyId, t.id, '2026-09', null, 'lab', JSON.stringify(legacyLevel));
     assert.equal(sigma.listPeriods(t.id)[0].levels[0].tea, 0.73, 'dữ liệu cũ đang giải từ nguồn dự phòng');
-    must(sigma.saveTeaConfig({ testId: t.id, source: 'clia' }, actor), 'đổi nguồn ở Sigma');
+    must(sigma.saveTeaConfig({ testId: t.id, expectedVersion: teaVersion(db, t.id), source: 'clia' }, actor), 'đổi nguồn ở Sigma');
     assert.equal(sigma.listPeriods(t.id)[0].levels[0].tea, 0.73, 'không bị kéo sang CLIA theo cấu hình mới');
     assert.equal(sigma.listPeriods(t.id)[0].teaSource, 'lab', 'giữ nguồn gốc kỳ cũ');
     const frozenPeriod = sigma.listPeriods(t.id)[0];
@@ -263,7 +264,7 @@ test('hồi quy khóa null: chọn CLIA tính ngay hai mức theo Mean, giữ sn
     const oldLocked = JSON.parse(db.prepare('SELECT lv_json FROM sigma_data WHERE id=?').get(missing.id).lv_json).map(level => ({ ...level, teaLocked: true }));
     db.prepare('UPDATE sigma_data SET lv_json=? WHERE id=?').run(JSON.stringify(oldLocked), missing.id);
     assert.ok(sigma.listPeriods(t.id)[1].levels.every(level => level.tea == null));
-    must(sigma.saveTeaConfig({ testId: t.id, source: 'clia' }, actor), 'chọn CLIA');
+    must(sigma.saveTeaConfig({ testId: t.id, expectedVersion: teaVersion(db, t.id), source: 'clia' }, actor), 'chọn CLIA');
     const actual = sigma.listPeriods(t.id);
     assert.deepEqual(actual[0], fixed, 'kỳ có snapshot số không đổi');
     assert.ok(Math.abs(actual[1].levels[0].tea - 4 / 140 * 100) < 1e-10);
@@ -310,7 +311,7 @@ test('màn Sigma tính lại theo nguồn vận hành dù kỳ đã lưu Ricos; 
     const raw = db.prepare('SELECT * FROM sigma_data WHERE id=?').get(saved.id);
     const values = (period) => period.levels.map(level => level.sigma?.sigma.toFixed(2) ?? null);
     assert.deepEqual(values(sigma.listPeriods(t.id, 'operational')[0]), ['0.39', '1.87']);
-    must(sigma.saveTeaConfig({ testId: t.id, source: 'clia' }, actor), 'chọn CLIA');
+    must(sigma.saveTeaConfig({ testId: t.id, expectedVersion: teaVersion(db, t.id), source: 'clia' }, actor), 'chọn CLIA');
     const live = sigma.listPeriods(t.id, 'operational')[0];
     assert.equal(live.teaSource, 'clia');
     assert.deepEqual(values(live), ['1.54', '5.21']);

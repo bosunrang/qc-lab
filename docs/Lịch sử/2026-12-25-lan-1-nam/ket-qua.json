@@ -1,0 +1,785 @@
+{
+  "from": "2025-12-25",
+  "to": "2026-12-24",
+  "shift": "2026-12-25",
+  "server": "Electron",
+  "stations": [
+    "technician",
+    "technician",
+    "technician",
+    "technician",
+    "technician",
+    "viewer"
+  ],
+  "seed": {
+    "tests": [
+      "Urea",
+      "WBC",
+      "Sodium",
+      "Creatinine",
+      "HGB",
+      "Potassium",
+      "AST",
+      "PLT",
+      "Chloride",
+      "ALT",
+      "RBC",
+      "Calcium",
+      "Cholesterol",
+      "HCT",
+      "pH",
+      "Triglyceride",
+      "MCV",
+      "pCO2",
+      "Albumin",
+      "MCH",
+      "pO2",
+      "Acid uric",
+      "MCHC",
+      "Lactate"
+    ],
+    "months": {
+      "2025-12": 770,
+      "2026-01": 3410,
+      "2026-02": 3080,
+      "2026-03": 3410,
+      "2026-04": 3300,
+      "2026-05": 3410,
+      "2026-06": 3300,
+      "2026-07": 3410,
+      "2026-08": 3410,
+      "2026-09": 3300,
+      "2026-10": 3410,
+      "2026-11": 3300,
+      "2026-12": 2640
+    },
+    "active": 40150,
+    "voided": 77,
+    "warnings": 70,
+    "clock": "2026-12-25",
+    "reference": "2026-12-25"
+  },
+  "ms": {
+    "eqa": 7937,
+    "kho": 16731,
+    "nce": 4137,
+    "dongThoi": 6740,
+    "phanQuyen": 3455,
+    "doiSoat": 16656,
+    "chotKy": 4725,
+    "giaoDien": 11337,
+    "saoLuu": 10554,
+    "total": 109694
+  },
+  "failed": [],
+  "eqa": {
+    "scheduled": 12,
+    "analysis": 12,
+    "signatures": 24,
+    "staleSubmissions": 12,
+    "simultaneousPdfReplays": 11,
+    "sigmaPeriods": 12,
+    "sigmaLevels": 24,
+    "rejectedDuplicatePeriods": 12,
+    "staleSigmaEdits": 1,
+    "stationsChecked": 6,
+    "bias": [
+      {
+        "mean": 2,
+        "rms": 2,
+        "n": 1,
+        "sem": null
+      },
+      {
+        "mean": 1,
+        "rms": 1.7320508075688772,
+        "n": 3,
+        "sem": 1
+      },
+      {
+        "mean": 0.3333333333333333,
+        "rms": 1.4142135623730951,
+        "n": 6,
+        "sem": 0.6146362971528592
+      },
+      {
+        "mean": 0.4166666666666667,
+        "rms": 1.5,
+        "n": 12,
+        "sem": 0.43446821087695964
+      }
+    ],
+    "finalWindow": 6,
+    "december": [
+      {
+        "period": "2026-12",
+        "level": 1,
+        "n": 365,
+        "cv": 2.7634813737424944,
+        "sigma": 3.498003192102362
+      },
+      {
+        "period": "2026-12",
+        "level": 2,
+        "n": 365,
+        "cv": 2.2999344224310327,
+        "sigma": 4.203018387128182
+      }
+    ]
+  },
+  "kho": {
+    "inventory": {
+      "writers": 5,
+      "receipts": 12,
+      "issues": 108,
+      "retrySameId": 12,
+      "stale": 48,
+      "insufficient": 12,
+      "pages": 5,
+      "movementLines": 240,
+      "usages": 12,
+      "lots": 13,
+      "boxes": 12,
+      "tipsBeforeCount": 2160,
+      "tipsAfterCount": 2159,
+      "countLocked": true,
+      "revision": 136,
+      "stationsChecked": 6,
+      "viewerDenied": true
+    },
+    "comparison": {
+      "comparisons": 12,
+      "pairs": 240,
+      "passedBeforeEdit": 9,
+      "stale": 48,
+      "staleCoverage": 12,
+      "uiConflictReloaded": true,
+      "coverageReset": true,
+      "lastRowCleared": true,
+      "viewerDenied": true
+    }
+  },
+  "nce": {
+    "date": "2026-12-25",
+    "number": "NCE-20261225-01",
+    "status": "closed",
+    "races": [
+      {
+        "method": "createNce",
+        "requests": 5,
+        "accepted": 1,
+        "rejected": 4,
+        "expectedError": "run-has-record",
+        "winner": "ktv1",
+        "ms": 117
+      },
+      {
+        "method": "updateNce",
+        "requests": 5,
+        "accepted": 1,
+        "rejected": 4,
+        "expectedError": "stale",
+        "winner": "ktv1",
+        "ms": 73
+      },
+      {
+        "method": "approveNce",
+        "requests": 2,
+        "accepted": 1,
+        "rejected": 1,
+        "expectedError": "stale",
+        "winner": "quantri",
+        "ms": 50
+      }
+    ],
+    "synchronized": 5,
+    "decisions": [
+      "patient_impact",
+      "technical_assessment",
+      "patient_impact",
+      "release",
+      "submit",
+      "approve"
+    ],
+    "held": 6,
+    "blocked": {
+      "unauthorized": true,
+      "missingLevel": true,
+      "incompleteImpact": true,
+      "missingRisk": true,
+      "selfApproval": true,
+      "afterClose": true
+    },
+    "sigma": {
+      "before": [
+        {
+          "level": 1,
+          "n": 367,
+          "status": "out-of-control",
+          "unresolved": 1,
+          "resolved": 0
+        },
+        {
+          "level": 2,
+          "n": 367,
+          "status": "out-of-control",
+          "unresolved": 1,
+          "resolved": 0
+        }
+      ],
+      "after": [
+        {
+          "level": 1,
+          "n": 366,
+          "status": "eligible",
+          "unresolved": 0,
+          "resolved": 1
+        },
+        {
+          "level": 2,
+          "n": 366,
+          "status": "eligible",
+          "unresolved": 0,
+          "resolved": 1
+        }
+      ]
+    },
+    "report": [
+      {
+        "run_id": "1",
+        "level": 1,
+        "val": 5.8,
+        "verdict": "rej",
+        "accepted": false
+      },
+      {
+        "run_id": "1",
+        "level": 2,
+        "val": 15,
+        "verdict": "ok",
+        "accepted": false
+      },
+      {
+        "run_id": "2",
+        "level": 1,
+        "val": 5,
+        "verdict": "ok",
+        "accepted": true
+      },
+      {
+        "run_id": "2",
+        "level": 2,
+        "val": 15,
+        "verdict": "ok",
+        "accepted": true
+      }
+    ]
+  },
+  "dongThoi": {
+    "raceRounds": 10,
+    "raceWinners": [
+      "ktv1",
+      "ktv5",
+      "ktv2",
+      "ktv4",
+      "ktv2",
+      "ktv1",
+      "ktv2",
+      "ktv4",
+      "ktv4",
+      "ktv5"
+    ],
+    "duplicateRun": 36,
+    "alreadyVoided": 4,
+    "viewerDenied": 10,
+    "differentCells": 52,
+    "mixedBatches": 11,
+    "distinctActive": 60,
+    "byUser": {
+      "ktv1": 12,
+      "ktv2": 14,
+      "ktv3": 10,
+      "ktv4": 13,
+      "ktv5": 11
+    },
+    "rowsPerStation": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ],
+    "events": [
+      62,
+      62,
+      62,
+      62,
+      62,
+      62
+    ],
+    "batches": {
+      "n": 21,
+      "p50": 232,
+      "p95": 858,
+      "max": 911
+    },
+    "latency": {
+      "addPoint": {
+        "n": 106,
+        "p50": 92,
+        "p95": 840,
+        "max": 891
+      },
+      "voidPoint": {
+        "n": 6,
+        "p50": 137,
+        "p95": 138,
+        "max": 138
+      },
+      "queryIqcReport": {
+        "n": 3,
+        "p50": 515,
+        "p95": 598,
+        "max": 598
+      },
+      "getMachineQcDay": {
+        "n": 21,
+        "p50": 126,
+        "p95": 377,
+        "max": 383
+      },
+      "analyzeLevel": {
+        "n": 3,
+        "p50": 415,
+        "p95": 432,
+        "max": 432
+      },
+      "getQcMonthlyReview": {
+        "n": 2,
+        "p50": 857,
+        "p95": 910,
+        "max": 910
+      }
+    }
+  },
+  "phanQuyen": {
+    "adminOnlyDenied": [
+      "saveInstrument",
+      "saveLabProfile",
+      "listUsers",
+      "updateUser",
+      "lockPeriod",
+      "saveInstrument"
+    ],
+    "stoppedBlocked": 5,
+    "staleEditBlocked": true,
+    "reactivated": 6,
+    "disabledUserDenied": true,
+    "http401DuringRevocation": 1,
+    "otherReadsPassed": 5,
+    "loggedInAgain": true,
+    "pointsStillPresent": 4
+  },
+  "doiSoat": {
+    "from": "2025-12-25",
+    "to": "2026-12-24",
+    "today": "2026-12-25",
+    "totals": {
+      "total": 40292,
+      "voided": 78,
+      "active": 40214,
+      "days": 366,
+      "tests": 25
+    },
+    "duplicate": 0,
+    "matched": 40214,
+    "matchedVoided": 78,
+    "wgCount": 20450,
+    "checks": 782,
+    "maxDifference": 2.2737367544323206e-13,
+    "months": [
+      {
+        "ym": "2025-12",
+        "points": 770,
+        "accepted": 770,
+        "rejected": 0,
+        "voided": 2,
+        "series": 56
+      },
+      {
+        "ym": "2026-01",
+        "points": 3410,
+        "accepted": 3410,
+        "rejected": 0,
+        "voided": 3,
+        "series": 56
+      },
+      {
+        "ym": "2026-02",
+        "points": 3080,
+        "accepted": 3080,
+        "rejected": 0,
+        "voided": 6,
+        "series": 56
+      },
+      {
+        "ym": "2026-03",
+        "points": 3410,
+        "accepted": 3410,
+        "rejected": 0,
+        "voided": 8,
+        "series": 56
+      },
+      {
+        "ym": "2026-04",
+        "points": 3300,
+        "accepted": 3300,
+        "rejected": 0,
+        "voided": 7,
+        "series": 56
+      },
+      {
+        "ym": "2026-05",
+        "points": 3410,
+        "accepted": 3410,
+        "rejected": 0,
+        "voided": 6,
+        "series": 56
+      },
+      {
+        "ym": "2026-06",
+        "points": 3300,
+        "accepted": 3292,
+        "rejected": 8,
+        "voided": 9,
+        "series": 110
+      },
+      {
+        "ym": "2026-07",
+        "points": 3410,
+        "accepted": 3375,
+        "rejected": 35,
+        "voided": 5,
+        "series": 56
+      },
+      {
+        "ym": "2026-08",
+        "points": 3410,
+        "accepted": 3370,
+        "rejected": 40,
+        "voided": 8,
+        "series": 56
+      },
+      {
+        "ym": "2026-09",
+        "points": 3300,
+        "accepted": 3254,
+        "rejected": 46,
+        "voided": 4,
+        "series": 56
+      },
+      {
+        "ym": "2026-10",
+        "points": 3410,
+        "accepted": 3378,
+        "rejected": 32,
+        "voided": 5,
+        "series": 56
+      },
+      {
+        "ym": "2026-11",
+        "points": 3300,
+        "accepted": 3250,
+        "rejected": 50,
+        "voided": 8,
+        "series": 56
+      },
+      {
+        "ym": "2026-12",
+        "points": 2704,
+        "accepted": 2662,
+        "rejected": 42,
+        "voided": 7,
+        "series": 56
+      }
+    ],
+    "unreviewedRuns": 102,
+    "audit": {
+      "ok": true,
+      "checked": 372,
+      "unhashed": 0,
+      "brokenIndex": -1,
+      "reason": ""
+    }
+  },
+  "chotKy": {
+    "ym": "2026-11",
+    "tests": 25,
+    "rows": 56,
+    "totals": {
+      "points": 3300,
+      "accepted": 3250,
+      "rejected": 50,
+      "voided": 8,
+      "voided_rejected": 0,
+      "rejected_runs": 20,
+      "nce": 0,
+      "nce_open": 0
+    },
+    "pending": 20,
+    "acknowledgedPending": true,
+    "staleAcknowledgementBlocked": true,
+    "conclusion": "action",
+    "checkedStatistics": 56,
+    "signatures": 1,
+    "signatureStale": false,
+    "rejectedOldSignature": true,
+    "earlyLockWarned": true,
+    "locked": true,
+    "rejectedDuplicateLock": true,
+    "rejectedAfterLock": {
+      "add": 5,
+      "void": 5,
+      "note": 5
+    },
+    "signedCopiesMatched": 6,
+    "viewerChecked": true,
+    "differentMonthBlocked": true
+  },
+  "giaoDien": {
+    "screens": [
+      {
+        "id": "dash",
+        "label": "Tổng quan",
+        "ms": 410,
+        "seen": "AU480-A Đạt Sinh hoá 1/1 đủ mức QC",
+        "image": "the-dash.png"
+      },
+      {
+        "id": "entry",
+        "label": "Nhập QC & Biểu đồ",
+        "ms": 676,
+        "seen": "Glucose · Mức 1 · Lô GLU-LAN-1 30/31 dùng thống kê / Mức 2 · Lô GLU-LAN-2 30/31 dùng thống kê",
+        "image": "the-entry.png"
+      },
+      {
+        "id": "westgard",
+        "label": "Phân tích Westgard",
+        "ms": 578,
+        "seen": "Glucose · n=30 / n=30",
+        "image": "the-westgard.png"
+      },
+      {
+        "id": "sigma",
+        "label": "Six Sigma & Sai số",
+        "ms": 686,
+        "seen": "Glucose · mmol/L · 12 kỳ · Kỳ 12/2026 M1 σ 3.50 · M2 σ 4.20",
+        "image": "the-sigma.png"
+      },
+      {
+        "id": "inventory",
+        "label": "Kho vật tư & hoá chất",
+        "ms": 412,
+        "seen": "Mặt hàng đang quản lý 2 · Mặt hàng hết tồn 0 · Lô sắp hết hạn 1 · Lô đã hết hạn 7",
+        "image": "the-inventory.png"
+      },
+      {
+        "id": "reagent",
+        "label": "So sánh hoá chất",
+        "ms": 507,
+        "seen": "Glucose 2026-11-25 — GLU-R-2026-10→GLU-R-2026-11 · 20 cặp có số liệu",
+        "image": "the-reagent.png"
+      },
+      {
+        "id": "eqa",
+        "label": "Phân tích ngoại kiểm",
+        "ms": 500,
+        "seen": "Tỷ lệ chấp nhận 100.0% 12/12 kết quả 12 đợt · 1 xét nghiệm",
+        "image": "the-eqa.png"
+      },
+      {
+        "id": "actions",
+        "label": "Khắc phục sự cố",
+        "ms": 583,
+        "seen": "Hồ sơ NCE 1 Lần chạy QC 102 chưa lập",
+        "image": "the-actions.png"
+      },
+      {
+        "id": "report",
+        "label": "Báo cáo & Biểu mẫu",
+        "ms": 913,
+        "seen": "Glucose · 52 điểm, 50 dùng thống kê, 2 bị loại, 0 huỷ",
+        "image": "the-report.png"
+      },
+      {
+        "id": "manage",
+        "label": "Cấu hình chung",
+        "ms": 446,
+        "seen": "AU480-A",
+        "image": "the-manage.png"
+      },
+      {
+        "id": "users",
+        "label": "Người dùng",
+        "ms": 92,
+        "seen": "Kỹ thuật viên 1 · 7 dòng tài khoản",
+        "image": "the-users.png"
+      },
+      {
+        "id": "settings",
+        "label": "Cài đặt & Kết nối",
+        "ms": 403,
+        "seen": "PXN MÔ PHỎNG LAN",
+        "image": "the-settings.png"
+      },
+      {
+        "id": "audit",
+        "label": "Nhật ký hoạt động",
+        "ms": 219,
+        "seen": "Mới nhất #374 · 50 dòng hiển thị",
+        "image": "the-audit.png"
+      }
+    ],
+    "connection": {
+      "port": 58431,
+      "server": "Máy chủ cục bộCổng 3200 · V1.2.0",
+      "clients": [
+        {
+          "port": 58431,
+          "label": "Máy chủ cục bộCổng 3200 · V1.2.0"
+        },
+        {
+          "port": 58431,
+          "label": "Máy chủ cục bộCổng 3200 · V1.2.0"
+        },
+        {
+          "port": 58431,
+          "label": "Máy chủ cục bộCổng 3200 · V1.2.0"
+        },
+        {
+          "port": 58431,
+          "label": "Máy chủ cục bộCổng 3200 · V1.2.0"
+        },
+        {
+          "port": 58431,
+          "label": "Máy chủ cục bộCổng 3200 · V1.2.0"
+        },
+        {
+          "port": 58431,
+          "label": "Máy chủ cục bộCổng 3200 · V1.2.0"
+        }
+      ],
+      "mismatch": 7
+    }
+  },
+  "saoLuu": {
+    "bytes": 13860864,
+    "tables": 50,
+    "rows": 41480,
+    "allTablesMatched": true,
+    "checked": {
+      "qc": 40292,
+      "users": 7,
+      "inventoryRows": 527,
+      "nce": 1,
+      "eqa": 12,
+      "methodStudies": 0,
+      "reagentTests": 14,
+      "locks": 1,
+      "monthReviews": 1
+    },
+    "sqlite": {
+      "source": {
+        "integrity": "ok",
+        "fk": 0
+      },
+      "file": {
+        "integrity": "ok",
+        "fk": 0
+      },
+      "restored": {
+        "integrity": "ok",
+        "fk": 0
+      }
+    },
+    "audit": {
+      "original": 374,
+      "afterExport": 375,
+      "local": 2,
+      "restored": 377,
+      "afterLogin": 378,
+      "chainValid": true
+    },
+    "safetySnapshotMatched": true,
+    "adminLogin": true,
+    "browserErrors": 0,
+    "ms": 10053
+  },
+  "http": [
+    {
+      "tram": 1,
+      "path": "/api/session",
+      "status": 401,
+      "login": false
+    },
+    {
+      "tram": 2,
+      "path": "/api/session",
+      "status": 401,
+      "login": false
+    },
+    {
+      "tram": 3,
+      "path": "/api/session",
+      "status": 401,
+      "login": false
+    },
+    {
+      "tram": 4,
+      "path": "/api/session",
+      "status": 401,
+      "login": false
+    },
+    {
+      "tram": 5,
+      "path": "/api/session",
+      "status": 401,
+      "login": false
+    },
+    {
+      "tram": 6,
+      "path": "/api/session",
+      "status": 401,
+      "login": false
+    },
+    {
+      "tram": 5,
+      "path": "/api/rpc",
+      "status": 401,
+      "login": true
+    }
+  ],
+  "browserErrors": [
+    [],
+    [
+      "console: Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ],
+    [
+      "console: Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ],
+    [
+      "console: Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ],
+    [
+      "console: Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ],
+    [
+      "console: Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "console: Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ],
+    [
+      "console: Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+    ]
+  ]
+}

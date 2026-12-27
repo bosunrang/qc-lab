@@ -164,10 +164,21 @@ export function createLotConfigHandlers(db: Db) {
     const result = validateLot(input.data);
     if (!result.ok) return { ok: false, error: { code: result.code, message: result.message } };
     const { groupId, lotNo, level, description, supplier, program, exp, opened, active, depleted, note } = result.data;
-    let before: { lot_no: string; level: number; group_id: string | null } | undefined;
+    let before: { lot_no: string; level: number; group_id: string | null; opened: string; exp: string } | undefined;
     if (id) {
-      before = db.prepare('SELECT lot_no, level, group_id FROM qc_lots WHERE id=?').get(id) as { lot_no: string; level: number; group_id: string | null } | undefined;
+      before = db.prepare('SELECT lot_no, level, group_id, opened, exp FROM qc_lots WHERE id=?').get(id) as typeof before;
       if (!before) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy lô QC cần cập nhật.' } };
+      // Đối chiếu số lô cũ cả khi người dùng đổi số và sửa ngày trong cùng lần lưu.
+      if ((opened && opened !== before.opened) || (exp && exp !== before.exp)) {
+        const conflict = db.prepare(`SELECT date FROM qc_points WHERE level=? AND lot=? AND voided=0
+          AND (date < ? OR date > ?) ORDER BY date LIMIT 1`)
+          .get(before.level, before.lot_no, opened !== before.opened ? opened : '', exp && exp !== before.exp ? exp : '9999-12-31') as { date: string } | undefined;
+        if (conflict) {
+          const early = opened && conflict.date < opened && opened !== before.opened;
+          return { ok: false, error: { code: early ? 'invalid-opened' : 'invalid-exp',
+            message: `Đã có kết quả QC ngày ${conflict.date.split('-').reverse().join('/')} nằm ngoài thời gian sử dụng lô mới chọn. Kiểm tra lại ngày và kết quả trước khi sửa.` } };
+        }
+      }
       // Đổi mức của lô đang gán Mean/SD cho xét nghiệm — chặn TRƯỚC cổng
       // trùng số lô để người dùng nhận đúng hướng dẫn gỡ liên kết trước.
       if (before.level !== level && db.prepare('SELECT 1 FROM test_levels WHERE qc_lot_id=? LIMIT 1').get(id)) {
@@ -214,9 +225,13 @@ export function createLotConfigHandlers(db: Db) {
           renamed = Number(db.prepare('UPDATE qc_points SET lot=? WHERE level=? AND lot=?')
             .run(lotNo, before!.level, before!.lot_no).changes || 0);
         }
-        tx.audit('Sửa lô QC',
+        const dates = [
+          before!.opened !== opened && `Ngày mở: ${before!.opened || '—'} → ${opened || '—'}`,
+          before!.exp !== exp && `Hạn dùng: ${before!.exp || '—'} → ${exp || '—'}`,
+        ].filter(Boolean);
+        tx.audit('Sửa lô QC', [
           renaming ? `Đổi số lô "${before!.lot_no}" → "${lotNo}" mức ${level}, cập nhật ${renamed} điểm QC`
-            : `Cập nhật lô "${lotNo}" mức ${level}`, lotNo);
+            : `Cập nhật lô "${lotNo}" mức ${level}`, ...dates].join(' · '), lotNo);
         tx.changed(renaming ? ['qc_lots', 'qc_points'] : ['qc_lots']);
       });
       if (!saved.ok) return saved;

@@ -3,7 +3,7 @@
 // mở form khi người đang xem được phép (`dossier.can`).
 import { useManageStore } from '../../store/manage-store';
 import { useDraftSteps, useDossierLeave } from '../../lib/dossier-drafts';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNceStore } from '../../store/nce-store';
 import { BackButton } from '../../components/BackButton';
 import { EmptyState } from '../../components/EmptyState';
@@ -44,6 +44,7 @@ export function DossierPage({ id, onBack }: { id: string; onBack: () => void }) 
   const [showAll, setShowAll] = useState(false);
   const [editorEpoch, setEditorEpoch] = useState(0);
   const workspace = useRef<HTMLDivElement>(null);
+  const stageScroll = useRef<HTMLDivElement>(null);
   const [jump, setJump] = useState<MissingTarget>();
   useEffect(() => {
     if (!jump) return;
@@ -71,8 +72,26 @@ export function DossierPage({ id, onBack }: { id: string; onBack: () => void }) 
     };
   }, [jump]);
   const status = dossier?.record.status;
-  const dirtySteps = useDraftSteps();
   const [ready, setReady] = useState(false);
+  const releaseReady = ready && status === 'open';
+  const missing = dossier && releaseReady ? dossier.missing.filter(item => item.code !== 'missing-rerun') : dossier?.missing ?? [];
+  const currentStage = dossier ? nextStage(dossier.record, missing) : undefined;
+  const activeStage = selectedStage ?? currentStage;
+  const visibleStage = showAll ? 'all' : activeStage;
+
+  // Đặt lại vùng đọc trước khi chuyển tiêu điểm đến điều kiện còn thiếu.
+  useLayoutEffect(() => {
+    const root = workspace.current;
+    if (!root) return;
+    stageScroll.current?.scrollTo(0, 0);
+    if (root.getBoundingClientRect().top < 0) root.scrollIntoView({ block: 'start' });
+    const nav = root.querySelector('nav');
+    if (nav && nav.scrollHeight > nav.clientHeight) {
+      nav.querySelector('[aria-current="step"]')?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [visibleStage, jump]);
+
+  const dirtySteps = useDraftSteps();
   const [draftChecks, setDraftChecks] = useState<ReturnType<typeof checkCounts> | null>(null);
   const instrument = useManageStore(state => {
     if (dossier?.record.source !== 'iqc') return '';
@@ -112,26 +131,26 @@ export function DossierPage({ id, onBack }: { id: string; onBack: () => void }) 
     return <div className="panel"><EmptyState title="Không tìm thấy hồ sơ" action={<BackButton label="Về danh sách" onBack={onBack} />}>Hồ sơ có thể đã được phục hồi từ bản sao lưu khác.</EmptyState></div>;
   }
   const { record } = dossier;
-  const releaseReady = ready && record.status === 'open';
-  const missing = releaseReady ? dossier.missing.filter(item => item.code !== 'missing-rerun') : dossier.missing;
   const trigger = dossier.runs.find(run => run.role === 'trigger');
   const levels = trigger ? runPoints(trigger).filter(p => !p.voided && p.verdict === 'rej').map(point =>
     ['Mức ' + point.level, point.lot && 'Lô ' + point.lot, (point.rejectRules ?? point.rules).join(', ')].filter(Boolean).join(' · ')) : [];
-  const context = [instrument || eqaReportOf(record)?.instrument, ...levels].filter(Boolean).join(' · ');
+  const scope = dossier.instrument_review?.scope;
+  const context = [scope?.instrument_name || instrument || eqaReportOf(record)?.instrument, scope?.tests.map(t => t.name).join(', '), ...levels].filter(Boolean).join(' · ');
   const badge = nceStatusBadge(record);
   const props = { jump, dossier, users, versionFor, dirtySteps, busy, pending, run, error, onIdentity: () => openStage('identity') };
   const terminal = record.status === 'closed' || record.status === 'cancelled';
   const eqaLinked = !!record.eqa_result_id;
-  const currentStage = nextStage(record, missing);
-  const activeStage = selectedStage ?? currentStage;
 
   const stages = stageProgress(dossier, releaseReady, draftChecks);
   const position = stages.findIndex(stage => stage.id === activeStage);
-  const previous = stages[position - 1];
-  const resume = !terminal && !showAll && !dirtySteps.includes(activeStage)
-    ? stages.find(stage => stage.id === (dirtySteps[0] ?? currentStage) && stage.id !== activeStage)
-    : undefined;
   const next = stages[position + 1];
+  const draftStage = dirtySteps[0];
+  // Ưu tiên quay lại bản nháp. Chỉ thêm lối tắt xử lý khi phải nhảy qua bước.
+  const resume = !terminal && !showAll && activeStage && !dirtySteps.includes(activeStage)
+    ? stages.find((stage, index) => draftStage
+        ? stage.id === draftStage
+        : stage.id === currentStage && Math.abs(index - position) > 1)
+    : undefined;
   const onContinue = !showAll && next ? () => openStage(next.id) : undefined;
   const holding = record.hold_results === 1;
 
@@ -144,13 +163,11 @@ export function DossierPage({ id, onBack }: { id: string; onBack: () => void }) 
     setJump(target);
     setSelectedStage(stage);
     setShowAll(false);
-    workspace.current?.scrollIntoView({ block: 'start' });
   }
 
   function toggleView() {
     setJump(undefined);
     setShowAll((value) => !value);
-    workspace.current?.scrollIntoView({ block: 'start' });
   }
 
   async function reloadDrafts() {
@@ -186,7 +203,6 @@ export function DossierPage({ id, onBack }: { id: string; onBack: () => void }) 
         </div>
       </div>
 
-      <EqaDossierEvidence dossier={dossier} />
       {!dossier.can.edit && dirtySteps.some(step => step !== 'review') && !error && <div className="alert warn nce-dossier-error" role="alert">
         <span>Hồ sơ đã khoá sửa. Các thay đổi chưa lưu ở phiên này chưa được ghi vào hồ sơ.</span>
         <button type="button" className="btn ghost sm" disabled={loading || pending} onClick={() => void reloadDrafts()}>Tải dữ liệu mới</button>
@@ -229,11 +245,13 @@ export function DossierPage({ id, onBack }: { id: string; onBack: () => void }) 
           {showAll
             ? <BackButton label="Quay về từng bước" onBack={toggleView} />
             : <button type="button" className="btn ghost sm nce-view-all" onClick={toggleView}>Xem toàn bộ hồ sơ</button>}
-          <p className="nce-note">{record.status === 'pending_approval' ? 'Hồ sơ đang khoá sửa để người duyệt rà soát.' : terminal ? 'Hồ sơ chỉ đọc, giữ nguyên nội dung và lịch sử.' : 'Bản nháp được giữ khi chuyển bước.'}</p>
+          {record.status === 'pending_approval' && <p className="nce-note">Hồ sơ đang khoá sửa để người duyệt rà soát.</p>}
+          {terminal && <p className="nce-note">Hồ sơ chỉ đọc, giữ nguyên nội dung và lịch sử.</p>}
         </nav>
         {/* Giữ các phần được gắn trong DOM để chuyển bước không làm mất bản
             nháp. Chỉ tải lại có xác nhận mới đặt lại các form đang mở. */}
-        <div className="nce-stage-content" key={editorEpoch}>
+        <div className="nce-stage-scroll" ref={stageScroll} key={editorEpoch}>
+          <EqaDossierEvidence key={visibleStage} dossier={dossier} />
           <div className="nce-stage" hidden={!showAll && activeStage !== 'identity'}><IdentitySection {...props} onContinue={onContinue} /></div>
           <div className="nce-stage" hidden={!showAll && activeStage !== 'check'}><QuickCheckSection onChecks={setDraftChecks} {...props} onContinue={eqaLinked ? undefined : onContinue} />{eqaLinked && <InvestigationSection {...props} onContinue={missing.some(item => item.code.startsWith('check-')) ? undefined : onContinue} />}</div>
           {!eqaLinked && <div className="nce-stage" hidden={!showAll && activeStage !== 'technical'}><TechnicalAssessmentSection {...props} onContinue={onContinue} /></div>}
@@ -244,11 +262,9 @@ export function DossierPage({ id, onBack }: { id: string; onBack: () => void }) 
             <ReviewSection {...props} dossier={{ ...dossier, missing }} onViewEvidence={!showAll ? () => setShowAll(true) : undefined} onMissing={openIssue} />
             {record.protocol_version < 4 && <LegacySection json={record.legacy_json} />}
           </div>
-          {!showAll && <div className="nce-stage-footer">
-            {previous && <button type="button" className="btn ghost" onClick={() => openStage(previous.id)}>← Bước trước</button>}
-            {next && <button type="button" className="btn ghost nce-next" onClick={() => openStage(next.id)}>Bước sau →</button>}
-            {resume && <button type="button" className="btn teal nce-resume" disabled={pending}
-              onClick={() => openStage(resume.id)}>{dirtySteps.length ? 'Về bản nháp' : 'Tiếp tục xử lý'} · {resume.label} →</button>}
+          {resume && <div className="nce-stage-footer">
+            <button type="button" className="btn teal nce-resume" disabled={pending}
+              onClick={() => openStage(resume.id)}>{draftStage ? 'Về bản nháp' : 'Tiếp tục xử lý'} · {resume.label} →</button>
           </div>}
         </div>
       </div>

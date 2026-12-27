@@ -40,6 +40,38 @@ function setup(t) {
   return { db, c, e, n, w, testId, report, op, instrumentId, put, create, release, write, attempt, patch, close };
 }
 
+test('Xác minh IQC một điểm lưu được nháp, chặn chốt sai và yêu cầu căn cứ khi nhập ngoài', t => {
+  const { put, create, n, write, attempt } = setup(t);
+  put(1, 107); put(2, 100);
+  const d = create(1);
+  const command = 'recordNceTechnicalAssessment';
+  const incomplete = { ...validTechnicalAssessment, metricMode: 'calculated', errorNature: 'systematic', technicalConclusion: '', correctiveEvidence: '' };
+  const first = write(command, d, { draft: true, assessment: incomplete });
+  assert.equal(first.decisions.length, 0);
+  assert.equal(attempt(command, d, { draft: true, assessment: incomplete }).error.code, 'stale');
+  const reopened = n.getNce(d.record.id, actor);
+  assert.equal(reopened.technical_draft.assessment.verificationMethod, incomplete.verificationMethod);
+  assert.ok(reopened.missing.some(m => m.code === 'technical-draft'));
+  assert.equal(attempt('releaseNce', reopened, { release: { rerun: run(2), reason: 'Kiểm tra điều kiện cho phép hoạt động' } }).error.code, 'gate');
+  const data = { ...validTechnicalAssessment, errorNature: 'systematic', metricMode: 'calculated',
+    unit: '%', tea: 8, teaSource: 'SOP 01', stableBias: 0, incidentBias: 7, sd: 2, sdSource: 'QC đích', sampleCount: 5, observedDispersion: 0.7 };
+  assert.equal(attempt(command, reopened, { assessment: data }).error.code, 'technical-insufficient');
+  assert.equal(attempt(command, reopened, { assessment: { ...data, metricMode: 'not_applicable' } }).error.code, 'technical-systematic-metrics');
+  const outside = { ...data, dispersionMode: 'external', evidenceKey: reopened.technical_prefill.evidenceKey, biasSource: 'Phiếu xác minh 123' };
+  assert.equal(attempt(command, reopened, { assessment: outside }).error.code, 'technical-dispersion-source');
+  assert.equal(attempt(command, reopened, { assessment: { ...outside, sampleCount: 1 } }).error.code, 'technical-sample-count');
+  const assessment = { ...outside, dispersionSource: 'Phiếu xác minh 123, 5 điểm cùng mức' };
+  const done = write(command, reopened, { assessment });
+  assert.equal(done.technical_draft, null);
+  assert.equal(done.decisions.length, 1);
+  const saved = JSON.parse(done.decisions[0].payload_json);
+  assert.equal(saved.reObs, 0.35);
+  assert.equal(saved.dispersionSource, assessment.dispersionSource);
+  assert.ok(!done.missing.some(m => m.code.startsWith('technical-')));
+  const again = write(command, done, { draft: true, assessment });
+  assert.ok(again.missing.some(m => m.code === 'technical-draft'), 'bản nháp mới không được dùng quyết định cũ để qua cổng');
+});
+
 test('N01: 2of3-2s dùng đúng hai điểm vượt ngưỡng, rà soát cả lần đạt xen giữa', t => {
   const { put, w, create } = setup(t);
   must(w.saveRuleSetting('2of3-2s', true, actor));
@@ -177,6 +209,7 @@ test('N10: hồ sơ thiếu mức không thu hẹp yêu cầu mức của lần 
   const d = create(3);
   assert.deepEqual(d.suspect_window.last_accepted, run(1));
   assert.equal(d.technical_prefill.sampleCount, null);
+  assert.equal(d.technical_prefill.stableCount, 1);
   const snapshot = JSON.parse(d.runs[0].snapshot_json);
   delete snapshot.design;
   db.prepare('UPDATE nce_runs SET snapshot_json=?').run(JSON.stringify(snapshot));

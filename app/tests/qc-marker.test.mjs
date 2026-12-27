@@ -76,7 +76,7 @@ test('PDF Westgard có biểu đồ L-J tổng hợp đặt trên bảng số li
   const chart = fs.readFileSync(path.join(APP, 'renderer', 'components', 'QcChart.tsx'), 'utf8');
   const page = fs.readFileSync(path.join(APP, 'renderer', 'pages', 'WestgardPage.tsx'), 'utf8');
   // Ảnh in vẽ bằng chính `drawMulti()` của biểu đồ trên màn hình, không có bản vẽ thứ hai.
-  assert.match(chart, /export function renderQcMultiChartPng\([^)]*\)[^{]*\{[\s\S]*?drawMulti\(ctx, width, height, series\);/);
+  assert.match(chart, /export function renderQcMultiChartPng\([^)]*\)[^{]*\{[\s\S]*?drawMulti\(ctx, width, height, series, legend\);/);
   const printPdf = page.slice(page.indexOf('async function exportReport('), page.indexOf('printHtmlToPdf(html'));
   assert.match(printPdf, /renderQcMultiChartPng\(multiSeries\)/, 'PDF dùng cùng các đường đang xem trên màn hình');
   assert.match(printPdf, /\$\{chart\}<table>/, 'biểu đồ đứng ngay trên bảng số liệu');

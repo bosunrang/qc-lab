@@ -1,6 +1,7 @@
 // Phần trình bày kết quả dùng chung cho màn hình và bản in PDF.
 import type { ReagentComparisonResult, ReagentComparisonView } from '../../shared/qc-api';
-import { fmt, fmtT, equation, MIN_PAIRS } from '../lib/reagent-format';
+import { RC_SCREENING_PAIRS } from '../../main/domain/reagent-stats';
+import { fmt, fmtT, equation } from '../lib/reagent-format';
 import { EmptyState } from './EmptyState';
 import { StatCard } from './StatCard';
 import { ReagentChart } from './ReagentChart';
@@ -14,14 +15,14 @@ function verdictOf(result: ReagentComparisonResult): { cls: string; icon: string
   if (result.level === 'ok') {
     return {
       cls: 'ok', icon: '✓', title: 'Kết luận: Đạt tiêu chí sàng lọc phần mềm',
-      desc: 'Độ chệch trong giới hạn, đủ cỡ mẫu (n≥20) và đã xác nhận bao phủ khoảng đo/điểm quyết định. Lô mới đủ điều kiện trình phê duyệt theo SOP trước khi đưa vào sử dụng cho mẫu bệnh nhân.'
+      desc: `Độ chệch trong giới hạn, đủ cỡ mẫu (n≥${RC_SCREENING_PAIRS}) và đã xác nhận bao phủ khoảng đo/điểm quyết định. Lô mới đủ điều kiện trình phê duyệt theo SOP trước khi đưa vào sử dụng cho mẫu bệnh nhân.`
         + (calibrationWarning || !result.passP ? ' Lưu ý: một số chỉ số mô tả (P-value/R²/độ dốc) chưa lý tưởng, cần ghi nhận khi phê duyệt.' : ''),
     };
   }
   if (result.level === 'mid') {
     return {
       cls: 'mid', icon: '!', title: 'Kết luận: Chưa đủ điều kiện sàng lọc',
-      desc: 'Độ chệch (%Bias) nằm trong giới hạn cho phép, song chưa đủ cỡ mẫu (n≥20) và/hoặc chưa xác nhận bao phủ khoảng đo/điểm quyết định theo SOP.'
+      desc: `Độ chệch (%Bias) nằm trong giới hạn cho phép, song chưa đủ cỡ mẫu (n≥${RC_SCREENING_PAIRS}) và/hoặc chưa xác nhận bao phủ khoảng đo/điểm quyết định theo SOP.`
         + (calibrationWarning ? ' Ngoài ra hệ số tương quan và/hoặc độ dốc hồi quy chưa đạt, nên kiểm tra hiệu chuẩn.' : '')
         + ' Bổ sung dữ liệu hoặc ghi nhận ngoại lệ theo SOP trước khi phê duyệt.',
     };
@@ -41,9 +42,7 @@ export function StatsPanel({ result }: { result: ReagentComparisonResult | null 
     <div className="panel rc-stats-panel">
       <h2 className="panel-title">Kết quả thống kê</h2>
       {!result ? (
-        <EmptyState>
-          Nhập tối thiểu {MIN_PAIRS} cặp giá trị hợp lệ để xem thống kê mô tả; khuyến nghị ≥20 cặp cho sàng lọc phần mềm.
-        </EmptyState>
+        <EmptyState title="Chưa đủ dữ liệu để thống kê" />
       ) : (
         <div className="rc-stats-content">
           <div className="rc-stat-kpis">
@@ -94,9 +93,7 @@ export function CriteriaPanel({ result }: { result: ReagentComparisonResult | nu
   if (!result) return (
     <div className="panel rc-crit-panel">
       <h2 className="panel-title">Tiêu chí chấp nhận &amp; kết luận</h2>
-      <EmptyState title="Chưa đủ dữ liệu để kết luận">
-        Nhập tối thiểu {MIN_PAIRS} cặp giá trị hợp lệ để xem các tiêu chí; cần ≥20 cặp, xác nhận bao phủ khoảng đo/điểm quyết định và %Bias trong giới hạn SOP để đạt sàng lọc phần mềm.
-      </EmptyState>
+      <EmptyState title="Chưa đủ dữ liệu để kết luận" />
     </div>
   );
   // 6 tiêu chí theo thứ tự cố định. `decision` = tiêu chí QUYẾT
@@ -106,7 +103,7 @@ export function CriteriaPanel({ result }: { result: ReagentComparisonResult | nu
       result.bias == null ? 'Không tính được %Bias theo trung bình lô cũ.'
         : `%Bias ≈ ${fmt(result.bias, 3)}%. Giá trị gốc ${result.passBias ? 'dưới' : 'bằng hoặc vượt'} ngưỡng ${result.biasT}%.`],
     [result.enoughN, true, 'Đủ cỡ mẫu sàng lọc (tiêu chí quyết định)',
-      `n = ${result.N} ${result.enoughN ? '≥' : '<'} 20 cặp hợp lệ`],
+      `n = ${result.N} ${result.enoughN ? '≥' : '<'} ${RC_SCREENING_PAIRS} cặp hợp lệ`],
     [result.coverage, true, 'Bao phủ khoảng đo / điểm quyết định (tiêu chí quyết định)',
       result.coverage ? 'Đã xác nhận theo SOP' : 'Chưa xác nhận theo SOP'],
     [result.passP, false, 'Không khác biệt có ý nghĩa thống kê (mô tả)',
@@ -148,13 +145,13 @@ export function CriteriaPanel({ result }: { result: ReagentComparisonResult | nu
 }
 
 
-export function ReagentCharts({ comparison }: { comparison: ReagentComparisonView }) {
+export function ReagentCharts({ comparison, compact = false }: { comparison: ReagentComparisonView; compact?: boolean }) {
   const result = comparison.result;
   return (
-    <div className="panel rc-chart-panel">
-        <h2 className="panel-title">Biểu đồ</h2>
+    <div className={compact ? 'rc-chart-section' : 'panel rc-chart-panel'}>
+        {!compact && <h2 className="panel-title">Biểu đồ</h2>}
         {!result ? (
-          <EmptyState title="Chưa có biểu đồ">Nhập tối thiểu {MIN_PAIRS} cặp giá trị hợp lệ để vẽ biểu đồ.</EmptyState>
+          <EmptyState title="Chưa có biểu đồ" />
         ) : (
           <div className="rc-charts">
             <div className="rc-chart-box">

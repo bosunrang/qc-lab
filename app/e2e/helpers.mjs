@@ -41,6 +41,8 @@ export async function launchApp(options = {}) {
   delete env.QCLAB_DEV_SERVER_URL;
   const app = await _electron.launch({ args: ['.'], cwd: REPO_ROOT, env });
   const page = await app.firstWindow();
+  // Cửa sổ kiểm thử bị che vẫn cần khung hình để đo bố cục và tự cuộn khi kéo.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(false));
   page.setDefaultTimeout(20_000);
   const errors = watchErrors(page);
   // Windows có thể ép cửa sổ theo màn hình máy chạy kiểm thử, làm ẩn các

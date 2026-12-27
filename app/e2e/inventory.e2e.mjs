@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { ADMIN, TECH, bootstrapAndLogin, launchApp, login, openPage } from './helpers.mjs';
+import { ADMIN, TECH, bootstrapAndLogin, launchApp, login, openPage, resizeAndWaitForLayout } from './helpers.mjs';
 import { checkRowColors } from './ui-roles.mjs';
 import { checkDropdownColors } from './dropdown-colors.mjs';
 import { checkExportIcons } from './export-icons.mjs';
@@ -332,14 +332,16 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     const printButton = page.getByRole('button',{name:'In PDF',exact:true});
     assert.equal(await options.count(),0);
     await more.click();
-    assert.deepEqual(await options.getByRole('button').allTextContents(),['Xuất Excel','In PDF']);
+    assert.deepEqual(await options.getByRole('button').allTextContents(),['In PDF','Xuất Excel']);
     await checkExportIcons(options, { spreadsheet: 1, print: 1 });
-    await checkDropdownColors(exportButton, '--surface', '--text-primary');
+    await checkDropdownColors(printButton, '--surface', '--text-primary');
+    await page.keyboard.press('Tab');
+    assert.ok(await printButton.evaluate(el => el === document.activeElement));
+    await checkDropdownColors(printButton, '--surface-subtle', '--accent');
+    await exportButton.hover();
+    await checkDropdownColors(exportButton, '--surface-subtle', '--accent');
     await page.keyboard.press('Tab');
     assert.ok(await exportButton.evaluate(el => el === document.activeElement));
-    await checkDropdownColors(exportButton, '--surface-subtle', '--accent');
-    await printButton.hover();
-    await checkDropdownColors(printButton, '--surface-subtle', '--accent');
     await page.keyboard.press('Escape');
     assert.equal(await options.count(),0);
     assert.ok(await more.evaluate(el => el === document.activeElement));
@@ -425,14 +427,17 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     assert.match(printed.join(' '),/00150/);
     const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     for (const width of [1050, 1366, 1680]) {
-      await page.setViewportSize({ width, height: viewport.height });
+      await resizeAndWaitForLayout(page, width, viewport.height);
       const sizes = await table.evaluate(el => {
         const row = el.tBodies[0].rows[0];
         return {
           item: row.cells[2].offsetWidth, unit: row.cells[3].offsetWidth,
+          quantityVisible: row.cells[9].getBoundingClientRect().right <= row.cells[11].getBoundingClientRect().left + 1,
+          metadataVisible: row.cells[4].offsetWidth > 0 || row.querySelector('.stock-journal-meta').offsetWidth > 0,
           pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         };
       });
+      assert.ok(sizes.quantityVisible && sizes.metadataVisible, `Số lượng, mã và nhóm hàng phải đọc được ngay ở ${width}px: ${JSON.stringify(sizes)}`);
       assert.ok(sizes.item >= 150 && sizes.item > sizes.unit * 2, `Cột mặt hàng quá hẹp ở ${width}px`);
       assert.equal(sizes.pageOverflow, 0, 'Cuộn ngang trong bảng, giữ nguyên bề rộng trang');
       await more.click();
@@ -455,7 +460,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     assert.deepEqual(await table.locator('tbody td:nth-child(2)').allInnerTexts(),[ADMIN.name,ADMIN.name]);
     await click('Nhập');
     await more.click();
-    assert.deepEqual(await options.getByRole('button').allTextContents(),['Xuất Excel','In PDF']);
+    assert.deepEqual(await options.getByRole('button').allTextContents(),['In PDF','Xuất Excel']);
     await page.keyboard.press('Escape');
     const receiptPdf = await exportPdf('nhap');
     assert.match(receiptPdf[0],/Lịch sử nhập kho/);
@@ -472,7 +477,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     const savedLab = await page.evaluate(() => window.qcApi.saveLabProfile({data:{name:'Bệnh viện An Bình',dept:'Khoa Xét nghiệm'}}));
     assert.ok(savedLab.ok,savedLab.error?.message);
     await more.click();
-    assert.deepEqual(await options.getByRole('button').allTextContents(),['Xuất Excel','In PDF','Sổ kiểm soát VTTH']);
+    assert.deepEqual(await options.getByRole('button').allTextContents(),['In PDF','Xuất Excel','Sổ kiểm soát VTTH']);
     await options.getByRole('button',{name:'Sổ kiểm soát VTTH'}).click();
     const form = page.getByRole('dialog',{name:'Sổ kiểm soát VTTH'});
     await form.waitFor();
@@ -579,7 +584,10 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     assert.doesNotMatch(filteredPdf[0],/PN-01|00150/);
     await search.clear();
     assert.equal(await table.locator('tbody tr').count(),1);
-    assert.deepEqual((await table.locator('tbody td').allInnerTexts()).slice(1),[ADMIN.name,'Vật tư thử','Hộp','VT-00001','Tiêu hao','Xuất','00101','31/12/2098','2','Lô mới','']);
+    const compactJournal = await table.locator('.stock-journal-meta').isVisible();
+    const itemFields = compactJournal ? ['Vật tư thử\nVT-00001 · Tiêu hao','Hộp'] : ['Vật tư thử','Hộp','VT-00001','Tiêu hao'];
+    assert.deepEqual((await table.locator('tbody td:visible').allInnerTexts()).slice(1),
+      [ADMIN.name,...itemFields,'Xuất','00101','31/12/2098','2','Lô mới','']);
     await table.getByRole('button',{name:/Chi tiết .*00101/}).click();
     await page.getByText('Phiếu đã ghi sổ sử dụng nên không thể sửa hoặc xoá.').waitFor();
     assert.equal(await page.locator('.stock-voucher .stock-new-lot').innerText(),'Lô mới');
@@ -957,7 +965,7 @@ test('kho chung · chỉ thẻ Danh mục cho nhập Excel, giữ xuất báo c�
     assert.equal(await page.locator('.stock-page input[type=file]').count(),0);
     await button('Thêm thao tác').click();
     const options = page.getByRole('group',{name:'Xuất báo cáo nhập xuất'});
-    assert.deepEqual(await options.getByRole('button').allTextContents(),['Xuất Excel','In PDF']);
+    assert.deepEqual(await options.getByRole('button').allTextContents(),['In PDF','Xuất Excel']);
     await page.keyboard.press('Escape');
     await button('Danh mục').click();
     assert.equal(await button('Nhập từ Excel').count(),0);

@@ -116,7 +116,8 @@ test('mỗi kênh chỉ đăng ký một lần, và handler IPC chạy bằng ph
   addTech(db);
   const handlers = new Map();
   registerIpcOperations({ handle: (channel, fn) => handlers.set(channel, fn) }, tables, sessionContext(() => session.get()));
-  assert.equal(handlers.size, 195);
+  assert.equal(handlers.size, 197);
+  assert.ok(handlers.has('reagent:listOperators'));
   for (const channel of ['clock:businessDay', 'westgard:getLotScope', 'westgard:printForm', 'reagent:printForm', 'report:queryIqcReport', 'config:saveTargetMatrix']) assert.ok(handlers.has(channel), channel);
   assert.ok(![...handlers.keys()].some(channel => channel.startsWith('method:')));
 
@@ -143,7 +144,7 @@ test('máy trạm LAN chỉ nhập liệu: danh sách mở là tường minh', (
     'addNceAction', 'addPoint', 'addReagentQuickValue', 'analyzeLevel', 'applyLabRange', 'approveNce',
     'attachNceRun', 'backupStatus', 'cancelEqaRound', 'cancelNce', 'cancelNceAction', 'changeOwnPassword', 'claimEqaReminders', 'clearAvatar',
     // Máy trạm đọc ngày của máy chủ để chuyển ca đồng thời.
-    'completeNceAction', 'createNce', 'createReagentComparison', 'getBusinessClock', 'getEntryWindow', 'getEqaCorrectiveEvidence', 'getEqaInstrumentGrid', 'getEqaReport', 'getEqaRound', 'getEqaSeries', 'getEqaWorkload', 'getFirebaseSettings', 'getInventory', 'getLabProfile',
+    'closeReagentComparison', 'completeNceAction', 'createNce', 'createReagentComparison', 'getBusinessClock', 'getEntryWindow', 'getEqaCorrectiveEvidence', 'getEqaInstrumentGrid', 'getEqaReport', 'getEqaRound', 'getEqaSeries', 'getEqaWorkload', 'getFirebaseSettings', 'getInventory', 'getLabProfile',
     'getLicenseStatus', 'getLisSettings', 'getLoginBrand', 'getMachineQcDay', 'getNce', 'getNceConfig', 'getQcMonthlyReview', 'getQcMonthlyReviewSignedCopy', 'getRangeCandidate',
     // Ngoại kiểm (2026-10-28): nhập kết quả là nhập liệu của KTV, cùng nhóm với NCE.
     // Máy trạm được lấy từng mẫu khi có quyền vào đúng trang nghiệp vụ.
@@ -152,7 +153,8 @@ test('máy trạm LAN chỉ nhập liệu: danh sách mở là tường minh', (
     'listIqcReportLotGroups', 'listLotGroups', 'listLotTransitions', 'listLots', 'listNce', 'listNceQueue', 'listNceUsers',
     'listPanels', 'listParallelEntryColumns', 'listPeriodLocks', 'listPlannedTargets',
     'listPreviousEntryLotSeries', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listReagentComparisons',
-    'listReagentQuickValues', 'listRuleScopes', 'listRuleSettings', 'listSigmaCohorts',
+    // Máy trạm chỉ đọc tên hiển thị để chọn người thực hiện so sánh.
+    'listReagentOperators', 'listReagentQuickValues', 'listRuleScopes', 'listRuleSettings', 'listSigmaCohorts',
     'listSigmaPeriods', 'listTeaRefs', 'listTestLevels', 'listTestSummaries', 'listTests',
     'listVoidedEntryPoints', 'markEqaSubmitted', 'previewEqaImport', 'previewLotRename', 'previewNceRelease', 'pullLisQueue', 'queryIqcReport', 'queryPoints',
     'queryReport', 'recordNcePatientImpact', 'recordNceTechnicalAssessment', 'rejectLisResult', 'releaseNce', 'removeEqaSchedule', 'removeReagentQuickValue',

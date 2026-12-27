@@ -26,8 +26,8 @@ function JournalExports({ disabled, controlCount, onExport }: {
   disabled: boolean; controlCount?: number; onExport: (format: JournalFormat) => Promise<void>;
 }) {
   return <MoreActions label="Xuất báo cáo nhập xuất" items={[
-    { label: 'Xuất Excel', title: 'Xuất tất cả giao dịch sau lọc', icon: <SpreadsheetIcon />, disabled, run: () => onExport('excel') },
     { label: 'In PDF', icon: <PrintIcon />, disabled, run: () => onExport('pdf') },
+    { label: 'Xuất Excel', title: 'Xuất tất cả giao dịch sau lọc', icon: <SpreadsheetIcon />, disabled, run: () => onExport('excel') },
     ...(controlCount === undefined ? [] : [{
       label: 'Sổ kiểm soát VTTH', separate: true, disabled: disabled || !controlCount,
       icon: <Icon path="M5 3h15v18H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 16a2 2 0 0 1 2-2h15M8 7h7M8 11h5" />,
@@ -140,6 +140,7 @@ export function Journal({ data, pending, page, changePage, setControlOpen, saved
     return [
       date(v.day),actor || '—',
       <><b>{line.item_name}</b>
+        <div className="hint stock-journal-meta">{[lot.item.source_code || lot.item.code, lot.item.category].filter(Boolean).join(' · ')}</div>
         {status && <div className="hint">{status}</div>}</>,
       lot.item.unit,lot.item.source_code || lot.item.code,lot.item.category,
       <MovementTag kind={v.kind} />,

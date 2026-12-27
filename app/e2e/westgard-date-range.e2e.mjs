@@ -104,6 +104,7 @@ test('Westgard sáu mức dùng đúng mặc định và chỉ nạp một lư�
     await page.locator('.wgCusumMulti').waitFor();
     await page.getByRole('button', { name: 'Từng mức', exact: true }).click();
     await page.locator('.cusumChart').nth(5).waitFor();
+    assert.equal(await page.locator('.wg-level-panel > .chart-scroll:has(.cusumChart) + .wg-cusum-note').count(), 6);
     // Nếu cập nhật danh mục lỗi sau khi ghi, không cho xuất dữ liệu cũ.
     await page.getByRole('button', { name: 'Levey-Jennings', exact: true }).click();
     await app.evaluate(({ ipcMain }) => {
@@ -279,11 +280,19 @@ test('Westgard: lọc ngày LJ, giữ CUSUM toàn bộ chuỗi và không gọi 
     await page.getByRole('button', { name: 'Xu hướng CUSUM', exact: true }).click();
     await checkRoles(page, 'cusum');
     await page.locator('.wgCusumMulti').waitFor();
-    await page.locator('.wg-multi-panel .wg-panel-intro').filter({ hasText: 'không tự loại điểm QC' }).waitFor();
+    const summaryNote = page.locator('.wg-multi-panel > .chart-scroll:has(.wgCusumMulti) + .wg-cusum-note');
+    assert.match(await summaryNote.innerText(), /không tự loại điểm QC/);
+    const noteGap = note => note.evaluate(el => el.getBoundingClientRect().top
+      - el.previousElementSibling.querySelector('canvas').getBoundingClientRect().bottom);
+    const gap = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--space-3')));
+    assert.equal(await noteGap(summaryNote), gap);
     assert.equal(await filter.count(), 0);
     assert.equal(await page.locator('.wg-date-filter').count(), 0);
     await page.getByRole('button', { name: 'Từng mức', exact: true }).click();
-    await page.locator('.wg-level-panel .wg-panel-intro').filter({ hasText: 'Tam giác vàng' }).first().waitFor();
+    assert.equal(await page.locator('.wg-multi-panel .hint').count(), 0);
+    const notes = page.locator('.wg-level-panel > .chart-scroll:has(.cusumChart) + .wg-cusum-note');
+    assert.equal(await notes.filter({ hasText: 'CUSUM+ và CUSUM−' }).count(), 2);
+    assert.equal(await noteGap(notes.first()), gap);
     const cusumChart = page.locator('canvas.cusumChart').first();
     await cusumChart.hover({ position: { x: 60, y: 60 } });
     const expectedCusum = baseline.analysis[0].cusum;
@@ -296,6 +305,8 @@ test('Westgard: lọc ngày LJ, giữ CUSUM toàn bộ chuỗi và không gọi 
     assert.equal(await page.locator('.wg-date-filter').count(), 0);
     await page.getByRole('button', { name: 'Tổng hợp', exact: true }).click();
     await page.locator('.wgCusumMulti').waitFor();
+    assert.equal(await notes.count(), 0);
+    assert.equal(await summaryNote.count(), 1);
     await page.locator('.wg-multi-panel').first().screenshot({ path: path.join(userDataDir, 'cusum-full-series.png') });
     await page.getByRole('button', { name: 'Levey-Jennings', exact: true }).click();
     await filter.waitFor();
@@ -326,6 +337,7 @@ test('Westgard: lọc ngày LJ, giữ CUSUM toàn bộ chuỗi và không gọi 
     await page.getByRole('button', { name: 'Xu hướng CUSUM', exact: true }).click();
     assert.equal(await page.locator('.wg-date-filter').count(), 0);
     await page.locator('canvas.cusumChart').waitFor();
+    assert.equal(await notes.count(), 1);
     assert.equal(await page.getByRole('group', { name: 'Cách xem biểu đồ CUSUM', exact: true }).count(), 0);
     assert.deepEqual(errors, []);
     console.log(`Ảnh bộ lọc ngày: ${userDataDir}`);

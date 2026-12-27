@@ -19,7 +19,7 @@ const instrument = config.saveInstrument({ data: { name: 'Máy chuyển lô' } }
 const test = config.saveTest({ data: { name: 'Glucose chuyển lô', instrumentId: instrument.id } }, actor).data;
 const panel = config.savePanel({ data: { name: 'Panel chuyển lô', instrumentId: instrument.id, testIds: [test.id] } }, actor).data;
 const oldLot = config.saveLot({ data: { lotNo: 'OLD-101', level: 1 } }, actor).data;
-const newLot = config.saveLot({ data: { lotNo: 'NEW-202', level: 1 } }, actor).data;
+const newLot = config.saveLot({ data: { lotNo: 'NEW-202', level: 1, opened: '2026-09-02' } }, actor).data;
 assert.equal(config.saveTestLevel({ testId: test.id, data: { level: 1, qcLotId: oldLot.id, mean: 10, sd: 1 } }, actor).ok, true);
 makeOperationalQc(db, { testId: test.id, instrumentId: instrument.id, panelId: panel.id, assignments: [{ level: 1, lotId: oldLot.id }] });
 
@@ -39,6 +39,8 @@ const columns = entry.listParallelColumns(test.id);
 assert.equal(columns.length, 1);
 assert.deepEqual({ lot: columns[0].lot, level: columns[0].level, mean: columns[0].mean, sd: columns[0].sd }, { lot: 'NEW-202', level: 1, mean: 20, sd: 2 });
 
+const beforeOpening = entry.addPoint({ data: { testId: test.id, level: 1, date: '2026-09-01', lotNo: 'NEW-202', val: 20 } }, actor);
+assert.equal(beforeOpening.error?.code, 'lot-not-open');
 const mainPoint = entry.addPoint({ data: { testId: test.id, level: 1, date: '2026-09-02', runId: '2026-09-02-1', val: 10.1 } }, actor);
 assert.equal(mainPoint.ok, true);
 const parallelPoint = entry.addPoint({ data: { testId: test.id, level: 1, date: '2026-09-02', runId: '2026-09-02-1', lotNo: 'NEW-202', val: 26.2 } }, actor);

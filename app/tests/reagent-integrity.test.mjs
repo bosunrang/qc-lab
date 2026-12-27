@@ -115,7 +115,8 @@ test('So sánh · Chỉ xác nhận bộ đo đã đọc, xoá mẫu cuối vẫ
   const confirm = base => c.saveMetadata({ id, expectedVersion: base.edit_version, data: { coverageConfirmed: true } }, actor);
   const count = () => db.prepare('SELECT COUNT(*) AS n FROM activity').get().n;
   const read = () => c.listComparisons().find(item => item.id === id);
-  const first = must(save(created, pairs(i => [String(i), String(i)])));
+  const lots = must(c.saveMetadata({ id, expectedVersion: created.edit_version, data: { lotOld: 'L1', lotNew: 'L2' } }, actor));
+  const first = must(save(lots, pairs(i => [String(i), String(i)])));
   const edited = first.rows.map(row => row.slice());
   edited[12][1] = '13.09';
   const second = must(save(first, edited));

@@ -5,7 +5,7 @@ export { NCE_STATUS_LABEL } from './state';
 export { NCE_CHECK_LABELS } from './checklist';
 export { NCE_ACTION_KIND_LABEL } from './actions';
 export { NCE_PATIENT_OUTCOME_LABEL } from './patient-impact';
-export { NCE_MEAN_RESET_LABEL, NCE_TECHNICAL_ERROR_LABEL, NCE_TECHNICAL_SIGNAL_LABEL } from './technical-assessment';
+export { NCE_CONTROL_LABEL, NCE_MEAN_RESET_LABEL, NCE_TECHNICAL_ERROR_LABEL, NCE_TECHNICAL_SIGNAL_LABEL } from './technical-assessment';
 
 export const NCE_SOURCE_LABEL: Readonly<Record<string, string>> = {
   iqc: 'Nội kiểm (IQC)', eqa: 'Ngoại kiểm (EQA)', instrument: 'Thiết bị', reagent: 'Hoá chất / vật tư', calibration: 'Hiệu chuẩn', other: 'Nguồn khác',

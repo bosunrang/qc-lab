@@ -88,7 +88,7 @@ export function EqaImportModal({ onClose, onImported }: { onClose: () => void; o
             <span className="eqa-file-picker-icon"><PdfFileIcon /></span>
             <span className="eqa-file-picker-copy">
               <b>{files.length ? `${files.length} báo cáo đã được đọc` : 'Thả báo cáo PDF vào đây'}</b>
-              <span>{files.length ? 'Bạn có thể chọn lại nếu cần thay tệp.' : 'Chọn được nhiều tệp, kể cả nhiều đợt; mỗi đợt, mỗi máy một tệp.'}</span>
+              {files.length === 0 && <span>Có thể chọn nhiều tệp, nhiều đợt. Các tệp cùng máy trong một đợt phải khác mã mẫu.</span>}
             </span>
             <button type="button" className="btn ghost" disabled={parsing} onClick={() => fileInputRef.current?.click()}>
               {parsing ? 'Đang đọc…' : files.length ? 'Chọn lại' : 'Chọn tệp PDF'}

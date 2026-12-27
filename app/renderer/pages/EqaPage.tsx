@@ -60,7 +60,7 @@ export function EqaPage() {
 
   return (
     <div className={`eqa-page${testId ? ' is-test-detail' : ''}`}>
-      <PageHeader title="Phân tích ngoại kiểm" subtitle="Nhập kết quả ngoại kiểm, đánh giá z-score và đối chiếu đánh giá của nhà cung cấp" />
+      <PageHeader title="Phân tích ngoại kiểm" />
       {today && clockError && <div className="alert rej" role="alert">{clockError} <button type="button" className="btn ghost sm" onClick={() => void refreshDay()}>Thử lại</button></div>}
       <RefreshNotice error={catalog.error} what="danh mục xét nghiệm và máy" onRetry={catalog.retry} />
       {!today ? <LoadNotice state={clockError ? 'error' : 'loading'} what="ngày làm việc" error={clockError} onRetry={() => void refreshDay()} />

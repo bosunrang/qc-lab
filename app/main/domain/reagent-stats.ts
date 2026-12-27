@@ -1,5 +1,7 @@
 
+// Tách ngưỡng hiển thị thống kê và ngưỡng đủ cỡ mẫu để sàng lọc.
 export const RC_MIN_PAIRS = 5;
+export const RC_SCREENING_PAIRS = 20;
 
 export function reagentMax(values: readonly number[]): number | undefined {
   return values.reduce((max, value) => (value > max ? value : max), values[0]);
@@ -216,7 +218,7 @@ export function calculateReagentComparison(dataset: ReagentComparisonDataset | n
   const target = Number(test.biasTarget);
   const biasT = Number.isFinite(target) && target > 0 ? target : 6;
   const { bias, passBias } = relativeBias(oldRaw, newRaw, biasT);
-  const coverage = test.coverageConfirmed === true, enoughN = N >= 20;
+  const coverage = test.coverageConfirmed === true, enoughN = N >= RC_SCREENING_PAIRS;
   const pb = reagentPassingBablok(o, n);
   const loaLower = md - 1.96 * sdd, loaUpper = md + 1.96 * sdd;
   const relPairs = o

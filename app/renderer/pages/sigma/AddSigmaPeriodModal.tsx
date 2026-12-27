@@ -30,7 +30,6 @@ export function AddSigmaPeriodModal({ periods, onClose, onSubmit }: {
   return <Modal title="Thêm kỳ Sigma" onClose={onClose} size="sm"
     footer={<><button className="btn ghost" onClick={onClose}>Huỷ</button><AsyncButton className="btn teal" disabled={!period || !!clockError} onClick={submit}>Thêm kỳ</AsyncButton></>}>
     <div className="sg-add-period-form">
-      <p className="hint">Chọn trực tiếp kỳ cần nhập, kể cả kỳ trước đó. Kỳ đã tồn tại sẽ không bị ghi đè.</p>
       {clockError ? <div className="alert rej" role="alert">{clockError} <button className="btn ghost sm" onClick={() => void refreshDay()}>Thử lại</button></div>
         : !today ? <p role="status">Đang tải ngày làm việc…</p>
         : <div className="sg-add-period-picker" role="group" aria-label="Kỳ Sigma mới" aria-invalid={!!error || undefined} aria-describedby={error ? 'sigma-period-error' : undefined}>

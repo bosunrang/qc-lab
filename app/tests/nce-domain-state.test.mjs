@@ -92,7 +92,7 @@ test('ngoại lệ phân tách nhiệm vụ chỉ dùng được khi bật và c
 });
 
 test('nộp duyệt và huỷ theo vai trò trong hồ sơ', () => {
-  const d = dossier({ status: 'open' });
+  const d = dossier({ status: 'open', release: null, tier: '', riskLevel: '', effectivenessReviews: [], actions: [] });
   const tech = (userId) => ({ userId, role: 'technician', capabilities: [] });
   assert.equal(canSubmitNce(tech('u-owner'), d).ok, true);
   assert.equal(canSubmitNce(tech('u-reporter'), d).ok, true);

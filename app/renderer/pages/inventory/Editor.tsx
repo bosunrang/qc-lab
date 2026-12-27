@@ -67,7 +67,7 @@ export function Editor({ data, initial, close, saved }: {
           <SuggestionField name="supplier" label="Đơn vị cung cấp" value={d.supplier ?? ''} choices={choices.supplier}
             onChange={supplier => set({ ...d, supplier })} />
         </div>
-        {locked && <div className="hint">Mặt hàng đã có phiếu nên ĐVT, số lẻ và cách theo dõi lô, hạn được giữ cố định.</div>}
+        {locked && <div className="hint">Đã có phiếu nên không thể đổi ĐVT, số thập phân và cách theo dõi lô, hạn dùng.</div>}
         <div className="stock-item-settings">
           <button type="button" aria-expanded={advanced} aria-controls="stock-item-options" onClick={() => setAdvanced(!advanced)}>
             Thiết lập nâng cao

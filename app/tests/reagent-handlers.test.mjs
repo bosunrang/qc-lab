@@ -23,6 +23,18 @@ assert.equal(initial[0].result, null, 'chua nhap so lieu thi ket qua phai la nul
 
 const firstId = initial[0].id;
 
+// Danh sách chọn chỉ có tên đang hoạt động. Hai tài khoản trùng tên cùng ghi một giá trị.
+{
+  const accounts = openDatabase(':memory:');
+  try {
+    const add = accounts.prepare('INSERT INTO users(id,username,name,role,pass_hash,active) VALUES (?,?,?,?,?,?)');
+    add.run('a', 'an1', 'Nguyễn An', 'technician', 'test', 1);
+    add.run('b', 'an2', 'Nguyễn An', 'technician', 'test', 1);
+    add.run('c', 'ngung', 'Đã ngừng', 'technician', 'test', 0);
+    assert.deepEqual(createReagentHandlers(accounts).listOperators(), ['Nguyễn An']);
+  } finally { accounts.close(); }
+}
+
 const created = reagent.createComparison({ data: { name: 'Glucose', unit: 'mmol/L' } }, actor);
 assert.equal(created.ok, true);
 assert.equal(created.data.reagent, 'Glucose');
@@ -82,12 +94,13 @@ for (const invalid of [undefined, {}, [['12']], [['1', 'NaN']], [['Infinity', '2
 const changeLot = reagent.saveMetadata({ id: created.data.id, expectedVersion: version(), data: { lotNew: 'L3' } }, actor);
 assert.equal(changeLot.data.coverage_confirmed, 0);
 assert.equal(changeLot.data.result.passScreen, false);
-const removedFirst = reagent.removeComparison({ id: firstId, expectedVersion: reagent.listComparisons().find(row => row.id === firstId).edit_version }, actor);
+const removedFirst = reagent.removeComparison({ id: firstId, reason: 'Tạo nhầm', expectedVersion: reagent.listComparisons().find(row => row.id === firstId).edit_version }, actor);
 assert.equal(removedFirst.ok, true);
-assert.equal(reagent.listComparisons().length, 1);
+assert.equal(reagent.listComparisons().length, 2);
+assert.equal(reagent.listComparisons().find(row => row.id === firstId).review.reason, 'Tạo nhầm');
 const removedLast = reagent.removeComparison({ id: created.data.id }, actor);
 assert.equal(removedLast.ok, false);
-assert.equal(removedLast.error.code, 'last-comparison');
+assert.equal(removedLast.error.code, 'stale');
 
 const notFound = reagent.saveMetadata({ id: 'khong-ton-tai', data: {} }, actor);
 assert.equal(notFound.ok, false);
@@ -138,6 +151,42 @@ const removedBadIndex = reagent.removeQuickListValue({ type: 'operator', index: 
 assert.equal(removedBadIndex.ok, false);
 assert.equal(removedBadIndex.error.code, 'invalid-index');
 assert.deepEqual(reagent.listQuickValues({ type: 'operator' }).data, ['Trần Thị B']);
+
+// Hồ sơ cũ vẫn sửa được. Khi chốt phải khoá cả hai đường ghi và giữ dữ liệu mở rộng.
+{
+  const fields = { reagent: 'Glucose', lotOld: 'L01', lotNew: 'L02', unit: 'mmol/L', sampleType: 'Huyết thanh',
+    date: '2025-05-10', operator: 'KTV A', biasTarget: 3, alpha: 0.05 };
+  const row = reagent.createComparison({ data: fields }, actor).data;
+  assert.equal(row.lot_new, fields.lotNew);
+  assert.equal(row.review, null);
+  const id = row.id;
+  const read = () => reagent.listComparisons().find(item => item.id === id);
+  const input = () => ({ id, expectedVersion: read().edit_version });
+  db.prepare('UPDATE reagent_tests SET extra_json=? WHERE id=?').run('{"ghiChu":"cũ"}', id);
+  const original = input();
+  const pairs = Array.from({ length: 20 }, (_, i) => [String(i + 1), String(i + 2)]);
+  assert.equal(reagent.closeComparison(input(), actor).error.code, 'incomplete');
+  assert.equal(reagent.saveRows({ ...input(), rows: [...pairs, ['1', '']] }, actor).ok, true);
+  assert.equal(reagent.saveMetadata({ ...input(), data: { coverageConfirmed: true } }, actor).ok, true);
+  assert.equal(reagent.closeComparison(input(), actor).error.code, 'incomplete');
+  assert.equal(reagent.saveRows({ ...input(), rows: pairs }, actor).ok, true);
+  assert.equal(reagent.closeComparison(input(), actor).error.code, 'incomplete');
+  assert.equal(reagent.saveMetadata({ ...input(), data: { coverageConfirmed: true } }, actor).ok, true);
+  assert.equal(reagent.closeComparison(original, actor).error.code, 'stale');
+  const before = input();
+  const closed = reagent.closeComparison(before, actor);
+  assert.equal(closed.ok, true);
+  assert.equal(closed.data.result.passScreen, false, 'chốt không thay đổi kết luận sàng lọc');
+  assert.equal(read().review.state, 'closed');
+  assert.equal(read().review.user_id, actor.userId);
+  assert.equal(JSON.parse(read().extra_json).ghiChu, 'cũ');
+  assert.notEqual(input().expectedVersion, before.expectedVersion);
+  assert.equal(reagent.saveMetadata({ ...input(), data: { lotOld: 'Khác' } }, actor).error.code, 'locked');
+  assert.equal(reagent.saveRows({ ...input(), rows: [['9','9']] }, actor).error.code, 'locked');
+  assert.equal(reagent.removeComparison({ ...input(), reason: 'Nhầm' }, actor).error.code, 'locked');
+  assert.equal(reagent.closeComparison(input(), actor).error.code, 'locked');
+  assert.deepEqual(read().rows, pairs);
+}
 
 console.log('app reagent-handlers end-to-end tests passed');
 

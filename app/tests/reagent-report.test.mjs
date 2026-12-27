@@ -48,6 +48,31 @@ test('PDF chứa đủ dữ liệu của phép so sánh được truyền vào v
   assert.ok(!other.includes('CU-001'));
 });
 
+test('Tương quan hai lô · cắt đường hồi quy tại khung, giữ đúng độ dốc trên màn hình và PDF', () => {
+  const selected = comparison([['131.4', '130.5'], ['135.6', '136.1'], ['136.7', '135.8'], ['140.2', '141.3'], ['140.6', '141.2']]);
+  const draw = pb => renderToStaticMarkup(createElement(ReagentChart, {
+    mode: 'scatter', result: { ...selected.result, pb }, lotOld: selected.lot_old, lotNew: selected.lot_new,
+  }));
+  const coords = line => [...line.matchAll(/ [xy][12]="([^"]+)"/g)].map(match => Number(match[1]));
+  const regression = svg => svg.match(/<line data-reference="passing-bablok"[^>]+>/)?.[0];
+  const svg = draw(selected.result.pb);
+  assert.ok(buildReagentReport(selected, identity).includes(svg));
+  // Đường y = x nối đúng hai góc, dùng làm mốc độc lập với kích thước biểu đồ.
+  const [left, bottom, right, top] = coords(svg.match(/<line [^>]*stroke-dasharray="5 4"[^>]*>/)[0]);
+  const [x1, y1, x2, y2] = coords(regression(svg));
+  assert.ok(left < x1 && x1 < x2 && x2 < right);
+  assert.ok(Math.abs(y1 - bottom) < 1e-8 && Math.abs(y2 - top) < 1e-8);
+  assert.ok(Math.abs((right - left) / (x2 - x1) - selected.result.pb.b) < 1e-8);
+  const descending = coords(regression(draw({ a: 408, b: -2 })));
+  assert.ok(left < descending[0] && descending[2] < right);
+  assert.ok(Math.abs(descending[1] - top) < 1e-8 && Math.abs(descending[3] - bottom) < 1e-8);
+  const horizontal = coords(regression(draw({ a: 135, b: 0 })));
+  assert.equal(horizontal[0], left);
+  assert.equal(horizontal[2], right);
+  assert.equal(horizontal[1], horizontal[3]);
+  for (const fit of [null, { a: 200, b: 0 }, { a: 50, b: 1 }]) assert.equal(regression(draw(fit)), undefined);
+});
+
 test('Bland–Altman dùng màu chữ cho nhãn Bias, giữ màu đường vẽ và điểm ở độ đục đầy đủ', () => {
   const svg = renderToStaticMarkup(createElement(ReagentChart, { mode: 'bland', result: comparison().result }));
   const label = svg.match(/<text [^>]*fill="([^"]+)"[^>]*>Bias /);

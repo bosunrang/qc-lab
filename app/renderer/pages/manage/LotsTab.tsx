@@ -294,7 +294,7 @@ export function LotsTab({ initialLotId }: { initialLotId?: string }) {
           <div className="lot-panel-head">
             <h3 id="lot-list-title">Lô QC</h3>
             <LotSearch label="Tìm lô QC" placeholder="Tìm theo số lô…" value={lotQuery} onChange={filterLots} />
-            <button className="btn teal sm" onClick={() => { setLotErr(null); setEditingLot('new'); }}>+ Thêm lô</button>
+            <button className="btn teal" onClick={() => { setLotErr(null); setEditingLot('new'); }}>+ Thêm lô</button>
           </div>
           <div ref={lotList.scrollRef} className="rcfg-list lot-config-left">
             {lots.length ? <table className="lot-table">
@@ -330,7 +330,7 @@ export function LotsTab({ initialLotId }: { initialLotId?: string }) {
           <div className="lot-panel-head">
             <h3 id="lot-groups-title">Nhóm lô QC</h3>
             <LotSearch label="Tìm nhóm lô QC" placeholder="Tìm nhóm…" value={groupQuery} onChange={setGroupQuery} />
-            <button className="btn teal sm" onClick={() => openGroup('new')}>+ Thêm nhóm lô</button>
+            <button className="btn teal" onClick={() => openGroup('new')}>+ Thêm nhóm lô</button>
           </div>
           <div ref={groupList.scrollRef} className="rcfg-list lot-config-right">
             {lotGroups.length ? <div className="lot-group-list">{groupList.rows.map(({ group: g, status }) => {
@@ -409,7 +409,7 @@ export function LotsTab({ initialLotId }: { initialLotId?: string }) {
                 value={groupName} onChange={e => setCustomGroupName(e.target.value)}
                 onBlur={e => { if (!e.target.value.trim()) setCustomGroupName(null); }} />
             </div>
-            {originalGroup?.active === 0 ? <p className="hint">Nhóm đã lưu trữ chỉ cho phép đổi tên. Danh sách lô được giữ theo lịch sử.</p> : <div role="group" aria-labelledby="lot-group-picker-label">
+            {originalGroup?.active === 0 ? <p className="hint">Nhóm đã lưu trữ chỉ được đổi tên.</p> : <div role="group" aria-labelledby="lot-group-picker-label">
               <div className="lot-group-heading lot-picker-toolbar">
                 <span id="lot-group-picker-label">Chọn các lô QC<RequiredMark /></span>
                 <span role="status">Đã chọn {groupChecked.size} lô</span>

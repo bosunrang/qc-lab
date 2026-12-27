@@ -12,7 +12,7 @@ interface SigmaState {
   /** Đã có dữ liệu của `testId`: lỗi tải lại chỉ báo, không xoá màn hình. */
   ready: boolean;
   error: string;
-  saveTeaConfig: (input: { testId: string; source: string; tea?: number; eflmAnalyte?: string; eflmAps?: string; eflmLookupDate?: string; eflmRef?: string }) => Promise<IpcResult<unknown>>;
+  saveTeaConfig: (input: { testId: string; expectedVersion: string; source?: string; tea?: number; eflmAnalyte?: string; eflmAps?: string; eflmLookupDate?: string; eflmRef?: string }) => Promise<IpcResult<unknown>>;
   levels: TestLevel[];
   periods: SigmaPeriodView[];
   loadPeriods: (testId: string) => Promise<void>;

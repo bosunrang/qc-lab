@@ -7,7 +7,7 @@ import type { Db } from '../db/sqlite-like';
 // 2026-09-10 các hàm này khai `IpcResult<unknown>` nên renderer tin vào
 // một hình dạng mà không gì bảo đảm.
 import type { Instrument, PlannedTarget, QcPanel, TargetMatrixDraft, Test, TestLevel } from '../../shared/qc-api';
-import { targetVersion } from '../domain/target-version';
+import { targetVersion, teaConfigVersion } from '../domain/target-version';
 import { preparePlannedChanges } from './config-lot-handlers';
 import { parallelTransitionConflict } from './parallel-columns';
 import { cleanId, cleanText, uid, sameText } from '../domain/text-utils';
@@ -22,6 +22,7 @@ import { type IpcResult, nowIso } from './shared';
 import { sha256Hex } from '../domain/sha256';
 import { checkEditVersion, writeCommand, type WriteSteps, type WriteTx } from './write-command';
 import { commitKeepingRejectedRuns } from './pending-runs-guard';
+import { nceRequiringLevel } from '../db/nce-evaluation';
 import { isLotGroupInUse } from '../db/lot-groups';
 import { LostRejectedRunsError, assertNoLostRejectedRuns, unrecordedRejectedRuns } from '../db/nce-evaluation';
 import { preserveSigmaTeaHistory } from '../db/sigma-tea-history';
@@ -117,7 +118,8 @@ export function createCatalogConfigHandlers(db: Db) {
   // name` trước đây tự sắp lại theo alphabet, làm mất thứ tự đó. `rowid`
   // (ngầm định của SQLite cho bảng có PK dạng TEXT) chính là thứ tự chèn.
   function listTests() {
-    return db.prepare('SELECT * FROM tests ORDER BY rowid').all();
+    return (db.prepare('SELECT * FROM tests ORDER BY rowid').all() as unknown as Test[])
+      .map(row => ({ ...row, tea_version: teaConfigVersion(row) }));
   }
 
   /** Form danh mục mới cho phép gán một analyte vào nhiều máy. Mỗi máy vẫn
@@ -371,6 +373,11 @@ export function createCatalogConfigHandlers(db: Db) {
     // Đổi lô của một mức đưa lô cũ ra khỏi vận hành: giữ lần chạy bị loại chưa
     // lập hồ sơ NCE trong hàng chờ (R03). Chỉ sửa Mean/SD thì không phải đọc hàng chờ.
     const lotWillChange = (existing?.qc_lot_id ?? null) !== (qcLotId || null);
+    if (lotWillChange && !qcLotId) {
+      const owner = nceRequiringLevel(db, testId, level);
+      if (owner) return { ok: false, error: { code: 'nce-required-level',
+        message: `Hồ sơ ${owner} cần M${level} để xác minh. Giữ mức này hoặc gán lô khác cùng mức trước khi cho hoạt động trở lại.` } };
+    }
     const apply = (tx: WriteTx) => {
       if (existing) {
         const lotChanged = existing.qc_lot_id !== (qcLotId || null);

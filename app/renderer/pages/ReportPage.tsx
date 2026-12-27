@@ -67,7 +67,7 @@ function ReportWorkspace({ today }: { today: string }) {
 
   return (
     <>
-      <PageHeader title="Báo cáo & Biểu mẫu" subtitle={summaries.length ? 'Tổng hợp hồ sơ nội kiểm theo khoảng ngày lựa chọn' : ''} />
+      <PageHeader title="Báo cáo & Biểu mẫu" />
 
       <DailyReportPanel today={today} summaries={summaries} admin={admin} />
 
@@ -76,7 +76,7 @@ function ReportWorkspace({ today }: { today: string }) {
       <div className="panel">
         <h2 className="panel-title">Khoá kỳ báo cáo</h2>
         <div className="report-panel-body">
-          <div className="report-lock-description">Kỳ này trùng với tháng đang xem trong biên bản. Sau khi khoá, không ai có thể thêm, sửa hoặc huỷ điểm QC trong kỳ ở <b>mọi xét nghiệm</b>. Chỉ nên khoá sau khi đã xuất xong báo cáo chính thức.</div>
+          <div className="report-lock-description">Khoá tháng đang xem sẽ chặn thêm, sửa và huỷ điểm QC của <b>mọi xét nghiệm</b> trong kỳ. Nên xuất báo cáo trước khi khoá.</div>
           <div className="report-lock-controls">
             <PeriodFields prefix="report-lock" ym={lockYm} thisMonth={thisMonth} disabled={!admin || reviewBusy} onChange={setLockYm} />
             <div className="report-lock-action">
@@ -105,7 +105,7 @@ function ReportWorkspace({ today }: { today: string }) {
           để cuối trang và thu gọn mặc định, nhường màn hình đầu cho việc lập báo
           cáo hằng ngày (đánh giá giao diện 09/11/2026). */}
       {admin && <details className="panel report-template-panel">
-        <summary className="report-template-summary"><span className="report-template-summary-text"><span role="heading" aria-level={2}>Biểu mẫu báo cáo PDF và Excel</span><small>Mã biểu mẫu, phiên bản và ngày hiệu lực ở đầu báo cáo</small></span></summary>
+        <summary className="report-template-summary"><span className="report-template-summary-text"><span role="heading" aria-level={2}>Biểu mẫu báo cáo PDF và Excel</span><small>Thông tin in ở đầu báo cáo.</small></span></summary>
         <div className="report-template-body">
           {templateError && <div className="alert rej" role="alert">{templateError} <button className="btn ghost sm" onClick={loadTemplate}>Thử lại</button></div>}
           {template ? REPORT_FORM_KINDS.map(kind => <TemplateFields key={kind} kind={kind} saved={template[kind]} disabled={!!templateError} />)

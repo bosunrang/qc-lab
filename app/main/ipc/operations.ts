@@ -142,7 +142,7 @@ const DATA_API_NAMES = [
   'listTeaRefs', 'queryPoints', 'getEntryWindow', 'getMachineQcDay', 'listEntryHistoryPoints', 'listVoidedEntryPoints', 'listParallelEntryColumns',
   'listPreviousEntryLotSeries', 'listTestSummaries', 'analyzeLevel', 'listRuleSettings', 'listArchivedBlocks', 'getWestgardLotScope',
   'listArchivedGroupTests', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listSigmaPeriods', 'listSigmaCohorts', 'getSigmaEqaBias', 'listNce', 'listNceQueue', 'getNce', 'listNceUsers', 'getNceConfig',
-  'listReagentComparisons', 'listEqaRounds', 'listEqaSchedule', 'listEqaPrograms', 'listEqaAssignees', 'getEqaRound', 'getEqaReport', 'getEqaSeries', 'getEqaWorkload', 'getEqaInstrumentGrid', 'listEqaAttention', 'listEqaCorrective', 'getEqaCorrectiveEvidence', 'getLabProfile', 'getLoginBrand', 'getStorageInfo', 'getReportTemplateSettings', 'getWestgardPrintForm', 'getReagentPrintForm',
+  'listReagentComparisons', 'listReagentOperators', 'listEqaRounds', 'listEqaSchedule', 'listEqaPrograms', 'listEqaAssignees', 'getEqaRound', 'getEqaReport', 'getEqaSeries', 'getEqaWorkload', 'getEqaInstrumentGrid', 'listEqaAttention', 'listEqaCorrective', 'getEqaCorrectiveEvidence', 'getLabProfile', 'getLoginBrand', 'getStorageInfo', 'getReportTemplateSettings', 'getWestgardPrintForm', 'getReagentPrintForm',
   'getFirebaseSettings', 'listPeriodLocks', 'listIqcReportLotGroups', 'queryIqcReport', 'queryReport', 'getQcMonthlyReview', 'backupStatus', 'getLisSettings', 'getSessionLock', 'touchSession',
 ] as const satisfies readonly DataApiName[];
 // Trình biên dịch báo tên còn thiếu nếu `QcApi` có thêm hàm trả thẳng dữ liệu
@@ -336,9 +336,11 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     previewInventoryImport: { channel: 'inventory:preview', lan: false, run: (ctx, input) => inventory.preview(input, ctx.actor()) },
     commitInventoryImport: { channel: 'inventory:import', lan: false, run: (ctx, input) => inventory.import(input, ctx.actor()) },
     listReagentComparisons: { channel: 'reagent:listComparisons', lan: true, run: () => reagent.listComparisons() },
+    listReagentOperators: { channel: 'reagent:listOperators', lan: true, run: (ctx) => { ctx.actor(); return reagent.listOperators(); } },
     createReagentComparison: { channel: 'reagent:createComparison', lan: true, run: (ctx, input) => reagent.createComparison(input, ctx.actor()) },
     saveReagentMetadata: { channel: 'reagent:saveMetadata', lan: true, run: (ctx, input) => reagent.saveMetadata(input, ctx.actor()) },
     saveReagentRows: { channel: 'reagent:saveRows', lan: true, run: (ctx, input) => reagent.saveRows(input, ctx.actor()) },
+    closeReagentComparison: { channel: 'reagent:closeComparison', lan: true, run: (ctx, input) => reagent.closeComparison(input, ctx.actor()) },
     removeReagentComparison: { channel: 'reagent:removeComparison', lan: false, run: (ctx, input) => reagent.removeComparison(input, ctx.actor()) },
     listReagentQuickValues: { channel: 'reagent:listQuickValues', lan: true, run: (_ctx, input) => reagent.listQuickValues(input) },
     addReagentQuickValue: { channel: 'reagent:addQuickValue', lan: true, run: (ctx, input) => reagent.addQuickListValue(input, ctx.actor()) },

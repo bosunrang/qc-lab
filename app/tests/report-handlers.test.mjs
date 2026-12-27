@@ -144,7 +144,7 @@ assert.ok(rowsRanged.every(r => r.test_id === testA.id), 'khong duoc lan diem cu
   assert.match(daily, /const rangeInvalid = !!start && !!end && start > end;/);
   assert.match(daily, /const disabled = .*busy \|\| rangeInvalid \|\| invalidStart \|\| invalidEnd;/);
   assert.match(page, /Biểu mẫu báo cáo PDF/);
-  assert.match(page, /Mã biểu mẫu/);
+  assert.match(fields, /<label htmlFor=\{codeId\}>Mã biểu mẫu<\/label>/);
   assert.match(fields, /Phiên bản/);
   assert.match(fields, /Ngày hiệu lực/);
   assert.match(page, /REPORT_FORM_KINDS\.map/);

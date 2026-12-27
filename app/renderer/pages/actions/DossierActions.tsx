@@ -14,6 +14,7 @@ import { usePageDay } from '../../lib/useBusinessDay';
 import { useFormError } from '../../lib/useFormError';
 import type { NceActionRow } from '../../../shared/qc-api';
 import { NCE_ACTION_KIND_LABEL } from '../../../main/domain/nce/labels';
+import { actionCompletionCorrections } from '../../../main/domain/nce/presentation';
 import type { SectionProps } from './DossierContent';
 import { dateText, Field, OptionSelect, Section, UserSelect } from './shared';
 
@@ -23,18 +24,21 @@ const STATUS: Record<NceActionRow['status'], { label: string; tone: string }> = 
   open: { label: 'Chưa xong', tone: 'warn' }, done: { label: 'Hoàn thành', tone: 'ok' }, cancelled: { label: 'Đã huỷ', tone: 'none' },
 };
 const ACTION_FIELDS = { 'invalid-kind': 'actKind', 'missing-description': 'actDesc', 'missing-owner': 'actOwner', 'invalid-due-date': 'actDue', 'due-before-detected': 'actDue' } as const;
-const COMPLETION_FIELDS = { 'invalid-done-date': 'actDone', 'invalid-done-order': 'actDone', 'missing-evidence': 'actEvidence' } as const;
+const COMPLETION_FIELDS = { 'invalid-done-date': 'actDone', 'invalid-done-order': 'actDone', 'missing-evidence': 'actEvidence',
+  'action-correction-reason': 'actReason', 'action-correction-mode': 'actMode', 'action-unchanged': 'actDone' } as const;
+interface CompletionCorrection { mode: 'correct' | 'reopen'; reason: string }
 const CANCEL_FIELDS = { 'missing-reason': 'actCancel' } as const;
 
 export function ActionsSection(props: SectionProps) {
   const today = usePageDay();
   const { actions, can } = props.dossier;
+  const amendments = actionCompletionCorrections(props.dossier.revisions);
   const store = useNceStore(useShallow((s) => ({ addAction: s.addAction, updateAction: s.updateAction, completeAction: s.completeAction, cancelAction: s.cancelAction })));
   const [onlyOpen, setOnlyOpen] = useState(false);
   const openActions = actions.filter(item => item.status === 'open');
   const filtered = onlyOpen && openActions.length > 0;
   const [editing, setEditing] = useState<{ id: string | null; version: number; draft: ActionDraft } | null>(null);
-  const [completing, setCompleting] = useState<{ id: string; version: number; description: string; doneAt: string; evidence: string } | null>(null);
+  const [completing, setCompleting] = useState<{ id: string; version: number; description: string; doneAt: string; evidence: string; correction?: CompletionCorrection } | null>(null);
   const [cancelling, setCancelling] = useState<{ id: string; version: number; description: string; reason: string } | null>(null);
   useDossierForm(editing, 'capa');
   useDossierForm(completing, 'capa');
@@ -53,7 +57,8 @@ export function ActionsSection(props: SectionProps) {
   }
   async function complete() {
     if (!completing) return;
-    if (await props.run((base) => store.completeAction({ ...base, expectedVersion: completing.version, actionId: completing.id, doneAt: completing.doneAt, evidence: completing.evidence }), { handleValidationError: completeError.handle })) { setCompleting(null); props.onSaved?.(); }
+    if (await props.run((base) => store.completeAction({ ...base, expectedVersion: completing.version, actionId: completing.id,
+      doneAt: completing.doneAt, evidence: completing.evidence, correction: completing.correction }), { handleValidationError: completeError.handle })) { setCompleting(null); props.onSaved?.(); }
   }
   async function cancelAction() {
     if (!cancelling) return;
@@ -76,6 +81,7 @@ export function ActionsSection(props: SectionProps) {
               <td title={NCE_ACTION_KIND_LABEL[action.kind]}>{action.kind === 'corrective' ? 'Khắc phục' : action.kind === 'preventive' ? 'Phòng ngừa' : NCE_ACTION_KIND_LABEL[action.kind] ?? action.kind}</td>
               <td className="nce-col-text">{action.description}
                 {action.status === 'done' && <div className="nce-sub">Bằng chứng: {action.evidence}</div>}
+                {amendments.has(action.id) && <div className="nce-sub">Đính chính bởi {amendments.get(action.id)?.actor_name}</div>}
                 {action.status === 'cancelled' && <div className="nce-sub">Lý do huỷ: {action.cancel_reason}</div>}
               </td>
               <td>{action.owner_name || '—'}<div className={`nce-sub${action.overdue_days > 0 ? ' nce-overdue' : ''}`}>hạn {dateText(action.due_date)}{action.overdue_days > 0 ? ` · quá hạn ${action.overdue_days} ngày` : ''}</div></td>
@@ -86,7 +92,12 @@ export function ActionsSection(props: SectionProps) {
                   <RowActionButton kind="edit" label="Sửa" disabled={props.busy} onClick={() => { editError.clear(); setEditing({ id: action.id, version: props.dossier.record.row_version, draft: { kind: action.kind, description: action.description, ownerUserId: action.owner_user_id, dueDate: action.due_date } }); }} />
                   <RowActionButton kind="delete" label="Huỷ" disabled={props.busy} onClick={() => { cancelError.clear(); setCancelling({ id: action.id, version: props.dossier.record.row_version, description: action.description, reason: '' }); }} />
                 </div>
-              )}</td>
+              )}
+              {can.correct_action && action.status === 'done' && <button type="button" className="btn ghost sm" disabled={props.busy} onClick={() => {
+                completeError.clear();
+                setCompleting({ id: action.id, version: props.dossier.record.row_version, description: action.description,
+                  doneAt: action.done_at, evidence: action.evidence, correction: { mode: 'correct', reason: '' } });
+              }}>Đính chính</button>}</td>
             </tr>
           ))}</tbody>
         </table></div></>
@@ -106,15 +117,28 @@ export function ActionsSection(props: SectionProps) {
         </Modal>
       )}
       {completing && (
-        <Modal busy={props.pending} title="Hoàn thành hành động" onClose={() => setCompleting(null)}
-          footer={requestClose => <><button type="button" className="btn ghost" disabled={props.pending} onClick={requestClose}>Huỷ</button><button type="button" className="btn teal" disabled={props.busy} onClick={() => void complete()}>Xác nhận hoàn thành</button></>}>
+        <Modal busy={props.pending} title={completing.correction ? 'Đính chính hành động đã hoàn thành' : 'Hoàn thành hành động'} onClose={() => setCompleting(null)}
+          footer={requestClose => <><button type="button" className="btn ghost" disabled={props.pending} onClick={requestClose}>Huỷ</button><button type="button" className="btn teal" disabled={props.busy} onClick={() => void complete()}>{completing.correction ? completing.correction.mode === 'reopen' ? 'Mở lại hành động' : 'Lưu đính chính' : 'Xác nhận hoàn thành'}</button></>}>
           <p className="nce-note">Hành động đang xác nhận: {completing.description}</p>
           {props.error?.kind === 'uncertain' && <div className="alert rej" role="alert">{props.error.message}</div>}
           {completing.version !== props.dossier.record.row_version && <p className="nce-editor-warning" role="alert">Hồ sơ đã được cập nhật ở nơi khác. Đóng hộp thoại và rà soát nội dung mới trước khi xác nhận.</p>}
           <div className="nce-form-grid" ref={completeError.rootRef}>
             <FormErrorMessage rootRef={completeError.rootRef} error={completeError.error} id={completeError.errorId} />
+            {completing.correction && <Field label="Cách đính chính" required htmlFor="actMode" wide>
+              <OptionSelect id="actMode" required value={completing.correction.mode} options={{ correct: 'Sửa ngày và bằng chứng', reopen: 'Mở lại do ghi nhầm trạng thái' }}
+                onChange={mode => { completeError.clear(); setCompleting({ ...completing, correction: { mode: mode === 'reopen' ? 'reopen' : 'correct', reason: completing.correction?.reason ?? '' } }); }} />
+            </Field>}
+            {completing.correction?.mode !== 'reopen' && <>
             <DateField required label="Ngày hoàn thành" id="actDone" value={completing.doneAt} onChange={(v) => { completeError.clear(); setCompleting({ ...completing, doneAt: v }); }} />
             <Field label="Bằng chứng (mã phiếu, tài liệu, kết quả…)" htmlFor="actEvidence" required wide><textarea id="actEvidence" aria-required="true" rows={3} value={completing.evidence} onChange={(e) => { completeError.clear(); setCompleting({ ...completing, evidence: e.target.value }); }} /></Field>
+            </>}
+            {completing.correction && <Field label="Lý do đính chính" required htmlFor="actReason" wide>
+              <textarea id="actReason" aria-required="true" rows={2} maxLength={2000} value={completing.correction.reason} onChange={e => {
+                completeError.clear();
+                setCompleting({ ...completing, correction: { mode: completing.correction?.mode ?? 'correct', reason: e.target.value } });
+              }} />
+              <p className="nce-note">Giữ bản gốc trong lịch sử. Nếu đã đánh giá hiệu lực, cần đánh giá lại.</p>
+            </Field>}
           </div>
         </Modal>
       )}

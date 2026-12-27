@@ -4,10 +4,11 @@
 // trả lại thì hồ sơ về bước "đã cho chạy lại"; chỉ hồ sơ đang xử lý mới huỷ.
 import type { NceStatus } from './types';
 
-export type NceTransition = 'release' | 'submit' | 'approve' | 'return' | 'cancel';
+export type NceTransition = 'release' | 'suspend' | 'submit' | 'approve' | 'return' | 'cancel';
 
 const TRANSITIONS: Readonly<Record<NceTransition, { from: NceStatus; to: NceStatus }>> = {
   release: { from: 'open', to: 'released' },
+  suspend: { from: 'released', to: 'open' },
   submit: { from: 'released', to: 'pending_approval' },
   approve: { from: 'pending_approval', to: 'closed' },
   return: { from: 'pending_approval', to: 'released' },

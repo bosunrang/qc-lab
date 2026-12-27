@@ -49,17 +49,22 @@ const alerts = [
 function useInventoryData(today: string, request?: InventoryJournalQuery) {
   const [loaded,setLoaded] = useState<{data:InventoryData; request?:InventoryJournalQuery}>();
   const [error,setError] = useState('');
-  const serial = useRef(0);
-  const reload = useCallback(async () => {
-    const key = ++serial.current;
-    try {
-      const result = await window.qcApi.getInventory(request);
-      if (serial.current !== key) return;
+  const latest = useRef<Promise<void> | null>(null);
+  const reload = useCallback(() => {
+    // Sau khi lưu nháp, chỉ mở chi tiết khi đã có bản mới. Nếu thông báo đồng bộ
+    // hoặc lấy lại tiêu điểm tạo lượt đọc kế tiếp, cùng chờ lượt đó hoàn thành.
+    const task: Promise<void> = window.qcApi.getInventory(request).then(result => {
+      if (latest.current !== task) return latest.current ?? undefined;
       if (!result.ok) { setError(result.error.message); return; }
       setError('');
-      setLoaded({data:result.data,request});
-    } catch (e) { if (serial.current === key) setError((e as Error).message); }
-  },[request]);
+      setLoaded({ data: result.data, request });
+    }, (e: unknown) => {
+      if (latest.current !== task) return latest.current ?? undefined;
+      setError((e as Error).message);
+    });
+    latest.current = task;
+    return task;
+  }, [request]);
   useEffect(() => {
     void reload();
     window.addEventListener('focus',reload);
@@ -74,7 +79,7 @@ function useInventoryData(today: string, request?: InventoryJournalQuery) {
 export function InventoryPage() {
   const { today, clockError, refreshDay } = useBusinessDay();
   return <>
-    <PageHeader title="Kho vật tư & hoá chất" subtitle="Theo dõi nhập xuất, số lượng tồn và hạn dùng theo lô" />
+    <PageHeader title="Kho vật tư & hoá chất" />
     {clockError && <div className="alert rej" role="alert">{clockError} <button className="btn ghost" onClick={refreshDay}>Thử lại</button></div>}
     {today && <Inventory today={today} clockError={clockError} refreshDay={refreshDay} />}
   </>;

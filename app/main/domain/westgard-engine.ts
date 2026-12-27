@@ -1,7 +1,7 @@
 // Bộ máy đánh giá Westgard từng mức, liên mức và CUSUM. R4s/2-2s/2of3-2s
 // được đánh giá trong cùng lần chạy; các luật chuỗi 3-1s/4-1s/6x… theo thứ tự
 // lần chạy rồi đến mức QC.
-import { WG_RUN_RULES, defaultRuleAction, wgScanRuns } from './westgard-rules';
+import { WG_RULE_BY_ID, WG_RUN_RULES, defaultRuleAction, wgScanRuns } from './westgard-rules';
 import type { RuleAction } from './rule-config';
 import { compareQcRunKey, qcRunKey } from './sort-order';
 import { qcEpochOf, type QcCut } from './qc-cuts';
@@ -259,7 +259,10 @@ export interface MultiLevelSet<T extends QcPointLike = QcPointLike> {
   mean: unknown;
   sd: unknown;
 }
-export interface MultiWestgardResult<T extends QcPointLike = QcPointLike> extends Map<T, string[]> { support: Map<T, string[]> }
+export interface MultiWestgardResult<T extends QcPointLike = QcPointLike> extends Map<T, string[]> {
+  support: Map<T, string[]>;
+  evidence: Map<T, Record<string, string[]>>;
+}
 
 /** Luật Westgard liên mức. Mỗi điểm dùng snapshot Mean/SD của chính nó; Map giữ tham chiếu điểm gốc để
  * caller ghép kết quả đơn mức và liên mức mà không dựa vào index toàn cục. */
@@ -286,6 +289,7 @@ export function westgardMultiByPoint<T extends QcPointLike>(
   }
   const flags = new Map<T, string[]>() as MultiWestgardResult<T>;
   flags.support = new Map();
+  flags.evidence = new Map();
   for (const group of contexts.values()) evaluateAcross(group, flags, isOn, at);
   return flags;
 }
@@ -345,12 +349,25 @@ function evaluateAcross<T extends QcPointLike>(
     wgScanRuns(seq.slice(start, end).map(item => item.z), WG_RUN_RULES.filter(([rule]) => rule !== '2-2s'), isOn, (indices, rule) => {
       const items = indices.map(index => seq[index + start]), trigger = items.at(-1)!;
       for (const item of items) addRule(item.run === trigger.run ? flags : support, item.p, rule);
+      // Cửa sổ kế tiếp có thể chỉ trả về chỉ số cuối. Lưu riêng các lần
+      // liên quan cùng mức để tính Bias, không gộp toàn bộ dải cùng tên luật.
+      const endIndex = start + indices.at(-1)!;
+      const window = seq.slice(endIndex + 1 - WG_RULE_BY_ID[rule].run![0], endIndex + 1);
+      for (const item of items) if (item.run === trigger.run) {
+        const keys = window.filter(p => p.run !== trigger.run && p.level === item.level).map(p => p.run);
+        if (!keys.length) continue;
+        const prior = flags.evidence.get(item.p) ?? {};
+        prior[rule] = [...new Set([...(prior[rule] ?? []), ...keys])];
+        flags.evidence.set(item.p, prior);
+      }
     }, at && ((index, rule) => at(seq[index + start].p).across(rule)));
     start = end;
   }
 }
 
 export interface CombinedPointFlag extends PointFlag {
+  /** Lần chạy làm bằng chứng cùng mức, tách theo từng luật của điểm này. */
+  evidenceRuns?: Record<string, string[]>;
   /** Khoá lần chạy của bằng chứng trong mức, kể cả khi có điểm đạt xen giữa. */
   twoOfThreeRuns?: string[];
   z: number;
@@ -416,6 +433,16 @@ export function combinedWestgardByPoint<T extends QcPointLike>(
     const level: RuleVerdict = rejectingRules(rules, at?.(point).actionOf ?? actionOf).length ? 'rej' : rules.length ? 'warn' : 'ok';
     const combined: CombinedPointFlag = { level, rules, supportRules, crossRules: [...crossRules], z: result.zs[index] };
     if (one.twoOfThreeIndices) combined.twoOfThreeRuns = one.twoOfThreeIndices.map(i => qcRunKey(set.pts[i]));
+    const evidence = cross.evidence.get(point);
+    if (evidence) combined.evidenceRuns = { ...evidence };
+    for (const rule of one.rules) {
+      const count = rule === '7T' ? 7 : WG_RULE_BY_ID[rule]?.run?.[0];
+      const keys = rule === '2of3-2s' ? combined.twoOfThreeRuns
+        : count ? set.pts.slice(index + 1 - count, index).map(p => qcRunKey(p)) : undefined;
+      if (!keys?.length) continue;
+      const byRule = combined.evidenceRuns ??= {};
+      byRule[rule] = [...new Set([...(byRule[rule] ?? []), ...keys])];
+    }
     out.set(point, combined);
   });
   return out;

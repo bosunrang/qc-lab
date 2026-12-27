@@ -1,5 +1,4 @@
 import { entryVerdict } from '../../lib/entry-verdict';
-import { westgardRangeText } from '../../lib/westgard-date-range';
 import { qcMeasurement } from '../../lib/westgard-view';
 // "Điểm trong khoảng xem": bảng chi tiết từng cột kèm thống kê tích luỹ, nút
 // huỷ điểm và danh sách điểm đã huỷ trong khoảng xem.
@@ -21,9 +20,9 @@ export const EntryPointsPanel = memo(function EntryPointsPanel({ displayColumns,
   const voidedInWindow = inLjWindow(voidedPoints, ljFrom, ljTo);
   return (
     <section className="panel entry-secondary-panel" data-entry-section="points">
-      <div className="entry-secondary-summary"><span>Điểm trong khoảng xem</span><small>Tra cứu chi tiết, luật vi phạm và điểm đã huỷ</small></div>
+      <div className="entry-secondary-summary"><span>Điểm trong khoảng xem</span></div>
       <div className="entry-secondary-body">
-        <div className="hint qc-cumulative-note">Thống kê tích luỹ tính từ đầu lô đến {ljTo ? vnDate(ljTo) : 'điểm cuối cùng'} trên các lần chạy được chấp nhận. Khoảng xem {westgardRangeText({ from: ljFrom, to: ljTo })}.</div>
+        <div className="hint qc-cumulative-note">Tích luỹ từ đầu lô đến {ljTo ? vnDate(ljTo) : 'điểm cuối cùng'}, chỉ tính các lần chạy được chấp nhận.</div>
         <div className="qc-table-grid">
           {displayColumns.map((column) => {
             const active = inLjWindow(column.points.filter(p => !p.voided), ljFrom, ljTo);

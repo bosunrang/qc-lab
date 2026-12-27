@@ -1,0 +1,25 @@
+01 {"note":"Xét nghiệm Glucose trên máy Máy A; lô QC: M1 A1.\nKhoảng nghi ngờ: lần chạy 01/09/2026 · lần 1.\nĐã giữ kết quả từ: \nĐã báo cho: ","status":"released"}
+02 ["2026-09-08","2026-10-01","2026-09-08"]
+03 ["Lô QC A1 hết hạn ngày 10/09/2026 (còn 8 ngày lúc sự cố).",null]
+04 "closed"
+05 {"rules":["1-3s"],"n":2,"bias":0,"sd":9.899}
+06 {"pending":[2],"suggested":1,"bias":11}
+07 {"initial":1,"current":0,"status":"closed"}
+07b {"draft":1,"current":null,"status":"released"}
+08 {"raw":9.00089285714286,"rounded":8.9999,"tea":9,"signal":"below_threshold"}
+09 {"suggestion":"SE","chosen":"random","mode":"not_applicable","status":"closed"}
+10 {"previous":[{"date":"2026-09-03","runId":"1"}],"now":[{"date":"2026-09-02","runId":"1"},{"date":"2026-09-03","runId":"1"}],"status":"closed"}
+11 {"previous":[{"code":"patient","message":"kết quả bệnh nhân đã trả bị ảnh hưởng"}],"now":[],"status":"closed"}
+12 {"tracked":[1,2],"problems":[],"warnings":["rerun-operational-levels"],"status":"closed","backInQueue":[2]}
+13 {"voidedInSignedRun":true,"status":"closed"}
+14 [{"code":"recheck-rerun-missing-level","message":"Bằng chứng chạy lại QC không còn hợp lệ. Lần chạy lại QC thiếu mức M3 (điểm chưa nhập hoặc đã huỷ). Nhập lại điểm QC của đúng lần chạy lại đó"}]
+15 {"before":1,"rules":[["1-2s","2-2s"]],"newVerdict":"warn","after":0}
+16 "closed"
+16b {"blocked":["effectiveness-basis-changed"],"afterDowngrade":"closed"}
+17 "closed"
+18 {"report":[{"sample":"M1","report_date":"2026-09-02"}],"run":"2026-09-03","status":"closed"}
+19 "closed"
+20 {"status":"closed","approval":{"note":"","usedException":false,"conflicts":[],"sopRef":""}}
+21 [["Xác minh kỹ thuật IQC",""],["Xác minh kỹ thuật IQC",""],["Cập nhật hồ sơ","sửa technicalDraft"],["Cập nhật hồ sơ","sửa technicalDraft"]]
+S1 "closed"
+S2 "released"

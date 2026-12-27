@@ -174,8 +174,8 @@ function CountDetail({record,admin,write,data,edit,close,reload}:Props & {
       <span>Kiểm kê · {count.updated_by} · {time(count.updated_at)}</span>
       {voucher && <span>Duyệt · {voucher.actor} · {time(voucher.created_at)}</span>}
       <MoreActions label="Xuất phiếu kiểm kê" items={[
-        { label:'Xuất Excel',icon:<SpreadsheetIcon />,run:()=>output(false) },
         { label:'In PDF',icon:<PrintIcon />,run:()=>output(true) },
+        { label:'Xuất Excel',icon:<SpreadsheetIcon />,run:()=>output(false) },
       ]}/>
     </div>
     {discarded && <div className="hint">{discarded}</div>}

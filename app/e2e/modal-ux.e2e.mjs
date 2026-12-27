@@ -32,7 +32,7 @@ test('modal: focus, Esc theo lớp, hỏi khi bỏ dữ liệu, chặn lưu trù
     await openPage(page, 'Cấu hình chung');
 
     // U2: mở form là con trỏ nằm ở ô đầu tiên, gõ được ngay.
-    await page.getByRole('button', { name: '＋ Thêm máy xét nghiệm' }).click();
+    await page.getByRole('button', { name: '+ Thêm máy xét nghiệm' }).click();
     const modal = page.locator('.modal[role=dialog]', { hasText: 'Thêm máy xét nghiệm' });
     await modal.waitFor();
     assert.equal(await activeName(page), 'name', 'focus vào ô Tên hiển thị, không phải nút ✕');
@@ -60,10 +60,10 @@ test('modal: focus, Esc theo lớp, hỏi khi bỏ dữ liệu, chặn lưu trù
     await modal.waitFor({ state: 'detached' });
     const saved = await page.evaluate(async () => (await window.qcApi.listInstruments()).filter((item) => item.name === 'Máy E2E').length);
     assert.equal(saved, 1, 'bấm Lưu hai lần liền chỉ tạo một máy');
-    assert.equal(await activeText(page), '＋ Thêm máy xét nghiệm', 'đóng xong focus về nút đã mở form');
+    assert.equal(await activeText(page), '+ Thêm máy xét nghiệm', 'đóng xong focus về nút đã mở form');
 
     // U7: nhãn gắn với ô — bấm "Tên hiển thị" thì con trỏ về ô tên.
-    await page.getByRole('button', { name: '＋ Thêm máy xét nghiệm' }).click();
+    await page.getByRole('button', { name: '+ Thêm máy xét nghiệm' }).click();
     await modal.waitFor();
     await modal.locator('input[name=section]').click();
     assert.equal(await activeName(page), 'section');
@@ -107,7 +107,7 @@ test('modal: focus, Esc theo lớp, hỏi khi bỏ dữ liệu, chặn lưu trù
     // Lỗi của một nhóm checkbox nằm dưới cả nhóm và focus vào khung chọn,
     // không dạt lên đầu form hoặc chỉ khoanh đỏ checkbox đầu tiên.
     await page.locator('.config-shell-tabs').getByRole('button', { name: /Danh mục xét nghiệm/ }).click();
-    await page.getByRole('button', { name: '＋ Thêm xét nghiệm' }).click();
+    await page.getByRole('button', { name: '+ Thêm xét nghiệm' }).click();
     const testModal = page.locator('.modal[role=dialog]', { hasText: 'Thêm xét nghiệm' });
     await testModal.waitFor();
     assert.equal(await testModal.evaluate((modal) => modal.classList.contains('modal-xl')), true, 'form xét nghiệm dùng cỡ rộng chuẩn của hệ thống');
@@ -185,27 +185,34 @@ test('So sánh hoá chất: bấm đúp hoặc Enter hai lần chỉ tạo một
   try {
     await bootstrapAndLogin(page);
     await openPage(page, 'So sánh hoá chất');
-    const modal = page.locator('.modal[role=dialog]', { hasText: 'Thêm hoá chất' });
-    const search = modal.getByRole('searchbox');
+    const modal = page.locator('.modal[role=dialog]', { hasText: 'Tạo so sánh' });
+    const search = modal.locator('#rc-reagent');
     const names = () => page.evaluate(async () => (await window.qcApi.listReagentComparisons()).map(item => item.reagent));
     const before = (await names()).length;
     // Hai thao tác trong cùng một khung hình, trước khi nút kịp khoá.
     const cases = [
-      ['Bấm đúp nút tạo', () => modal.locator('.rc-create-typed').evaluate(el => { el.click(); el.click(); })],
-      ['Enter hai lần', () => search.evaluate(el => {
+      ['Urea', () => modal.locator('.rc-save-btn').evaluate(el => { el.click(); el.click(); })],
+      ['Albumin (ALB)', () => search.evaluate(el => {
         for (let i = 0; i < 2; i++) el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       })],
     ];
     for (const [name, act] of cases) {
       await page.getByRole('button', { name: '+ Thêm', exact: true }).click();
       await search.fill(name);
+      await search.press('Enter');
+      assert.equal(await search.inputValue(), name);
       await act();
       await modal.waitFor({ state: 'detached' });
-      await page.waitForFunction(value => document.querySelector('#rc-reagent')?.value === value, name);
+      await page.waitForFunction(value => document.querySelector('.rc-name')?.textContent === value, name);
       assert.equal((await names()).filter(item => item === name).length, 1, name);
     }
     await page.getByRole('button', { name: '+ Thêm', exact: true }).click();
-    await modal.locator('.rc-tea-category .refrow').first().evaluate(el => { el.click(); el.click(); });
+    await search.click();
+    await modal.getByRole('option').filter({ hasText: 'Glucose (GLU)' }).first().evaluate(el => { el.click(); el.click(); });
+    assert.equal((await names()).length, before + 2, 'chọn danh mục chỉ điền thông tin');
+    assert.equal(await search.inputValue(), 'Glucose (GLU)');
+    assert.equal(await modal.locator('#rc-unit').inputValue(), 'mmol/L');
+    await modal.locator('.rc-save-btn').click();
     await modal.waitFor({ state: 'detached' });
     assert.equal((await names()).length, before + 3, 'bấm đúp trong danh mục cũng chỉ tạo một phép so sánh');
     assert.deepEqual(errors, []);

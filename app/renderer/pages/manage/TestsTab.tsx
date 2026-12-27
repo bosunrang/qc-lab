@@ -313,7 +313,7 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
         <TableTitle>Danh mục xét nghiệm</TableTitle>
         <input className="search-input" value={list.search.value} onChange={event => { list.search.onChange(event); setSelectedAssignmentIds({}); }}
           placeholder="Tìm xét nghiệm, máy, đơn vị, TEa…" title="Tìm theo tên xét nghiệm, máy, đơn vị, phương pháp, hoá chất hoặc TEa" aria-label="Tìm xét nghiệm" />
-        <button className="btn teal" onClick={openNew}>＋ Thêm xét nghiệm</button>
+        <button className="btn teal" onClick={openNew}>+ Thêm xét nghiệm</button>
       </div>
       <div ref={list.scrollRef} className="panel rcfg-list">
         {!tests.length ? <EmptyState title="Chưa có xét nghiệm">{instruments.length ? 'Thêm xét nghiệm đầu tiên để tiếp tục cấu hình Panel QC, lô QC và Mean/SD.' : 'Thêm máy xét nghiệm trước, sau đó tạo danh mục xét nghiệm.'}</EmptyState>
@@ -362,7 +362,7 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
               <div className="assay-setup-layout">
                 <section className="assay-config-card assay-settings-column">
                   <div className="assay-card-head">
-                    <span><b>Thiết lập xét nghiệm</b><small>Thông tin định danh và thông số sử dụng</small></span>
+                    <span><b>Thiết lập xét nghiệm</b></span>
                   </div>
                   <div className="assay-card-body">
                     <div className="assay-main-grid">
@@ -433,9 +433,12 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
                 </section>
                 <section className="assay-config-card assay-machine-section" aria-labelledby="assay-machine-title">
                   <div className="assay-card-head">
-                    <span><b id="assay-machine-title">{assigningMachines ? 'Chọn máy mới' : editingSingleAssignment ? 'Máy đang cấu hình' : 'Máy áp dụng'}{(!editingSingleAssignment || assigningMachines) && <RequiredMark />}</b><small>{assigningMachines ? 'Máy mới dùng thông số đang hiển thị bên trái' : editingSingleAssignment ? 'Thông số bên trái chỉ áp dụng cho máy này' : 'Chọn máy thực hiện xét nghiệm'}</small></span>
+                    <span>
+                      <b id="assay-machine-title">{assigningMachines ? 'Chọn máy mới' : editingSingleAssignment ? 'Máy đang cấu hình' : 'Máy áp dụng'}{(!editingSingleAssignment || assigningMachines) && <RequiredMark />}</b>
+                      {(assigningMachines || editingSingleAssignment) && <small>{assigningMachines ? 'Máy mới dùng thông số đang hiển thị bên trái' : 'Thông số bên trái chỉ áp dụng cho máy này'}</small>}
+                    </span>
                     <div className="assay-machine-head-actions">
-                      {editingSingleAssignment && (assigningMachines || editingAssignments.length < instruments.length) && <button type="button" className="assay-add-machine" onClick={() => { setErr(null); setAssigningMachines(value => !value); }}>{assigningMachines ? 'Huỷ gán thêm' : '＋ Gán thêm máy'}</button>}
+                      {editingSingleAssignment && (assigningMachines || editingAssignments.length < instruments.length) && <button type="button" className="assay-add-machine" onClick={() => { setErr(null); setAssigningMachines(value => !value); }}>{assigningMachines ? 'Huỷ gán thêm' : '+ Gán thêm máy'}</button>}
                     </div>
                   </div>
                   <div className="assay-card-body assay-machine-body">
@@ -459,7 +462,7 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
                 </section>
               </div>
               <details className="assay-advanced" open={editing !== 'new' && (Object.keys(parseRuleConfig(editing.rule_actions_json)).length > 0 || Object.keys(parseRuleConfig(editing.rule_scopes_json)).length > 0)}>
-                <summary><span><b>Cấu hình Westgard nâng cao</b><small>Mặc định dùng cấu hình chung của hệ thống</small></span><span aria-hidden="true">+</span></summary>
+                <summary><span><b>Cấu hình Westgard nâng cao</b></span><span aria-hidden="true">+</span></summary>
                 <div className="assay-rule-table">
                   {/* Hành động và phạm vi đều lưu theo từng xét nghiệm. Engine
                       dùng cùng cấu hình này ở Nhập QC và Phân tích Westgard. */}
@@ -477,7 +480,7 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
                 </div>
               </details>
               <details className="assay-advanced" open={editing !== 'new' && editing.cusum_on === 1}>
-                <summary><span><b>Giám sát xu hướng CUSUM</b><small>Tuỳ chọn hỗ trợ phát hiện trôi hoặc dịch chuyển kéo dài</small></span><span aria-hidden="true">+</span></summary>
+                <summary><span><b>Giám sát xu hướng CUSUM</b><small>Phát hiện trôi hoặc dịch chuyển kéo dài</small></span><span aria-hidden="true">+</span></summary>
                 <div className="assay-advanced-body">
                   <label className="rcfg-check"><input type="checkbox" name="cusumOn" defaultChecked={editing !== 'new' && editing.cusum_on === 1} /> Bật biểu đồ CUSUM cho xét nghiệm này</label>
                   <div className="assay-cusum-grid">

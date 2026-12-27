@@ -36,7 +36,7 @@ function setup(t) {
   });
   const add = (...args) => must(e.importEqaRound({ data: input(...args) }, actor));
   const plan = { programName: round.program, provider: round.provider, year: 2026, round: round.round, dueDate: '2026-02-12', runDate: '2026-02-10' };
-  const schedule = (instrumentIds = [], id) => must(e.saveEqaSchedule({ id, data: { ...plan, instrumentIds } }, actor));
+  const schedule = (instrumentIds = [], id) => must(e.saveEqaSchedule({ id, expectedVersion: id && e.listEqaSchedule().find(s => s.id === id).edit_version, data: { ...plan, instrumentIds } }, actor));
   return { db, c, e, a, b, id, assay, input, add, schedule, plan };
 }
 

@@ -124,9 +124,9 @@ test('S8: lịch đã có dấu nộp không chuyển sang đợt khác; vẫn s
   const { eqa } = fixture();
   const row = must(eqa.saveEqaSchedule(plan(), tech), 'lập lịch');
   must(eqa.markEqaSubmitted({ data: { id: row.id, submitted: true } }, tech), 'đã nộp');
-  assert.equal(eqa.saveEqaSchedule({ id: row.id, data: { ...plan().data, round: 'ĐỢT 02' } }, tech).error?.code, 'locked');
-  assert.equal(eqa.saveEqaSchedule({ id: row.id, data: { ...plan().data, year: 2027 } }, tech).error?.code, 'locked');
-  const edited = must(eqa.saveEqaSchedule({ id: row.id, data: { ...plan().data, assignee: 'KTV B' } }, tech), 'sửa người phụ trách');
+  assert.equal(eqa.saveEqaSchedule({ id: row.id, expectedVersion: eqa.listEqaSchedule().find(s => s.id === row.id).edit_version, data: { ...plan().data, round: 'ĐỢT 02' } }, tech).error?.code, 'locked');
+  assert.equal(eqa.saveEqaSchedule({ id: row.id, expectedVersion: eqa.listEqaSchedule().find(s => s.id === row.id).edit_version, data: { ...plan().data, year: 2027 } }, tech).error?.code, 'locked');
+  const edited = must(eqa.saveEqaSchedule({ id: row.id, expectedVersion: eqa.listEqaSchedule().find(s => s.id === row.id).edit_version, data: { ...plan().data, assignee: 'KTV B' } }, tech), 'sửa người phụ trách');
   assert.deepEqual([edited.round, edited.assignee, edited.status], ['ĐỢT 01', 'KTV B', 'submitted']);
 });
 
@@ -135,9 +135,9 @@ test('xoá đợt lập nhầm khi chưa nộp; sửa giữ nguyên thì không 
   const row = must(eqa.saveEqaSchedule(plan(), tech), 'lập lịch');
   const audits = () => db.prepare("SELECT COUNT(*) n FROM activity WHERE type LIKE '%lịch ngoại kiểm'").get().n;
   const before = audits();
-  must(eqa.saveEqaSchedule({ id: row.id, data: plan().data }, tech), 'lưu lại y nguyên');
+  must(eqa.saveEqaSchedule({ id: row.id, expectedVersion: eqa.listEqaSchedule().find(s => s.id === row.id).edit_version, data: plan().data }, tech), 'lưu lại y nguyên');
   assert.equal(audits(), before);
-  must(eqa.removeEqaSchedule({ data: { id: row.id } }, tech), 'xoá');
+  must(eqa.removeEqaSchedule({ data: { id: row.id, expectedVersion: row.edit_version } }, tech), 'xoá');
   assert.equal(eqa.listEqaSchedule().length, 0);
 });
 
@@ -156,8 +156,8 @@ test('đợt có khai máy: loại mẫu của lịch, nộp từng máy, máy t
   const half = must(eqa.markEqaSubmitted({ data: { id: row.id, instrumentIds: [au] } }, tech), 'nộp AU5800');
   assert.deepEqual([half.status, half.submitted_at, half.instruments.filter((m) => m.submitted_at).length], ['planned', '', 1]);
   assert.match(db.prepare("SELECT detail FROM activity WHERE type='Đã nộp kết quả ngoại kiểm'").get().detail, /máy: AU5800/);
-  assert.equal(eqa.saveEqaSchedule({ id: row.id, data: plan({ sampleType: 'Sinh hóa', instrumentIds: [c501.id] }).data }, tech).error?.code, 'locked', 'không gỡ máy đã nộp');
-  assert.equal(eqa.removeEqaSchedule({ data: { id: row.id } }, tech).error?.code, 'locked', 'đợt đã có máy nộp là hồ sơ');
+  assert.equal(eqa.saveEqaSchedule({ id: row.id, expectedVersion: eqa.listEqaSchedule().find(s => s.id === row.id).edit_version, data: plan({ sampleType: 'Sinh hóa', instrumentIds: [c501.id] }).data }, tech).error?.code, 'locked', 'không gỡ máy đã nộp');
+  assert.equal(eqa.removeEqaSchedule({ data: { id: row.id, expectedVersion: row.edit_version } }, tech).error?.code, 'locked', 'đợt đã có máy nộp là hồ sơ');
   assert.equal(must(eqa.markEqaSubmitted({ data: { id: row.id, instrumentIds: [au, c501.id] } }, tech), 'nộp đủ').status, 'submitted');
 
   // Báo cáo PDF chỉ có AU5800 (đợt đầu năm): đợt chưa đủ báo cáo, và máy
@@ -170,7 +170,7 @@ test('đợt có khai máy: loại mẫu của lịch, nộp từng máy, máy t
   assert.deepEqual(eqa.listEqaRounds()[0].missing_instruments.map((m) => m.instrument_name), ['Cobas c501']);
 
   // Loại mẫu sửa ở lịch này chỉ được gợi sẵn cho lần thêm lịch tiếp theo.
-  must(eqa.saveEqaSchedule({ id: row.id, data: plan({ sampleType: 'Khí máu', instrumentIds: [au, c501.id] }).data }, tech), 'đổi loại mẫu');
+  must(eqa.saveEqaSchedule({ id: row.id, expectedVersion: eqa.listEqaSchedule().find(s => s.id === row.id).edit_version, data: plan({ sampleType: 'Khí máu', instrumentIds: [au, c501.id] }).data }, tech), 'đổi loại mẫu');
   assert.equal(eqa.listEqaPrograms()[0].sample_type, 'Khí máu');
   assert.equal(db.prepare('SELECT sample_type FROM eqa_programs WHERE id=?').get(row.program_id).sample_type, 'Sinh hóa');
 });
@@ -194,10 +194,10 @@ test('cùng chương trình và đợt: nhóm máy có loại mẫu, ngày chạ
     assert.match(duplicate.error.message, /AU5800/);
     assert.equal(audits(), count, 'trùng máy không ghi dữ liệu hoặc nhật ký');
     assert.equal(eqa.saveEqaSchedule(plan({ programId: chemistry.program_id }), tech).error?.code, 'duplicate-round', 'không trộn lịch chung và lịch theo máy');
-    must(eqa.saveEqaSchedule({ id: chemistry.id, data: { ...plan({ programId: chemistry.program_id, sampleType: 'Khí máu', instrumentIds: [au], dueDate: isoLocalDateAfter(4) }).data } }, tech), 'sửa riêng loại mẫu/hạn');
+    must(eqa.saveEqaSchedule({ id: chemistry.id, expectedVersion: chemistry.edit_version, data: { ...plan({ programId: chemistry.program_id, sampleType: 'Khí máu', instrumentIds: [au], dueDate: isoLocalDateAfter(4) }).data } }, tech), 'sửa riêng loại mẫu/hạn');
     assert.deepEqual([get(electrolyte.id).sample_type, get(electrolyte.id).due_date, get(secondChemistry.id).sample_type, get(secondChemistry.id).due_date], ['Điện giải', isoLocalDateAfter(5), 'Sinh hóa', isoLocalDateAfter(7)]);
     assert.equal(db.prepare('SELECT sample_type FROM eqa_programs WHERE id=?').get(chemistry.program_id).sample_type, 'Sinh hóa', 'không viết lại phân loại chung của chương trình');
-    const moved = eqa.saveEqaSchedule({ id: electrolyte.id, data: plan({ programId: chemistry.program_id, sampleType: 'Điện giải', instrumentIds: [easy, cobas] }).data }, tech);
+    const moved = eqa.saveEqaSchedule({ id: electrolyte.id, expectedVersion: electrolyte.edit_version, data: plan({ programId: chemistry.program_id, sampleType: 'Điện giải', instrumentIds: [easy, cobas] }).data }, tech);
     assert.equal(moved.error?.code, 'duplicate-instrument', 'sửa lịch cũng chặn máy đã có ở lịch khác');
     must(eqa.markEqaSubmitted({ data: { id: electrolyte.id, instrumentIds: [easy] } }, tech), 'nộp máy điện giải');
     assert.equal(get(electrolyte.id).status, 'submitted');
@@ -222,8 +222,8 @@ test('báo cáo và bảo vệ hồ sơ áp đúng máy khi cùng đợt có nhi
     assert.equal(all.find(r => r.id===electrolyte.id).instruments[0].reported, false);
     assert.deepEqual(eqa.listEqaRounds()[0].missing_instruments.map(m=>m.instrument_name), ['EasyLyte Plus']);
     assert.equal(eqa.removeEqaSchedule({ data: { id: chemistry.id } }, tech).error?.code, 'locked');
-    assert.equal(eqa.saveEqaSchedule({ id: chemistry.id, data: plan({ programId: chemistry.program_id, sampleType: 'Sinh hóa', instrumentIds: [] }).data }, tech).ok, false);
-    must(eqa.removeEqaSchedule({ data: { id: electrolyte.id } }, tech), 'xoá lịch nhập nhầm của máy chưa nộp/chưa có báo cáo');
+    assert.equal(eqa.saveEqaSchedule({ id: chemistry.id, expectedVersion: chemistry.edit_version, data: plan({ programId: chemistry.program_id, sampleType: 'Sinh hóa', instrumentIds: [] }).data }, tech).ok, false);
+    must(eqa.removeEqaSchedule({ data: { id: electrolyte.id, expectedVersion: all.find(r => r.id === electrolyte.id).edit_version } }, tech), 'xoá lịch nhập nhầm của máy chưa nộp/chưa có báo cáo');
     assert.equal(eqa.listEqaSchedule().length, 1);
     assert.equal(eqa.listEqaSchedule()[0].status, 'reported');
   } finally { db.close(); }

@@ -25,7 +25,8 @@ const NAV_GROUPS = [
 
 const COLLAPSE_KEY = 'qclab-nav-collapsed';
 
-const NAV_ICON_ONLY_QUERY = '(max-width: 1050px)';
+// Dành tối thiểu 900 px cho nội dung sau khi trừ menu 232 px và hai lề 24 px.
+const NAV_ICON_ONLY_QUERY = '(max-width: 1179px)';
 
 function subscribeNavIconOnly(onChange: () => void) {
   const query = window.matchMedia(NAV_ICON_ONLY_QUERY);
@@ -130,20 +131,25 @@ export function AppShell() {
 
   // Tự thu gọn theo chiều rộng không ghi đè lựa chọn của người dùng.
   const narrow = useSyncExternalStore(subscribeNavIconOnly, navIconOnlyByViewport);
-  const iconOnly = narrow || collapsed;
+  const [expandedNarrow, setExpandedNarrow] = useState(false);
+  const iconOnly = narrow ? !expandedNarrow : collapsed;
 
   useEffect(() => { load(); }, [load]);
   // Vùng thông báo vẫn tồn tại ở màn hình đăng nhập. Xoá nội dung của phiên vừa kết thúc.
   useEffect(() => clearToasts, []);
 
   function toggleCollapsed() {
+    if (narrow) {
+      setExpandedNarrow(value => !value);
+      return;
+    }
     const next = !collapsed;
     setCollapsed(next);
     try { localStorage.setItem(COLLAPSE_KEY, next ? '1' : '0'); }
     catch { /* Vẫn đổi được trạng thái trong phiên khi trình duyệt chặn lưu cục bộ. */ }
   }
 
-  const toggleLabel = collapsed ? 'Mở thanh điều hướng' : 'Thu gọn thanh điều hướng';
+  const toggleLabel = iconOnly ? 'Mở thanh điều hướng' : 'Thu gọn thanh điều hướng';
 
   return (
     <div className={`app-shell${iconOnly ? ' nav-collapsed' : ''}`}>
@@ -157,14 +163,12 @@ export function AppShell() {
               logoData={profile?.logo_data}
               showCopy={!iconOnly}
             />
-            {!narrow && (
-              <button type="button" className="nav-toggle" title={toggleLabel} aria-label={toggleLabel}
-                aria-expanded={!collapsed} aria-controls="primary-navigation" onClick={toggleCollapsed}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="m15 18-6-6 6-6" />
-                </svg>
-              </button>
-            )}
+            <button type="button" className="nav-toggle" title={toggleLabel} aria-label={toggleLabel}
+              aria-expanded={!iconOnly} aria-controls="primary-navigation" onClick={toggleCollapsed}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
           </div>
         </div>
         <PrimaryNavigation iconOnly={iconOnly} />

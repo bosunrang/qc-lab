@@ -101,10 +101,14 @@ test('A3: huỷ điểm của lần rerun đã chốt cần lý do, báo ngay �
   assert.ok(view.missing.some((m) => m.code === 'recheck-rerun-missing-level'), JSON.stringify(view.missing.map((m) => m.code)));
   const submit = nce.submitNce({ data: ref(view) }, admin);
   assert.equal(submit.ok, false);
-  assert.match(submit.error.message, /Bằng chứng rerun không còn hợp lệ/);
+  assert.match(submit.error.message, /Bằng chứng chạy lại QC không còn hợp lệ/);
 
-  // Nhập lại điểm của đúng lần chạy rerun thì bằng chứng hợp lệ trở lại.
+  // Nhập lại điểm đúng lần chạy và xác nhận bộ bằng chứng thay thế.
   must(entry.addPoint({ data: { testId, level: 2, date: '2026-09-03', runId: '1', val: 100 } }, admin), 'nhập lại điểm');
-  const fixed = nce.getNce(released.record.id, admin);
+  const replaced = nce.getNce(released.record.id, admin);
+  assert.ok(replaced.missing.some(m => m.code === 'recheck-rerun-evidence-changed'));
+  const fixed = must(nce.releaseNce({ data: { ...ref(replaced), release: {
+    reason: 'Đã đối chiếu đúng điểm thay thế mức 2', confirmEvidence: replaced.rerun_review.fingerprint,
+  } } }, admin), 'xác nhận điểm thay thế');
   assert.equal(fixed.missing.filter((m) => m.code.startsWith('recheck-')).length, 0);
 });

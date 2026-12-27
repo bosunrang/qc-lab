@@ -81,7 +81,7 @@ export function UsersPage() {
 
   return (
     <>
-      <PageHeader title="Người dùng" subtitle="Phân quyền truy cập và quản lý tài khoản" />
+      <PageHeader title="Người dùng" />
       <RefreshNotice error={loadError} what="danh sách tài khoản" onRetry={load} />
       <div className="users-layout">
         <section className="panel users-toolbar" aria-labelledby="users-heading">

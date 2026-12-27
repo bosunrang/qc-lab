@@ -76,6 +76,17 @@ export function prepareChecklist(source: NceSource, raw: unknown, eqaLinked = fa
   return out;
 }
 
+/** Thêm, sửa bằng chứng hoặc rút một bất thường đều có thể đổi căn cứ cho hoạt động lại. */
+export function changedReleaseFindings(source: NceSource, before: unknown, after: unknown): string[] {
+  if (source !== 'iqc' && source !== 'instrument') return [];
+  const previous = prepareChecklist(source, before);
+  const next = prepareChecklist(source, after);
+  return checklistKeys(source).filter(key => {
+    const a = previous[key], b = next[key];
+    return (a.status === 'abnormal' || b.status === 'abnormal') && (a.status !== b.status || a.note !== b.note);
+  });
+}
+
 /** Mọi mục phải được đánh giá; "bất thường" hoặc "không áp dụng" phải ghi
  * bằng chứng/lý do. */
 export function checklistMissing(source: NceSource, checklist: Readonly<Record<string, NceChecklistItem>>, eqaLinked = false): NceMissing[] {

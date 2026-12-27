@@ -135,6 +135,29 @@ test('So sánh hoá chất bỏ phản hồi cũ sau khi đã đọc dữ liệu
   assert.equal(reagent.getState().comparisons[0].id, 'new');
 });
 
+test('So sánh hoá chất giữ bản vừa ghi khi danh sách cũ trả về muộn', async t => {
+  const pending = setup(t, 'listReagentComparisons');
+  const store = reagent.getState();
+  const id = 'na';
+  const initial = store.load();
+  pending[0].resolve([{ id, edit_version: 'v0' }]);
+  await initial;
+  const writes = [
+    ['saveReagentRows', () => store.saveRows(id, [['1', '2']], 'v0')],
+    ['saveReagentMetadata', () => store.saveMetadata(id, { operator: 'KTV' }, 'v1')],
+    ['closeReagentComparison', () => store.finish(id, 'v2')],
+  ];
+  for (const [index, [method, write]] of writes.entries()) {
+    const old = store.load();
+    const updated = { id, edit_version: 'v' + (index + 1) };
+    window.qcApi[method] = async () => ({ ok: true, data: updated });
+    await write();
+    pending[index + 1].resolve([{ id, edit_version: 'v' + index }]);
+    await old;
+    assert.deepEqual(reagent.getState().comparisons, [updated], method);
+  }
+});
+
 test('Cài đặt không hiển thị lại hàng chờ cũ sau khi tắt LIS hoặc mất kết nối', async t => {
   const pending = setup(t, 'pullLisQueue');
   window.qcApi.saveLisSettings = async ({ data }) => ({ ok: true, data });

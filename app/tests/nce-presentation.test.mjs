@@ -85,7 +85,7 @@ test('lịch sử hồ sơ: quyết định và lần sửa, mới nhất trư�
   });
   assert.deepEqual(history.map((h) => h.title), ['Cập nhật hồ sơ', 'Cho phép hoạt động trở lại', 'Đánh giá ảnh hưởng bệnh nhân']);
   assert.equal(history[0].detail, 'sửa mức độ nghiêm trọng, thêm hành động');
-  assert.equal(history[1].detail, 'rerun 03/09/2026 · lần 1 · QC đạt');
+  assert.equal(history[1].detail, 'Chạy lại QC 03/09/2026 · lần 1 · QC đạt');
   assert.match(history[2].detail, /Chưa trả kết quả/);
 });
 

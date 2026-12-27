@@ -1,4 +1,4 @@
-import { westgard } from './westgard-engine';
+import { qcZScore, westgard } from './westgard-engine';
 import { observedStats } from './observed-stats';
 import { WG_RULE_BY_ID } from './westgard-rules';
 import type { RangeCandidateView } from '../../shared/qc-api';
@@ -63,8 +63,9 @@ export interface ManualRangeDeviation {
 
 export function manualRangeDeviation(proposed: { mean: number; sd: number | null }, manual: { mean: number; sd: number | null }): ManualRangeDeviation | null {
   if (proposed.sd == null || manual.sd == null || !(proposed.sd > 0) || !(manual.sd > 0) || !Number.isFinite(proposed.mean) || !Number.isFinite(manual.mean)) return null;
-  const sdRatio = manual.sd / proposed.sd;
-  const meanShiftSd = Math.abs(manual.mean - proposed.mean) / proposed.sd;
+  // Cùng thang thập phân với Z để không vượt giả tại đúng 1 SD hoặc 1,5 lần.
+  const sdRatio = qcZScore(manual.sd, 0, proposed.sd);
+  const meanShiftSd = Math.abs(qcZScore(manual.mean, proposed.mean, proposed.sd));
   return { sdRatio, meanShiftSd, exceeds: sdRatio > MANUAL_SD_RATIO_LIMIT || meanShiftSd > MANUAL_MEAN_SHIFT_LIMIT_SD };
 }
 

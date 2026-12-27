@@ -1,4 +1,5 @@
 import { usePageDay } from '../../lib/useBusinessDay';
+import { normalizeTeaKey, teaReferenceRows } from '../../lib/tea-reference-rows';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -50,16 +51,6 @@ const TEA_PROFILE_FIELD_ERRORS: FieldErrorMap = {
   'missing-signoff': ['preparedBy', 'approvedBy'],
 };
 
-function normalizeTeaKey(value: string) { return value.trim().toLocaleLowerCase('vi'); }
-
-const catalogNames = new Set(TEA_CATALOG.map(item => normalizeTeaKey(item.name)));
-const orderedCatalog = [...TEA_CATALOG].sort((left, right) =>
-  left.section.localeCompare(right.section, 'vi') || left.name.localeCompare(right.name, 'vi'));
-
-/** Mục tự thêm cũng có analyte_id. Chỉ bỏ qua các hồ sơ đã ghép vào dòng có sẵn. */
-export function teaReferenceRows(refs: readonly TeaRef[]) {
-  return [...orderedCatalog, ...refs.filter(ref => !catalogNames.has(normalizeTeaKey(ref.name)))];
-}
 function formatTeaValue(value: number | null | undefined) { return value == null ? '—' : `${value}%`; }
 
 function parseSources(json: string | undefined) {
@@ -289,7 +280,7 @@ export function TeaRefsTab() {
       <div className="rcfg-toolbar">
         <TableTitle>Bảng TEa tham chiếu</TableTitle>
         <input className="search-input" {...list.search} placeholder="Tìm theo tên xét nghiệm, nhóm, đơn vị..." aria-label="Tìm trong bảng TEa tham chiếu" />
-        <button className="btn teal" onClick={() => { setAddErr(null); setCliaRule('greater-of'); setAdding(true); }}>＋ Thêm xét nghiệm</button>
+        <button className="btn teal" onClick={() => { setAddErr(null); setCliaRule('greater-of'); setAdding(true); }}>+ Thêm xét nghiệm</button>
       </div>
       <button type="button" className="tea-source-toggle" aria-expanded={sourcesExpanded} aria-controls="tea-sources"
         onClick={() => setSourcesExpanded(open => !open)}>

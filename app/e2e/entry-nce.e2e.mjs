@@ -49,6 +49,38 @@ test('bảng nhập không dùng lần đạt trước che lần bị loại sau
   }
 });
 
+test('Ghi chú ngày giữ nháp khi trạm khác lưu, Esc tải bản đã lưu và chặn ghi chú dài', { timeout: 60_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const { testId } = await seedOperationalTest(page);
+    const { today: date } = await page.evaluate(() => window.qcApi.getBusinessClock());
+    const point = await page.evaluate(data => window.qcApi.addPoint({ data }), { testId, date, level: 1, val: 5 });
+    assert.ok(point.ok, JSON.stringify(point.error));
+    await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
+    const row = page.locator('.qc-sheet tr.today');
+    const editor = row.locator('.qc-note-input');
+    const long = 'a'.repeat(1000) + 'CUỐI';
+    await editor.fill(long);
+    await editor.press('Tab');
+    await row.getByRole('alert').filter({ hasText: 'Chưa lưu' }).waitFor();
+    assert.equal(await editor.inputValue(), long);
+    await editor.fill('Nháp B');
+    const saved = await page.evaluate(data => window.qcApi.setDayNote({ data }), { testId, date, expectedNote: '', note: 'Máy A' });
+    assert.ok(saved.ok, JSON.stringify(saved.error));
+    await editor.press('Tab');
+    await page.getByText('Chưa lưu được ghi chú', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Đã hiểu' }).click();
+    assert.equal(await editor.inputValue(), 'Nháp B');
+    await editor.press('Escape');
+    await page.waitForFunction(() => document.querySelector('.qc-sheet tr.today .qc-note-input')?.value === 'Máy A');
+    assert.deepEqual(errors, []);
+  } finally {
+    await app.close();
+  }
+});
+
 test('nhập điểm, điểm vi phạm, lập NCE, huỷ điểm', { timeout: 180_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
   try {

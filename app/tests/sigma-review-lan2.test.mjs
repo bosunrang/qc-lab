@@ -1,3 +1,4 @@
+import { teaVersion } from './helpers/tea-config.mjs';
 // Hồi quy cho lượt rà Six Sigma lần 2 (SG13…SG19) — xem
 // `docs/Nghiệp vụ/SIGMA-REVIEW-2026-09-22-lan2.md`. Các ca này giữ hành vi
 // đã chốt sau khi khắc phục.
@@ -162,7 +163,7 @@ test('SG16: đổi cấu hình luật Westgard không gỡ hiệu lực rà soá
 
 test('SG17: TEa giải từ bậc dự phòng không bị đóng băng thành snapshot không nguồn gốc', t => {
   const { db, sigma, assay } = lab(t, [1]);
-  sigma.saveTeaConfig({ testId: assay.id, source: 'ricos' }, actor);
+  sigma.saveTeaConfig({ testId: assay.id, expectedVersion: teaVersion(db, assay.id), source: 'ricos' }, actor);
   // Kỳ chốt nguồn `lab` (chưa có hồ sơ TEa PXN nên không giải được) và không có TEa cấp kỳ.
   db.prepare('INSERT INTO sigma_data(id,test_id,period,tea,tea_source,lv_json) VALUES (?,?,?,?,?,?)')
     .run(`${assay.id}:2026-07`, assay.id, '2026-07', null, 'lab', JSON.stringify([{ level: 1, cv: 2, biasEqa: 1 }]));

@@ -15,7 +15,7 @@ test('Sigma: máy trạm không ghi đè kỳ đã đổi khi đang sửa MU ho�
       const api = window.qcApi;
       const must = (result) => { if (!result.ok) throw new Error(result.error.message); };
       must(await api.createUser({ data: technician }));
-      must(await api.saveSigmaTeaConfig({ testId, source: 'eflm', tea: 10 }));
+      must(await api.saveSigmaTeaConfig({ testId, expectedVersion: (await api.listTests()).find(row => row.id === testId).tea_version, source: 'eflm', tea: 10, eflmLookupDate: '2025-06-01' }));
       must(await api.saveSigmaPeriod({ testId, period, tea: 10, teaSource: 'eflm', createOnly: true, levels: [
         { level: 1, cv: 2, biasEqa: 0.5, uCal: 0.1 },
         { level: 2, cv: 3, biasEqa: 0.7 },
@@ -126,7 +126,7 @@ test('S07–S08 · giải thích Mean 0 và hiện đúng giới hạn CV cho m�
     await page.evaluate(async id => {
       const api = window.qcApi;
       const lot = (await api.listTestLevels(id)).find(row => row.level === 1);
-      const tea = await api.saveSigmaTeaConfig({ testId: id, source: 'eflm', tea: 10, eflmAnalyte: 'Glucose',
+      const tea = await api.saveSigmaTeaConfig({ testId: id, expectedVersion: (await api.listTests()).find(row => row.id === id).tea_version, source: 'eflm', tea: 10, eflmAnalyte: 'Glucose',
         eflmLookupDate: '2026-09-01', eflmRef: 'Nguồn kiểm thử' });
       if (!tea.ok) throw new Error(tea.error.message);
       const result = await api.saveTestLevel({ testId: id, data: { level: 1, qcLotId: lot.qc_lot_id, mean: 0, sd: 0.2 } });
@@ -159,7 +159,7 @@ test('S03–S04: lưu nối tiếp CV rồi Bias, thấy trước mức nạp v�
     await page.evaluate(async ({ testId, date }) => {
       const api = window.qcApi;
       const must = result => { if (!result.ok) throw new Error(result.error.message); };
-      must(await api.saveSigmaTeaConfig({ testId, source: 'eflm', tea: 10 }));
+      must(await api.saveSigmaTeaConfig({ testId, expectedVersion: (await api.listTests()).find(row => row.id === testId).tea_version, source: 'eflm', tea: 10, eflmLookupDate: '2025-06-01' }));
       must(await api.saveSigmaPeriod({ testId, period: date.slice(0, 7), tea: 10, teaSource: 'eflm',
         levels: [1, 2].map(level => ({ level, targetMean: level === 1 ? 5 : 15, cv: 2, biasEqa: .5 })) }));
       must(await api.addPoint({ data: { testId, level: 1, date, runId: '1', val: 5 } }));

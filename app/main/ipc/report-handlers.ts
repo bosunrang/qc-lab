@@ -91,6 +91,14 @@ function readSignedReviewSummary(summaryJson: string, ym: string): Omit<QcMonthl
   return isMachineSummaries(machine_summaries) ? { data: { ...data, machine_summaries }, identity } : null;
 }
 
+function storedInstrumentScope(json: string) {
+  if (!json) return null;
+  try {
+    const value = JSON.parse(json) as import('../../shared/qc-api').NceInstrumentScope;
+    return Array.isArray(value?.tests) && value.tests.every(test => typeof test?.id === 'string') ? value : null;
+  } catch { return null; }
+}
+
 export function createReportHandlers(db: Db) {
   function getReportTemplateSettings(): ReportTemplateSettings {
     return readReportTemplateSettings(db);
@@ -228,12 +236,19 @@ export function createReportHandlers(db: Db) {
     rows.sort((a, b) => a.instrument_name.localeCompare(b.instrument_name, 'vi')
       || (tests.get(a.test_id)?.creation_order ?? Number.MAX_SAFE_INTEGER) - (tests.get(b.test_id)?.creation_order ?? Number.MAX_SAFE_INTEGER)
       || a.test_id.localeCompare(b.test_id) || a.level - b.level || a.lot.localeCompare(b.lot));
-    const records = db.prepare(`SELECT n.nce_id, n.test_id, n.status, n.error_class, n.detected_at, COALESCE(NULLIF(t.display_name,''), t.name, '') AS test_name,
+    const records = db.prepare(`SELECT n.nce_id, n.test_id, n.instrument_scope_json, n.status, n.error_class, n.detected_at, COALESCE(NULLIF(t.display_name,''), t.name, '') AS test_name,
         GROUP_CONCAT(r.date) AS run_dates
       FROM nce_records n LEFT JOIN tests t ON t.id=n.test_id LEFT JOIN nce_runs r ON r.nce_record_id=n.id AND r.role<>'rerun'
-      GROUP BY n.id ORDER BY n.detected_at, n.nce_id`).all() as (QcMonthlyReviewNce & { test_id: string; run_dates: string | null })[];
+      GROUP BY n.id ORDER BY n.detected_at, n.nce_id`).all() as (QcMonthlyReviewNce & { test_id: string; instrument_scope_json: string; run_dates: string | null })[];
     const nce = records.filter(row => inReportRange(row, from, to))
-      .map(({ run_dates: _runDates, test_id, ...row }) => ({ ...row, instrument_id: machineIdOf(test_id), instrument_serial: serialOf(test_id), instrument_name: machineOf(test_id) }));
+      .map(({ run_dates: _runDates, test_id, instrument_scope_json, ...row }) => {
+        const scope = storedInstrumentScope(instrument_scope_json);
+        const machine = scope?.instrument_id || machineIdOf(test_id);
+        const unchanged = machine === machineIdOf(test_id);
+        return { ...row, test_name: scope?.tests.map(t => t.name).join(', ') || row.test_name,
+          instrument_id: machine, instrument_serial: unchanged ? serialOf(test_id) : '',
+          instrument_name: unchanged ? machineOf(test_id) : scope?.instrument_name ?? '' };
+      });
     const open = periodOpenItems(ym, nceQueueRows(db), records
       .filter(isReviewNceOpen)
       .map(row => ({ nceId: row.nce_id, detectedAt: row.detected_at, runDates: row.run_dates?.split(',') ?? [] })));
@@ -243,11 +258,11 @@ export function createReportHandlers(db: Db) {
     const machines = new Map<string, string>();
     for (const row of rows) machines.set(machineIdOf(row.test_id), row.test_id);
     for (const run of open.unreviewedRuns) machines.set(machineIdOf(run.testId), run.testId);
-    for (const record of records) {
-      if (inReportRange(record, from, to)) machines.set(machineIdOf(record.test_id), record.test_id);
-    }
+    const machineEvidence = new Map(nce.map(row => [row.instrument_id, row]));
+    for (const row of nce) if (!machines.has(row.instrument_id)) machines.set(row.instrument_id, '');
     const machine_summaries = [...machines].map(([instrument_id, testId]) => ({
-      instrument_name: machineOf(testId), instrument_id, instrument_serial: serialOf(testId),
+      instrument_name: testId ? machineOf(testId) : machineEvidence.get(instrument_id)?.instrument_name ?? '', instrument_id,
+      instrument_serial: testId ? serialOf(testId) : machineEvidence.get(instrument_id)?.instrument_serial ?? '',
       rejected_runs: rejectedByMachine.get(instrument_id) ?? 0,
       open_items: periodOpenItemsText({
         ...open,
@@ -430,13 +445,14 @@ export function createReportHandlers(db: Db) {
     const points = lotGroupId === 'all' ? rows : filterIqcLots(rows, iqcLotScopes(db, testId), lotGroupId);
     if (!withNce) return { points, nce: null };
     const matches = lotGroupId === 'all' ? null : iqcRunMatcher(points, rows);
-    const records = db.prepare(`SELECT n.id,n.nce_id,n.detected_at,n.source,n.description,n.error_class,n.tier,n.due_date,n.status,
+    const records = db.prepare(`SELECT n.id,n.test_id,n.instrument_scope_json,n.nce_id,n.detected_at,n.source,n.description,n.error_class,n.tier,n.due_date,n.status,
         r.date,r.run_id,${matches ? 'r.snapshot_json' : "'' AS snapshot_json"}
       FROM nce_records n LEFT JOIN nce_runs r ON r.nce_record_id=n.id AND r.role<>'rerun'
-      WHERE n.test_id=? ORDER BY n.detected_at,n.nce_id`).all(testId) as
-      (ReportNceRow & { id: string; date: string | null; run_id: string; snapshot_json: string })[];
+      WHERE n.test_id=? OR (n.source='instrument' AND n.instrument_scope_json<>'') ORDER BY n.detected_at,n.nce_id`).all(testId) as
+      (ReportNceRow & { id: string; test_id: string; instrument_scope_json: string; date: string | null; run_id: string; snapshot_json: string })[];
     const nce = new Map<string, ReportNceRow>();
-    for (const { id, date, run_id, snapshot_json, ...record } of records) {
+    for (const { id, test_id, instrument_scope_json, date, run_id, snapshot_json, ...record } of records) {
+      if (test_id !== testId && !storedInstrumentScope(instrument_scope_json)?.tests.some(t => t.id === testId)) continue;
       if (nce.has(id) || !inReportRange({ run_dates: date, detected_at: record.detected_at }, from, to)) continue;
       if (matches && (!date || !matches({ date, run_id, snapshot_json }))) continue;
       nce.set(id, record);

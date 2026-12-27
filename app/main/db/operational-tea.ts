@@ -3,6 +3,7 @@
 // Dùng chung cho trang Six Sigma, cổng Bias khi lập dải và ngoại kiểm, để mọi
 // nơi giải TEa trên cùng một dữ liệu.
 import type { Db } from './sqlite-like';
+import { teaCriterionText } from '../domain/sigma-tea-core';
 import { resolveOperationalTea, type OperationalTeaCore, type TeaRefCore, type TeaTestCore } from '../domain/sigma-tea-core';
 import { TEA_CATALOG_WITH_CLIA_ABSOLUTE, type TeaCatalogItem } from '../domain/tea-catalog';
 
@@ -31,6 +32,19 @@ export function loadTeaTest(db: Db, testId: string): TeaTestCore | null {
 }
 
 export type OperationalTea = OperationalTeaCore<TeaCatalogItem>;
+
+const TEA_SOURCE_TEXT: Readonly<Record<string, string>> = { lab: 'hồ sơ TEa của PXN', clia: 'CLIA', eflm: 'EFLM', ricos: 'Ricos' };
+
+/** Giữ cả trường hợp chưa cấu hình TEa để không mượn tiêu chuẩn đặt sau này. */
+export function capturePointTea(db: Db, testId: string, mean: number | null, level: number) {
+  const resolved = operationalTeaResolver(db)(testId, mean, level);
+  const origin = resolved?.source ?? '';
+  const reference = origin === 'eflm' ? loadTeaTest(db, testId) : null;
+  const trace = reference ? [reference.eflm_lookup_date, reference.eflm_ref].filter(Boolean).join(' · ') : '';
+  const label = resolved?.value != null
+    ? `TEa vận hành theo ${TEA_SOURCE_TEXT[origin] ?? 'nguồn đã chọn'}: ${teaCriterionText(resolved)}` : '';
+  return { tea: resolved?.value ?? null, teaSource: [label, label && trace].filter(Boolean).join(' · ').slice(0, 500) };
+}
 
 /** Bộ giải TEa vận hành của nhiều xét nghiệm, đọc hồ sơ TEa một lần — xem
  * `resolveOperationalTea()` cho thứ tự nguồn. Xét nghiệm không tồn tại trả `null`. */

@@ -3,8 +3,11 @@
 // ở Cài đặt. Đọc qua `prepareNceConfig()` để giá trị hỏng rơi về mặc định.
 import type { NceSeparationException } from './permissions';
 import type { NceTier } from './types';
+import type { NceRiskMatrix } from '../../../shared/qc-api';
+import { validateRiskMatrix } from './risk-matrix';
 
 export interface NceConfig {
+  riskMatrix?: NceRiskMatrix | null;
   dueDays: Readonly<Record<NceTier, number>>;
   recurrenceWindowDays: number;
   separationException: NceSeparationException;
@@ -26,7 +29,9 @@ export function prepareNceConfig(raw: unknown): NceConfig {
   const due = input.dueDays && typeof input.dueDays === 'object' ? input.dueDays as Record<string, unknown> : {};
   const sep = input.separationException && typeof input.separationException === 'object' ? input.separationException as Record<string, unknown> : {};
   const sopRef = String(sep.sopRef ?? '').trim().slice(0, 120);
+  const matrix = validateRiskMatrix(input.riskMatrix);
   return {
+    ...(matrix.ok && matrix.data ? { riskMatrix: matrix.data } : {}),
     dueDays: { low: days(due.low, NCE_DEFAULT_CONFIG.dueDays.low), capa: days(due.capa, NCE_DEFAULT_CONFIG.dueDays.capa) },
     recurrenceWindowDays: days(input.recurrenceWindowDays, NCE_DEFAULT_CONFIG.recurrenceWindowDays),
     // Bật ngoại lệ mà không có mã SOP thì coi như tắt.

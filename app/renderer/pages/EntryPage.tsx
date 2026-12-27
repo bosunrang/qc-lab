@@ -22,6 +22,7 @@ import { EmptyState } from '../components/EmptyState';
 import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
 import { confirmDialog, errorDialog, reasonDialog } from '../state/dialog-store';
 import { showToast } from '../state/toast-store';
+import { meanSdOnDate } from '../../main/domain/manage-validation';
 import { extremeQcPointDeviation } from '../../main/domain/entry-validation';
 import { qcZScore } from '../../main/domain/westgard-engine';
 import { isoLocalDate, isoLocalDateAfter, validLocalDate } from '../../main/domain/local-date';
@@ -335,7 +336,11 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
     if (Number.isNaN(val)) {
       return { saved: false, fieldError: `"${raw.trim()}" không phải một giá trị số. Dùng dấu chấm hoặc dấu phẩy cho phần thập phân, ví dụ 5.25 hoặc 5,25.` };
     }
-    const deviation = extremeQcPointDeviation(val, column.mean, column.sd);
+    // Điểm nhập lùi ngày phải được hỏi theo đúng dải sẽ ghi vào điểm QC.
+    const level = column.parallel ? undefined : levels.find(item => item.level === column.level);
+    const { mean, sd } = level ? meanSdOnDate(level.mean_sd_history_json, level.qc_lot_id || '', date,
+      { mean: level.mean, sd: level.sd, effectiveFrom: level.mean_sd_effective_from }) : column;
+    const deviation = extremeQcPointDeviation(val, mean, sd);
     if (deviation != null) {
       const confirmed = await confirmDialog(
         `Kiểm tra lại đơn vị, dấu thập phân và mức QC trước khi lưu kết quả ${testName}.`,
@@ -350,7 +355,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
       );
       if (!confirmed) return { saved: false };
     }
-    const input = { testId, level: column.level, date, val, runId, lotNo: column.lot };
+    const input = { testId, level: column.level, date, val, runId, lotNo: column.lot, expectedTarget: { mean, sd } };
     let result = await addPoint(input);
     // N27: điểm nhập lùi ngày làm đổi trạng thái loại bỏ của lần chạy đã có —
     // main đã huỷ phần ghi và nói rõ lần chạy nào; hỏi lý do rồi gửi lại.
@@ -380,15 +385,17 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
     else if (result.data.verdict === 'warn' || retroRejects) showToast(`${result.data.verdict === 'warn' ? `Mức ${column.level}${lotSuffix} cảnh báo${rules ? ` — ${rules}` : ''}.` : `Đã lưu Mức ${column.level}${lotSuffix} ngày ${vnDate(date)}.`}${retro}`, 'warn');
     else showToast(`Đã lưu Mức ${column.level}${lotSuffix} ngày ${vnDate(date)}.${retro}`);
     return { saved: true };
-  }, [testId, testName, decimals, unit, addPoint, clockError]);
+  }, [testId, testName, decimals, unit, addPoint, clockError, levels]);
 
-  const saveDayNote = useCallback(async (date: string, note: string) => {
+  const saveDayNote = useCallback(async (date: string, note: string, expectedNote: string) => {
     try {
-      const result = await setDayNote(testId, date, note);
+      const result = await setDayNote(testId, date, note, expectedNote);
+      if (result.ok) return true;
       if (!result.ok) await errorDialog(result.error.message, { title: 'Chưa lưu được ghi chú' });
     } catch {
       await errorDialog('Kiểm tra lại ghi chú sau khi kết nối được khôi phục.', { title: 'Chưa xác nhận được ghi chú' });
     }
+    return false;
   }, [testId, setDayNote]);
 
   const openVoid = useCallback((point: QcPointView) => setVoiding(point), []);
@@ -411,7 +418,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
 
   return (
     <div>
-      <PageHeader title="Nhập QC & Biểu đồ" subtitle="Ghi nhận kết quả theo ngày, mức QC và lô đang vận hành" />
+      <PageHeader title="Nhập QC & Biểu đồ" />
       {clockError && <LoadNotice state="error" what="ngày làm việc" error={clockError} onRetry={() => void refreshDay()} />}
       {catalogStatus.state === 'ready' && <RefreshNotice error={catalogStatus.error} what="danh mục nội kiểm" onRetry={catalogStatus.retry} />}
       {catalogStatus.state !== 'ready' ? (

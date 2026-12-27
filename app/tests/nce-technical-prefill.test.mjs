@@ -1,3 +1,4 @@
+import { teaVersion } from './helpers/tea-config.mjs';
 // Gợi ý số liệu cho bước "Xác minh kỹ thuật IQC" (đánh giá giao diện
 // 09/11/2026): main tính sẵn đơn vị %, TEa vận hành, Bias ổn định, Bias lúc sự
 // cố, SD, độ phân tán và cỡ mẫu từ dữ liệu QC để người dùng không phải gõ lại
@@ -23,22 +24,44 @@ test('hàm thuần: Bias% theo Mean đích, CV% quan sát khi đủ 20 điểm �
   const stable = Array.from({ length: 25 }, (_, i) => point(i % 2 ? 101 : 99));
   const result = computeTechnicalPrefill({ level: 1, lot: 'L1', stable, incident: [point(105), point(106)], target: { mean: 100, sd: 2 }, tea: 8, teaSource: 'CLIA' });
   assert.equal(result.unit, '%');
-  assert.equal(result.sampleCount, STABLE_POINTS, 'chỉ lấy 20 điểm ổn định gần nhất');
+  assert.equal(result.stableCount, STABLE_POINTS, 'chỉ lấy 20 điểm ổn định gần nhất');
+  assert.equal(result.sampleCount, 2, 'cỡ mẫu đúng với hai điểm tính độ phân tán');
   assert.equal(result.stableBias, 0);
   assert.equal(result.incidentBias, 5.5);
   assert.ok(result.sd > 0.9 && result.sd < 1.1, `CV% quan sát ≈ 1: ${result.sd}`);
   assert.match(result.sdSource, /CV% quan sát của 20 điểm/);
-  assert.equal(result.observedDispersion, 0.707, 'SD của hai điểm sự cố');
+  assert.equal(result.observedDispersion, Math.sqrt(0.5), 'Giữ đủ độ chính xác của SD hai điểm sự cố');
   assert.deepEqual(result.notes, []);
 });
 
-test('hàm thuần: ít điểm ổn định thì SD theo Mean/SD đích; một điểm sự cố thì độ phân tán là độ lệch so với Bias ổn định', () => {
+test('một điểm sự cố không ước lượng SD bằng chênh lệch Bias dù có dữ liệu nền', () => {
   const result = computeTechnicalPrefill({ level: 2, lot: 'L2', stable: [point(101), point(99), point(100)], incident: [point(107)], target: { mean: 100, sd: 2 }, tea: null, teaSource: '' });
   assert.equal(result.sd, 2, 'CV% đích = 2/100');
   assert.match(result.sdSource, /Mean\/SD đích mức 2/);
-  assert.equal(result.observedDispersion, 7);
+  assert.equal(result.observedDispersion, null);
+  assert.equal(result.sampleCount, null);
+  assert.equal(result.stableCount, 3);
   assert.equal(result.tea, null);
-  assert.equal(result.notes.length, 2, 'báo thiếu điểm ổn định và thiếu TEa');
+  assert.ok(result.notes.some(note => note.includes('ít nhất 2 điểm')));
+});
+
+test('lưu ý điền sẵn phân biệt thiếu điểm với đủ điểm nhưng SD bằng 0', () => {
+  const base = { level: 1, lot: 'L1', incident: [point(105), point(105)], target: { mean: 100, sd: 2 }, tea: null, teaSource: '' };
+  const empty = computeTechnicalPrefill({ ...base, stable: [] });
+  assert.equal(empty.sampleCount, 2);
+  assert.equal(empty.stableCount, 0);
+  assert.equal(empty.observedDispersion, 0, 'hai điểm giống nhau có SD bằng 0, khác với thiếu dữ liệu');
+  const invalid = computeTechnicalPrefill({ ...base, stable: [], incident: [point(105), { ...point(106), mean: 0 }] });
+  assert.equal(invalid.sampleCount, null);
+  assert.equal(invalid.observedDispersion, null);
+  assert.deepEqual(empty.notes, [
+    `Chưa đủ ${STABLE_POINTS} điểm QC ổn định, đang dùng SD đích.`,
+    'Chưa có dữ liệu tính Bias ổn định.',
+    'Chưa thiết lập TEa vận hành.',
+  ]);
+  const uniform = computeTechnicalPrefill({ ...base, stable: Array.from({ length: STABLE_POINTS }, () => point(100)), tea: 8 });
+  assert.equal(uniform.sd, 2);
+  assert.deepEqual(uniform.notes, ['SD quan sát bằng 0, đang dùng SD đích.']);
 });
 
 test('hồ sơ IQC thật: gợi ý lấy đúng mức bị loại, TEa vận hành, và ghi được đánh giá kỹ thuật bằng chính số gợi ý', (t) => {
@@ -49,7 +72,7 @@ test('hồ sơ IQC thật: gợi ý lấy đúng mức bị loại, TEa vận h�
   const assay = config.saveTest({ data: { name: 'Glucose', instrumentId: instrument.id, unit: 'mmol/L' } }, admin).data;
   for (const level of [1, 2]) config.saveTestLevel({ testId: assay.id, data: { level, mean: 100, sd: 2 } }, admin);
   makeOperationalQc(db, { testId: assay.id, instrumentId: instrument.id, assignments: [{ level: 1 }, { level: 2 }] });
-  must(createSigmaHandlers(db).saveTeaConfig({ testId: assay.id, source: 'clia' }, admin), 'TEa CLIA');
+  must(createSigmaHandlers(db).saveTeaConfig({ testId: assay.id, expectedVersion: teaVersion(db, assay.id), source: 'clia' }, admin), 'TEa CLIA');
   const add = (date, z1) => {
     for (const [level, z] of [[1, z1], [2, 0]]) must(entry.addPoint({ data: { testId: assay.id, level, date, runId: `${date}-1`, val: 100 + z * 2 } }, admin), `${date} M${level}`);
   };
@@ -68,7 +91,8 @@ test('hồ sơ IQC thật: gợi ý lấy đúng mức bị loại, TEa vận h�
   assert.equal(prefill.stableBias, 0, '22 lần chạy ±0,5 SD quanh Mean');
   assert.equal(prefill.incidentBias, 5, 'z 2,5 × SD 2 trên Mean 100 = 5%');
   assert.equal(prefill.incidentCount, 2, 'gồm lần đầu của chuỗi 2-2s (23/09) và lần khởi đầu');
-  assert.equal(prefill.sampleCount, 20);
+  assert.equal(prefill.stableCount, 20);
+  assert.equal(prefill.sampleCount, 2);
   assert.ok(prefill.sd > 0.9 && prefill.sd < 1.1);
 
   const saved = nce.recordNceTechnicalAssessment({ data: {
@@ -78,6 +102,7 @@ test('hồ sơ IQC thật: gợi ý lấy đúng mức bị loại, TEa vận h�
       verificationMethod: 'Đối chiếu nhật ký máy, hiệu chuẩn và lô vật liệu QC',
       correctiveEvidence: 'Hiệu chuẩn lại, chạy lại QC đủ hai mức đều đạt',
       technicalConclusion: 'Sai số hệ thống do hiệu chuẩn, đã khắc phục',
+      controlStatus: 'controlled', evidenceKey: prefill.evidenceKey,
       unit: prefill.unit, tea: prefill.tea, teaSource: prefill.teaSource, stableBias: prefill.stableBias,
       incidentBias: prefill.incidentBias, postCorrectionBias: null, sd: prefill.sd, sdSource: prefill.sdSource,
       observedDispersion: prefill.observedDispersion, sampleCount: prefill.sampleCount,
@@ -85,6 +110,13 @@ test('hồ sơ IQC thật: gợi ý lấy đúng mức bị loại, TEa vận h�
     },
   } }, admin);
   assert.equal(saved.ok, true, `số gợi ý qua được cổng đánh giá kỹ thuật: ${JSON.stringify(saved.error)}`);
+  const snapshot = JSON.parse(saved.data.decisions.at(-1).payload_json);
+  assert.equal(snapshot.reObs, 0);
+  assert.match(snapshot.dispersionSource, /2 điểm/);
+  const changed = nce.recordNceTechnicalAssessment({ data: {
+    id: dossier.record.id, expectedVersion: saved.data.record.row_version, assessment: { ...snapshot, sampleCount: 20 },
+  } }, admin);
+  assert.equal(changed.error.code, 'technical-source-changed');
 
   // Điểm khởi đầu bị huỷ sau khi lập hồ sơ: gợi ý vẫn dùng giá trị đã chụp lúc
   // sự cố (bằng chứng), không mất Bias lúc sự cố.

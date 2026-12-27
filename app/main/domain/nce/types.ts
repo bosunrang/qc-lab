@@ -3,6 +3,7 @@
 // hàm thuần trong `domain/nce/`; hợp đồng IPC (dòng đọc từ SQLite) sẽ khai ở
 // `app/shared/qc-api.d.ts` khi làm handler, không khai lại ở đây.
 import type { RuleVerdict } from '../westgard-engine';
+import type { NceRiskMatrix } from '../../../shared/qc-api';
 
 export const NCE_STATUSES = ['open', 'released', 'pending_approval', 'closed', 'cancelled'] as const;
 export type NceStatus = typeof NCE_STATUSES[number];
@@ -61,6 +62,7 @@ export interface NceRunKey { date: string; runId: string }
 /** Một điểm trong snapshot lần chạy. `verdict` là kết luận Westgard tại thời
  * điểm chụp; `none` = mức chưa có Mean/SD hợp lệ nên không đánh giá được. */
 export interface NceRunPoint {
+  teaSnapshot?: { tea: number | null; teaSource: string; capturedAt?: string };
   pointId: string; level: number; lot: string; voided: boolean;
   /** Nhóm lô lúc nhập để không lấy nhiều luồng làm một lần xác minh.
    * Ảnh chụp trước khi lưu thông tin luồng có thể thiếu trường này. */
@@ -76,7 +78,11 @@ export interface NceRunPoint {
 
 export interface NceRunSnapshot extends NceRunKey {
   testId: string; points: readonly NceRunPoint[];
+  /** Hồ sơ bổ sung giữ toàn bộ bối cảnh nhưng chỉ đánh giá các điểm chưa xử lý. */
+  supplementalPointIds?: readonly string[];
   lateEvidence?: boolean;
+  /** Chỉ tính trong bộ nhớ sau khi kiểm lại các điểm đã huỷ và bản đính chính. */
+  correctedEntry?: boolean;
   /** Thiết kế đầy đủ, kể cả các mức chưa nhập lúc xảy ra sự cố. */
   design?: readonly Pick<NceRunPoint, 'level' | 'lot' | 'mean' | 'sd'>[];
 }
@@ -95,9 +101,17 @@ export interface NceAction {
  * (main chụp lúc ghi, không nhận từ client). */
 export interface NcePatientImpactCoverage {
   lastAccepted: NceRunKey | null; onset: NceRunKey; through: NceRunKey; runCount: number;
+  firstRun?: NceRunKey;
+  reviewedRuns?: readonly NceRunKey[];
 }
 
 export interface NcePatientImpact {
+  reviewBasis?: string;
+  reviewedSignal?: string;
+  acceptedBeforeTrigger?: readonly NceRunKey[];
+  decisionId?: string;
+  correctsDecisionId?: string;
+  correctionReason?: string;
   lateEvidenceCount?: number;
   outcome: NcePatientOutcome; description: string; resultCount: number | null;
   reference: string; notified: string; decidedAt: string; actorUserId: string;
@@ -109,6 +123,19 @@ export interface NcePatientImpact {
  * dùng cùng đơn vị; kết quả so ngưỡng chỉ là tín hiệu kỹ thuật, không tự thay
  * quyết định ảnh hưởng lâm sàng của người có thẩm quyền. */
 export interface NceTechnicalAssessment {
+  controlStatus?: 'controlled' | 'uncontrolled' | 'insufficient';
+  classificationReason?: string;
+  biasSource?: string;
+  evidenceKey?: string;
+  evidencePointIds?: readonly string[];
+  independentMetrics?: boolean;
+  dispersionMode?: 'automatic' | 'external' | 'verification';
+  verificationFrom?: string;
+  verificationTo?: string;
+  verificationKey?: string;
+  verificationEnd?: NceRunKey;
+  prefillTea?: { tea: number | null; teaSource: string };
+  dispersionSource?: string;
   lateEvidenceCount?: number;
   errorNature: NceTechnicalErrorNature;
   verificationMethod: string;
@@ -144,6 +171,8 @@ export interface NceRelease {
 }
 
 export interface NceEffectivenessReview {
+  qcReason?: string;
+  qcFindings?: import('../../../shared/qc-api').NceCapaFinding[];
   decidedAt?: string;
   result: NceEffectivenessResult; evidence: string; reviewedAt: string; reviewerUserId: string;
   residualSeverity: number; residualProbability: number; residualLevel: NceRiskLevel | ''; residualBasis: string;
@@ -154,8 +183,22 @@ export interface NceEffectivenessReview {
 /** Toàn bộ hồ sơ ở dạng miền: bản ghi chính + các tập nhiều dòng. Các mảng
  * quyết định xếp theo thời gian tăng dần; phần tử cuối là quyết định hiện hành. */
 export interface NceDossier {
+  /** Lần gần nhất đã có khi phải tạm dừng lại, không dùng nó làm xác minh mới. */
+  suspendedAfter?: NceRunKey;
+  acceptedBeforeTrigger?: readonly NceRunKey[];
+  capaFindings?: import('../../../shared/qc-api').NceCapaFinding[];
   lateEvidenceCount?: number;
   containmentConfirmers?: readonly string[];
+  evidenceConfirmers?: readonly string[];
+  checklistConfirmers?: readonly string[];
+  capaCorrectors?: readonly string[];
+  unconfirmedCapaDowngrade?: boolean;
+  previousSubmitters?: readonly string[];
+  previousReleasers?: readonly string[];
+  previousOwners?: readonly string[];
+  contentAuthors?: readonly string[];
+  actionCorrectionCount?: number;
+  riskMatrix?: NceRiskMatrix | null;
   /** Hồ sơ ngoại kiểm có kết quả nguồn và ảnh chụp, áp dụng checklist N-10. */
   eqaLinked?: boolean;
   status: NceStatus; source: NceSource; testId: string | null;
@@ -172,6 +215,8 @@ export interface NceDossier {
   actions: readonly NceAction[];
   patientImpacts: readonly NcePatientImpact[];
   technicalAssessments: readonly NceTechnicalAssessment[];
+  technicalDraftPending?: boolean;
+  technicalBasisChanged?: boolean;
   release: NceRelease | null;
   effectivenessReviews: readonly NceEffectivenessReview[];
   /** Có hồ sơ cùng xét nghiệm, cùng loại sai số trong cửa sổ tái diễn (tính ở `tier.ts`). */

@@ -1,6 +1,5 @@
-/** Hàm thuần của lớp giải TEa. Không import module khác để oracle test có thể
- * chạy trực tiếp trên TypeScript; adapter `sigma-tea.ts` cung cấp catalog và
- * kiểu dữ liệu ứng dụng. */
+import { isoLocalDate, validLocalDate } from './local-date';
+
 export type SigmaTeaSourceCore = 'lab' | 'eflm' | 'clia' | 'ricos';
 export type TeaCatalogCore = { id: string; name: string; abbr: string; aliases?: readonly string[]; unit: string; section?: string; clia: number | null; ricos: number | null; cliaAbsolute?: number; cliaAbsoluteUnit?: string };
 export type TeaRefLevelDefaultCore = { level: number; tea: number };
@@ -107,12 +106,13 @@ export function resolveTea<T extends TeaCatalogCore>(test: TeaTestCore, refs: re
     // nào. Tên xét nghiệm EFLM để trống thì hiểu là tên xét nghiệm (ô nhập ở
     // trang Sigma mặc định hiện đúng tên đó). Trước đây chỉ cần chọn nguồn
     // `eflm` là được coi là đã truy vết.
-    const hasTrace = !!String(test.eflm_lookup_date || '').trim();
+    const lookupDate = validLocalDate(test.eflm_lookup_date);
+    const hasTrace = !!lookupDate && lookupDate <= isoLocalDate();
     const value = Number(test.eflm_tea === undefined ? test.tea : test.eflm_tea);
     return {
       value: hasTrace && Number.isFinite(value) && value > 0 ? value : null,
       criterion: 'TEa EFLM nhập và được truy vết bởi phòng xét nghiệm', catalog,
-      note: hasTrace ? null : 'Chọn EFLM thì cần tra database EFLM, nhập TEa% và ngày tra cứu.',
+      note: hasTrace ? null : 'Chọn EFLM thì cần tra database EFLM, nhập TEa% và ngày tra cứu hợp lệ, không sau hôm nay.',
       criterionDetail: null,
     };
   }

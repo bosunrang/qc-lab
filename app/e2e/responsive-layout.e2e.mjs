@@ -9,7 +9,7 @@ const pages = {
   'Phân tích Westgard': '.wg-setup-panel',
   'Six Sigma & Sai số': '.sg-setup-fields',
   'Kho vật tư & hoá chất': '.stock-overview',
-  'So sánh hoá chất': '.rc-toolbar',
+  'So sánh hoá chất': '.rc-info-panel .panel-head',
   'Phân tích ngoại kiểm': '.eqa-scope-controls',
   'Khắc phục sự cố': '.nce-list-tools',
   'Báo cáo & Biểu mẫu': '.report-export-bar',
@@ -29,7 +29,7 @@ function layoutProblems(main) {
   if (Math.abs(side.bottom - header.getBoundingClientRect().bottom) > 1) problems.push('lệch tiêu đề');
   if (!title.clientWidth || title.scrollWidth > title.clientWidth + 1) problems.push('cắt tiêu đề');
   // Bảng rộng được cuộn bên trong vùng riêng. Không cho tràn sang cả trang hoặc thanh công cụ.
-  const bars = main.querySelectorAll('.panel-head,.config-shell-tabs,.nce-workbar,.nce-list-tools,.users-toolbar,.tree-tools,.eqa-scope-controls,.rc-toolbar,.report-export-bar,.audit-log-head');
+  const bars = main.querySelectorAll('.panel-head,.config-shell-tabs,.nce-workbar,.nce-list-tools,.users-toolbar,.tree-tools,.eqa-scope-controls,.rc-header-actions,.report-export-bar,.audit-log-head');
   for (const el of [document.documentElement, main, header, ...bars]) {
     if (!el.clientWidth) continue;
     if (el.scrollWidth > el.clientWidth + 1) problems.push([el.className || el.tagName, el.scrollWidth, el.clientWidth]);
@@ -70,17 +70,17 @@ test('Bố cục mọi trang khi đổi độ phân giải và thu gọn menu', 
   for (const [name, selector] of Object.entries(pages)) {
     await openPage(page, name);
     await page.locator(selector).first().waitFor();
-    // Ở 1050 px thanh điều hướng tự chuyển sang biểu tượng.
-    for (const [width, height, collapsed] of [[1050, 768, false], [1051, 768, false], [1366, 768, false], [1920, 1080, false],
+    // Dưới 1180 px thanh điều hướng tự chuyển sang biểu tượng.
+    for (const [width, height, collapsed] of [[1050, 768, false], [1051, 768, false], [1179, 768, false], [1180, 768, false], [1366, 768, false], [1920, 1080, false],
       [1920, 1080, true], [1366, 768, true]]) {
       if (collapsed && await toggle.getAttribute('aria-expanded') === 'true') await toggle.click();
       await resizeAndWaitForLayout(page, width, height);
-      const compact = collapsed || width <= 1050;
-      // Khi qua ngưỡng 1050px, React có thể bắt đầu đổi độ rộng sau lần điều chỉnh cửa sổ.
+      const compact = collapsed || width < 1180;
+      // Khi qua ngưỡng 1180px, React có thể bắt đầu đổi độ rộng sau lần điều chỉnh cửa sổ.
       await links.first().locator('.nav-label').waitFor({ state: compact ? 'hidden' : 'visible' });
       await shell.evaluate(el => Promise.allSettled(el.getAnimations().map(animation => animation.finished)));
-      assert.equal(await toggle.isVisible(), width > 1050);
-      if (width > 1050) assert.equal(await toggle.getAttribute('aria-expanded'), String(!collapsed));
+      assert.ok(await toggle.isVisible());
+      assert.equal(await toggle.getAttribute('aria-expanded'), String(!compact));
       const sidebarWidth = await sidebar.evaluate(el => el.offsetWidth);
       if (compact) assert.equal(sidebarWidth, 78);
       else assert.ok(sidebarWidth >= 232 && sidebarWidth <= 258, `Chiều rộng thanh điều hướng: ${sidebarWidth}px`);

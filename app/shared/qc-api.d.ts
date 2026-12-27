@@ -62,6 +62,7 @@ export interface Test {
   decimal_places: number;
   tea: number;
   section: string;
+  tea_version?: string;
   tea_source: string;
   /** Nguồn TEa vận hành chung của danh mục và Sigma; rỗng giữ cách phân giải của cấu hình cũ. */
   operational_tea_source: string;
@@ -562,7 +563,24 @@ export type NceStatus = 'open' | 'released' | 'pending_approval' | 'closed' | 'c
 export type NceSource = 'iqc' | 'eqa' | 'instrument' | 'reagent' | 'calibration' | 'other';
 export type NceNextStepName = 'release' | 'submit' | 'approve' | null;
 
+export interface NceInstrumentScope {
+  instrument_id: string; instrument_name: string;
+  tests: { id: string; name: string }[];
+}
+export interface NceInstrumentReview {
+  scope: NceInstrumentScope;
+  checks: { test_id: string; test_name: string; run: NceRunKeyView | null; levels: number[]; issue: string }[];
+  fingerprint: string;
+  confirmed: boolean;
+  can_confirm: boolean;
+  confirmed_by?: string;
+  confirmed_at?: string;
+  reason?: string;
+}
 export interface NceRecordRow {
+  instrument_scope_json?: string;
+  /** Tạm dừng sau khi đã có quyết định cho phép hoạt động trở lại. */
+  suspended?: boolean;
   id: string; nce_id: string; source: NceSource; phase: 'pre' | 'exam' | 'post';
   eqa_result_id: string | null; eqa_source_key: string; eqa_snapshot_json: string;
   test_id: string | null; detected_at: string; description: string; correction: string;
@@ -580,6 +598,7 @@ export interface NceRecordRow {
   /** Main tính lúc đọc. */
   test_name: string; owner_name: string; overdue_days: number; next_step: NceNextStepName;
   open_actions: number; overdue_actions: number;
+  overdue_action_days?: number; overdue_review_days?: number; review_due_today?: boolean;
 }
 
 export interface NceRunRow {
@@ -607,9 +626,18 @@ export interface NceRevisionRow { id: string; nce_record_id: string; actor_user_
 export interface NceMissingItem { code: string; message: string }
 export interface NceRunKeyView { date: string; runId: string }
 
+export interface NceCapaFinding {
+  date: string; run_id: string; point_ids: string[]; levels: number[]; rules: string[];
+}
 export interface NceDossierView {
+  suspended_after?: NceRunKeyView;
+  instrument_review?: NceInstrumentReview;
+  repeat_reviews?: { run: NceRunKeyView; fingerprint: string; levels: number[]; reasons: string[]; corrected: boolean }[];
+  trigger_additions?: { run: NceRunKeyView; points: NceReleasePreview['points']; fingerprint: string };
+  rerun_review?: { points: NceReleasePreview['points']; fingerprint: string; can_confirm: boolean };
+  rerun_confirmation?: { points: NceReleasePreview['points']; actor_name: string; at: string; reason: string };
   eqa_followup?: { evidence: EqaNceEvidence | null; missing: string[]; fingerprint: string;
-    sample_reports?: { sample: string; report_date: string }[] } | null;
+    sample_reports?: { sample: string; report_date: string; from_file?: boolean }[]; date_checks?: string[] } | null;
   record: NceRecordRow;
   runs: NceRunRow[]; actions: NceActionRow[]; decisions: NceDecisionRow[]; revisions: NceRevisionRow[];
   /** Bước kế tiếp còn thiếu gì (main tính bằng `domain/nce/gates.ts`). */
@@ -617,17 +645,23 @@ export interface NceDossierView {
   /** Lý do bắt buộc tầng CAPA; rỗng thì được chọn xử lý nhanh. */
   capa_triggers: NceMissingItem[];
   recurrence: boolean;
+  nearby_incidents?: { nce_id: string; detected_at: string; error_class: string }[];
+  accepted_before_trigger?: number;
+  capa_findings?: NceCapaFinding[];
   /** Khoảng nghi ngờ ảnh hưởng kết quả bệnh nhân (chỉ hồ sơ có lần chạy khởi đầu). */
   /** `onset`: lần chạy đầu tiên của chuỗi vi phạm (khác `trigger` khi luật
    * đếm nhiều lần chạy làm khoảng lùi về trước); `onset_rules`: các luật đó. */
   suspect_window: { last_accepted: NceRunKeyView | null; onset: NceRunKeyView; onset_rules: string[]; trigger: NceRunKeyView; rerun: NceRunKeyView | null; runs: NceRunKeyView[] } | null;
   /** Thao tác người đang xem được phép làm, để giao diện ẩn/hiện nút; main vẫn chặn thật. */
-  can: { edit: boolean; release: boolean; patient_impact: boolean; submit: boolean; approve: boolean; return: boolean; cancel: boolean; review_effectiveness: boolean };
+  can: { edit: boolean; release: boolean; patient_impact: boolean; submit: boolean; approve: boolean; return: boolean; cancel: boolean; correct_action?: boolean; review_effectiveness: boolean };
+  cancel_block?: string;
+  risk_matrix?: NceRiskMatrix | null;
   /** Lý do người đang xem không được duyệt (không độc lập…); rỗng nếu được. */
   approve_block: string;
   /** Số liệu gợi ý để điền sẵn form "Xác minh kỹ thuật IQC" (chỉ hồ sơ IQC có
    * lần khởi đầu, chưa nộp duyệt) — xem `main/domain/nce/technical-prefill.ts`. */
   technical_prefill: NceTechnicalPrefillView | null;
+  technical_draft?: { assessment: NceTechnicalAssessmentInput; actor_name: string; at: string } | null;
   /** Lời nhắc theo mục checklist từ dữ liệu sẵn có (lô QC hết hạn, mới đổi
    * lô…), khoá là mã mục — xem `main/domain/nce/checklist-hints.ts`. */
   checklist_hints: Record<string, string>;
@@ -648,13 +682,20 @@ export interface NceTimelineEntryView {
 
 /** Gợi ý số liệu xác minh kỹ thuật, đơn vị % so với Mean đích. */
 export interface NceTechnicalPrefillView {
+  teaCapturedAt?: string;
+  verificationPoints?: { id: string; date: string; runId: string; bias: number }[];
+  evidenceKey?: string;
+  evidencePointIds?: string[];
+  triggerVoided?: boolean;
   /** Mức và lô dùng để tính: mức bị loại có |z| lớn nhất trong lần khởi đầu. */
   level: number; lot: string; unit: string;
   tea: number | null; teaSource: string;
   stableBias: number | null; incidentBias: number | null;
   sd: number | null; sdSource: string;
   observedDispersion: number | null; sampleCount: number | null;
-  /** Số điểm sự cố đã dùng (từ lần đầu chuỗi vi phạm tới lần khởi đầu). */
+  /** Số điểm nền riêng với cỡ nhóm dùng tính độ phân tán. */
+  stableCount: number;
+  /** Số điểm sự cố hợp lệ, kể cả khi chưa đủ hai điểm để tính SD. */
   incidentCount: number;
   /** Lưu ý khi thiếu dữ liệu (ít điểm ổn định, chưa có TEa…). */
   notes: string[];
@@ -669,6 +710,7 @@ export interface NceQueueRowView {
 }
 
 export interface NceReleasePreview {
+  cut_fingerprint?: string;
   ok: boolean; problems: NceMissingItem[]; lot_changed_levels: number[];
   warnings: NceMissingItem[];
   /** Quyết định ảnh hưởng bệnh nhân hiện hành chưa bao phủ khoảng nghi ngờ
@@ -679,7 +721,10 @@ export interface NceReleasePreview {
 
 export interface NceUserOption { id: string; name: string; username: string; role: 'admin' | 'technician' | 'viewer'; capabilities: string[]; can_access_actions: boolean }
 
+/** 25 ô theo hàng mức độ nghiêm trọng và cột khả năng xảy ra, từ 1 đến 5. */
+export interface NceRiskMatrix { sopRef: string; levels: string[] }
 export interface NceConfigView {
+  riskMatrix?: NceRiskMatrix | null;
   dueDays: { low: number; capa: number }; recurrenceWindowDays: number;
   separationException: { enabled: boolean; sopRef: string };
 }
@@ -689,6 +734,15 @@ export interface NceConfigView {
 export interface NceWriteBase { id: string; expectedVersion: number }
 
 export interface NceTechnicalAssessmentInput {
+  controlStatus?: 'controlled' | 'uncontrolled' | 'insufficient';
+  classificationReason?: string;
+  biasSource?: string;
+  evidenceKey?: string;
+  dispersionMode?: 'automatic' | 'external' | 'verification';
+  verificationFrom?: string;
+  verificationTo?: string;
+  verificationKey?: string;
+  dispersionSource?: string;
   errorNature: 'systematic' | 'random' | 'mixed' | 'undetermined';
   verificationMethod: string; correctiveEvidence: string; technicalConclusion: string;
   metricMode: 'calculated' | 'not_applicable'; metricReason: string; unit: string;
@@ -707,7 +761,15 @@ export interface ReagentComparisonResult {
   passP: boolean; passBias: boolean; passR2: boolean; passSlope: boolean; coverage: boolean; enoughN: boolean;
   passScreen: boolean; level: 'ok' | 'mid' | 'no';
 }
+export interface ReagentDetails {
+  reagent: string; lotOld: string; lotNew: string; unit: string; operator: string;
+  sampleType: string; date: string; biasTarget: number; alpha: number;
+}
+export interface ReagentReview {
+  state: 'closed' | 'cancelled'; at: string; by: string; user_id: string; reason: string;
+}
 export interface ReagentComparisonView {
+  review: ReagentReview | null;
   edit_version: string;
   id: string; reagent: string; lot_old: string; lot_new: string; date: string; operator: string;
   sample_type: string; unit: string; bias_target: number | null; alpha: number | null;
@@ -976,6 +1038,7 @@ export interface EqaScheduleInstrument {
   reported: boolean;
 }
 export interface EqaScheduleRow {
+  edit_version: string;
   /** Mỗi lịch có loại mẫu và ngày riêng cho nhóm máy đã chọn của đợt. */
   id: string; program_id: string; program_name: string; provider: string; sample_type: string;
   year: number; round: string; round_no: number;
@@ -1275,7 +1338,7 @@ export interface QcApi {
    * loại bỏ thì cần `retroReason` ≥10 ký tự, thiếu thì trả lỗi
    * `retro-reason-required`; lần chạy đổi kết luận thuộc kỳ đã khoá thì trả
    * `retro-locked`. `retroChanges` liệt kê mọi lần chạy khác đã đổi kết luận. */
-  addPoint(input: { data: { testId: string; level: number; date: string; val: number; runId?: string; lotNo?: string; note?: string; operatorName?: string; retroReason?: string } }): Promise<IpcResult<QcPointView & { retroChanges: QcRunConclusionChange[] }>>;
+  addPoint(input: { data: { testId: string; level: number; date: string; val: number; runId?: string; lotNo?: string; note?: string; operatorName?: string; retroReason?: string; expectedTarget?: { mean: number | null; sd: number | null } } }): Promise<IpcResult<QcPointView & { retroChanges: QcRunConclusionChange[] }>>;
   /** `kind` quyết định có tự mở/dùng lại hồ sơ NCE hay không
    * (`voidNceChoice()` ở `main/domain/entry-validation.ts`): 'analytical'
    * luôn mở NCE, 'data-entry' luôn không mở, 'other' để `openNce` tự chọn và
@@ -1283,7 +1346,7 @@ export interface QcApi {
    * Huỷ điểm làm đổi trạng thái loại bỏ của lần chạy khác cũng cần `reason`
    * ≥10 ký tự (`reason-required-retro`); chạm kỳ đã khoá thì `retro-locked`. */
   voidPoint(input: { data: { pointId: string; reason: string; kind?: 'analytical' | 'data-entry' | 'other'; openNce?: boolean } }): Promise<IpcResult<{ id: string; nceId: string | null; reusedAction: boolean; retroChanges: QcRunConclusionChange[] }>>;
-  setDayNote(input: { data: { testId: string; date: string; note: string } }): Promise<IpcResult<{ note: string; updated: number }>>;
+  setDayNote(input: { data: { testId: string; date: string; note: string; expectedNote: string } }): Promise<IpcResult<{ note: string; updated: number }>>;
   getBusinessClock(): Promise<{ today: string; untilMidnight: number }>;
   listTestSummaries(): Promise<TestSummary[]>;
   analyzeLevel(testId: string, level: number): Promise<LevelAnalysis>;
@@ -1304,7 +1367,7 @@ export interface QcApi {
   listSigmaCohorts(testId: string, period: string, levels: number[]): Promise<SigmaCohortView[]>;
   /** Mẫu ngoại kiểm đề xuất làm Bias cho một mức QC của kỳ Sigma; null khi tham số sai. */
   getSigmaEqaBias(testId: string, period: string, level: number, windowMonths?: number): Promise<SigmaEqaBiasView | null>;
-  saveSigmaTeaConfig(input: { testId: string; source: string; tea?: number; eflmAnalyte?: string; eflmAps?: string; eflmLookupDate?: string; eflmRef?: string }): Promise<IpcResult<Test>>;
+  saveSigmaTeaConfig(input: { testId: string; expectedVersion: string; source?: string; tea?: number; eflmAnalyte?: string; eflmAps?: string; eflmLookupDate?: string; eflmRef?: string }): Promise<IpcResult<Test>>;
   saveSigmaPeriod(input: { testId: string; period: string; tea?: number; teaSource?: string; levels: { level: number; /** Nạp lại cohort là thao tác chủ động, không phải lưu Bias/MU. */ refreshCohort?: boolean; /** Đã xác nhận bỏ toàn bộ mẫu ngoại kiểm của mức để nhập tay. */ replaceEqaWithManual?: boolean; cohortFingerprint?: string; /** Xác nhận rà soát theo SOP; main ghi người/thời điểm và dấu vân tay dữ liệu. */ cohortReviewed?: boolean; /** Snapshot TEa% riêng của mức QC, cần thiết cho tiêu chí CLIA tuyệt đối. */ tea?: number; /** Mean mục tiêu chụp cùng kỳ, dùng đổi U% sang đơn vị. */ targetMean?: number; cv?: number; biasEqa?: number; eqaRounds?: Array<{ lab: number; target: number; bias?: number; eqaResultId?: string; label?: string }>; uCref?: number; uCal?: number; muBiasMode?: 'include' | 'exclude'; cvSource?: 'manual' | 'iqc-cohort'; cohortN?: number; sourceLot?: string; sourceStart?: string; sourceEnd?: string; cohortStatus?: string }[]; createOnly?: boolean; /** Bắt buộc khi sửa kỳ đã có. */ expectedRevision?: string; /** Chủ động thay Bias chung của mọi mức trong kỳ; không dùng khi chỉ sửa CV/MU. */ sharedEqaRounds?: Array<{ lab: number; target: number; eqaResultId?: string; label?: string }>; eqaWindowMonths?: number }): Promise<IpcResult<SigmaPeriodView>>;
   renameSigmaPeriod(input: { id: string; period: string; expectedRevision: string }): Promise<IpcResult<SigmaPeriodView>>;
   removeSigmaPeriod(input: { data: { id: string; expectedRevision: string } }): Promise<IpcResult<{ id: string }>>;
@@ -1334,28 +1397,28 @@ export interface QcApi {
   claimEqaReminders(): Promise<IpcResult<EqaScheduleRow[]>>;
   listEqaPrograms(): Promise<EqaProgramOption[]>;
   listEqaAssignees(): Promise<EqaAssigneeOption[]>;
-  saveEqaSchedule(input: { id?: string; data: EqaScheduleInput }): Promise<IpcResult<EqaScheduleRow>>;
+  saveEqaSchedule(input: { id?: string; expectedVersion?: string; data: EqaScheduleInput }): Promise<IpcResult<EqaScheduleRow>>;
   /** Đợt có khai máy: `instrumentIds` là các máy đã nộp (máy khác bỏ đánh dấu);
    * không gửi thì `submitted` áp cho mọi máy. */
   markEqaSubmitted(input: { data: { id: string; submitted?: boolean; expectedSubmittedAt?: string; changes?: EqaSubmissionChange[]; instrumentIds?: string[] } }): Promise<IpcResult<EqaScheduleRow>>;
-  removeEqaSchedule(input: { data: { id: string } }): Promise<IpcResult<{ id: string }>>;
+  removeEqaSchedule(input: { data: { id: string; expectedVersion: string } }): Promise<IpcResult<{ id: string }>>;
   /** Kiểm và tính thử một lần nhập; không ghi gì. */
   previewEqaImport(input: { data: EqaImportInput }): Promise<IpcResult<EqaImportPreview>>;
   importEqaRound(input: { data: EqaImportInput }): Promise<IpcResult<EqaRoundView>>;
   cancelEqaRound(input: { data: { id: string; expectedVersion: number; reason: string } }): Promise<IpcResult<EqaRoundView>>;
   /** IQC chỉ gửi khoá lần chạy; main tự đọc xét nghiệm, mức, lô, luật, verdict. */
-  createNce(input: { data: { source: NceSource; phase?: 'pre' | 'exam' | 'post'; testId?: string; trigger?: NceRunKeyView; eqaResultId?: string; expectedEqaFingerprint?: string; eqaRunDate?: string; description: string; correction: string; holdResults: boolean; detectedAt: string; ownerUserId: string; dueDate?: string } }): Promise<IpcResult<NceDossierView>>;
-  attachNceRun(input: { data: NceWriteBase & { run: NceRunKeyView } }): Promise<IpcResult<NceDossierView>>;
+  createNce(input: { data: { source: NceSource; phase?: 'pre' | 'exam' | 'post'; testId?: string; instrumentId?: string; testIds?: string[]; trigger?: NceRunKeyView; eqaResultId?: string; expectedEqaFingerprint?: string; eqaRunDate?: string; description: string; correction: string; holdResults: boolean; detectedAt: string; ownerUserId: string; dueDate?: string } }): Promise<IpcResult<NceDossierView>>;
+  attachNceRun(input: { data: NceWriteBase & { run: NceRunKeyView; confirmTrigger?: string; entryCorrection?: { fingerprint: string; reason: string } } }): Promise<IpcResult<NceDossierView>>;
   /** Đính chính ngày lưu riêng, cần nce.release, chỉ khi open; giữ lịch sử và lý do. */
-  updateNce(input: { data: NceWriteBase & { patch: Record<string, unknown>; confirmContainment?: boolean; detectedAtCorrection?: { detectedAt: string; reason: string } } }): Promise<IpcResult<NceDossierView>>;
+  updateNce(input: { data: NceWriteBase & { patch: Record<string, unknown>; confirmContainment?: boolean; confirmChecklist?: string; confirmCapaCorrection?: boolean; detectedAtCorrection?: { detectedAt: string; reason: string } } }): Promise<IpcResult<NceDossierView>>;
   addNceAction(input: { data: NceWriteBase & { action: { kind: string; description: string; ownerUserId: string; dueDate: string } } }): Promise<IpcResult<NceDossierView>>;
   updateNceAction(input: { data: NceWriteBase & { actionId: string; action: { kind: string; description: string; ownerUserId: string; dueDate: string } } }): Promise<IpcResult<NceDossierView>>;
-  completeNceAction(input: { data: NceWriteBase & { actionId: string; doneAt: string; evidence: string } }): Promise<IpcResult<NceDossierView>>;
+  completeNceAction(input: { data: NceWriteBase & { actionId: string; doneAt: string; evidence: string; correction?: { mode: 'correct' | 'reopen'; reason: string } } }): Promise<IpcResult<NceDossierView>>;
   cancelNceAction(input: { data: NceWriteBase & { actionId: string; reason: string } }): Promise<IpcResult<NceDossierView>>;
-  recordNceTechnicalAssessment(input: { data: NceWriteBase & { assessment: NceTechnicalAssessmentInput } }): Promise<IpcResult<NceDossierView>>;
-  recordNcePatientImpact(input: { data: NceWriteBase & { impact: { outcome: string; description: string; resultCount?: number | null; reference?: string; notified?: string } } }): Promise<IpcResult<NceDossierView>>;
-  releaseNce(input: { data: NceWriteBase & { release: { reason: string; rerun?: NceRunKeyView | null; lotChangeNote?: string; notApplicable?: boolean } } }): Promise<IpcResult<NceDossierView>>;
-  reviewNceEffectiveness(input: { data: NceWriteBase & { review: { result: string; reviewedAt: string; evidence: string; residualSeverity?: number; residualProbability?: number; residualLevel?: string; residualBasis?: string } } }): Promise<IpcResult<NceDossierView>>;
+  recordNceTechnicalAssessment(input: { data: NceWriteBase & { assessment: NceTechnicalAssessmentInput; draft?: boolean } }): Promise<IpcResult<NceDossierView>>;
+  recordNcePatientImpact(input: { data: NceWriteBase & { impact: { outcome: string; description: string; resultCount?: number | null; reference?: string; notified?: string; correctsDecisionId?: string; correctionReason?: string; reviewBasis?: string } } }): Promise<IpcResult<NceDossierView>>;
+  releaseNce(input: { data: NceWriteBase & { release: { reason: string; rerun?: NceRunKeyView | null; lotChangeNote?: string; notApplicable?: boolean; confirmEvidence?: string; confirmCut?: string; cutReason?: string; confirmInstrument?: string } } }): Promise<IpcResult<NceDossierView>>;
+  reviewNceEffectiveness(input: { data: NceWriteBase & { review: { result: string; reviewedAt: string; evidence: string; residualSeverity?: number; residualProbability?: number; residualLevel?: string; residualBasis?: string; eqaDateBasis?: string; qcReason?: string; qcFindings?: NceCapaFinding[] } } }): Promise<IpcResult<NceDossierView>>;
   submitNce(input: { data: NceWriteBase }): Promise<IpcResult<NceDossierView>>;
   approveNce(input: { data: NceWriteBase & { note?: string } }): Promise<IpcResult<NceDossierView>>;
   returnNce(input: { data: NceWriteBase & { note: string } }): Promise<IpcResult<NceDossierView>>;
@@ -1366,10 +1429,12 @@ export interface QcApi {
   previewInventoryImport(input: InventoryImport): Promise<IpcResult<InventoryReview>>;
   commitInventoryImport(input: InventoryRequest & InventoryImport): Promise<IpcResult<InventoryReview>>;
   listReagentComparisons(): Promise<ReagentComparisonView[]>;
-  createReagentComparison(input: { data: { name?: string; unit?: string } }): Promise<IpcResult<ReagentComparisonView>>;
+  listReagentOperators(): Promise<string[]>;
+  createReagentComparison(input: { data: { name?: string } & Partial<ReagentDetails> }): Promise<IpcResult<ReagentComparisonView>>;
   saveReagentMetadata(input: { id: string; expectedVersion: string; data: { reagent?: string; lotOld?: string; lotNew?: string; date?: string; operator?: string; sampleType?: string; unit?: string; biasTarget?: number; alpha?: number; coverageConfirmed?: boolean } }): Promise<IpcResult<ReagentComparisonView>>;
   saveReagentRows(input: { id: string; expectedVersion: string; rows: [string, string][] }): Promise<IpcResult<ReagentComparisonView>>;
-  removeReagentComparison(input: { id: string; expectedVersion: string }): Promise<IpcResult<{ id: string }>>;
+  closeReagentComparison(input: { id: string; expectedVersion: string }): Promise<IpcResult<ReagentComparisonView>>;
+  removeReagentComparison(input: { id: string; expectedVersion: string; reason: string }): Promise<IpcResult<ReagentComparisonView>>;
   /** "Chọn nhanh" người thực hiện/loại mẫu — 1 danh sách CHUNG cho toàn app
    * (không gắn theo phép so sánh), lưu ở `app_meta`. */
   listReagentQuickValues(input: { type: 'operator' | 'sampleType' }): Promise<IpcResult<string[]>>;

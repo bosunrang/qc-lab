@@ -49,7 +49,7 @@ export function EqaAnnualModal({ scope, onClose }: { scope: EqaReportScope; onCl
   }
   return <Modal title={`Tổng kết ngoại kiểm năm ${year}`} size="xl" busy={busy} onClose={onClose} footer={<>
     <button type="button" className="btn ghost" disabled={busy} onClick={onClose}>Đóng</button>
-    <button type="button" className="btn" disabled={!model || busy || !!view.error} onClick={() => void print()}><PrintIcon />In / PDF</button>
+    <button type="button" className="btn" disabled={!model || busy || !!view.error} onClick={() => void print()}><PrintIcon />In PDF</button>
   </>}>
     {view.error ? <EmptyState title="Không tải được tổng kết năm" action={<button className="btn ghost" onClick={view.retry}>Thử lại</button>}>{view.error}</EmptyState>
       : !model ? <EmptyState title={model === null ? 'Chưa có kết quả trong năm đã chọn' : 'Đang tổng hợp số liệu cả năm…'} />

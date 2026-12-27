@@ -91,7 +91,7 @@ export function EqaScheduleModal({ row, initialDueDate = '', initialYear, onClos
       year, round: String(fd.get('round') || ''),
       receiveDate, runDate, dueDate, sampleType, instrumentIds: [...machineIds],
       assignee: assignee.name, assigneeId: assignee.id, note: String(fd.get('note') || ''),
-    }, row?.id);
+    }, row);
     if (!result.ok) {
       await reportFormError(isNew && result.error.code === 'missing-program' ? formError(result.error.message, 'programName') : formErrorFrom(result.error, {
         ...FIELD_ERRORS, 'receive-after-run': runDate ? 'runDate' : 'dueDate',

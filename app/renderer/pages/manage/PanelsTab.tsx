@@ -90,7 +90,7 @@ export function PanelsTab({ onGoTests, onGoInstruments }: { onGoTests?: () => vo
         <TableTitle>Panel QC</TableTitle>
         <input className="search-input" value={list.search.value} onChange={event => { list.search.onChange(event); setShownTestId({}); }}
           placeholder="Tìm panel QC, máy hoặc xét nghiệm…" aria-label="Tìm Panel QC" />
-        <button className="btn teal" onClick={openNew}>＋ Thêm Panel QC</button>
+        <button className="btn teal" onClick={openNew}>+ Thêm Panel QC</button>
       </div>
       <div ref={list.scrollRef} className="panel rcfg-list">
         {!panels.length ? <EmptyState title="Chưa có Panel QC">Tạo Panel QC sau khi đã có máy và xét nghiệm để bắt đầu thiết lập lô QC.</EmptyState>

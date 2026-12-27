@@ -4,7 +4,10 @@
 // renderer) vì cần hàm thuần của domain và để test chạy trên bản đã build.
 import type { NceDecisionRow, NceDossierView, NceRecordRow, NceRevisionRow, NceRunKeyView, QcPointView } from '../../../shared/qc-api';
 import { compareQcRunKey, qcRunKey } from '../sort-order';
-import { NCE_DECISION_LABEL, NCE_EFFECTIVENESS_RESULT_LABEL, NCE_PATIENT_OUTCOME_LABEL } from './labels';
+import {
+  NCE_CONTROL_LABEL, NCE_DECISION_LABEL, NCE_EFFECTIVENESS_RESULT_LABEL, NCE_MEAN_RESET_LABEL,
+  NCE_PATIENT_OUTCOME_LABEL, NCE_TECHNICAL_ERROR_LABEL, NCE_TECHNICAL_SIGNAL_LABEL,
+} from './labels';
 import { runLabel } from './format';
 
 /** Chỉ rút gọn mã tự sinh khớp ngày đang hiển thị. Giữ nguyên mã từ máy và mã nhập tay. */
@@ -32,7 +35,7 @@ export function filterNceRecords(records: readonly NceRecordRow[], filter: NceLi
     case 'active': return records.filter((r) => ACTIVE.has(r.status));
     case 'mine': return records.filter((r) => ACTIVE.has(r.status) && (r.owner_user_id === userId || r.reported_by_user_id === userId));
     case 'approve': return records.filter((r) => r.status === 'pending_approval');
-    case 'overdue': return records.filter((r) => ACTIVE.has(r.status) && (r.overdue_days > 0 || r.overdue_actions > 0));
+    case 'overdue': return records.filter((r) => ACTIVE.has(r.status) && (r.overdue_days > 0 || r.overdue_actions > 0 || (r.overdue_review_days ?? 0) > 0));
     case 'closed': return records.filter((r) => r.status === 'closed' || r.status === 'cancelled');
     default: return [...records];
   }
@@ -109,7 +112,43 @@ function parse(json: string): Record<string, unknown> {
   try { const value = JSON.parse(json || '{}'); return value && typeof value === 'object' ? value as Record<string, unknown> : {}; } catch { return {}; }
 }
 
-export interface NceHistoryItem { at: string; actor: string; title: string; detail: string; kind: 'decision' | 'revision' }
+export interface NceHistoryItem {
+  at: string; actor: string; title: string; detail: string; kind: 'decision' | 'revision';
+  fields?: [string, string][];
+}
+
+// Đối chiếu nguyên bản lưu trong từng quyết định, không lấy số liệu hiện tại.
+const TECHNICAL_FIELDS: readonly [string, string, Readonly<Record<string, string>>?][] = [
+  ['controlStatus', 'Tình trạng kiểm soát', NCE_CONTROL_LABEL], ['technicalConclusion', 'Kết luận kỹ thuật'],
+  ['errorNature', 'Bản chất sai số', NCE_TECHNICAL_ERROR_LABEL], ['classificationReason', 'Căn cứ phân loại'],
+  ['verificationMethod', 'Phương pháp xác minh'], ['correctiveEvidence', 'Xử lý và bằng chứng'],
+  ['metricMode', 'Đánh giá định lượng', { calculated: 'Tính ngưỡng TEa / Bias / SD', not_applicable: 'Không áp dụng' }],
+  ['metricReason', 'Lý do không áp dụng'], ['unit', 'Đơn vị'], ['tea', 'TEa / APS'], ['teaSource', 'Nguồn TEa / APS và phiên bản'],
+  ['stableBias', 'Bias ổn định trước sự cố'], ['incidentBias', 'Bias lúc sự cố'], ['postCorrectionBias', 'Bias sau khắc phục'],
+  ['biasSource', 'Nguồn Bias'], ['sd', 'SD nội bộ'], ['sdSource', 'Nguồn và khoảng dữ liệu SD'],
+  ['sampleCount', 'Cỡ dữ liệu xác minh'], ['observedDispersion', 'Độ phân tán quan sát'],
+  ['dispersionMode', 'Cách lấy dữ liệu xác minh', { automatic: 'Tự động', verification: 'Nhóm QC xác minh', external: 'Nguồn khác' }],
+  ['dispersionSource', 'Nguồn dữ liệu xác minh'], ['evidencePointIds', 'Mã điểm QC làm căn cứ'],
+  ['deltaSeCrit', 'ΔSE giới hạn'], ['deltaReCrit', 'ΔRE giới hạn'], ['seObs', 'SE quan sát'], ['reObs', 'RE quan sát'],
+  ['technicalSignal', 'Tín hiệu kỹ thuật', NCE_TECHNICAL_SIGNAL_LABEL],
+  ['meanResetDecision', 'Quyết định về Mean/SD', NCE_MEAN_RESET_LABEL], ['meanResetReason', 'Lý do về Mean/SD'],
+  ['meanResetEvidence', 'Bằng chứng về Mean/SD'],
+];
+
+function technicalVersion(value: Record<string, unknown>, previous?: Record<string, unknown>) {
+  const fields: [string, string][] = [];
+  for (const [key, label, labels] of TECHNICAL_FIELDS) {
+    const display = (raw: unknown) => {
+      const text = Array.isArray(raw) ? raw.join(', ') : String(raw ?? '').trim();
+      return labels?.[text] ?? text;
+    };
+    const before = display(previous?.[key]), after = display(value[key]);
+    if (!before && !after) continue;
+    fields.push([label, previous && before !== after ? `${before || '—'} → ${after || '—'}` : after]);
+  }
+  const detail = String(value.technicalConclusion || value.verificationMethod || 'Chưa ghi kết luận kỹ thuật.');
+  return { detail, fields };
+}
 
 const FIELD_LABEL: Readonly<Record<string, string>> = {
   description: 'mô tả', correction: 'xử lý tức thời', holdResults: 'giữ kết quả', phase: 'giai đoạn', ownerUserId: 'người phụ trách', dueDate: 'hạn',
@@ -123,20 +162,42 @@ function decisionDetail(row: NceDecisionRow): string {
   const p = parse(row.payload_json);
   switch (row.type) {
     case 'patient_impact': return NCE_PATIENT_OUTCOME_LABEL[String(p.outcome)] ?? String(p.outcome ?? '');
-    case 'effectiveness': return `${NCE_EFFECTIVENESS_RESULT_LABEL[String(p.result)] ?? p.result} · ${String(p.evidence ?? '')}`;
+    case 'effectiveness': return [NCE_EFFECTIVENESS_RESULT_LABEL[String(p.result)] ?? p.result, p.evidence, p.qcReason].filter(Boolean).join(' · ');
     case 'release': {
       const rerun = p.rerun as { date?: string; runId?: string } | null;
-      return [rerun?.date ? `rerun ${nceRunLabel({ date: rerun.date, runId: rerun.runId ?? '' })}` : p.notApplicable ? 'không phải dừng dịch vụ' : '', String(p.reason ?? '')].filter(Boolean).join(' · ');
+      return [rerun?.date ? `Chạy lại QC ${nceRunLabel({ date: rerun.date, runId: rerun.runId ?? '' })}` : p.notApplicable ? 'không phải dừng dịch vụ' : '', String(p.reason ?? ''),
+        Array.isArray(p.instrumentEvidence) ? instrumentEvidenceText(p.instrumentEvidence) : '',
+        p.cutReason ? `Đối chiếu thay đổi kết luận QC: ${p.cutReason}` : ''].filter(Boolean).join(' · ');
     }
     case 'return': return String(p.note ?? '');
     case 'cancel': return String(p.reason ?? '');
-    case 'approve': return [p.usedException ? `ngoại lệ phân tách theo ${p.sopRef}` : '', String(p.note ?? '')].filter(Boolean).join(' · ');
+    case 'approve': return [p.usedException ? `ngoại lệ phân tách theo ${p.sopRef}` : '', Array.isArray(p.conflicts) ? p.conflicts.join(', ') : '', String(p.note ?? '')].filter(Boolean).join(' · ');
     default: return '';
   }
 }
 
+function instrumentEvidenceText(snapshots: { date: string; runId: string; testName?: string }[]): string {
+  if (!snapshots.length) return 'Đã xác nhận không ảnh hưởng phép đo';
+  return snapshots.map(s => [s.testName, nceRunLabel(s)].filter(Boolean).join(' · ')).join(', ');
+}
+
 function revisionDetail(row: NceRevisionRow): string {
   const changes = parse(row.changes_json);
+  if (Array.isArray(changes.instrumentEvidence)) {
+    const current = changes.instrumentEvidence[1];
+    return ['Xác nhận lại phạm vi thiết bị', instrumentEvidenceText(current?.snapshots ?? []), current?.reason].filter(Boolean).join(' · ');
+  }
+  if (Array.isArray(changes.serviceSuspension)) return `Tạm dừng hoạt động sau xác minh kỹ thuật · ${changes.serviceSuspension[1]?.reason ?? ''}`;
+  if (Array.isArray(changes.repeatCorrection) && changes.repeatCorrection[1]?.date) {
+    const correction = changes.repeatCorrection[1];
+    return `Đính chính lần QC nhập nhầm · ${nceRunLabel(correction)} · ${correction.reason}`;
+  }
+  if (Array.isArray(changes.triggerEvidence) || Array.isArray(changes.rerunEvidence)) {
+    const trigger = Array.isArray(changes.triggerEvidence);
+    const snapshots = (trigger ? changes.triggerEvidence : changes.rerunEvidence) as { points?: { level: number; lot: string; val: number; voided: boolean; inScope?: boolean }[] }[];
+    const levels = snapshots.map(s => s?.points?.filter(p => !p.voided && p.inScope !== false).map(p => `M${p.level} lô ${p.lot} (${p.val})`).join(', ') || '—');
+    return [trigger ? 'Bổ sung mức vào lần khởi đầu' : 'Xác nhận lại bằng chứng QC', levels.join(' → '), Array.isArray(changes.rerunReason) ? changes.rerunReason[1] : ''].filter(Boolean).join(' · ');
+  }
   if (Array.isArray(changes.detectedAt) && typeof changes.detectedAt[0] === 'string' && typeof changes.detectedAt[1] === 'string') {
     const dates = changes.detectedAt as string[];
     const reason = Array.isArray(changes.dateCorrectionReason) ? changes.dateCorrectionReason[1] : '';
@@ -144,6 +205,14 @@ function revisionDetail(row: NceRevisionRow): string {
   }
   return Object.keys(changes).map((key) => {
     if (key === 'ownerName' && Array.isArray(changes.ownerName)) return `bàn giao hồ sơ ${changes.ownerName.join(' → ')}`;
+    if (key.startsWith('action:') && key.endsWith(':amend') && Array.isArray(changes[key])) {
+      const [before, after] = changes[key] as [{ description: string; doneAt: string; evidence: string; doneByName: string },
+        { completion: { doneAt: string; evidence: string } | null; reason: string }];
+      const next = after?.completion;
+      return [next ? 'Đính chính hoàn thành hành động' : 'Mở lại hành động', before?.description,
+        `${before?.doneByName || '—'} · ${before?.doneAt} · ${before?.evidence}`,
+        next && `→ ${next.doneAt} · ${next.evidence}`, after?.reason].filter(Boolean).join(' · ');
+    }
     if (key.startsWith('action:') && Array.isArray(changes[key])) {
       const [prior, next] = changes[key] as { ownerUserId?: string; ownerName?: string }[];
       if (prior?.ownerUserId && next?.ownerUserId && prior.ownerUserId !== next.ownerUserId) {
@@ -152,17 +221,65 @@ function revisionDetail(row: NceRevisionRow): string {
     }
     if (key === 'supplements') return `bổ sung bằng chứng cho hồ sơ ${String(changes[key])}`;
     if (key === 'confirmContainment') return 'xác nhận lại phạm vi kiểm soát sau khi cho hoạt động trở lại';
+    if (key === 'confirmChecklist') return ['xác nhận lại kiểm tra nhanh', Array.isArray(changes[key]) ? changes[key][1] : ''].filter(Boolean).join(' · ');
+    if (key === 'confirmCapaCorrection') return ['đính chính việc mở nhầm CAPA', Array.isArray(changes[key]) ? changes[key][1] : ''].filter(Boolean).join(' · ');
+    if (key === 'technicalDraft') return 'cập nhật bản nháp xác minh kỹ thuật';
     if (key === 'legacy') return 'chuyển từ hồ sơ phiên bản cũ';
     if (key.startsWith('action:')) return key.endsWith(':done') ? 'hoàn thành hành động' : key.endsWith(':cancel') ? 'huỷ hành động' : Array.isArray(changes[key]) && (changes[key] as unknown[])[0] === null ? 'thêm hành động' : 'sửa hành động';
     return `sửa ${FIELD_LABEL[key] ?? key}`;
   }).join(', ');
 }
 
+/** Phân biệt người hoàn thành ban đầu với người đính chính dữ liệu đang hiển thị. */
+export function actionCompletionCorrections(revisions: readonly NceRevisionRow[]) {
+  const latest = new Map<string, NceRevisionRow>();
+  for (const revision of revisions) {
+    for (const [key, pair] of Object.entries(parse(revision.changes_json))) {
+      if (!key.startsWith('action:') || !Array.isArray(pair)) continue;
+      if (key.endsWith(':done')) latest.delete(key.slice(7, -5));
+      if (key.endsWith(':amend')) {
+        const id = key.slice(7, -6);
+        if (pair[1]?.completion) latest.set(id, revision);
+        else latest.delete(id);
+      }
+    }
+  }
+  return latest;
+}
+
 /** Lịch sử hồ sơ: quyết định và lần sửa nội dung, mới nhất lên trước. */
 export function nceHistory(dossier: Pick<NceDossierView, 'decisions' | 'revisions'>): NceHistoryItem[] {
+  let priorAssessment: Record<string, unknown> | undefined;
+  let version = 0;
+  const impacts = new Map<string, number>();
   return [
-    ...dossier.decisions.map((row): NceHistoryItem => ({ at: row.decided_at, actor: row.actor_name, title: NCE_DECISION_LABEL[row.type] ?? row.type, detail: decisionDetail(row), kind: 'decision' })),
-    ...dossier.revisions.map((row): NceHistoryItem => ({ at: row.at, actor: row.actor_name, title: 'Cập nhật hồ sơ', detail: revisionDetail(row), kind: 'revision' })),
+    ...dossier.decisions.map((row): NceHistoryItem => {
+      const entry = { at: row.decided_at, actor: row.actor_name, title: NCE_DECISION_LABEL[row.type] ?? row.type, kind: 'decision' as const };
+      if (row.type === 'technical_assessment') {
+        const value = parse(row.payload_json);
+        const snapshot = technicalVersion(value, priorAssessment);
+        priorAssessment = value;
+        return { ...entry, title: `${entry.title} · Bản chính thức ${++version}`, ...snapshot };
+      }
+      if (row.type === 'patient_impact') {
+        const value = parse(row.payload_json);
+        const original = impacts.get(String(value.correctsDecisionId));
+        impacts.set(row.id, impacts.size + 1);
+        const correction = original ? `Đính chính quyết định #${original} · ${value.correctionReason}` : '';
+        return { ...entry, detail: [`#${impacts.size}`, decisionDetail(row), value.reviewBasis, correction].filter(Boolean).join(' · ') };
+      }
+      return { ...entry, detail: decisionDetail(row) };
+    }),
+    ...dossier.revisions.map((row): NceHistoryItem => {
+      const entry = { at: row.at, actor: row.actor_name, kind: 'revision' as const };
+      const pair = parse(row.changes_json).technicalDraft;
+      if (Array.isArray(pair) && pair.length === 2) {
+        const [before, after] = pair;
+        const title = !after ? 'Kết thúc bản nháp xác minh kỹ thuật' : before ? 'Cập nhật bản nháp xác minh kỹ thuật' : 'Lưu nháp xác minh kỹ thuật';
+        return { ...entry, title, ...technicalVersion(after ?? before ?? {}, after && before || undefined) };
+      }
+      return { ...entry, title: 'Cập nhật hồ sơ', detail: revisionDetail(row) };
+    }),
   ].sort((a, b) => b.at.localeCompare(a.at));
 }
 

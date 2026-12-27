@@ -422,7 +422,7 @@
   --panel-shadow:var(--shadow-panel);
   /* Cụm logo và header trang dùng chung mốc chiều cao để thẳng viền dưới.
      Các khung bám khi cuộn cũng lấy mốc này. */
-  --page-header-h:80px;
+  --page-header-h:72px;
 
 
   /* Thang tiêu đề — MỖI CẤP CẤU TRÚC MỘT CỠ, không tuỳ trang.

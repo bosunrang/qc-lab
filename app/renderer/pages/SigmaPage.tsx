@@ -77,6 +77,7 @@ export function SigmaPage() {
   const [historyMonthFilter, setHistoryMonthFilter] = useState('');
   const [historyYearFilter, setHistoryYearFilter] = useState('');
   const periodWorkspaceRef = useRef<HTMLDivElement>(null);
+  const [historyCollapsed, setHistoryCollapsed] = useState(false);
   const periodHistoryRef = useRef<HTMLDivElement>(null);
   const [storedHistoryWidth, setHistoryWidth] = useStoredWidth('qclab.sigmaPeriodHistoryWidth', 208);
   const historyWidth = Math.max(HISTORY_MIN_WIDTH, Math.min(HISTORY_MAX_WIDTH, storedHistoryWidth ?? 208));
@@ -139,7 +140,7 @@ export function SigmaPage() {
     return test ? resolveSigmaTea(test, teaRefs, teaSource, targetMeanForLevel(levelNumber), levelNumber).value : null;
   };
 
-  async function saveTeaConfig(patch: TeaConfigPatch) {
+  async function saveTeaConfig(patch: TeaConfigPatch, version = test?.tea_version) {
     if (!test || teaSaving) return;
     if (stale) { setTeaReset(n => n + 1); await errorDialog(staleView.error.message); return; }
     setTeaSaving(true);
@@ -147,7 +148,7 @@ export function SigmaPage() {
       const nextSource = patch.source ?? teaSource;
       const resolved = resolveSigmaTea(test, teaRefs, nextSource, sourceTargetMean);
       const result = await saveTeaConfigStore({
-        testId: test.id, source: nextSource,
+        testId: test.id, source: patch.source, expectedVersion: version ?? '',
         // EFLM do người dùng nhập; catalog/hồ sơ Lab không được tái dùng số
         // TEa của nguồn khác khi đổi nguồn.
         tea: patch.tea === undefined ? (nextSource === 'eflm' ? undefined : (resolved.value ?? 0)) : (patch.tea === '' ? 0 : Number(patch.tea)),
@@ -157,6 +158,7 @@ export function SigmaPage() {
       });
       if (!result.ok) {
         setTeaReset(n => n + 1);
+        if (result.error.code === 'stale') await loadTests();
         await errorDialog(result.error.message);
         return;
       }
@@ -182,6 +184,7 @@ export function SigmaPage() {
   );
   const displayPeriod = filteredPeriods.find((period) => period.id === selectedPeriodId)
     ?? filteredPeriods[filteredPeriods.length - 1];
+  const hideHistory = historyCollapsed && !!displayPeriod;
   const displayed = useRef(displayPeriod);
   const [beginEdit] = useState(createSigmaEditQueue);
   displayed.current = displayPeriod;
@@ -310,7 +313,7 @@ export function SigmaPage() {
   }
 
   const header = <>
-    <PageHeader title="Six Sigma & Sai số" subtitle="Đánh giá hiệu năng phương pháp theo TEa, CV IQC và Bias EQA/EQC" />
+    <PageHeader title="Six Sigma & Sai số" />
     {catalog.state === 'ready' && <RefreshNotice error={catalog.error} what="danh mục Six Sigma" onRetry={catalog.retry} />}
     {ready && loadedTestId === testId && <RefreshNotice error={loadError} what="dữ liệu Sigma và mức QC" onRetry={() => loadPeriods(testId)} />}
   </>;
@@ -393,7 +396,13 @@ export function SigmaPage() {
         <div className="panel">
           <div className="sg-data-head">
             <h2 className="panel-title">Số liệu theo kỳ</h2>
-            {writable && periods.length > 0 && operationalLevels.length > 0 && <div className="sg-data-head-actions"><button className="btn teal sm" onClick={() => setAddPeriodOpen(true)}>+ Thêm kỳ</button></div>}
+            {periods.length > 0 && <div className="sg-data-head-actions">
+              {displayPeriod && <button type="button" className="btn ghost" aria-expanded={!hideHistory}
+                aria-controls="sg-period-history" onClick={() => setHistoryCollapsed(value => !value)}>
+                {hideHistory ? 'Hiện lịch sử kỳ' : 'Ẩn lịch sử kỳ'}
+              </button>}
+              {writable && operationalLevels.length > 0 && <button className="btn teal" onClick={() => setAddPeriodOpen(true)}>+ Thêm kỳ</button>}
+            </div>}
           </div>
           {operationalLevels.length === 0 && (
             <div className="alert warn sg-historical-level-note">
@@ -402,8 +411,8 @@ export function SigmaPage() {
             </div>
           )}
           {periods.length > 0 ? <div ref={periodWorkspaceRef} className="sg-period-workspace"
-            style={{ gridTemplateColumns: `clamp(${HISTORY_MIN_WIDTH}px,${historyWidth}px,45%) var(--space-2) minmax(0,1fr)` }}>
-            <div ref={periodHistoryRef} className="sg-period-history" role="navigation" aria-label="Lịch sử kỳ Sigma">
+            style={{ gridTemplateColumns: hideHistory ? 'minmax(0,1fr)' : `clamp(${HISTORY_MIN_WIDTH}px,${historyWidth}px,45%) var(--space-2) minmax(0,1fr)` }}>
+            <div ref={periodHistoryRef} id="sg-period-history" hidden={hideHistory} className="sg-period-history" role="navigation" aria-label="Lịch sử kỳ Sigma">
               <div className="sg-period-history-filter">
                 <select value={historyMonthFilter} onChange={(event) => setHistoryMonthFilter(event.target.value)} aria-label="Lọc lịch sử theo kỳ" title="Lọc theo kỳ">
                   <option value="">Tất cả</option>
@@ -426,8 +435,8 @@ export function SigmaPage() {
                 })}
               </div>
             </div>
-            <ResizeHandle targetRef={periodHistoryRef} label="Độ rộng danh sách kỳ Sigma"
-              value={historyWidth} min={HISTORY_MIN_WIDTH} max={HISTORY_MAX_WIDTH} maxNow={historyMaxNow} onResize={resizeHistory} />
+            {!hideHistory && <ResizeHandle targetRef={periodHistoryRef} label="Độ rộng danh sách kỳ Sigma"
+              value={historyWidth} min={HISTORY_MIN_WIDTH} max={HISTORY_MAX_WIDTH} maxNow={historyMaxNow} onResize={resizeHistory} />}
             {displayPeriod ? <section className="sg-period-workbench" key={displayPeriod.id} aria-label={`Chi tiết kỳ ${vnPeriod(displayPeriod.period)}`}>
               <div className="sg-level-matrix-wrap">
                 <div className="sg-level-matrix" role="table" aria-label={`Dữ liệu Sigma kỳ ${vnPeriod(displayPeriod.period)}`}>
@@ -463,8 +472,8 @@ export function SigmaPage() {
                 </div>
               </div>
               <div className="sg-period-workbench-foot">
-                <button className="btn ghost sm" title={`Xuất Excel riêng kỳ ${vnPeriod(displayPeriod.period)}`} disabled={stale} onClick={() => exportPeriod(displayPeriod)}><SpreadsheetIcon />Excel kỳ này</button>
-                <button className="btn ghost sm" title={`Tạo bản in PDF riêng kỳ ${vnPeriod(displayPeriod.period)}`} disabled={stale} onClick={() => printPeriod(displayPeriod)}><PrintIcon />PDF kỳ này</button>
+                <button className="btn teal" title={`Tạo bản in PDF riêng kỳ ${vnPeriod(displayPeriod.period)}`} disabled={stale} onClick={() => printPeriod(displayPeriod)}><PrintIcon />PDF kỳ này</button>
+                <button className="btn ghost" title={`Xuất Excel riêng kỳ ${vnPeriod(displayPeriod.period)}`} disabled={stale} onClick={() => exportPeriod(displayPeriod)}><SpreadsheetIcon />Excel kỳ này</button>
                 {admin && <RowActionButton kind="delete" label={`Xoá kỳ ${vnPeriod(displayPeriod.period)}`} onClick={() => removePeriodRow(displayPeriod)} />}
               </div>
             </section> : <EmptyState size="compact" title="Không có kỳ phù hợp"
@@ -482,8 +491,8 @@ export function SigmaPage() {
           </EmptyState>}
           {periods.length > 0 && (
             <div className="sg-data-foot">
-              <button className="btn teal" title="Xuất báo cáo Excel tổng hợp để so sánh Sigma giữa các kỳ" disabled={stale} onClick={exportAllPeriods}><SpreadsheetIcon />Excel tổng hợp các kỳ</button>
               <button className="btn teal" title="Tạo bản in PDF tổng hợp để so sánh Sigma giữa các kỳ" disabled={stale} onClick={printAllPeriods}><PrintIcon />PDF tổng hợp các kỳ</button>
+              <button className="btn ghost" title="Xuất báo cáo Excel tổng hợp để so sánh Sigma giữa các kỳ" disabled={stale} onClick={exportAllPeriods}><SpreadsheetIcon />Excel tổng hợp các kỳ</button>
             </div>
           )}
         </div>

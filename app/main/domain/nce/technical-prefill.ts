@@ -4,8 +4,7 @@
 // SD, độ phân tán và cỡ mẫu, trong khi chính app đang dùng các số đó để đánh
 // giá Westgard và Sigma.
 //
-// Chỉ là GỢI Ý điền sẵn vào form: người dùng vẫn xem lại, sửa và bấm ghi; cổng
-// `validateNceTechnicalAssessment()` không đổi. Mọi đại lượng dùng đơn vị %
+// Khi ghi tự động, đối chiếu lại số điểm và độ phân tán. Các đại lượng dùng đơn vị %
 // so với Mean đích (Bias% = (giá trị − Mean)/Mean × 100, SD tính thành CV%),
 // để TEa%, Bias% và CV% cùng đơn vị như công thức ΔSEcrit, SEobs, ΔREcrit.
 //
@@ -17,9 +16,10 @@
 //   lần khởi đầu.
 // - SD: CV% quan sát của giai đoạn ổn định khi đủ 20 điểm (CLSI C24); thiếu
 //   thì dùng CV% của Mean/SD đích lúc sự cố và ghi rõ nguồn.
-// - Độ phân tán quan sát: SD của Bias% các điểm sự cố khi có ≥ 2 điểm; một
-//   điểm thì |Bias lúc sự cố − Bias ổn định|.
+// - Cỡ mẫu và SD mẫu của Bias% dùng cùng nhóm điểm sự cố, tối thiểu hai điểm.
 import type { NceTechnicalPrefillView } from '../../../shared/qc-api';
+import { sha256Hex } from '../sha256';
+import { viDate } from '../local-date';
 
 export type { NceTechnicalPrefillView };
 
@@ -27,11 +27,9 @@ export const STABLE_POINTS = 20;
 
 export interface PrefillPoint { val: number; mean: number | null; sd: number | null }
 
-const round = (value: number, digits = 3) => Number(value.toFixed(digits));
-
-function biasPercent(point: PrefillPoint): number | null {
+export function biasPercent(point: PrefillPoint): number | null {
   if (point.mean == null || !Number.isFinite(point.mean) || point.mean === 0 || !Number.isFinite(point.val)) return null;
-  return (point.val - point.mean) / Math.abs(point.mean) * 100;
+  return (point.val - point.mean) * 100 / Math.abs(point.mean);
 }
 
 function average(values: readonly number[]): number | null {
@@ -42,6 +40,24 @@ function sampleSd(values: readonly number[]): number | null {
   if (values.length < 2) return null;
   const mean = average(values)!;
   return Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (values.length - 1));
+}
+
+/** Tính lại trên máy chính khi ghi và kiểm duyệt. Chỉ dùng nhóm xác minh
+ * cho độ phân tán, không thay Bias của chuỗi gây sự cố. */
+export function verificationGroup(p: NceTechnicalPrefillView | null, from?: string, to?: string) {
+  if (!p?.verificationPoints || p.triggerVoided || p.sampleCount != null) return null;
+  const first = p.verificationPoints.findIndex(point => point.id === from);
+  const last = p.verificationPoints.findIndex(point => point.id === to);
+  if (first < 0 || last <= first) return null;
+  const points = p.verificationPoints.slice(first, last + 1);
+  const sd = sampleSd(points.map(point => point.bias));
+  if (sd == null || !Number.isFinite(sd)) return null;
+  const label = (v: typeof points[number]) => `${viDate(v.date)} lần ${v.runId || '—'}`;
+  const end = points.at(-1)!;
+  return { sampleCount: points.length, observedDispersion: sd, ids: points.map(v => v.id),
+    verificationFrom: points[0].id, verificationTo: end.id,
+    verificationEnd: { date: end.date, runId: end.runId }, verificationKey: sha256Hex(JSON.stringify(points)),
+    dispersionSource: `QC xác minh · M${p.level} · Lô ${p.lot} · ${label(points[0])} đến ${label(end)} · SD của Bias% từ ${points.length} điểm` };
 }
 
 export function computeTechnicalPrefill(input: {
@@ -69,26 +85,27 @@ export function computeTechnicalPrefill(input: {
   } else if (input.target.mean != null && input.target.sd != null && input.target.mean !== 0 && input.target.sd > 0) {
     sd = input.target.sd / Math.abs(input.target.mean) * 100;
     sdSource = `CV% của Mean/SD đích mức ${input.level}, lô ${input.lot} (Mean ${input.target.mean}, SD ${input.target.sd})`;
-    notes.push(`Chưa đủ ${STABLE_POINTS} điểm ổn định trước sự cố (có ${stableBiases.length}) nên SD lấy theo Mean/SD đích.`);
+    notes.push(stableBiases.length < STABLE_POINTS
+      ? `Chưa đủ ${STABLE_POINTS} điểm QC ổn định, đang dùng SD đích.`
+      : 'SD quan sát bằng 0, đang dùng SD đích.');
   } else {
     notes.push('Chưa có Mean/SD đích hợp lệ để tính SD.');
   }
 
   const incidentSd = sampleSd(incidentBiases);
-  const observedDispersion = incidentSd != null ? incidentSd
-    : incidentBias != null && stableBias != null ? Math.abs(incidentBias - stableBias) : null;
-  if (stableBias == null) notes.push('Chưa có điểm được chấp nhận trước sự cố để tính Bias ổn định.');
-  if (input.tea == null) notes.push('Xét nghiệm chưa có TEa vận hành (Bảng TEa tham chiếu hoặc nguồn TEa ở Six Sigma).');
+  if (incidentSd == null) notes.push(`Có ${incidentBiases.length} điểm QC hợp lệ trong chuỗi sự cố. Cần ít nhất 2 điểm để tính độ phân tán.`);
+  if (stableBias == null) notes.push('Chưa có dữ liệu tính Bias ổn định.');
+  if (input.tea == null) notes.push('Chưa thiết lập TEa vận hành.');
 
   return {
     level: input.level, lot: input.lot, unit: '%',
     tea: input.tea, teaSource: input.tea == null ? '' : input.teaSource,
-    stableBias: stableBias == null ? null : round(stableBias),
-    incidentBias: incidentBias == null ? null : round(incidentBias),
-    sd: sd == null ? null : round(sd),
+    // Giá trị điền sẵn cũng là đầu vào tính ngưỡng, chỉ rút gọn khi hiển thị.
+    stableBias, incidentBias, sd,
     sdSource,
-    observedDispersion: observedDispersion == null ? null : round(observedDispersion),
-    sampleCount: stableBiases.length >= 2 ? stableBiases.length : null,
+    observedDispersion: incidentSd,
+    sampleCount: incidentSd == null ? null : incidentBiases.length,
+    stableCount: stableBiases.length,
     incidentCount: incidentBiases.length,
     notes,
   };

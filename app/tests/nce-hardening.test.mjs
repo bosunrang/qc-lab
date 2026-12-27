@@ -284,7 +284,7 @@ test('NCE-H11: quyết định ảnh hưởng ghi trước lần rerun muộn h�
   assert.equal(preview.ok, true, 'QC của lần chạy vẫn đạt');
   assert.deepEqual(preview.impact_problems.map((p) => p.code), ['patient-impact-end']);
   const release = () => nce.releaseNce({ data: { ...ref(view), release: { rerun: later, reason: 'QC xác minh sau xử lý đạt' } } }, admin);
-  assert.match(release().error.message, /chưa tới lần rerun/);
+  assert.match(release().error.message, /chưa tới lần chạy lại QC/);
   view = must(nce.recordNcePatientImpact({ data: { ...ref(view), impact } }, admin), 'ghi lại tới lần 09-04');
   assert.equal(must(release(), 'cho chạy lại').record.status, 'released');
 });

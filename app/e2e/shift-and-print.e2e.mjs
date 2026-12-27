@@ -1,3 +1,4 @@
+import { openComparison } from './reagent-helpers.mjs';
 import assert from 'node:assert/strict';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -103,7 +104,7 @@ test('kỹ thuật viên in PDF Westgard và so sánh hoá chất khi không có
         dialog.showSaveDialog = async () => ({canceled:false,filePath});
       },output);
       await openPage(page,label);
-      if (name === 'reagent') await page.locator('#rcSel').selectOption(comparison);
+      if (name === 'reagent') await openComparison(page, comparison);
       await page.getByRole('button',{name:'In PDF',exact:true}).click();
       let size = 0;
       for (let i=0; i<100 && size<1000; i++) {

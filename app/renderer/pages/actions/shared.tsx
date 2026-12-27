@@ -135,7 +135,7 @@ export function runPoints(run: NceRunRow): SnapshotPoint[] {
   } catch { return []; }
 }
 
-export const RUN_ROLE_LABEL: Record<NceRunRow['role'], string> = { trigger: 'Lần chạy khởi đầu', repeat_reject: 'Bị loại thêm', rerun: 'Lần chạy rerun / xác minh' };
+export const RUN_ROLE_LABEL: Record<NceRunRow['role'], string> = { trigger: 'Lần chạy khởi đầu', repeat_reject: 'Bị loại thêm', rerun: 'Lần chạy lại để xác minh' };
 
 /** Nạp một hồ sơ và gửi lệnh ghi kèm `row_version` đang xem. Ghi thành công
  * thì dùng ngay hồ sơ main trả về; lệch phiên bản (`stale`) thì báo và cho

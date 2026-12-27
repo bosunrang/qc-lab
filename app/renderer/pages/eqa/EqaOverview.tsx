@@ -70,6 +70,11 @@ export function EqaOverview({ onOpen, onOpenSchedule, onOpenTest }: {
   function changeRoundFilter(key: 'roundFilter' | 'roundMachine' | 'roundCancelled', value: string) {
     setParams((current) => {
       const next = new URLSearchParams(current);
+      // Chọn đợt ngay sau khi bật ô xem đợt huỷ có thể xảy ra trước khi
+      // bộ định tuyến trả về URL mới. Ghi cùng trạng thái đang hiện trên bảng.
+      if (key !== 'roundCancelled') {
+        if (showCancelled) next.set('roundCancelled', '1'); else next.delete('roundCancelled');
+      }
       if (value) next.set(key, value); else next.delete(key);
       // Khi ẩn các đợt đã huỷ, không giữ một đợt đã huỷ trong bộ lọc ẩn.
       if (key === 'roundCancelled' && !value && rounds.some((round) => round.id === next.get('roundFilter') && round.status === 'cancelled')) next.delete('roundFilter');
@@ -141,7 +146,7 @@ export function EqaOverview({ onOpen, onOpenSchedule, onOpenTest }: {
           : attentionView.data === undefined ? <EmptyState size="compact" title="Đang tải tín hiệu chuỗi…" />
           : !scopedAttention.length ? <EmptyState size="compact" title="Không có tín hiệu ở đợt mới nhất của phạm vi này">Đánh giá trên lịch sử cùng chương trình của máy đang chọn.</EmptyState>
           : <>
-            <p className="eqa-note">Tín hiệu của đợt mới nhất trong phạm vi, đánh giá trên lịch sử cùng chương trình. Chưa phải kết luận nguyên nhân hay trạng thái xử lý.</p>
+            <p className="eqa-note">Đánh giá đợt mới nhất theo lịch sử cùng chương trình. Chưa kết luận nguyên nhân hoặc tình trạng xử lý.</p>
             <div className="eqa-table-wrap"><table className="eqa-table"><thead><tr><th>Xét nghiệm</th><th>Đợt / mẫu</th><th className="eqa-center">z</th><th className="eqa-center">Đánh giá</th><th className="eqa-center">Tín hiệu</th><th aria-label="Thao tác" /></tr></thead><tbody>
               {scopedAttention.map((a) => <tr key={`${a.test_id}|${a.latest.program_id}`}><td><b>{a.test_name}</b></td><td>{roundLabel(a.latest)}{a.latest.sample && <span className="eqa-sub">Mẫu {a.latest.sample}</span>}</td><td className="eqa-center table-emphasis">{numText(a.latest.z)}</td><td className="eqa-center"><ClassTag cls={a.latest.class} /></td><td className="eqa-center"><TrendTags signals={a.latest.signals} unsuccessful={a.latest.unsuccessful} /></td><td><button className="btn ghost sm" onClick={() => onOpenTest(a.test_id, scope.context)}>Phân tích</button></td></tr>)}
             </tbody></table></div>
@@ -170,9 +175,9 @@ export function EqaOverview({ onOpen, onOpenSchedule, onOpenTest }: {
         : !visible.length && (roundFilter || roundMachine) ? <EmptyState size="compact" title="Không có đợt báo cáo khớp bộ lọc"
             action={<button type="button" className="btn ghost sm" onClick={clearRoundFilters}>Xoá bộ lọc đợt và máy</button>} />
         : !visible.length ? <EmptyState title={rounds.length ? 'Chưa có đợt ngoại kiểm trong phạm vi này' : 'Chưa có đợt ngoại kiểm nào'}>
-            {hasCancelled && !showCancelled ? 'Chọn “Hiện đợt đã huỷ” để tra cứu lịch sử.' : writable && 'Chọn “Nhập báo cáo PDF” để bắt đầu đối chiếu.'}
+            {hasCancelled && !showCancelled && 'Chọn “Hiện đợt đã huỷ” để tra cứu lịch sử.'}
           </EmptyState>
-        : <div className="eqa-table-wrap"><table className="eqa-table eqa-center-rest"><thead><tr><th>Chương trình / đợt</th><th>Máy</th><th>Kết quả</th><th>Chấp nhận</th><th>Cảnh báo</th><th>Không chấp nhận</th><th>Ngày báo cáo</th><th>Trạng thái</th><th aria-label="Thao tác" /></tr></thead><tbody>
+        : <div className="eqa-table-wrap eqa-round-list"><table className="eqa-table eqa-center-rest"><thead><tr><th>Chương trình / đợt</th><th>Máy</th><th>Kết quả</th><th>Chấp nhận</th><th>Cảnh báo</th><th>Không chấp nhận</th><th>Ngày báo cáo</th><th>Trạng thái</th><th aria-label="Thao tác" /></tr></thead><tbody>
           {visible.map(({ round: r, instrument: i }) => <tr key={`${r.id}:${i.instrument_id}`}><td><b className="eqa-strong">{roundLabel(r)}</b><span className="eqa-sub">{r.program_name}</span></td><td className="eqa-wrap">{i.instrument_name}</td><td className="table-emphasis">{i.total}</td><td className="table-emphasis">{i.ok}</td><td className="table-emphasis">{i.warn}</td><td className="table-emphasis">{i.rej}</td><td>{vnDate(i.report_date, '—')}</td><td><RoundStatusTag status={r.status} /></td><td><button className="btn ghost sm" onClick={() => onOpen(r.id, undefined, { year, programId, instrumentId: i.instrument_id })}>Xem</button></td></tr>)}
         </tbody></table></div>}
     </div></section>

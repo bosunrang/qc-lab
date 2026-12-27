@@ -848,13 +848,69 @@ hiển thị số mục đã đánh giá riêng với số mục thiếu bằng 
 Đầu hồ sơ nội kiểm hiển thị máy theo danh mục và các mức bị loại, lô, luật
 từ ảnh chụp lần khởi đầu. Máy ngoại kiểm lấy từ bằng chứng đã lưu.
 
-Bước trước và Bước sau duyệt tuần tự. Tiếp tục xử lý dẫn đến bước còn
-thiếu theo quyết định kế tiếp, không tự ghi hay phê duyệt. Nếu đang sửa
-ở bước khác, ưu tiên đường về bản nháp. Dấu kiểm chỉ thể hiện bằng chứng
+Khi xem hồ sơ, chọn bước ở cột trái hoặc bộ chọn trên màn hình hẹp.
+Nút Tiếp tục xử lý chỉ hiện khi cần nhảy qua bước. Nếu có thay đổi chưa
+lưu ở bước khác, ưu tiên nút Về bản nháp. Các nút này không tự ghi hay
+phê duyệt và ẩn khi mở biểu mẫu chỉnh sửa. Dấu kiểm chỉ thể hiện bằng chứng
 đã lưu của từng bước. Bản nháp và kết quả QC xem trước không được tính
-là đã ra quyết định. Bộ lọc kiểm tra nhanh và hành động chỉ thay đổi danh
-sách hiển thị. Huỷ thay đổi trong một phần chỉ bỏ bản nháp của phần đó
-sau khi xác nhận. Trên màn hình đủ cao, thanh lưu bám dưới biểu mẫu dài.
+là đã ra quyết định. Kiểm tra nhanh luôn hiện đủ các mục. Bộ lọc rà soát
+nguyên nhân ngoại kiểm và hành động chỉ thay đổi danh sách hiển thị.
+Huỷ thay đổi trong một phần chỉ bỏ bản nháp của phần đó
+sau khi xác nhận. Các nút lưu nằm cuối từng biểu mẫu và cuộn cùng nội dung.
+
+Riêng bước **Xác minh kỹ thuật IQC**, nút Lưu nháp ghi các ô đang nhập vào
+lịch sử sửa hồ sơ. Người được quyền sửa có thể mở lại qua Tiếp tục bản nháp.
+Khi còn nháp đã lưu, bước này chưa hoàn tất, kể cả khi đã có đánh giá cũ.
+Ghi đánh giá chính thức thành công mới kết thúc bản nháp trong cùng giao dịch.
+Cỡ mẫu và độ phân tán tự động dùng cùng nhóm điểm thuộc chuỗi sự cố, cùng
+mức và lô. Cần ít nhất hai điểm hợp lệ để tính SD mẫu của Bias%. Số điểm nền
+được đếm riêng. Khi chỉ có một điểm, hai ô để trống cho đến khi có thêm căn
+cứ. Có thể chọn một khoảng QC xác minh sau sự cố có ít nhất hai điểm cùng
+mức, lô, bối cảnh và đích. Tính cỡ mẫu và độ phân tán trên toàn bộ nhóm đã
+chọn, giữ riêng Bias lúc sự cố. Dùng nhóm độc lập cần ghi cỡ mẫu, độ phân tán
+và nguồn. Không tự chuyển sang Không áp dụng định lượng khi thiếu số liệu.
+
+Từ phiên bản dữ liệu 28, lưu TEa theo từng mức khi ghi điểm QC. Đổi cấu hình
+cho các lần sau không tự thay thế TEa đã lưu. Điểm cũ thiếu TEa lúc nhập
+cần đối chiếu nguồn. Quá trình nâng phiên bản không điền hồi tố.
+
+Đánh giá chính thức cần chọn trạng thái kiểm soát. Chỉ kết luận Đã kiểm
+soát mới đủ điều kiện kỹ thuật. Đổi nhận định từ sai số hệ thống cần ghi
+căn cứ riêng. Dữ liệu tự động tính theo các điểm bằng chứng cùng mức của
+luật gây loại, giữ độ chính xác đầy đủ khi so ngưỡng. Các lần 1-3s riêng
+lẻ không tự tạo thành một chuỗi. Điểm nền dùng khoảng ổn định trước khi
+bắt đầu sự cố. Nếu nguồn dữ liệu liên quan thay đổi, đối chiếu lại khi
+ghi, cho hoạt động trở lại, nộp và duyệt. Đánh giá hoàn toàn độc lập cần
+nguồn riêng cho TEa, Bias, SD và nhóm xác minh. Hồ sơ cũ còn xử lý thiếu
+trạng thái hoặc căn cứ phải bổ sung đánh giá, giữ nguyên bản đã ký.
+
+Phạm vi ảnh hưởng lưu cả lần chạy đầu và các lần đã rà soát. Điểm bị
+loại bổ sung cùng lần khởi đầu cần đối chiếu, bổ sung vào hồ sơ đang xử lý
+và đánh giá lại. Hồ sơ bổ sung sau khi đóng ưu tiên số liệu của mức chưa
+xử lý. Khi bằng chứng chạy lại QC đã ký thay đổi, kiểm lại theo cấu hình
+lúc ký và lưu bản xác nhận mới của người có quyền. Quyết định trước đó
+và mốc cắt được giữ nguyên. Nếu mốc cắt ngoài IQC làm mất vi phạm nội kiểm
+đang chờ, cần liên kết hồ sơ IQC và xác nhận sau khi đối chiếu.
+
+Với nội kiểm, nếu mốc mới làm thay đổi kết luận loại ở lần sau thì người
+cho hoạt động trở lại phải đối chiếu, xác nhận và giải trình. Khi kết luận
+kỹ thuật mới là chưa kiểm soát hoặc chưa đủ dữ liệu sau khi đã cho phép,
+chuyển hồ sơ về xử lý, giữ quyết định và mốc cũ, yêu cầu xác minh lại.
+Sự cố thiết bị gắn với nhiều xét nghiệm cùng máy cần đối chiếu bằng chứng
+QC từng xét nghiệm. Trường hợp ngoài phạm vi phép đo cần ghi rõ căn cứ.
+
+Không gỡ yêu cầu CAPA chỉ bằng cách đổi kết luận ảnh hưởng bệnh nhân hay
+chuyển tầng. Đính chính nhầm lẫn phải có lý do, đúng quyền và giữ lịch sử
+gốc. Kiểm lại hiệu lực khi căn cứ thay đổi, kiểm cả điểm và mức nguy cơ
+còn lại, ngày chạy và ngày báo cáo từng mẫu ngoại kiểm. Người đã nộp hồ sơ
+hoặc xác nhận lại bằng chứng cần được tính khi xét tính độc lập của người
+duyệt. Xem [đợt rà soát bảy bước](<Lịch sử/2026-12-26-ra-soat-nce/sau-khi-sua.md>).
+
+Kiểm tra thêm người phụ trách cũ và người đã quyết định nội dung chuyên môn.
+Đối chiếu kết luận về bệnh nhân với khoảng nghi ngờ và tín hiệu kỹ thuật.
+Khi ghi hiệu lực CAPA nội kiểm, đối chiếu các vi phạm trong khoảng theo dõi
+kể cả lần chưa lập hồ sơ. Có thể cấu hình ma trận nguy cơ 5 × 5 kèm mã SOP
+cho nguy cơ ban đầu và còn lại. Chi tiết trong [kết quả xử lý 12 nhóm](<Lịch sử/2026-12-26-ra-soat-nce/doi-chieu-12-nhom.md>).
 
 Chuyển bước giữ bản nháp trong phiên. Khi rời hồ sơ có thay đổi chưa lưu,
 người dùng có thể tiếp tục sửa hoặc bỏ thay đổi. Lưu và tiếp tục chỉ chuyển

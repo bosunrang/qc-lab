@@ -1,3 +1,4 @@
+import { teaVersion } from './helpers/tea-config.mjs';
 // Các nhánh "lưu mà không có gì đổi" của thao tác ghi: phải trả thành công
 // qua `w.noChange()` — không nhật ký, không báo renderer, không ném lỗi của
 // cổng ghi. Trước khi có test này, một nhánh như vậy mà quên `w.noChange()`
@@ -98,7 +99,7 @@ test('Six Sigma: rời ô EFLM mà không sửa gì', () => {
   const ctx = setup();
   const instrument = ctx.config.saveInstrument({ data: { name: 'Máy D' } }, admin).data;
   const t = ctx.config.saveTest({ data: { name: 'Cholesterol', instrumentId: instrument.id } }, admin).data;
-  assert.equal(ctx.sigma.saveTeaConfig({ testId: t.id, source: 'eflm', tea: 8, eflmAnalyte: 'Cholesterol', eflmRef: 'EFLM' }, admin).ok, true);
-  expectNoChange(ctx, 'saveTeaConfig cùng giá trị', () => ctx.sigma.saveTeaConfig({ testId: t.id, source: 'eflm', eflmAnalyte: 'Cholesterol' }, admin));
-  expectNoChange(ctx, 'saveTeaConfig cùng link', () => ctx.sigma.saveTeaConfig({ testId: t.id, source: 'eflm', eflmRef: 'EFLM' }, admin));
+  assert.equal(ctx.sigma.saveTeaConfig({ testId: t.id, expectedVersion: teaVersion(ctx.db, t.id), source: 'eflm', tea: 8, eflmAnalyte: 'Cholesterol', eflmRef: 'EFLM' }, admin).ok, true);
+  expectNoChange(ctx, 'saveTeaConfig cùng giá trị', () => ctx.sigma.saveTeaConfig({ testId: t.id, expectedVersion: teaVersion(ctx.db, t.id), source: 'eflm', eflmAnalyte: 'Cholesterol' }, admin));
+  expectNoChange(ctx, 'saveTeaConfig cùng link', () => ctx.sigma.saveTeaConfig({ testId: t.id, expectedVersion: teaVersion(ctx.db, t.id), source: 'eflm', eflmRef: 'EFLM' }, admin));
 });

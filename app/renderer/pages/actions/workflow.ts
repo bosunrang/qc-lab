@@ -45,7 +45,7 @@ export function stageForMissing(item: NceMissingItem, eqaLinked = false): NceSta
   if (item.code.startsWith('check-')) return 'check';
   if (item.code.startsWith('technical-')) return 'technical';
   if (item.code.startsWith('patient-')) return 'impact';
-  if (item.code.includes('rerun') || ['release', 'no-trigger'].includes(item.code)) return 'release';
+  if (item.code.startsWith('instrument-') || item.code.includes('rerun') || ['release', 'no-trigger'].includes(item.code)) return 'release';
   return 'capa';
 }
 
@@ -87,6 +87,7 @@ export function missingTarget(item: NceMissingItem, record: NceRecordRow): Missi
   }
   if (code === 'actions-open' || code === 'corrective') return { stage, part: 'actions', action: code === 'actions-open' ? 'complete' : 'add' };
   if (code === 'criteria') return { stage, part: 'effectiveness', editor: 'criteria', field: 'effCrit' };
+  if (code === 'effectiveness-invalid-due') return { stage, part: 'effectiveness', editor: 'criteria', field: 'effDue' };
   return { stage, part: 'effectiveness', editor: 'effectiveness', field: 'revResult' };
 }
 
@@ -121,7 +122,7 @@ export function checkCounts(record: NceRecordRow, raw: unknown) {
   return { assessed: items.filter(item => item.status).length, notes, abnormal: items.filter(item => item.status === 'abnormal').length };
 }
 
-export function stageProgress({ record, missing, decisions }: NceDossierView, ready = false, draftChecks?: ReturnType<typeof checkCounts> | null) {
+export function stageProgress({ record, missing, decisions, technical_draft }: NceDossierView, ready = false, draftChecks?: ReturnType<typeof checkCounts> | null) {
   const eqa = Boolean(record.eqa_result_id);
   const has = (type: string) => decisions.some(d => d.type === type);
   const keys = checklistKeys(record.source, eqa);
@@ -144,6 +145,7 @@ export function stageProgress({ record, missing, decisions }: NceDossierView, re
       }
       case 'technical':
         if (record.source !== 'iqc') return neutral('Không áp dụng');
+        if (technical_draft) return warning('Đã lưu nháp');
         if (!has('technical_assessment')) return neutral('Chưa xác minh');
         return blocked ? warning('Cần rà soát') : neutral('Đã ghi đánh giá');
       case 'impact':
@@ -152,6 +154,7 @@ export function stageProgress({ record, missing, decisions }: NceDossierView, re
       case 'release':
         if (record.status === 'cancelled') return neutral('Không áp dụng');
         if (ready && record.status === 'open') return { hint: 'Đủ điều kiện, chờ xác nhận', tone: 'info' };
+        if (record.suspended) return warning('Tạm dừng lại');
         if (blocked) return warning(has('release') ? 'Cần kiểm tra lại' : 'Chưa đủ điều kiện');
         if (has('release')) return confirmed('Đã có quyết định');
         if (record.next_step !== 'release') return neutral('Chưa có quyết định');
@@ -178,7 +181,7 @@ export function stageProgress({ record, missing, decisions }: NceDossierView, re
     // hiện tại chưa kiểm tra bước đó, hoặc khi QC chỉ mới được xem trước.
     const evidence = progress.tone === 'confirmed'
       || (stage.id === 'identity' && identitySaved)
-      || (stage.id === 'technical' && record.source === 'iqc' && has('technical_assessment'))
+      || (stage.id === 'technical' && record.source === 'iqc' && !technical_draft && has('technical_assessment'))
       || (stage.id === 'impact' && has('patient_impact'))
       || (stage.id === 'capa' && !!record.tier && !record.open_actions
           && (record.status === 'pending_approval' || record.status === 'closed' || (record.next_step === 'submit' && !missing.length)));

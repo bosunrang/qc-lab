@@ -21,10 +21,10 @@ export function useDetectedAtCorrection(props: SectionProps): { button: ReactNod
     if (!(await confirmDialog(`Đính chính ngày phát hiện từ ${dateText(record.detected_at)} thành ${dateText(draft.detectedAt)}? Chỉ ghi ngày thực tế có căn cứ, không lùi ngày để nhận QC cũ. Ngày lập hồ sơ, ngày QC và thời điểm quyết định không đổi.`, { title: 'Đính chính ngày phát hiện', confirmLabel: 'Lưu đính chính', cancelAsBack: true, danger: false }))) return;
     if (await props.run((base) => update({ ...base, expectedVersion: draft.version, patch: {}, detectedAtCorrection: { detectedAt: draft.detectedAt, reason: draft.reason } }), { handleValidationError: fieldError.handle })) setDraft(null);
   }
-  const button = !draft && can.release
+  const button = !draft && can.release && !record.suspended
     ? <button type="button" className="btn ghost sm" aria-label="Đính chính ngày phát hiện" disabled={props.busy} onClick={() => { fieldError.clear(); setDraft({ detectedAt: record.detected_at, reason: '', version: record.row_version }); }}>Đính chính</button>
     : null;
-  const form = draft && can.release ? <div className="nce-date-correction" ref={fieldError.rootRef}>
+  const form = draft && can.release && !record.suspended ? <div className="nce-date-correction" ref={fieldError.rootRef}>
     <FormErrorMessage rootRef={fieldError.rootRef} error={fieldError.error} id={fieldError.errorId} />
     <div className="nce-form-grid">
       <DateField required label="Ngày phát hiện thực tế" id="nceCorrectDetected" value={draft.detectedAt} onChange={(detectedAt) => setDraft({ ...draft, detectedAt })} />

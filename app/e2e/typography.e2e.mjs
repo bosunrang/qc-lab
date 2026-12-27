@@ -75,7 +75,7 @@ for (const width of [1680, 1366, 1050]) {
     if (width === 1366) await checkTeaSource(page);
     await page.evaluate(async ({ testId, instrumentId }) => {
       const api = window.qcApi, must = r => { if (!r.ok) throw new Error(JSON.stringify(r.error)); return r.data; };
-      must(await api.saveSigmaTeaConfig({ testId, source: 'eflm', tea: 10, eflmAnalyte: 'Glucose', eflmLookupDate: '2026-11-01', eflmRef: 'Nguồn kiểm thử giao diện' }));
+      must(await api.saveSigmaTeaConfig({ testId, expectedVersion: (await api.listTests()).find(row => row.id === testId).tea_version, source: 'eflm', tea: 10, eflmAnalyte: 'Glucose', eflmLookupDate: '2026-11-01', eflmRef: 'Nguồn kiểm thử giao diện' }));
       for (const period of ['2026-10', '2026-11']) must(await api.saveSigmaPeriod({ testId, period, teaSource: 'eflm', tea: 10,
         levels: [{ level: 1, cv: 1.2, biasEqa: .5 }, { level: 2, cv: 1.5, biasEqa: .8 }] }));
       const machine = (await api.listInstruments()).find(i => i.id === instrumentId);
@@ -299,7 +299,10 @@ for (const width of [1680, 1366, 1050]) {
           if (label === 'Người dùng') await page.locator('.users-toolbar').waitFor();
           if (label === 'Kho vật tư & hoá chất') await page.locator('.stock-page .config-shell-tabs').waitFor();
           if (label === 'Nhật ký hoạt động') await page.locator('.audit-log-head').waitFor();
-          if (label === 'So sánh hoá chất') await checkColors(page, '#rcSel', { 'font-weight': '--weight-normal' });
+          if (label === 'So sánh hoá chất') {
+            await checkColors(page, '.rc-name', { 'font-weight': '--weight-bold' });
+            await checkColors(page, '.rc-pair-row input', { 'font-weight': '--weight-normal' });
+          }
           await checkTypography(label, width, exportCounts[label]);
           if (width === 1366 && (label === 'Tổng quan' || label === 'Khắc phục sự cố')) {
             const bar = label === 'Tổng quan' ? '.dash-device-filters' : '.nce-filters';
@@ -359,7 +362,7 @@ for (const width of [1680, 1366, 1050]) {
         if (['Nhập QC & Biểu đồ', 'Six Sigma & Sai số', 'Cấu hình chung'].includes(label) && width !== 1050)
           await page.screenshot({ path: path.join(userDataDir, `type-${width}-${label.startsWith('Six') ? 'sigma' : label.startsWith('Cấu') ? 'manage' : 'entry'}.png`) });
       }
-      for (const selector of ['.dash-list', '.rc-toolbar', '.rc-info-grid', '.rc-pair-panel>.rc-pair-wrap', '.report-panel-body',
+      for (const selector of ['.dash-list', '.rc-info-grid', '.rc-pair-panel>.rc-pair-wrap', '.report-panel-body',
         '.settings-unit-fields', '.nce-section-body', '.panel-head+.eqa-section-body', '.head', '.head h1', 'th', 'td', 'td.num', 'td :where(b,strong)', '.table-emphasis', 'td .hint',
         '.row-action', '.lot-panel-head', '.lot-group-card-h b', '.assay-rule-head',
         '.modal-h h3', '.btn.teal', '.tag', '.hint', '.assay-machine-select', '.audit-log-head', ...standaloneToolbars, ...Object.values(panelContentSurfaces).flat()]) {

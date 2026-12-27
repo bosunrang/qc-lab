@@ -51,6 +51,14 @@
 .eqa-sub{display:block;margin-top:var(--space-0-5);color:var(--text-tertiary);font-size:var(--text-xs);}
 td .eqa-sub{font-size:var(--table-note-size);font-weight:var(--table-note-weight);}
 .eqa-wrap{min-width:180px;white-space:normal;overflow-wrap:anywhere;}
+.eqa-round-list{container:qc-table / inline-size;}
+@container qc-table (max-width:1060px){
+  .eqa-round-list .eqa-table{min-width:760px;}
+  .eqa-round-list .eqa-table th{white-space:normal;text-wrap:balance;}
+  .eqa-round-list .eqa-wrap{min-width:112px;}
+  .eqa-round-list td:first-child{min-width:130px;overflow-wrap:anywhere;}
+  .eqa-round-list td:nth-child(7){white-space:nowrap;}
+}
 .eqa-table td.num{white-space:nowrap;}
 .eqa-test-cell{min-width:200px;}
 .eqa-row-actions{display:flex;justify-content:center;gap:var(--space-1);white-space:nowrap;}

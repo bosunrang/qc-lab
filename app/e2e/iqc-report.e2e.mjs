@@ -220,7 +220,9 @@ test('Sáu mức Z trùng nhau mở đủ thông tin và chú giải lô dài xu
     await chart.waitFor();
     await chart.scrollIntoViewIfNeeded();
     const { width, height } = await chart.boundingBox();
-    await chart.hover({ position: { x: width / 2 - 11, y: 34 + (height - 102) * 2.25 / 6.5 } });
+    await page.locator('.wg-lj-overlap').waitFor();
+    // Một hàng chú thích trên, nhãn ngày dưới. Chú thích trùng điểm nằm ngoài canvas.
+    await chart.hover({ position: { x: width / 2 - 11, y: 34 + (height - 34 - 26) * 2.25 / 6.5 } });
     const tip = page.locator('.qc-chart-readings');
     const text = await tip.innerText();
     assert.equal(text.match(/Z \+1\.00s/g)?.length, 6);

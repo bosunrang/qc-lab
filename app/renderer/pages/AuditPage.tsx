@@ -109,7 +109,7 @@ export function AuditPage() {
     : chainError;
   const unchecked = chain?.unhashed ?? 0;
   return <>
-    <PageHeader title="Nhật ký hoạt động" subtitle="Tra cứu các thao tác quan trọng trong hệ thống" />
+    <PageHeader title="Nhật ký hoạt động" />
     <div className="config-shell audit-page">
       {clockError && <div className="alert rej" role="alert">{clockError} <button className="btn ghost sm" onClick={refreshDay}>Thử lại</button></div>}
       {error && <div className="alert rej" role="alert">{error} <button className="btn ghost sm" onClick={() => void load(true)}>Tải lại nhật ký</button></div>}

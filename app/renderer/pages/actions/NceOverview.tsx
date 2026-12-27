@@ -83,8 +83,13 @@ function RecordList({ view, onChange, onOpen, records }: OverviewProps & { recor
       .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.updated_at.localeCompare(a.updated_at) || b.nce_id.localeCompare(a.nce_id))
       .map(record => {
         const report = eqaReportOf(record);
-        const machine = record.source === 'iqc' && record.test_id ? machineByTest.get(record.test_id) : report?.instrument;
+        let scope: import('../../../shared/qc-api').NceInstrumentScope | undefined;
+        if (record.instrument_scope_json) {
+          try { scope = JSON.parse(record.instrument_scope_json); } catch { /* Vẫn tìm được hồ sơ theo mã. */ }
+        }
+        const machine = scope?.instrument_name || (record.source === 'iqc' && record.test_id ? machineByTest.get(record.test_id) : report?.instrument);
         const text = nceSearchText([record.nce_id, record.description, record.test_name, machine, record.owner_name,
+          ...(Array.isArray(scope?.tests) ? scope.tests.map(t => t?.name) : []),
           NCE_SOURCE_LABEL[record.source], report?.round, report?.program].join(' '));
         return { record, report, machine, text };
       });
@@ -145,6 +150,8 @@ function RecordList({ view, onChange, onOpen, records }: OverviewProps & { recor
                 {dateText(record.due_date)}
                 {record.overdue_days > 0 && <div className="nce-sub nce-overdue">Quá hạn {record.overdue_days} ngày</div>}
                 {record.overdue_actions > 0 && <div className="nce-sub nce-overdue">{record.overdue_actions} hành động quá hạn</div>}
+                {!!record.overdue_review_days && <div className="nce-sub nce-overdue">Đánh giá hiệu lực quá hạn {record.overdue_review_days} ngày</div>}
+                {record.review_due_today && <div className="nce-sub">Đến hạn đánh giá hiệu lực hôm nay</div>}
               </td>
               <td className="nce-col-action"><button type="button" className="btn ghost sm" onClick={() => onOpen(record.id)}>Mở hồ sơ</button></td>
             </tr>;

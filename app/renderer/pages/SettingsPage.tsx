@@ -404,7 +404,7 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Cài đặt & Kết nối" subtitle="Thông tin đơn vị, sao lưu và kết nối Firebase" />
+      <PageHeader title="Cài đặt & Kết nối" />
       {loadError && <div className="alert rej" role="alert">{loadError} <button className="btn ghost sm" onClick={refresh}>Thử lại</button></div>}
       <div className="settings-profile-grid" inert={restoring || fbBusy || !seeded}>
         <div className="panel">
@@ -447,7 +447,7 @@ export function SettingsPage() {
                   <span id="logoFileName" className="hint">{logoFileName || 'Chưa chọn tệp'}</span>
                 </div>
                 <input ref={fileInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={pickLogo} />
-                <div className="hint settings-brand-note">Nên dùng ảnh vuông PNG/JPG, dung lượng nhỏ. Logo được lưu cùng dữ liệu phần mềm.</div>
+                <div className="hint settings-brand-note">Khuyến nghị ảnh vuông PNG/JPG, dung lượng nhỏ.</div>
               </div>
             </div>
           </div>
@@ -469,7 +469,7 @@ export function SettingsPage() {
           </div>
           <div className="admin-tool">
             <b>Nhập bản sao lưu</b>
-            <span>Chọn file để kiểm tra tự động rồi khôi phục dữ liệu. Chỉ quản trị viên được nhập.</span>
+            <span>Tệp được kiểm tra trước khi khôi phục. Chỉ quản trị viên được nhập.</span>
             <button className="btn ghost" onClick={pickBackupFile}>Chọn tệp sao lưu</button>
           </div>
           <div className="admin-tool">
@@ -548,7 +548,7 @@ export function SettingsPage() {
             <div id="lisGatewayStatus" role="status" className={`lis-gateway-status${lisStatus.kind === 'ok' ? ' ok' : lisStatus.kind === 'error' ? ' rej' : ''}`}>
               {LIS_STATUS_LABEL[lisStatus.kind]}{lisStatus.detail ? ` · ${lisStatus.detail}` : ''}
             </div>
-            <div className="hint">Nhận kết quả nội kiểm từ Gateway cục bộ tại localhost:8787. Mỗi kết quả chỉ thành điểm QC sau khi bạn xác nhận trong hàng chờ. Bộ kết nối theo từng LIS được triển khai riêng; chỉ tiếp nhận kết quả QC.</div>
+            <div className="hint">Chỉ tiếp nhận kết quả QC. Kết quả được ghi nhận sau khi xác nhận trong hàng chờ.</div>
           </div>
           <div className="settings-panel-actions">
             <button className="btn teal" onClick={saveLisSettings}>Lưu &amp; kiểm tra</button>

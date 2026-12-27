@@ -147,6 +147,7 @@
   min-height:0; margin:0; padding:0; background:transparent;
   font-size:var(--title-panel); font-weight:var(--title-panel-weight); line-height:var(--leading-heading);
 }
+.wg-cusum-heading:only-child{border-bottom:0;}
 .wg-cusum-view-mode{flex:0 0 auto;}
 .wg-date-filter{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--toolbar-gap);min-width:0;max-width:100%;}
 .wg-date-filter .lj-date-field{grid-template-columns:minmax(54px,max-content) 164px;}
@@ -158,7 +159,6 @@
    canvas dùng chung ép về tối đa 1320px. Nếu bị thu nhỏ sau khi vẽ, chữ và
    đường bitmap sẽ mờ; vẽ vừa khít khung mới giữ được độ nét theo DPR. */
 .chart-scroll canvas.wgLJMulti,
-.chart-scroll canvas.wgLJMultiArchived,
 .chart-scroll canvas.cusumChart,
 .chart-scroll canvas.wgCusumMulti{width:100%;max-width:none;}
 
@@ -167,11 +167,16 @@
    panel. Trước đây khung ăn lề 14px lan từ trang Nhập QC, chú giải 24px. */
 .panel > .chart-scroll{box-sizing:border-box;padding:var(--space-3-5) var(--panel-padding);}
 .panel > .qc-legend{margin-left:var(--panel-padding);margin-right:var(--panel-padding);}
+.panel > .chart-scroll:has(.wgLJMulti){padding-block:var(--space-2) 0;}
+.panel > .chart-scroll:has(.wgLJMulti) + .qc-legend{margin-top:var(--space-3);}
+.wg-lj-overlap{margin-top:var(--space-3);text-align:center;color:var(--text-tertiary);font-size:var(--text-xs);}
 
 /* Thẻ từng mức (CUSUM theo mức, bảng điểm): khung trong panel cách đều bốn
    phía bằng `--panel-padding`. Bảng điểm có thanh lọc phía trên dùng rule
    `.wg-table-filter + .chart-scroll` ở cuối tệp. */
 .wg-level-panel > .chart-scroll{box-sizing:border-box;padding:var(--panel-padding);}
+.panel > .wg-cusum-plot{padding-bottom:0;}
+.wg-cusum-note{margin:var(--space-3) var(--panel-padding) var(--panel-content-gap);}
 
 /* Hai chế độ biểu đồ là một section độc lập sau phần hướng dẫn. Không dịch
    chuyển bằng transform vì offset làm tab đè lên viền của <details>. */

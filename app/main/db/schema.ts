@@ -13,7 +13,7 @@ import { eqaRoundNumber } from '../domain/eqa/evaluation';
 import { eqaNceSourceKey, type EqaSourceKeyInput } from '../domain/eqa/source-key';
 
 /** Phiên bản schema hiện tại = `version` của bước cuối trong `MIGRATIONS`. */
-export const SCHEMA_VERSION = 27;
+export const SCHEMA_VERSION = 28;
 
 const LIS_IMPORTS_SQL = `
 CREATE TABLE IF NOT EXISTS lis_imports (
@@ -272,6 +272,7 @@ CREATE TABLE IF NOT EXISTS qc_points (
   val REAL NOT NULL,
   value_decimals INTEGER NOT NULL DEFAULT 2,
   qc_mean REAL, qc_sd REAL,
+  tea_snapshot_json TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL DEFAULT '',
   operator_id TEXT NOT NULL DEFAULT '',
   operator_username TEXT NOT NULL DEFAULT '',
@@ -366,6 +367,7 @@ CREATE TABLE IF NOT EXISTS nce_records (
   eqa_result_id TEXT REFERENCES eqa_results(id),
   eqa_source_key TEXT NOT NULL DEFAULT '',
   eqa_snapshot_json TEXT NOT NULL DEFAULT '',
+  instrument_scope_json TEXT NOT NULL DEFAULT '',
   id TEXT PRIMARY KEY,
   nce_id TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT 'other',
@@ -1145,6 +1147,15 @@ const MIGRATIONS: Migration[] = [
       for (const column of ['cancelled_by', 'cancelled_at', 'cancel_reason']) {
         addColumnIfMissing(db, 'inventory_counts', column, "TEXT NOT NULL DEFAULT ''");
       }
+    },
+  },
+  {
+    version: 28,
+    name: 'Giữ TEa lúc nhập QC và phạm vi xét nghiệm của sự cố thiết bị',
+    up(db) {
+      // Không suy ngược tiêu chuẩn hoặc phạm vi đã áp dụng từ danh mục hiện tại.
+      addColumnIfMissing(db, 'qc_points', 'tea_snapshot_json', "TEXT NOT NULL DEFAULT ''");
+      addColumnIfMissing(db, 'nce_records', 'instrument_scope_json', "TEXT NOT NULL DEFAULT ''");
     },
   },
 ];

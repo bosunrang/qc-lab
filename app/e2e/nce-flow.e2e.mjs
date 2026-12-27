@@ -121,6 +121,16 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     // thanh đỏ ở đầu hồ sơ như trước.
     const description = identity.locator('#idDesc');
     const savedDescription = await description.inputValue();
+    const row = await identity.locator('.nce-editor-actions').evaluate(actions => {
+      const reader = actions.closest('.nce-stage-scroll');
+      reader.scrollTop = 0;
+      const fields = ['idHold', 'idPhase', 'idOwner', 'idDue'].map(id => document.getElementById(id));
+      return {
+        lastField: Math.max(...fields.map(field => field.getBoundingClientRect().bottom)),
+        actions: actions.getBoundingClientRect().top,
+      };
+    });
+    assert.ok(row.actions > row.lastField, 'Nút lưu phải nằm sau các ô nhập của bước ghi nhận, kể cả khi chưa cuộn');
     await description.fill('');
     await identity.getByRole('button', { name: 'Lưu', exact: true }).click();
     const descriptionError = description.locator('..').getByRole('alert');
@@ -147,21 +157,22 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await workflow.getByRole('button', { name: /Kiểm tra nhanh/, pressed: true }).waitFor();
     // Thông báo vừa lưu không được che nút của bước kế tiếp.
     await section(page, 'Kiểm tra nhanh các yếu tố thường gặp').getByRole('button', { name: 'Sửa' }).click();
-    const actionBar = page.locator('.nce-sticky-actions:visible').first();
+    const actionBar = page.locator('.nce-editor-actions:visible').first();
     await actionBar.waitFor();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const overlap = await page.evaluate(() => {
       const toasts = [...document.querySelectorAll('.toast')].map(el => el.getBoundingClientRect());
-      const bars = [...document.querySelectorAll('.nce-sticky-actions')].map(el => el.getBoundingClientRect()).filter(box => box.height > 0);
+      const bars = [...document.querySelectorAll('.nce-editor-actions, .nce-stage-footer')].map(el => el.getBoundingClientRect()).filter(box => box.height > 0);
       const saved = [...document.querySelectorAll('.toast')].filter(el => el.textContent.includes('Đã lưu hồ sơ NCE.')).length;
       return { saved, hit: toasts.some(t => bars.some(b => t.left < b.right && t.right > b.left && t.top < b.bottom && t.bottom > b.top)) };
     });
     assert.deepEqual(overlap, { saved: 1, hit: false });
     await page.screenshot({ path: path.join(userDataDir, 'nce-toast-above-actions.png') });
     console.log(`Ảnh thông báo trên thanh nút: ${path.join(userDataDir, 'nce-toast-above-actions.png')}`);
-    await page.locator('.nce-sticky-actions:visible').getByRole('button', { name: 'Huỷ', exact: true }).first().click();
-    await page.getByRole('button', { name: /Bước trước/ }).click();
+    await page.locator('.nce-editor-actions:visible').getByRole('button', { name: 'Huỷ', exact: true }).first().click();
+    await workflow.getByRole('button', { name: /Ghi nhận sự cố/ }).click();
     await identity.getByRole('button', { name: 'Sửa' }).waitFor();
+    assert.equal(await page.locator('.nce-stage-footer').count(), 0, 'không để hàng nút trống khi bước cần xử lý nằm ngay kế tiếp');
     assert.equal(await identity.getByRole('button', { name: 'Bổ sung phạm vi kiểm soát và thông báo' }).count(), 0, 'đã lưu đủ phạm vi thì không còn nút nhắc bổ sung');
 
     // Checklist là cổng trước release, không chờ tới nộp duyệt mới kiểm.
@@ -187,7 +198,7 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     // ảnh hưởng bệnh nhân ở bước kế tiếp.
     await workflow.locator('.nce-step.is-done', { hasText: 'Kiểm tra nhanh' }).waitFor();
     await workflow.getByRole('button', { name: /Ghi nhận sự cố/ }).click();
-    await page.getByRole('button', { name: 'Bước sau →', exact: true }).click();
+    await workflow.getByRole('button', { name: /Kiểm tra nhanh/ }).click();
     await workflow.getByRole('button', { name: /Kiểm tra nhanh/, pressed: true }).waitFor();
     await workflow.getByRole('button', { name: /Ghi nhận sự cố/ }).click();
     await page.getByRole('button', { name: /Tiếp tục xử lý · Xác minh kỹ thuật/ }).click();
@@ -196,21 +207,53 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await technical.getByRole('button', { name: 'Ghi đánh giá' }).click();
     // Mở form là số liệu định lượng đã điền sẵn từ dữ liệu QC (đơn vị %, TEa,
     // Bias, SD…); ca này là sai số ngẫu nhiên nên chuyển sang không áp dụng.
-    await technical.locator('.nce-technical-prefill').waitFor();
-    assert.equal(await technical.locator('.nce-technical-prefill').evaluate(el => el.open), false);
-    await technical.locator('.nce-technical-prefill summary').click();
-    await technical.locator('.nce-technical-prefill p').first().waitFor();
+    const prefill = technical.locator('.nce-technical-prefill');
+    const prefillSummary = prefill.locator(':scope > summary');
+    await prefillSummary.waitFor();
+    assert.equal(await prefill.evaluate(el => el.open), false);
+    assert.equal(await prefillSummary.locator('[data-icon="info"]').isVisible(), true);
+    assert.equal(await prefillSummary.locator('[data-icon="chevron-down"]').isVisible(), true);
+    await prefillSummary.click();
+    const notes = prefill.locator('.nce-prefill-body > ul > li');
+    await notes.first().waitFor();
+    assert.match(await prefillSummary.innerText(), new RegExp((await notes.count()) + ' lưu ý'));
+    const guide = prefill.getByText(/Không dùng một kết quả chạy lại đơn lẻ/);
+    assert.equal(await guide.isVisible(), false, 'chỉ hiện lưu ý khi mở lần đầu');
+    await prefill.locator('.nce-prefill-source > summary').click();
+    await guide.waitFor();
+    await prefillSummary.click();
+    assert.equal(await guide.isVisible(), false);
     await technical.locator('#techNature').evaluate(el => el.scrollIntoView({ block: 'center' }));
-    const bar = await technical.locator('.nce-sticky-actions').evaluate(el => {
-      const rect = el.getBoundingClientRect();
-      return { top: rect.top, gap: window.innerHeight - rect.bottom };
+    const savePosition = await technical.locator('.nce-editor-actions').evaluate(el => {
+      const reader = el.closest('.nce-stage-scroll');
+      const start = el.getBoundingClientRect().top;
+      const offset = reader.scrollTop;
+      reader.scrollTop = reader.scrollHeight;
+      const end = el.getBoundingClientRect();
+      const viewport = reader.getBoundingClientRect();
+      return { moved: start - end.top, scrolled: reader.scrollTop - offset, visible: end.top >= viewport.top && end.bottom <= viewport.bottom };
     });
-    assert.ok(bar.top > 0 && Math.abs(bar.gap) <= 1, 'thanh lưu kỹ thuật bám đáy khi cuộn giữa biểu mẫu dài ' + JSON.stringify(bar));
+    assert.ok(savePosition.scrolled > 0 && Math.abs(savePosition.moved - savePosition.scrolled) < 1, 'Nút lưu cuộn cùng biểu mẫu kỹ thuật');
+    assert.ok(savePosition.visible, 'Cuộn hết biểu mẫu kỹ thuật sẽ thấy đủ các nút lưu');
     assert.equal(await technical.locator('#techUnit').inputValue(), '%');
     assert.equal(await technical.locator('#techTea').getAttribute('aria-required'), 'true');
-    assert.equal(await technical.locator('.nce-sticky-actions .btn:not(.ghost)').count(), 1);
+    assert.equal(await technical.locator('.nce-editor-actions .btn:not(.ghost)').count(), 1);
     assert.notEqual(await technical.locator('#techSd').inputValue(), '', 'SD đã điền sẵn');
     await technical.screenshot({ path: path.join(userDataDir, 'nce-technical-form.png') });
+    for (const id of ['techN', 'techDispersion']) {
+      const control = technical.locator('#' + id);
+      assert.equal(await control.isEditable(), false);
+      assert.equal(await control.getAttribute('placeholder'), 'Chưa đủ dữ liệu');
+      assert.equal(await control.inputValue(), '');
+    }
+    assert.equal(await technical.getByRole('button', { name: 'Ghi đánh giá kỹ thuật' }).isDisabled(), true);
+    assert.equal(await technical.getByRole('button', { name: /Lưu và tiếp tục/ }).isDisabled(), true);
+    await technical.locator('#techMethod').fill('Đang đối chiếu phiếu xác minh.');
+    await technical.getByRole('button', { name: 'Lưu nháp' }).click();
+    await technical.getByRole('button', { name: 'Tiếp tục bản nháp' }).waitFor();
+    assert.equal(await workflow.locator('.nce-step.is-done', { hasText: 'Xác minh kỹ thuật' }).count(), 0);
+    await technical.getByRole('button', { name: 'Tiếp tục bản nháp' }).click();
+    assert.equal(await technical.locator('#techMethod').inputValue(), 'Đang đối chiếu phiếu xác minh.');
     await technical.locator('#techNature').selectOption('random');
     await technical.locator('#techMode').selectOption('not_applicable');
     await technical.locator('#techMethod').fill('Đối chiếu vật liệu, máy và nhật ký thao tác của ca chạy.');
@@ -235,6 +278,9 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await expectTechnicalFieldError('techConclusion', /Ghi kết luận kỹ thuật/);
     await technical.locator('#techConclusion').fill('QC sau xử lý ổn định, chưa ghi nhận lệch hệ thống.');
     await technical.locator('#techMode').selectOption('calculated');
+    await technical.locator('#techExternal').check();
+    await technical.locator('#techN').fill('4');
+    await technical.locator('#techDispersion').fill('1.2');
     await technical.locator('#techTea').fill('0');
     await expectTechnicalFieldError('techTea', /TEa phải là số lớn hơn 0/);
     await technical.locator('#techTea').fill('10');
@@ -246,15 +292,23 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await technical.locator('#techStableBias').fill('1');
     await technical.locator('#techIncidentBias').fill('');
     await expectTechnicalFieldError('techIncidentBias', /Nhập Bias ổn định/);
+    await technical.locator('#techIncidentBias').fill('5');
+    await expectTechnicalFieldError('techDispersionSource', /Ghi nguồn và căn cứ/);
+    await technical.locator('#techExternal').uncheck();
+    assert.equal(await technical.locator('#techDispersion').inputValue(), '');
     await technical.locator('#techMode').selectOption('not_applicable');
     await expectTechnicalFieldError('techMetricReason', /Ghi lý do không áp dụng/);
     await technical.locator('#techMetricReason').fill('Sai số ngẫu nhiên, không đủ nhóm dữ liệu độc lập để ước lượng Bias tin cậy.');
+    await expectTechnicalFieldError('techControl', /Chọn trạng thái kiểm soát/);
+    await technical.locator('#techControl').selectOption('controlled');
+    if (await technical.locator('#techClassification').count()) await technical.locator('#techClassification').fill('Đã xác minh nguyên nhân do thao tác hút mẫu riêng lẻ.');
     // Điều hướng chỉ ẩn phần đang sửa, không làm mất bản nháp kỹ thuật.
     await workflow.getByRole('button', { name: /Kiểm tra nhanh/ }).click();
     await workflow.getByRole('button', { name: /Xác minh kỹ thuật/ }).click();
     assert.equal(await technical.locator('#techConclusion').inputValue(), 'QC sau xử lý ổn định, chưa ghi nhận lệch hệ thống.');
     await technical.getByRole('button', { name: 'Ghi đánh giá kỹ thuật' }).click();
     await technical.locator('.nce-technical-record', { hasText: 'Sai số ngẫu nhiên' }).waitFor();
+    assert.equal(await technical.getByRole('button', { name: 'Tiếp tục bản nháp' }).count(), 0);
     await technical.screenshot({ path: path.join(userDataDir, 'nce-technical-assessment.png') });
     console.log(`Ảnh xác minh kỹ thuật: ${path.join(userDataDir, 'nce-technical-assessment.png')}`);
 
@@ -273,12 +327,21 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await assertImpactLayout('Chưa có quyết định');
     await impact.screenshot({ path: path.join(userDataDir, 'nce-impact-empty.png') });
     await impact.getByRole('button', { name: 'Ghi quyết định' }).click();
-    assert.equal(await impact.locator('.nce-sticky-actions .btn:not(.ghost)').count(), 1);
+    assert.equal(await impact.locator('.nce-editor-actions .btn:not(.ghost)').count(), 1);
+    const outcomes = impact.getByRole('group', { name: 'Kết luận' });
+    assert.equal(await outcomes.getByRole('radio').count(), 3);
+    assert.equal(await outcomes.getByRole('radio', { checked: true }).count(), 0);
+    assert.equal(await impact.locator('#impCount').inputValue(), '');
     assert.equal(await impact.locator('#impCount').getAttribute('aria-required'), 'true');
+    const countBox = await impact.locator('#impCount').boundingBox();
+    const reasonBox = await impact.locator('#impDesc').boundingBox();
+    assert.ok(Math.abs(reasonBox.width - 2 * countBox.width) <= 1, 'Ô căn cứ rộng gấp đôi ô số kết quả trên màn hình lớn');
+    assert.equal(reasonBox.height, countBox.height, 'Ô căn cứ ban đầu cao bằng ô số kết quả');
+    assert.equal(reasonBox.y, countBox.y, 'Hai ô rà soát thẳng hàng');
     async function expectImpactFieldError(id, message) {
       await impact.getByRole('button', { name: 'Ghi quyết định', exact: true }).click();
       const control = impact.locator(`#${id}`);
-      const inline = control.locator('..').getByRole('alert');
+      const inline = (id === 'impOutcome' ? outcomes : control.locator('..')).getByRole('alert');
       await inline.waitFor();
       assert.match(await inline.innerText(), message);
       await page.waitForFunction((fieldId) => document.activeElement?.id === fieldId, id);
@@ -286,7 +349,12 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
       assert.equal(await page.locator('.nce-dossier-error').count(), 0, 'lỗi quyết định nằm ở ô nhập');
     }
     await expectImpactFieldError('impOutcome', /Chọn kết luận/);
-    await impact.locator('#impOutcome').selectOption('reported_corrected');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await outcomes.getByRole('radio', { name: /Không ảnh hưởng lâm sàng/ }).isChecked(), true);
+    assert.equal(await impact.locator('#impRef, #impNotified').count(), 0);
+    await impact.locator('#impCount').fill('8');
+    await outcomes.getByText('Cần sửa báo cáo').click();
+    assert.equal(await impact.locator('#impCount').inputValue(), '', 'Không lấy số đã rà soát làm số bị ảnh hưởng');
     await expectImpactFieldError('impDesc', /Ghi căn cứ/);
     await impact.locator('#impDesc').fill('Đã rà soát và đối chiếu các báo cáo trong khoảng nghi ngờ.');
     await impact.locator('#impCount').fill('0');
@@ -297,8 +365,9 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await expectImpactFieldError('impNotified', /thông báo/);
     await assertImpactLayout('Đang ghi quyết định sửa báo cáo');
     await impact.screenshot({ path: path.join(userDataDir, 'nce-impact-form.png') });
-    await impact.locator('#impRef').fill('');
-    await impact.locator('#impOutcome').selectOption('not_reported');
+    await outcomes.getByRole('radio', { name: /Chưa trả kết quả/ }).check();
+    assert.equal(await impact.locator('#impRef, #impNotified').count(), 0);
+    assert.equal(await impact.locator('#impCount').inputValue(), '');
     await impact.locator('#impDesc').fill('Đã giữ toàn bộ kết quả trong khoảng nghi ngờ.');
     await impact.locator('#impCount').fill('0');
     await workflow.getByRole('button', { name: /Xác minh kỹ thuật/ }).click();
@@ -306,8 +375,9 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     assert.equal(await impact.locator('#impDesc').inputValue(), 'Đã giữ toàn bộ kết quả trong khoảng nghi ngờ.');
     await impact.getByRole('button', { name: 'Ghi quyết định' }).click();
     await impact.locator('.nce-impact-decision', { hasText: 'Chưa trả kết quả nào' }).waitFor();
+    assert.doesNotMatch(await impact.locator('.nce-impact-decision').innerText(), /BC-KIEM-THU-01/);
     await impact.getByRole('button', { name: 'Ghi quyết định mới', exact: true }).click();
-    await impact.locator('#impOutcome').selectOption('not_reported');
+    await outcomes.getByRole('radio', { name: /Chưa trả kết quả/ }).check();
     await impact.locator('#impDesc').fill('Đã rà soát bổ sung, toàn bộ kết quả vẫn được giữ trong phạm vi.');
     await impact.locator('#impCount').fill('0');
     await impact.getByRole('button', { name: 'Ghi quyết định', exact: true }).click();
@@ -474,19 +544,32 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     assert.equal(await approveButton.isDisabled(), true, 'thiếu bằng chứng thì khoá duyệt ngay');
     assert.equal(await review.getByRole('button', { name: 'Trả lại', exact: true }).isEnabled(), true);
     await release.getByText(/Dữ liệu QC hiện tại cần kiểm tra lại/).waitFor();
-    assert.equal(await release.locator('.nce-snapshot-table tbody tr').count(), 2, 'giữ nguyên ảnh chụp khi ra quyết định');
+    assert.equal(await release.locator('.nce-release-evidence .nce-snapshot-table tbody tr').count(), 2, 'giữ nguyên ảnh chụp khi ra quyết định');
+    await release.getByRole('heading', { name: 'Dữ liệu QC hiện tại' }).waitFor();
     await ownerStation.evaluate(async data => {
       const result = await window.qcApi.addPoint({ data });
       if (!result.ok) throw new Error(result.error.message);
     }, { testId: seeded.testId, level: 2, date: today, runId: rerunId, val: 15 });
-    await review.locator('.nce-review-missing').waitFor({ state: 'detached' });
-    assert.equal(await approveButton.isEnabled(), true, 'kiểm lại khi nhập đúng mức đã huỷ');
+    await review.locator('.nce-review-missing button', { hasText: 'thiếu mức M2' }).waitFor({ state: 'detached' });
+    await review.locator('.nce-review-missing button', { hasText: 'Bằng chứng đã ký thay đổi' }).waitFor();
+    assert.equal(await approveButton.isDisabled(), true, 'điểm thay thế phải được xác nhận trước khi duyệt');
     const returnNote = 'Đề nghị chủ hồ sơ rà soát lại bằng chứng trước khi nộp.';
     await review.locator('#revNote').fill(returnNote);
     await section(page, 'Phê duyệt & lịch sử').screenshot({ path: path.join(userDataDir, 'nce-review-pending.png') });
     await review.getByRole('button', { name: 'Trả lại', exact: true }).click();
     await page.locator('.nce-dossier-summary .tag', { hasText: 'Đã cho chạy lại' }).waitFor();
+    // Khi còn thay đổi bằng chứng, hồ sơ vừa trả lại mở ở bước 5.
+    await workflow.getByRole('button', { name: /Phê duyệt & lịch sử/ }).click();
     await review.locator('.nce-review-return', { hasText: returnNote }).waitFor();
+    await openPage(ownerStation, 'Khắc phục sự cố');
+    await ownerStation.locator('table.nce-table tbody tr', { hasText: current.nce_id }).getByRole('button', { name: 'Mở hồ sơ' }).click();
+    await ownerStation.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' }).getByRole('button', { name: /Cho hoạt động trở lại/ }).click();
+    const ownerRelease = section(ownerStation, 'Cho phép hoạt động trở lại');
+    await ownerRelease.getByRole('button', { name: 'Xác nhận lại bằng chứng' }).click();
+    await ownerStation.getByLabel('Căn cứ xác nhận').fill('Đã đối chiếu giá trị M2 với phiếu chạy gốc.');
+    await ownerStation.getByRole('button', { name: 'Xác nhận', exact: true }).click();
+    await ownerRelease.getByRole('heading', { name: 'Bằng chứng QC đã xác nhận lại' }).waitFor();
+    assert.equal(await ownerRelease.locator('details .nce-snapshot-table tbody tr').count(), 2);
     const resubmitted = await ownerStation.evaluate(async (id) => {
       const dossier = await window.qcApi.getNce(id);
       if (dossier?.record.status !== 'released') throw new Error('Hồ sơ chưa được trả lại chủ hồ sơ.');

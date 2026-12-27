@@ -40,6 +40,22 @@ function legacyDb() {
 
 const count = (db, table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
 
+test('NCE 28 · nâng từ 27 giữ hồ sơ và điểm QC cũ, không gán hồi tố TEa hoặc phạm vi thiết bị', t => {
+  const db = legacyDb();
+  t.after(() => db.close());
+  applySchema(db);
+  const before = db.prepare('SELECT id, status, description FROM nce_records ORDER BY id').all();
+  const points = db.prepare('SELECT id, val, voided FROM qc_points ORDER BY id').all();
+  assert.ok(before.length && points.length);
+  db.exec(`ALTER TABLE qc_points DROP COLUMN tea_snapshot_json;
+    ALTER TABLE nce_records DROP COLUMN instrument_scope_json;
+    UPDATE app_meta SET value='27' WHERE key='schemaVersion';`);
+  applySchema(db);
+  applySchema(db);
+  assert.deepEqual(db.prepare("SELECT id, status, description FROM nce_records WHERE instrument_scope_json='' ORDER BY id").all(), before);
+  assert.deepEqual(db.prepare("SELECT id, val, voided FROM qc_points WHERE tea_snapshot_json='' ORDER BY id").all(), points);
+});
+
 test('ca 18: chuyển hồ sơ cũ, không bịa dữ liệu, chạy lại không tạo trùng', () => {
   const db = legacyDb();
   applySchema(db);

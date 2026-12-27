@@ -246,12 +246,26 @@ test('Kéo thả Panel QC, đánh lại số và đồng bộ thứ tự sang Nh
   const numbers = () => picker.locator('.panel-position').allTextContents();
   await handles.first().waitFor();
   assert.deepEqual(await read(), names);
-  const source = await handles.nth(2).boundingBox();
-  const target = await handles.first().boundingBox();
-  await page.mouse.move(source.x + 10, source.y + 10);
-  await page.mouse.down();
-  await page.mouse.move(target.x + 10, target.y + 10, { steps: 8 });
-  await picker.locator('.panel-moving').waitFor();
+  // Chờ nút đứng yên và nhận được chuột rồi mới đo đích kéo.
+  const startDrag = async index => {
+    const handle = handles.nth(index);
+    await handle.hover();
+    const box = await handle.boundingBox();
+    await page.mouse.down();
+    return box.x + box.width / 2;
+  };
+  const moveUp = async () => {
+    const x = await startDrag(2);
+    const target = await handles.first().boundingBox();
+    await page.mouse.move(x, target.y + target.height / 2, { steps: 8 });
+    await picker.locator('.panel-moving .panel-position').filter({ hasText: /^01$/ }).waitFor();
+  };
+  await moveUp();
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await picker.locator('.panel-moving').waitFor({ state: 'detached' });
+  assert.deepEqual(await read(), names);
+  await moveUp();
   assert.deepEqual((await numbers()).slice(0, 3), ['02', '03', '01']);
   await page.mouse.up();
   await picker.locator('.panel-moving').waitFor({ state: 'detached' });
@@ -276,11 +290,9 @@ test('Kéo thả Panel QC, đánh lại số và đồng bộ thứ tự sang Nh
   assert.deepEqual(await read(), names);
   await page.locator('.panel-qc-modal').screenshot({ path: path.join(userDataDir, 'panel-order.png') });
   // Kéo tới cuối vùng cuộn, thả ở hàng cuối rồi bỏ thay đổi. Thứ tự đã lưu phải còn nguyên.
+  const x = await startDrag(0);
   const viewport = await picker.boundingBox();
-  const first = await handles.first().boundingBox();
-  await page.mouse.move(first.x + 10, first.y + 10);
-  await page.mouse.down();
-  await page.mouse.move(first.x + 10, viewport.y + viewport.height - 4, { steps: 6 });
+  await page.mouse.move(x, viewport.y + viewport.height - 4, { steps: 8 });
   await page.waitForFunction(() => document.querySelector('.panel-moving .panel-position')?.textContent === '14');
   await page.mouse.up();
   await picker.locator('.panel-moving').waitFor({ state: 'detached' });

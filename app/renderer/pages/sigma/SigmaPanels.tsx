@@ -28,7 +28,16 @@ export function SigmaStatusPanel({ period, testName, teaText, writable, filtered
                     <div className="grade">{lv.sigma ? `${sigmaDesignEligible(lv) ? '' : 'Ước tính · '}${zone.label}` : ''}</div>
                     <div className="sub">
                       {lv.sigma
-                        ? <>CV IQC {lv.cv != null ? lv.cv.toFixed(2) : '—'}% · Bias EQA/EQC {lv.biasEqa != null ? lv.biasEqa.toFixed(2) : '—'}%<br />DPMO {formatDpmo(lv.sigma.dpmo)} · Yield {lv.sigma.yieldPercent.toFixed(4)}%</>
+                        ? <>
+                          <div className="sg-metrics">
+                            <span>CV IQC {lv.cv != null ? lv.cv.toFixed(2) : '—'}%</span>
+                            <span>Bias EQA/EQC {lv.biasEqa != null ? lv.biasEqa.toFixed(2) : '—'}%</span>
+                          </div>
+                          <div className="sg-metrics">
+                            <span>DPMO {formatDpmo(lv.sigma.dpmo)}</span>
+                            <span>Yield {lv.sigma.yieldPercent.toFixed(4)}%</span>
+                          </div>
+                        </>
                         : lv.cvIssue ?? `Chưa tính được Sigma — còn thiếu ${missingSigmaInputs(lv).join(', ')}`}
                     </div>
                   </div>

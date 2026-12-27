@@ -48,7 +48,7 @@ export function dossier(over = {}) {
     technicalAssessments: [{
       errorNature: 'random', verificationMethod: 'Đối chiếu vật liệu, máy và nhật ký thao tác',
       correctiveEvidence: 'Đã vệ sinh kim hút và chạy lại đủ hai mức QC',
-      technicalConclusion: 'QC sau xử lý ổn định, chưa ghi nhận lệch hệ thống',
+      controlStatus: 'controlled', technicalConclusion: 'QC sau xử lý ổn định, chưa ghi nhận lệch hệ thống',
       metricMode: 'not_applicable', metricReason: 'Sai số ngẫu nhiên, không đủ nhóm dữ liệu để ước lượng Bias tin cậy',
       unit: '', tea: null, teaSource: '', stableBias: null, incidentBias: null, postCorrectionBias: null,
       sd: null, sdSource: '', observedDispersion: null, sampleCount: null,

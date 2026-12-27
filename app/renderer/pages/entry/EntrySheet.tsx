@@ -1,3 +1,4 @@
+import { QC_NOTE_LIMIT } from '../../../main/domain/entry-validation';
 import { entryDaySummary, entryVerdict } from '../../lib/entry-verdict';
 import { qcMeasurement } from '../../lib/westgard-view';
 // Bảng nhập QC theo tháng: mỗi hàng một ngày, mỗi cột một mức (và lô song
@@ -38,6 +39,28 @@ function indexByDay(points: QcPointView[]) {
 
 export type SheetJump = { testId: string; date?: string; level?: number; pointId?: string };
 
+type SaveDayNote = (date: string, note: string, expectedNote: string) => Promise<boolean>;
+
+// Đồng bộ dữ liệu nền không được thay bản nháp hoặc mốc so sánh của lần gõ đầu tiên.
+function DayNote({ date, saved, onSave }: { date: string; saved: string; onSave: SaveDayNote }) {
+  const [draft, setDraft] = useState<{ text: string; base: string } | null>(null);
+  const tooLong = (draft?.text.trim().length ?? 0) > QC_NOTE_LIMIT;
+  return <>
+    <textarea className="qc-note-input" rows={1} placeholder="Ghi chú" value={draft?.text ?? saved}
+      aria-label={`Ghi chú ngày ${vnDate(date)}`} aria-invalid={tooLong}
+      onChange={e => setDraft({ text: e.target.value, base: draft?.base ?? saved })}
+      onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }}
+      onBlur={async () => {
+        if (!draft || tooLong) return;
+        const value = draft.text.trim();
+        if (value === draft.base.trim() || await onSave(date, value, draft.base)) {
+          setDraft(current => current === draft ? null : current);
+        }
+      }} />
+    {tooLong && <span className="field-error" role="alert">{draft?.text.trim().length}/1.000 ký tự · Chưa lưu</span>}
+  </>;
+}
+
 export const EntrySheet = memo(function EntrySheet({
   testId, testName, instrument, entryColumns, previousLotSeries, decimals, writable,
   jump, onJumpHandled,
@@ -58,7 +81,7 @@ export const EntrySheet = memo(function EntrySheet({
   onPeriod: (year: number, month: number) => void;
   /** `raw` là chuỗi người dùng gõ; trang tự đọc số và báo lỗi nếu không hợp lệ. */
   onCommitRun: (column: EntryColumn, date: string, runId: string, raw: string) => Promise<{ saved: boolean; fieldError?: string }>;
-  onSaveNote: (date: string, note: string) => void;
+  onSaveNote: SaveDayNote;
 }) {
   // Ngừng máy chỉ chặn thêm kết quả, giữ quyền xem và ghi chú điểm cũ.
   const canAddPoint = writable && instrument?.active === 1;
@@ -160,7 +183,10 @@ export const EntrySheet = memo(function EntrySheet({
                   </th>
                 );
               })}
-              <th>NV thực hiện</th><th>Vi phạm cảnh báo</th><th>Vi phạm loại bỏ</th><th>Chấp nhận</th><th>Ghi chú</th>
+              <th>NV thực hiện</th>
+              <th title="Vi phạm cảnh báo" aria-label="Vi phạm cảnh báo">Cảnh báo</th>
+              <th title="Vi phạm loại bỏ" aria-label="Vi phạm loại bỏ">Loại bỏ</th>
+              <th>Chấp nhận</th><th>Ghi chú</th>
             </tr>
           </thead>
           <tbody>
@@ -244,9 +270,7 @@ export const EntrySheet = memo(function EntrySheet({
                     : worst === 'none' ? <span className="tag none">Chưa đánh giá</span>
                     : worst === 'warn' ? <span className="tag warn">W(A)</span> : <span className="tag ok">A</span>}</td>
                   <td>{!dayPoints.length ? '—' : writable
-                    ? <textarea key={`note:${testId}:${date}:${dayNote}`} className="qc-note-input" rows={1} placeholder="Ghi chú" defaultValue={dayNote}
-                        aria-label={`Ghi chú ngày ${vnDate(date)}`}
-                        onBlur={(e) => { if (e.target.value.trim() !== (dayNote || '').trim()) onSaveNote(date, e.target.value); }} />
+                    ? <DayNote key={testId} date={date} saved={dayNote} onSave={onSaveNote} />
                     : (dayNote || '—')}</td>
                 </tr>
               );

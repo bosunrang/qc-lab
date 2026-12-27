@@ -168,6 +168,16 @@
   .stock-journal th:nth-child(4){width:52px;}
   .stock-journal th:is(:nth-child(5),:nth-child(6),:nth-child(8)){width:7%;}
 }
+/* Gom mã và nhóm dưới tên hàng khi khung không đủ chỗ cho cả 12 cột. */
+.stock-journal-meta{display:none;}
+@container qc-wide-table (max-width:1063px){
+  .config-shell-main .rcfg-list>table.stock-journal{min-width:866px;}
+  .stock-journal :is(th,td):is(:nth-child(5),:nth-child(6)){display:none;}
+  .stock-journal-meta{display:block;overflow-wrap:anywhere;}
+  .stock-journal th:nth-child(2){width:104px;}
+  .stock-journal th:nth-child(8){width:86px;}
+  .stock-journal th:nth-child(11){width:84px;}
+}
 .stock-card .stock-summary,.stock-card .config-shell-main{margin:0;}
 .stock-item-detail .config-shell-main{flex:none;margin:0;overflow-wrap:anywhere;}
 .stock-item-detail .rcfg-toolbar{min-height:var(--subpanel-header-h);padding:var(--panel-header-py) var(--subpanel-header-px);}

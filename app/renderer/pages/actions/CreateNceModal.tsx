@@ -68,6 +68,9 @@ export function CreateNceModal({ prefill, eqaPrefill: originalEvidence, onClose,
   const today = usePageDay();
   const { users, create, load } = useNceStore(useShallow((s) => ({ users: s.users, create: s.create, load: s.load })));
   const tests = useManageStore((s) => s.tests);
+  const instruments = useManageStore(s => s.instruments);
+  const [instrumentId, setInstrumentId] = useState('');
+  const [affected, setAffected] = useState<string[]>([]);
   const me = useAuthStore((s) => s.user);
   const [source, setSource] = useState<NceSource>(eqaPrefill ? 'eqa' : prefill ? 'iqc' : 'instrument');
   const [phase, setPhase] = useState<'pre' | 'exam' | 'post'>('exam');
@@ -113,7 +116,8 @@ export function CreateNceModal({ prefill, eqaPrefill: originalEvidence, onClose,
     let created: NceDossierView;
     try {
       const result = await withDeadline(() => create({
-        source, phase: source === 'iqc' ? 'exam' : phase, testId: testId || undefined,
+        source, phase: source === 'iqc' ? 'exam' : phase,
+        ...(source === 'instrument' ? { instrumentId, testIds: affected } : { testId: testId || undefined }),
         trigger: prefill ? { date: prefill.date, runId: prefill.runId } : undefined,
         ...(eqaPrefill ? { eqaResultId: eqaPrefill.result.id, expectedEqaFingerprint: eqaPrefill.fingerprint, eqaRunDate } : {}),
         description, correction, holdResults: hold === 'yes', detectedAt, ownerUserId, dueDate: dueDate || undefined,
@@ -173,12 +177,28 @@ export function CreateNceModal({ prefill, eqaPrefill: originalEvidence, onClose,
           <Field label="Giai đoạn quá trình" htmlFor="ncePhase" required>
             <OptionSelect id="ncePhase" required value={phase} options={NCE_PHASE_LABEL} onChange={(v) => setPhase(v as typeof phase)} />
           </Field>
-          <Field label="Xét nghiệm liên quan (nếu có)" htmlFor="nceTest">
+          {source === 'instrument' ? <Field label="Máy xét nghiệm" htmlFor="nceInstrument">
+            <select id="nceInstrument" value={instrumentId} onChange={event => {
+              setInstrumentId(event.target.value); setAffected([]); formError.clear();
+            }}>
+              <option value="">Thiết bị khác</option>
+              {instruments.map(machine => <option key={machine.id} value={machine.id}>{machine.name}</option>)}
+            </select>
+          </Field> : <Field label="Xét nghiệm liên quan (nếu có)" htmlFor="nceTest">
             <select id="nceTest" value={testId} onChange={(e) => setTestId(e.target.value)}>
               <option value="">— Không gắn xét nghiệm —</option>
               {tests.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
-          </Field>
+          </Field>}
+        </div>}
+        {source === 'instrument' && instrumentId && <div className="nce-dispersion-source" role="group" aria-label="Xét nghiệm bị ảnh hưởng">
+          <strong>Xét nghiệm bị ảnh hưởng · {affected.length}</strong>
+          <div className="nce-form-grid">
+            {tests.filter(test => test.instrument_id === instrumentId).map(test =>
+              <label key={test.id} className="nce-check"><input type="checkbox" checked={affected.includes(test.id)}
+                onChange={event => setAffected(event.target.checked ? [...affected, test.id] : affected.filter(id => id !== test.id))} />{test.name}</label>)}
+          </div>
+          {!affected.length && <p className="nce-note">Chỉ để trống nếu sự cố không ảnh hưởng phép đo.</p>}
         </div>}
         <Field label="Mô tả sự cố" htmlFor="nceDescription" required>
           <textarea id="nceDescription" aria-required="true" rows={2} value={description} onChange={(e) => { formError.clear(); setDescription(e.target.value); }}
@@ -203,7 +223,7 @@ export function CreateNceModal({ prefill, eqaPrefill: originalEvidence, onClose,
               formError.clear(); setRetrospective(e.target.checked); setPastDate('');
             }} /> Nhập hồi cứu</label>
           </div>
-          {retrospective && <p className="nce-note">Nhập ngày phát hiện thực tế theo nhật ký. Hệ thống ghi ngày lập hồ sơ khi lưu.</p>}
+          {retrospective && <p className="nce-note">Nhập ngày phát hiện thực tế. Ngày lập hồ sơ được ghi khi lưu.</p>}
           <div className="nce-create-columns">
             <Field label="Ngày phát hiện" htmlFor="nceDetected" required>
               <DateField id="nceDetected" required disabled={!retrospective} value={detectedAt} onChange={value => { formError.clear(); setPastDate(value); }} />

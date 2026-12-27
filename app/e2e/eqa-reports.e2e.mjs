@@ -159,7 +159,7 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
     const staleDraft = reports.getByRole('alert').filter({ hasText: 'Dữ liệu nguồn hoặc chữ ký đã thay đổi' });
     await staleDraft.waitFor();
     assert.ok(await editor.getByRole('button', { name: 'Ký xem xét', exact: true }).isDisabled());
-    for (const name of ['In / PDF', 'Xuất Word']) assert.ok(await preview.getByRole('button', { name, exact: true }).isDisabled());
+    for (const name of ['In PDF', 'Xuất Word']) assert.ok(await preview.getByRole('button', { name, exact: true }).isDisabled());
     await staleDraft.getByRole('button', { name: 'Giữ nội dung, dùng số liệu mới', exact: true }).click();
     await staleDraft.waitFor({ state: 'hidden' });
     assert.equal(await editor.locator('[name=conclusion]').inputValue(), analysisText);
@@ -197,7 +197,7 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
       await app.evaluate(() => {
         globalThis.__eqaPdf = new Promise(resolve => { globalThis.__finishEqaPdf = resolve; });
       });
-      await preview.getByRole('button', { name: 'In / PDF', exact: true }).click();
+      await preview.getByRole('button', { name: 'In PDF', exact: true }).click();
       assert.equal((await app.evaluate(() => globalThis.__eqaPdf)).ok, true);
       assert.match(await app.evaluate(() => globalThis.__eqaName), /^Báo cáo ngoại kiểm - Đợt 1 - .* - \d{2}-\d{2}-\d{4}\.pdf$/);
       assert(existsSync(file) && statSync(file).size > 5000);
@@ -220,7 +220,7 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
     assert.equal(await annual.getByRole('table', { name: 'Kết quả theo đợt' }).locator('tbody tr').count(), 2);
     assert.equal(await annual.locator('.eqa-table-wrap').evaluateAll(tables => tables.every(t => t.scrollWidth <= t.clientWidth + 1)), true);
     await app.evaluate(() => { globalThis.__eqaPdf = new Promise(resolve => { globalThis.__finishEqaPdf = resolve; }); });
-    await annual.getByRole('button', { name: 'In / PDF' }).click();
+    await annual.getByRole('button', { name: 'In PDF' }).click();
     assert.equal((await app.evaluate(() => globalThis.__eqaPdf)).ok, true);
     assert.match(readFileSync(paths.html, 'utf8'), /Tổng kết ngoại kiểm năm/);
     assert.doesNotMatch(readFileSync(paths.html, 'utf8'), /Creatinine máy hai/);
@@ -318,7 +318,7 @@ test('báo cáo ngoại kiểm: xem trước, lịch sử cạnh phiếu, bản 
     await staleDraft.waitFor();
     assert.equal(await editor.locator('[name=conclusion]').inputValue(), 'Nội dung cần giữ khi nguồn báo cáo được cập nhật.');
     assert(await editor.getByRole('button', { name: 'Ký xem xét', exact: true }).isDisabled());
-    assert(await preview.getByRole('button', { name: 'In / PDF', exact: true }).isDisabled());
+    assert(await preview.getByRole('button', { name: 'In PDF', exact: true }).isDisabled());
     await reports.getByRole('button', { name: 'Giữ nội dung, dùng số liệu mới', exact: true }).click();
     await staleDraft.waitFor({ state: 'hidden' });
     await editor.getByRole('button', { name: 'Bỏ thay đổi', exact: true }).click();

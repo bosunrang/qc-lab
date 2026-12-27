@@ -8,12 +8,13 @@ import { nceResolvedPointIds } from '../db/nce-repository';
 import { operationalTeaSource, resolveTea, type SigmaTeaSourceCore } from '../domain/sigma-tea-core';
 import { loadTeaRefs, loadTeaTest } from '../db/operational-tea';
 import { TEA_CATALOG_WITH_CLIA_ABSOLUTE } from '../domain/tea-catalog';
-import { isoLocalDate } from '../domain/local-date';
+import { teaConfigVersion } from '../domain/target-version';
+import { isoLocalDate, validLocalDate } from '../domain/local-date';
 import { qcRunKey } from '../domain/sort-order';
 import { sha256Hex } from '../domain/sha256';
 import { cleanId, cleanText, finiteNumber } from '../domain/text-utils';
 import { type IpcResult, requireQcConfig } from './shared';
-import { writeCommand, type WriteSteps, type WriteTx } from './write-command';
+import { checkEditVersion, writeCommand, type WriteSteps, type WriteTx } from './write-command';
 import { resolvePeriodTea } from '../domain/sigma-period-tea';
 import { preserveSigmaTeaHistory } from '../db/sigma-tea-history';
 import { selectSigmaEqaBias, resolveSigmaEqaWindow, SIGMA_EQA_EXCLUSION_LABEL, type SigmaEqaBiasSelection, type SigmaEqaSample } from '../domain/sigma-eqa-bias';
@@ -355,13 +356,18 @@ export function createSigmaHandlers(db: Db) {
 
   /** TEa là tiêu chí chất lượng của xét nghiệm (Sigma, thiết kế QC, cổng Bias
    * khi đổi dải) nên cần quyền `qc.config`, không phải mọi tài khoản ghi. */
-  const saveTeaConfig = writeCommand(db, 'saveTeaConfig', requireQcConfig(db), (w, input: { testId?: unknown; source?: unknown; tea?: unknown; eflmAnalyte?: unknown; eflmAps?: unknown; eflmLookupDate?: unknown; eflmRef?: unknown }): IpcResult<Test> => {
-    const testId = cleanId(input?.testId), source = cleanText(input?.source, 20).trim();
-    if (!TEA_SOURCES.has(source)) return { ok: false, error: { code: 'invalid-tea-source', message: 'Nguồn TEa không hợp lệ.' } };
-    const test = db.prepare('SELECT * FROM tests WHERE id=?').get(testId) as {
-      id: string; name: string; tea_source: string; operational_tea_source: string; tea: number; eflm_tea: number | null; eflm_analyte: string; eflm_aps: string; eflm_lookup_date: string; eflm_ref: string;
-    } | undefined;
+  const saveTeaConfig = writeCommand(db, 'saveTeaConfig', requireQcConfig(db), (w, input: { testId?: unknown; expectedVersion?: unknown; source?: unknown; tea?: unknown; eflmAnalyte?: unknown; eflmAps?: unknown; eflmLookupDate?: unknown; eflmRef?: unknown }): IpcResult<Test> => {
+    const testId = cleanId(input?.testId);
+    const readTest = () => db.prepare('SELECT * FROM tests WHERE id=?').get(testId) as Test | undefined;
+    const test = readTest();
     if (!test) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy xét nghiệm.' } };
+    checkEditVersion(input.expectedVersion, teaConfigVersion(test));
+    const source = input.source === undefined ? test.operational_tea_source || test.tea_source : cleanText(input.source, 20).trim();
+    if (!TEA_SOURCES.has(source)) return { ok: false, error: { code: 'invalid-tea-source', message: 'Nguồn TEa không hợp lệ.' } };
+    const date = typeof input.eflmLookupDate === 'string' ? input.eflmLookupDate.trim() : input.eflmLookupDate;
+    if (date != null && date !== '' && (typeof date !== 'string' || !validLocalDate(date) || date > isoLocalDate())) {
+      return { ok: false, error: { code: 'invalid-eflm-date', message: 'Ngày tra cứu EFLM phải hợp lệ và không sau hôm nay.' } };
+    }
     const tea = input?.tea == null || input.tea === '' ? Number(source === 'eflm' ? test.eflm_tea ?? test.tea ?? 0 : test.tea || 0) : finiteNumber(input.tea, NaN);
     if (source === 'eflm' && input?.tea != null && input.tea !== '' && (!Number.isFinite(tea) || tea <= 0)) return { ok: false, error: { code: 'invalid-tea', message: 'TEa EFLM phải là số dương.' } };
     const eflmAps = input?.eflmAps == null ? test.eflm_aps : cleanText(input.eflmAps, 20).trim();
@@ -369,27 +375,31 @@ export function createSigmaHandlers(db: Db) {
     // API vá từng trường: đổi nguồn không được làm mất thông tin EFLM đã nhập
     // trước đó, kể cả khi lời gọi đến từ một màn hình khác trong tương lai.
     const next = [
-      source, Number.isFinite(tea) ? tea : 0,
+      input.source === undefined ? test.tea_source : source,
+      input.source === undefined && input.tea == null ? test.tea : (Number.isFinite(tea) ? tea : 0),
       input?.eflmAnalyte == null ? test.eflm_analyte : cleanText(input.eflmAnalyte, 160).trim(),
       eflmAps || 'desirable',
-      input?.eflmLookupDate == null ? test.eflm_lookup_date : cleanText(input.eflmLookupDate, 10).trim(),
+      date ?? test.eflm_lookup_date,
       input?.eflmRef == null ? test.eflm_ref : cleanText(input.eflmRef, 500).trim(),
       source === 'eflm' && input.tea != null && input.tea !== '' ? tea : test.eflm_tea,
-      source,
+      input.source === undefined ? test.operational_tea_source : source,
     ] as const;
     const current = [test.tea_source, test.tea, test.eflm_analyte, test.eflm_aps, test.eflm_lookup_date, test.eflm_ref, test.eflm_tea, test.operational_tea_source];
-    if (next.every((value, i) => value === current[i])) return w.noChange(test as unknown as Test);
+    if (next.every((value, i) => value === current[i])) return w.noChange({ ...test, tea_version: teaConfigVersion(test) });
     // Ghi trước → sau của đúng những trường đổi, để truy được TEa đã dùng ở
     // từng thời điểm (trước đây chỉ ghi "Nguồn eflm").
     const fieldLabels = ['nguồn', 'TEa', 'xét nghiệm EFLM', 'mức APS', 'ngày tra EFLM', 'tài liệu EFLM', 'TEa EFLM', 'nguồn vận hành'];
     const changes = next.flatMap((value, i) => value === current[i] ? [] : [`${fieldLabels[i]}: ${current[i] || current[i] === 0 ? current[i] : '—'} → ${value || value === 0 ? value : '—'}`]);
     w.commit((tx) => {
+      const live = readTest();
+      checkEditVersion(input.expectedVersion, live && teaConfigVersion(live));
       const preserved = preserveSigmaTeaHistory(db, testId);
       db.prepare('UPDATE tests SET tea_source=?,tea=?,eflm_analyte=?,eflm_aps=?,eflm_lookup_date=?,eflm_ref=?,eflm_tea=?,operational_tea_source=? WHERE id=?').run(...next, testId);
       tx.audit('Cập nhật TEa Six Sigma', `Xét nghiệm "${test.name}": ${changes.join('; ')}${preserved ? `; giữ TEa của ${preserved} kỳ cũ` : ''}`, test.name);
       tx.changed(preserved ? ['tests', 'sigma_data'] : ['tests'], [testId]);
     });
-    return { ok: true, data: db.prepare('SELECT * FROM tests WHERE id=?').get(testId) as Test };
+    const saved = readTest()!;
+    return { ok: true, data: { ...saved, tea_version: teaConfigVersion(saved) } };
   });
 
   const savePeriod = writeCommand(db, 'savePeriod', 'write', (w, input: SigmaPeriodInput): IpcResult<SigmaPeriodView> => {
@@ -460,6 +470,17 @@ export function createSigmaHandlers(db: Db) {
       if (level.uCref != null && (!Number.isFinite(level.uCref) || level.uCref < 0)) return { ok: false, error: { code: 'invalid-u-cref', message: 'u(Cref) phải là số không âm.' } };
       if (level.uCal != null && (!Number.isFinite(level.uCal) || level.uCal < 0)) return { ok: false, error: { code: 'invalid-u-cal', message: 'u(cal) phải là số không âm.' } };
       if (level.cohortN != null && (!Number.isInteger(level.cohortN) || level.cohortN < 0)) return { ok: false, error: { code: 'invalid-cohort', message: 'Số điểm IQC của lô không hợp lệ.' } };
+    }
+    // Giá trị gửi kèm kỳ hoặc mức cũng cần căn cứ EFLM, kể cả khi máy trạm còn giữ số cũ.
+    // Vẫn cho phép sửa CV/Bias mà giữ nguyên các giá trị đã chốt.
+    if (teaSource === 'eflm') {
+      const sameSource = existing?.tea_source === teaSource;
+      const newPeriodTea = tea != null && (!sameSource || existing?.tea !== tea);
+      const newLevelTea = stored.some(level => level.tea != null &&
+        (!sameSource || prior.find(item => item.level === level.level)?.tea !== level.tea));
+      if ((newPeriodTea || newLevelTea) && resolver.basis(teaSource, stored[0].level, stored[0].targetMean)?.value == null) {
+        return { ok: false, error: { code: 'missing-eflm-trace', message: 'Kiểm tra TEa EFLM và ngày tra cứu trước khi lưu giá trị mới cho kỳ.' } };
+      }
     }
     if (new Set(stored.map((level) => level.level)).size !== stored.length) return { ok: false, error: { code: 'duplicate-level', message: 'Mỗi mức QC chỉ được có một bộ số liệu trong một kỳ.' } };
     // Mức phải thật sự được khai cho xét nghiệm. Cổng này không chỉ kiểm số

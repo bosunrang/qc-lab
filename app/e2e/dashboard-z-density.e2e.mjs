@@ -188,6 +188,23 @@ test('Khung trượt xét nghiệm theo máy cuộn riêng, tìm theo tên và m
   assert.deepEqual(errors, []);
 });
 
+test('Z-score vẫn chuyển được nhóm khi dưới 10 xét nghiệm và thiếu chiều rộng', async t => {
+  const { app, page, errors, userDataDir } = await launchApp();
+  t.after(() => app.close());
+  await openDevices(page, userDataDir, [[5, 2]]);
+  await resizeAndWaitForLayout(page, 1024, 768);
+  const panel = page.locator('.mz-panel');
+  const next = panel.getByRole('button', { name: 'Nhóm xét nghiệm tiếp theo' });
+  await next.click();
+  await panel.locator('.mz-nav').getByText(/–5 \/ 5$/).waitFor();
+  assert.ok(await next.isDisabled());
+  await panel.getByRole('button', { name: 'Nhóm xét nghiệm trước' }).click();
+  await panel.locator('.mz-nav').getByText(/^XN 1–/).waitFor();
+  await resizeAndWaitForLayout(page, 1680, 900);
+  await next.waitFor({ state: 'hidden' });
+  assert.deepEqual(errors, []);
+});
+
 test('Z-score nhiều xét nghiệm giữ trọn nhóm mức và điều hướng đến cột cuối', { timeout: 180_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
   try {

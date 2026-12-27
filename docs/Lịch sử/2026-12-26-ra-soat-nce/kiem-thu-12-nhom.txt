@@ -1,0 +1,132 @@
+QC Lab · Đối chiếu 12 nhóm trong Khắc phục sự cố · 27/12/2026
+Tổng kết lần chạy cuối. Các dòng tên ca được trích nguyên văn từ trình chạy kiểm thử.
+
+npm test
+ℹ tests 1435
+ℹ suites 0
+ℹ pass 1435
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 101474.3887
+
+node --test --test-concurrency=3 trên các tệp app/tests/nce-*.test.mjs
+Nhóm NCE nằm trong bộ npm test ở trên.
+ℹ tests 258
+ℹ suites 0
+ℹ pass 258
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 12725.6599
+
+43 ca hồi quy bổ sung cho 12 nhóm
+✔ 03 · Chặn người duyệt từng ghi nguyên nhân (169.7419ms)
+✔ 03 · Chặn người duyệt từng ghi nguy cơ (105.8261ms)
+✔ 03 · Chặn người duyệt từng chọn tầng (97.0662ms)
+✔ 03 · Chặn người duyệt từng phụ trách (77.6994ms)
+✔ 03 · Chặn người duyệt đã đính chính ngày phát hiện (95.4942ms)
+✔ 03 · Chặn người duyệt đã gắn lần QC bị loại (140.2259ms)
+✔ 03 · Người chỉ bàn giao hành chính giữa hai tài khoản khác vẫn có thể duyệt (78.7376ms)
+✔ 08 · Thay đổi bất thường thiết bị sau khi cho hoạt động phải có quyền, căn cứ và người duyệt độc lập (59.2061ms)
+✔ 09 · Không huỷ để bỏ nghĩa vụ với kết quả đã trả, nguồn iqc (60.4239ms)
+✔ 09 · Không huỷ để bỏ nghĩa vụ với kết quả đã trả, nguồn other (30.8752ms)
+✔ 09 · Huỷ được hồ sơ mở nhầm chưa có quyết định, chặn khi có nghĩa vụ CAPA (63.8611ms)
+✔ 10a · Đính chính ngày và bằng chứng giữ bản gốc, ghi người sửa, bắt đánh giá lại (222.0665ms)
+✔ 10a · Mở lại hành động ghi nhầm trạng thái, sau đó sửa hoặc huỷ có lý do (105.6852ms)
+✔ 11 · Không phân loại thấp hoặc xử lý nhanh ở 5 × 5, không tự đặt các ngưỡng còn lại (85.8348ms)
+✔ 11 · Ma trận 25 ô theo SOP đối chiếu đúng từng trục, kiểm lại khi duyệt và giữ nếu máy cũ bỏ trường (88.1743ms)
+✔ 11 · Nguy cơ còn lại phải khớp ma trận SOP khi ghi hiệu lực (99.9757ms)
+✔ 02a · chuỗi 10x chưa trả kết quả cần đối chiếu nguồn, vẫn có thể xác minh số kết quả bằng 0 (166.7376ms)
+✔ 02b · tín hiệu vượt ngưỡng cần căn cứ lâm sàng khi kết luận không ảnh hưởng, kể cả quyết định có trước xác minh (90.1496ms)
+✔ 04 · hiệu quả CAPA cần đối chiếu vi phạm cùng xét nghiệm kể cả hàng chờ, tái kiểm khi có thêm điểm hồi cứu (269.8538ms)
+✔ 04 · đối chiếu theo thời gian theo dõi, kết luận chưa hiệu quả không yêu cầu giải trình thành công (136.9859ms)
+✔ 12a · chuông Tổng quan và lọc hồ sơ nhận riêng hạn hành động, hôm nay và quá hạn đánh giá (919.5594ms)
+✔ 12b · hai sự cố cách 2 ngày, M1 105 và M2 105 phân biệt cảnh báo với ép CAPA (239.6163ms)
+✔ 12b · hai sự cố cách 2 ngày, M1 107 và M2 100 phân biệt cảnh báo với ép CAPA (197.8688ms)
+✔ 12b · hai sự cố cách 90 ngày, M1 105 và M2 105 phân biệt cảnh báo với ép CAPA (205.6146ms)
+✔ 12b · hai sự cố cách 91 ngày, M1 105 và M2 105 phân biệt cảnh báo với ép CAPA (237.6873ms)
+✔ A01: xem trước, giải trình và lưu bằng chứng hai vi phạm 10x M1 đổi khi đặt mốc (332.2341ms)
+✔ A01: xem trước, giải trình và lưu bằng chứng hai vi phạm 10x M2 đổi khi đặt mốc (217.2828ms)
+✔ A01: không cho dùng giải trình để bỏ qua lần 1-3s độc lập (58.3271ms)
+✔ A05: tạm dừng sau kết luận uncontrolled, giữ mốc cũ và chỉ cho phép lại sau QC mới (164.4978ms)
+✔ A05: tạm dừng sau kết luận insufficient, giữ mốc cũ và chỉ cho phép lại sau QC mới (160.9998ms)
+✔ A05: hồ sơ cũ đã có kết luận bất lợi và chưa lưu trạng thái tạm dừng được xử lý thống nhất (95.6943ms)
+✔ A10b: đính chính lần QC nhập nhầm đã gắn, điểm thay thế 100 (167.7336ms)
+✔ A10b: đính chính lần QC nhập nhầm đã gắn, điểm thay thế 108 (37.469ms)
+✔ A10c: kiểm soát gỡ M3 khi khởi đầu đã đo M3 (106.8679ms)
+✔ A10c: kiểm soát gỡ M3 khi khởi đầu chưa đo M3 (42.1933ms)
+✔ NCE 06 · 2-2s cùng lần, chọn QC xác minh liên tiếp cùng mức, kiểm lại khi huỷ điểm (174.935ms)
+✔ NCE 07 · TEa thay giữa các bước, nguồn riêng false, hồ sơ cũ false (180.0926ms)
+✔ NCE 07 · TEa thay giữa các bước, nguồn riêng true, hồ sơ cũ false (193.9855ms)
+✔ NCE 07 · TEa thay giữa các bước, nguồn riêng false, hồ sơ cũ true (214.8317ms)
+✔ NCE 07 · TEa thay giữa các bước, nguồn riêng true, hồ sơ cũ true (231.6643ms)
+✔ NCE 08 · cùng máy, đủ xét nghiệm, chặn QC cũ, thiếu mức, bị loại hoặc đổi bằng chứng (192.1856ms)
+✔ NCE 08 · thiết bị ngoài phép đo cần xác nhận rõ ràng, lưu lý do (39.8336ms)
+✔ NCE 28 · nâng từ 27 giữ hồ sơ và điểm QC cũ, không gán hồi tố TEa hoặc phạm vi thiết bị (112.2351ms)
+
+node --test --test-concurrency=1 trên 16 tệp trong app/e2e
+nce-*.e2e.mjs, entry-nce.e2e.mjs, eqa-corrective.e2e.mjs, lan.e2e.mjs, monthly-nce-only.e2e.mjs, monthly-review.e2e.mjs
+✔ bảng nhập không dùng lần đạt trước che lần bị loại sau trong cùng ngày (5444.5339ms)
+✔ Ghi chú ngày giữ nháp khi trạm khác lưu, Esc tải bản đã lưu và chặn ghi chú dài (5812.5551ms)
+✔ nhập điểm, điểm vi phạm, lập NCE, huỷ điểm (13939.7585ms)
+✔ khắc phục ngoại kiểm: hàng chờ, phạm vi máy, lập NCE và quay lại hồ sơ đã liên kết (11269.3758ms)
+✔ khắc phục ngoại kiểm: bảng hồ sơ cuộn riêng, giữ header và bộ lọc (6026.4669ms)
+✔ máy trạm LAN đăng nhập, nhập điểm, không làm được thao tác quản trị (14844.378ms)
+✔ BC05 · Xuất đúng máy chỉ có hồ sơ NCE trước và sau khi ký (5974.7936ms)
+✔ biên bản tháng: gom việc còn tồn, ký và đổi tháng không giữ thông báo cũ (8044.4385ms)
+✔ in PDF theo từng lần ký, giữ đúng số liệu, NCE và biểu mẫu đã chụp (9135.3767ms)
+✔ NCE · lựa chọn nhóm QC xác minh khi 2-2s chỉ có một điểm ở mỗi mức (5708.7506ms)
+✔ NCE · chọn máy, xét nghiệm và đối chiếu lần QC ở bước cho hoạt động trở lại (5290.7017ms)
+✔ NCE CAPA: điều tra, hoàn thành hành động và giữ lịch sử đánh giá hiệu lực (12434.421ms)
+✔ NCE: lập hồ sơ chặn gửi trùng, giữ nháp và thoát được khi mất phản hồi (4923.5724ms)
+✔ NCE: bảng bằng chứng giữ cả điểm đã huỷ và điểm nhập lại; gắn lần chạy xử lý lỗi đọc/ghi (6888.1253ms)
+✔ NCE: mất phản hồi hoàn thành hành động không nhốt người dùng trong hộp thoại (5775.0509ms)
+✔ Lập NCE một màn hình: nhiều mức, hồi cứu, hạn cấu hình, huỷ và lưu khi chưa giữ kết quả (7894.563ms)
+✔ NCE từ nguồn khác: lưu ngày hồi cứu và hạn tự chọn sau khi sửa lỗi (5353.8397ms)
+✔ Kỹ thuật viên lập hồ sơ dùng hạn tự động mà không gọi kênh Cài đặt (6538.624ms)
+✔ NCE: nhận diện lần bị loại, đi tới đúng mục, đếm bằng chứng và lưu hai bước cùng phiên (6454.2082ms)
+✔ NCE: hướng dẫn nguồn khác, chặn quyết định khi còn nháp ẩn và khoá biểu mẫu sau nộp (6768.1376ms)
+✔ hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lập duyệt đóng (25802.9022ms)
+✔ NCE LAN: thử lại khi tải lỗi, giữ nháp khi mất phản hồi ghi và bỏ đọc cũ sau ghi (8360.1942ms)
+✔ NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi mở hồ sơ (11770.7574ms)
+✔ NCE hồi cứu: đính chính có lịch sử, giải thích QC bị lọc và tự tải QC mới (8150.9977ms)
+✔ NCE phê duyệt: điều kiện dẫn về đúng bước, huỷ có xác nhận và giữ lịch sử (44240.0128ms)
+✔ NCE 02: bản nháp bước 1 giữ hạn CAPA tự gia hạn ở bước 6 khi chỉ sửa mô tả (47041.6122ms)
+✔ NCE: lưu bước 3 tự mở bước 4 khi chưa đánh giá ảnh hưởng bệnh nhân (9058.6975ms)
+✔ NCE: khung bước và nội dung thẳng hàng khi mở hoặc thu gọn menu (7859.8042ms)
+✔ NCE: rời hồ sơ có bản nháp ở bước ẩn phải xác nhận, lưu xong được rời ngay (7062.7041ms)
+✔ NCE: tìm không dấu, chuyển bước giữ bản nháp và chặn ghi đè nội dung/hành động (7060.1426ms)
+✔ NCE: modal hoàn thành và huỷ không xác nhận hành động đã được người khác sửa (6479.6922ms)
+✔ NCE: kiểm tra nhanh phủ đủ khung, lưu bằng chứng và không tràn khi đổi độ rộng (7554.5761ms)
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 357571.8445
+
+Chạy lại hai ca dùng ô chọn lần QC sau khi Việt hoá nhãn. Đã tính trong các ca trên.
+✔ hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lập duyệt đóng (25278.4812ms)
+✔ NCE hồi cứu: đính chính có lịch sử, giải thích QC bị lọc và tự tải QC mới (7032.5314ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 33311.9432
+
+npm run typecheck · mã thoát 0
+npm run lint · mã thoát 0
+npm run app:css-parity · mã thoát 0
+Class JSX: 1306 tên kiểm được, tất cả đều có quy tắc CSS.
+npm run build · mã thoát 0
+(!) Some chunks are larger than 500 kB after minification. Consider:
+app-dist/renderer/assets/real-api-DkI_ypQH.js                      534.21 kB │ gzip: 159.78 kB
+✓ built in 1.38s

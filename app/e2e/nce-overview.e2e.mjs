@@ -114,7 +114,11 @@ test('NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi m�
         assert.equal(input.y, select.y);
         await checkFirstColumn(page.getByLabel('Tìm hồ sơ NCE'), size * 3);
         assert.ok(Math.abs(select.x - input.x - input.width - bar.gap) < 1);
-        assert.ok(Math.abs(filters.x + filters.width - bar.right) < 1, 'Bộ lọc trạng thái sát lề phải');
+        if (filters.y >= search.y + search.height) {
+          assert.ok(Math.abs(filters.x - search.x) < 1, 'Bộ lọc xuống hàng thẳng với ô tìm kiếm');
+        } else {
+          assert.ok(Math.abs(filters.x + filters.width - bar.right) < 1, 'Bộ lọc cùng hàng sát lề phải');
+        }
         if (width > 1366 || (width === 1366 && collapsed)) {
           assert.ok(Math.abs(search.y + search.height / 2 - filters.y - filters.height / 2) < 1, 'Hai nhóm căn giữa cùng hàng');
           assert.ok(filters.x >= search.x + search.width + bar.groupGap - 1);

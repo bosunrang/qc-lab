@@ -41,6 +41,16 @@ test('Sigma: lọc rỗng không thao tác nhầm kỳ và thêm kỳ mở đún
     const filter = page.getByLabel('Lọc lịch sử theo kỳ', { exact: true });
     const detail = page.locator('.sg-period-workbench');
     await detail.waitFor();
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    const selected = await detail.getAttribute('aria-label');
+    await page.getByRole('button', { name: 'Ẩn lịch sử kỳ' }).click();
+    assert.ok(await filter.isHidden());
+    assert.ok(await detail.locator('.sg-level-matrix-wrap').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.getByRole('button', { name: 'Hiện lịch sử kỳ' }).click();
+    assert.ok(await filter.isVisible());
+    assert.equal(await detail.getAttribute('aria-label'), selected);
+    if (viewport) await page.setViewportSize(viewport);
     assert.match(await page.locator('.sg-design-table tbody').textContent(), /Thiếu TEa/);
     const cv = page.getByLabel('CV IQC mức 1', { exact: true });
     await cv.focus();
@@ -92,7 +102,7 @@ test('Sigma: lọc rỗng không thao tác nhầm kỳ và thêm kỳ mở đún
     assert.match(await detail.getAttribute('aria-label'), new RegExp('01/' + year));
 
     await filter.selectOption('01');
-    await page.locator('.sg-data-head-actions button').click();
+    await page.getByRole('button', { name: '+ Thêm kỳ', exact: true }).click();
     const month = page.getByLabel('Tháng kỳ mới');
     assert.equal(await month.inputValue(), today.slice(5, 7));
     assert.equal(await page.getByLabel('Năm kỳ mới').inputValue(), year);

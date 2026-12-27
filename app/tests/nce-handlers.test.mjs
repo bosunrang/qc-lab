@@ -140,6 +140,7 @@ test('ca 3, 5, 8, 9: cho chạy lại cần quyền, quyết định ảnh hư�
   // Main chụp phạm vi đã rà soát: sau lần đạt A tới lần QC mới nhất lúc ghi (D).
   assert.deepEqual(JSON.parse(dossier.decisions.at(-1).payload_json).coverage, {
     lastAccepted: { date: '2026-09-01', runId: '2026-09-01-1' }, onset: B, through: D, runCount: 4,
+    firstRun: B, reviewedRuns: [B, W, C, D],
   });
   assert.match(release(releaser, B).error.message, /không dùng điểm QC gây sự cố/i);
   assert.match(release(releaser, W).error.message, /sau lần chạy bị loại gần nhất/, 'cùng ngày nhưng trước lần hỏng cuối');
@@ -206,15 +207,16 @@ test('duyệt kiểm lại bằng chứng rerun: điểm rerun bị huỷ sau kh
   dossier = must(nce.releaseNce({ data: { ...ref(dossier), release: { reason: 'QC chạy lại đạt', rerun: D } } }, releaser), 'cho chạy lại');
   dossier = must(nce.submitNce({ data: ref(dossier) }, owner), 'nộp duyệt');
   must(entry.voidPoint({ data: { pointId: ids['2026-09-03-1:2'], kind: 'data-entry', reason: 'Nhập nhầm giá trị mức 2' } }, admin), 'huỷ điểm rerun');
-  assert.match(nce.approveNce({ data: ref(dossier) }, approver).error.message, /Bằng chứng rerun không còn hợp lệ/);
+  assert.match(nce.approveNce({ data: ref(dossier) }, approver).error.message, /Bằng chứng chạy lại QC không còn hợp lệ/);
 });
 
 test('ca 12: chỉ huỷ hồ sơ chưa cho chạy lại, có lý do; trả lại về bước đã cho chạy lại', () => {
   const { nce, testId } = fixture();
   const open = createFromB(nce, testId);
-  assert.equal(nce.cancelNce({ data: { ...ref(open), reason: 'trùng' } }, owner).error.code, 'missing-reason');
+  assert.equal(nce.cancelNce({ data: { ...ref(open), reason: 'trùng' } }, approver).error.code, 'missing-reason');
+  assert.equal(nce.cancelNce({ data: { ...ref(open), reason: 'Hồ sơ lập trùng với NCE khác' } }, owner).error.code, 'cancel-needs-approval');
   assert.equal(nce.cancelNce({ data: { ...ref(open), reason: 'Hồ sơ lập trùng với NCE khác' } }, tech).error.code, 'forbidden-cancel');
-  const cancelled = must(nce.cancelNce({ data: { ...ref(open), reason: 'Hồ sơ lập trùng với NCE khác' } }, owner), 'huỷ');
+  const cancelled = must(nce.cancelNce({ data: { ...ref(open), reason: 'Hồ sơ lập trùng với NCE khác' } }, approver), 'huỷ');
   assert.equal(cancelled.record.status, 'cancelled');
   assert.equal(JSON.parse(cancelled.decisions.at(-1).payload_json).reason, 'Hồ sơ lập trùng với NCE khác');
   assert.ok(nce.listNce().some((r) => r.id === open.record.id), 'hồ sơ huỷ vẫn tìm thấy');

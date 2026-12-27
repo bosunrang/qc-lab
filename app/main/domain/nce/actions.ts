@@ -6,6 +6,7 @@ import type { NceAction, NceActionKind, NceDossier, NceEffectivenessReview, NceV
 import { isOneOf, NCE_ACTION_KINDS, NCE_EFFECTIVENESS_RESULTS, NCE_RISK_LEVELS } from './types';
 import { cleanDate, localDateOf, textLength } from './format';
 import { nceRiskScore } from './tier';
+import { riskClassificationProblem } from './risk-matrix';
 
 export const NCE_ACTION_KIND_LABEL: Readonly<Record<NceActionKind, string>> = {
   corrective: 'Hành động khắc phục (loại bỏ nguyên nhân)',
@@ -33,6 +34,10 @@ export interface NceActionCompletion { doneAt: string; evidence: string }
 
 export function validateNceActionCompletion(action: Pick<NceAction, 'status'>, raw: unknown, detectedDate: string, today: string): NceValidation<NceActionCompletion> {
   if (action.status !== 'open') return { ok: false, code: 'action-not-open', message: 'Hành động đã hoàn thành hoặc đã huỷ.' };
+  return completionData(raw, detectedDate, today);
+}
+
+function completionData(raw: unknown, detectedDate: string, today: string): NceValidation<NceActionCompletion> {
   const input = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   const doneAt = cleanDate(input.doneAt);
   if (!doneAt) return { ok: false, code: 'invalid-done-date', message: 'Ngày hoàn thành không hợp lệ.' };
@@ -40,6 +45,23 @@ export function validateNceActionCompletion(action: Pick<NceAction, 'status'>, r
   const evidence = String(input.evidence ?? '').trim().slice(0, 4000);
   if (evidence.length < 5) return { ok: false, code: 'missing-evidence', message: 'Ghi bằng chứng hoàn thành (mã phiếu, tài liệu, kết quả…), ít nhất 5 ký tự.' };
   return { ok: true, data: { doneAt, evidence } };
+}
+
+/** Đính chính giữ người thực hiện ban đầu. Ghi nhầm trạng thái thì mở lại
+ * để xử lý tiếp, không sửa trực tiếp một hành động đã bị huỷ. */
+export function validateCompletionCorrection(
+  status: NceAction['status'], input: Record<string, unknown>, detectedDate: string, today: string,
+): NceValidation<{ reason: string; completion: NceActionCompletion | null }> {
+  if (status !== 'done') return { ok: false, code: 'action-not-done', message: 'Chỉ đính chính được hành động đã hoàn thành.' };
+  const raw = input.correction;
+  const correction = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+  const reason = typeof correction.reason === 'string' ? correction.reason.trim().slice(0, 2000) : '';
+  if (reason.length < 10) return { ok: false, code: 'action-correction-reason', message: 'Ghi lý do đính chính hành động (ít nhất 10 ký tự).' };
+  if (correction.mode === 'reopen') return { ok: true, data: { reason, completion: null } };
+  if (correction.mode !== 'correct') return { ok: false, code: 'action-correction-mode', message: 'Chọn cách đính chính hành động.' };
+  const result = completionData(input, detectedDate, today);
+  if (!result.ok) return result;
+  return { ok: true, data: { reason, completion: result.data } };
 }
 
 export function validateNceActionCancel(action: Pick<NceAction, 'status'>, reason: unknown): NceValidation<{ reason: string }> {
@@ -75,8 +97,9 @@ export function effectivenessFollowupProblem(actions: readonly NceAction[], prio
 }
 
 /** Chốt tiêu chí, nguy cơ và hành động để sửa sau đó không kế thừa hiệu lực cũ. */
-export function nceEffectivenessBasis(dossier: Pick<NceDossier, 'effectivenessCriteria' | 'actions' | 'riskSeverity' | 'riskProbability' | 'riskLevel' | 'riskBasis' | 'causeStatus' | 'causeCategory' | 'causeText' | 'causeCheckPlan' | 'lateEvidenceCount'>): string {
+export function nceEffectivenessBasis(dossier: Pick<NceDossier, 'effectivenessCriteria' | 'actions' | 'riskSeverity' | 'riskProbability' | 'riskLevel' | 'riskBasis' | 'causeStatus' | 'causeCategory' | 'causeText' | 'causeCheckPlan' | 'lateEvidenceCount' | 'actionCorrectionCount'>): string {
   return JSON.stringify({
+    ...(dossier.actionCorrectionCount ? { actionCorrectionCount: dossier.actionCorrectionCount } : {}),
     ...(dossier.lateEvidenceCount ? { lateEvidenceCount: dossier.lateEvidenceCount } : {}),
     criteria: dossier.effectivenessCriteria,
     risk: [dossier.riskSeverity, dossier.riskProbability, dossier.riskLevel, dossier.riskBasis],
@@ -85,13 +108,30 @@ export function nceEffectivenessBasis(dossier: Pick<NceDossier, 'effectivenessCr
   });
 }
 
+/** Điểm và mức phân loại là hai căn cứ độc lập theo ma trận SOP. */
+export function residualRiskProblem(
+  initial: Pick<NceDossier, 'riskSeverity' | 'riskProbability' | 'riskLevel' | 'riskMatrix'>,
+  residual: Pick<NceEffectivenessReview, 'residualSeverity' | 'residualProbability' | 'residualLevel'>,
+) {
+  const mismatch = riskClassificationProblem(initial.riskMatrix, residual.residualSeverity, residual.residualProbability, residual.residualLevel);
+  if (mismatch) return { code: 'residual-matrix', message: mismatch };
+  const score = nceRiskScore(initial.riskSeverity, initial.riskProbability);
+  if (score && nceRiskScore(residual.residualSeverity, residual.residualProbability) > score) {
+    return { code: 'residual-above-initial', message: 'Điểm nguy cơ còn lại cao hơn ban đầu. Rà soát lại trước khi kết luận hiệu quả.' };
+  }
+  if (initial.riskLevel && residual.residualLevel && NCE_RISK_LEVELS.indexOf(residual.residualLevel) > NCE_RISK_LEVELS.indexOf(initial.riskLevel)) {
+    return { code: 'residual-level-above-initial', message: 'Mức nguy cơ còn lại cao hơn ban đầu. Rà soát phân loại theo SOP trước khi kết luận hiệu quả.' };
+  }
+  return null;
+}
+
 /** Kiểm một lần đánh giá hiệu lực mới. Phải có tiêu chí đặt TRƯỚC (D-08,
  * NCE-PLAN bước 7), ít nhất một hành động khắc phục đã xong, và ngày đánh giá
  * không trước ngày hoàn thành hành động cuối. Kết luận "hiệu quả" phải đánh
  * giá lại nguy cơ theo cùng thang và không cao hơn nguy cơ ban đầu. */
 export function validateNceEffectivenessReview(
   raw: unknown,
-  dossier: Pick<NceDossier, 'effectivenessCriteria' | 'actions' | 'riskSeverity' | 'riskProbability' | 'effectivenessReviews'>,
+  dossier: Pick<NceDossier, 'effectivenessCriteria' | 'actions' | 'riskSeverity' | 'riskProbability' | 'riskLevel' | 'effectivenessReviews' | 'riskMatrix'>,
   today: string,
 ): NceValidation<NceEffectivenessDraft> {
   const input = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
@@ -114,8 +154,8 @@ export function validateNceEffectivenessReview(
   if (input.result === 'effective') {
     const residual = nceRiskScore(residualSeverity, residualProbability);
     if (!residual || !residualLevel || residualBasis.length < 5) return { ok: false, code: 'missing-residual', message: 'Kết luận hiệu quả phải đánh giá nguy cơ còn lại (mức độ, khả năng, phân loại và căn cứ).' };
-    const initial = nceRiskScore(dossier.riskSeverity, dossier.riskProbability);
-    if (initial && residual > initial) return { ok: false, code: 'residual-above-initial', message: 'Nguy cơ còn lại không được cao hơn nguy cơ ban đầu.' };
+    const problem = residualRiskProblem(dossier, { residualSeverity, residualProbability, residualLevel });
+    if (problem) return { ok: false, ...problem };
   }
   return { ok: true, data: { result: input.result, evidence, reviewedAt, residualSeverity, residualProbability, residualLevel, residualBasis } };
 }

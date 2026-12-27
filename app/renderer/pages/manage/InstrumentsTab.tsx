@@ -62,10 +62,10 @@ export function InstrumentsTab({ createRequest = 0, onCreateRequestHandled }: { 
       <div className="rcfg-toolbar">
         <TableTitle>Danh sách máy</TableTitle>
         <input className="search-input" {...list.search} placeholder="Tìm theo tên máy, hãng, số sê-ri…" aria-label="Tìm máy xét nghiệm" />
-        <button className="btn teal" onClick={openNew}>＋ Thêm máy xét nghiệm</button>
+        <button className="btn teal" onClick={openNew}>+ Thêm máy xét nghiệm</button>
       </div>
       <div ref={list.scrollRef} className="panel rcfg-list">
-        {!instruments.length ? <EmptyState title="Chưa có máy xét nghiệm">Thêm máy xét nghiệm đầu tiên để bắt đầu cấu hình QC.</EmptyState>
+        {!instruments.length ? <EmptyState title="Chưa có máy xét nghiệm" />
           : !list.rows.length ? <EmptyState title="Không tìm thấy máy xét nghiệm">Thử đổi từ khoá tìm kiếm hoặc xoá bộ lọc hiện tại.</EmptyState>
           : <table className="instrument-table">
             <thead><tr><th scope="col" className="num">STT</th><th>Máy xét nghiệm</th><th>Khoa</th><th>Nhà sản xuất</th><th>Số sê-ri</th><th className="num">Xét nghiệm</th><th className="num">Panel</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
@@ -99,9 +99,8 @@ export function InstrumentsTab({ createRequest = 0, onCreateRequestHandled }: { 
                 <div className="field"><label htmlFor="instrument-serial">Số sê-ri</label><input id="instrument-serial" name="serial" defaultValue={editing !== 'new' ? editing.serial : ''} /></div>
               </FieldRow>
               <label className="rcfg-check instrument-active">
-                <input type="checkbox" name="active" aria-describedby="instrument-active-hint" defaultChecked={editing === 'new' || editing.active === 1} /> Máy đang hoạt động
+                <input type="checkbox" name="active" defaultChecked={editing === 'new' || editing.active === 1} /> Máy đang hoạt động
               </label>
-              <div className="hint" id="instrument-active-hint">Khi ngừng máy, bạn vẫn xem được lịch sử QC. Ứng dụng sẽ chặn nhập kết quả mới, kể cả từ LIS.</div>
             </form>
           </Modal>
         )}

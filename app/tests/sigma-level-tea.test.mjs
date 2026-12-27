@@ -1,3 +1,4 @@
+import { teaVersion } from './helpers/tea-config.mjs';
 // Kiểm chứng end-to-end THỨ TỰ LẤY TEa của từng mức QC trong kỳ Six Sigma.
 //
 // Vì sao cần test riêng: Sigma = (TEa − |Bias|) / CV, và với tiêu chí CLIA
@@ -26,7 +27,7 @@ function scenario({ source = 'clia', periodTea = 10, levelTea } = {}) {
   const test = config.saveTest({ data: { name: 'Sodium (Na)', instrumentId: inst.id, unit: 'mmol/L', teaRefKey: 'qclab-sodium' } }, actor).data;
   config.saveTestLevel({ testId: test.id, data: { level: 1, mean: 140, sd: 2.5 } }, actor);
   config.saveTestLevel({ testId: test.id, data: { level: 2, mean: 100, sd: 2.2 } }, actor);
-  sigma.saveTeaConfig({ testId: test.id, source, tea: periodTea }, actor);
+  sigma.saveTeaConfig({ testId: test.id, expectedVersion: teaVersion(db, test.id), source, tea: periodTea }, actor);
   const saved = sigma.savePeriod({
     testId: test.id, period: '2026-09', tea: periodTea, teaSource: source,
     levels: [
@@ -125,7 +126,7 @@ function scenario({ source = 'clia', periodTea = 10, levelTea } = {}) {
   config.saveTestLevel({ testId: test.id, data: { level: 1, mean: 140, sd: 2.5 } }, actor);
 
   // Nguồn "lab" nhưng KHÔNG có hồ sơ TEa PXN nào → không giải được.
-  sigma.saveTeaConfig({ testId: test.id, source: 'lab' }, actor);
+  sigma.saveTeaConfig({ testId: test.id, expectedVersion: teaVersion(db, test.id), source: 'lab' }, actor);
   const saved = sigma.savePeriod({
     testId: test.id, period: '2026-09', teaSource: 'lab',
     levels: [{ level: 1, cv: 0.21388015, biasEqa: 1.5 }],
@@ -135,7 +136,7 @@ function scenario({ source = 'clia', periodTea = 10, levelTea } = {}) {
   assert.equal(saved.data.levels[0].sigma, null, 'thieu TEa thi khong co Sigma');
 
   // Phòng xét nghiệm đổi nguồn sang Ricos (Sodium: 0,73%).
-  sigma.saveTeaConfig({ testId: test.id, source: 'ricos' }, actor);
+  sigma.saveTeaConfig({ testId: test.id, expectedVersion: teaVersion(db, test.id), source: 'ricos' }, actor);
   const after = sigma.listPeriods(test.id)[0].levels[0];
   assert.equal(after.tea, 0.73, 'kỳ còn thiếu nhận được nguồn vận hành hợp lệ');
   assert.equal(round(after.sigma.sigma, 2), round((0.73 - 1.5) / 0.21388015, 2));
@@ -148,7 +149,7 @@ function scenario({ source = 'clia', periodTea = 10, levelTea } = {}) {
 // Bậc fallback KHÔNG được kéo lại kỳ đã có snapshot thật — đó mới là lịch sử.
 {
   const { sigma, test, db } = scenario({ source: 'clia', periodTea: 10, levelTea: 9 });
-  sigma.saveTeaConfig({ testId: test.id, source: 'ricos' }, actor);
+  sigma.saveTeaConfig({ testId: test.id, expectedVersion: teaVersion(db, test.id), source: 'ricos' }, actor);
   assert.equal(sigma.listPeriods(test.id)[0].levels[0].tea, 9, 'snapshot theo muc phai thang moi bac khac');
 
   // Không có snapshot theo mức nhưng CÓ snapshot cấp kỳ: kỳ giữ con số đó,

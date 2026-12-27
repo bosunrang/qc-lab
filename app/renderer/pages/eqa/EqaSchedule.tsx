@@ -125,7 +125,7 @@ export function EqaSchedule({ onOpenRound, targetScheduleId = '' }: { onOpenRoun
   }
   async function remove(row: EqaScheduleRow) {
     if (!(await confirmDialog(`Xoá ${row.program_name} ${row.round}/${row.year} khỏi lịch?`, { title: 'Xoá đợt trong lịch', intent: 'delete', confirmLabel: 'Xoá', danger: true }))) return;
-    const result = await removeSchedule(row.id);
+    const result = await removeSchedule(row);
     if (!result.ok) await errorDialog(result.error.message);
   }
   function actions(row: EqaScheduleRow) {

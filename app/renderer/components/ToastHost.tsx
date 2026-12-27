@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { toastBottom } from '../lib/toast-position';
 import { dismissToast, useToasts } from '../state/toast-store';
 
-const ACTION_BARS = '.nce-sticky-actions, .modal-f';
+const ACTION_BARS = '.nce-editor-actions, .nce-stage-footer, .modal-f';
 
 export function ToastHost() {
   const toasts = useToasts();

@@ -1,3 +1,4 @@
+import { teaVersion } from './helpers/tea-config.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
@@ -130,7 +131,7 @@ test('chụp TEa lịch sử từ cấu hình cũng làm hết hiệu lực bi�
   const [old] = f.read('operational');
   assert.equal(old.levels[0].teaSnapshot, null);
   must(f.sigma.saveTeaConfig({
-    testId: f.testId, source: 'eflm', tea: 9, eflmAnalyte: 'Glucose', eflmAps: 'desirable',
+    testId: f.testId, expectedVersion: teaVersion(f.db, f.testId), source: 'eflm', tea: 9, eflmAnalyte: 'Glucose', eflmAps: 'desirable',
     eflmLookupDate: '2025-06-01', eflmRef: 'Nguồn mô phỏng để kiểm thử',
   }, admin), 'đổi TEa vận hành và chụp lịch sử');
 

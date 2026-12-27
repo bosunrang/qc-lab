@@ -22,7 +22,7 @@ import { eqaMissingInstruments } from '../domain/eqa/overview';
 import { EQA_SOURCE_TYPES, eqaPdfKey, eqaSampleRenames, importSources, repeatedEqaPdfFile, slotKey, sourceIndex, type EqaSampleRename, type SampleSource } from '../domain/eqa/report-source';
 import { eqaAssignedUncertainty, eqaSeries, EQA_SERIES_DEFAULTS, EQA_SIGNAL_ORDER, type EqaSeriesResult } from '../domain/eqa/series';
 import { type IpcResult, nowIso } from './shared';
-import { writeCommand } from './write-command';
+import { checkEditVersion, writeCommand } from './write-command';
 import { eqaNceSourceKey } from '../domain/eqa/source-key';
 import { operationalTeaResolver } from '../db/operational-tea';
 import { createEqaReportHandlers, roundReviewState } from './eqa-report-handlers';
@@ -776,7 +776,7 @@ export function createEqaHandlers(db: Db) {
   const SCHEDULE_SQL = `SELECT s.*, p.name AS program_name, p.provider,
       (SELECT r.id FROM eqa_rounds r WHERE r.program_id=s.program_id AND r.year=s.year AND r.round_no=s.round_no AND r.status='open' LIMIT 1) AS round_id
     FROM eqa_schedule s JOIN eqa_programs p ON p.id=s.program_id`;
-  type ScheduleDbRow = Omit<EqaScheduleRow, 'status' | 'days_left' | 'instruments' | 'submitted_date'>;
+  type ScheduleDbRow = Omit<EqaScheduleRow, 'edit_version' | 'status' | 'days_left' | 'instruments' | 'submitted_date'>;
   type ScheduleInstrumentDbRow = Omit<EqaScheduleInstrument, 'reported' | 'submitted_date'> & { schedule_id: string };
 
   /** Máy khai cho các đợt trong lịch (id đợt lịch → máy); `scheduleId` để đọc một đợt. */
@@ -814,6 +814,8 @@ export function createEqaHandlers(db: Db) {
     }
     const fullyReported = !!roundId && instruments.every((m) => m.reported);
     return {
+      // Không đưa số ngày còn lại vào phiên bản vì lịch có thể mở qua nửa đêm.
+      edit_version: sha256Hex(JSON.stringify([row, instruments.map(m => [m.instrument_id, m.submitted_at, m.submitted_by, m.reported])])),
       ...row, submitted_at, submitted_date: eqaSubmittedDate(submitted_at), submitted_by, instruments, round_id: roundId, days_left: daysBetween(today, row.due_date),
       status: eqaScheduleStatus({ due_date: row.due_date, submitted_at, reported: fullyReported }, today),
     };
@@ -955,6 +957,7 @@ export function createEqaHandlers(db: Db) {
     }
     const savedId = id || uid();
     w.commit((tx) => {
+      if (id) checkEditVersion(input.expectedVersion, scheduleById(id)?.edit_version);
       const now = nowIso();
       if (!programId) {
         programId = uid();
@@ -1060,6 +1063,7 @@ export function createEqaHandlers(db: Db) {
       return fail('locked', 'Đợt đã nộp hoặc đã có báo cáo là hồ sơ, không xoá được.');
     }
     w.commit((tx) => {
+      checkEditVersion(objectInput(objectInput(raw).data).expectedVersion, scheduleById(id)?.edit_version);
       db.prepare('DELETE FROM eqa_schedule_instruments WHERE schedule_id=?').run(id);
       db.prepare('DELETE FROM eqa_schedule WHERE id=?').run(id);
       tx.audit('Xoá lịch ngoại kiểm', `${row.program_name} · ${row.round}/${row.year} · hạn nộp ${viDate(row.due_date)}`, row.program_name);

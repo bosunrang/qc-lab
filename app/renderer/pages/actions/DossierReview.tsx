@@ -98,6 +98,7 @@ export function ReviewSection(props: ReviewProps) {
     </section>
 
     <DossierHistorySection dossier={props.dossier} />
+    {props.dossier.cancel_block && <p className="nce-note">{props.dossier.cancel_block}</p>}
 
     {record.status === 'open' && can.cancel && <details className="nce-review-cancel">
       <summary>Huỷ hồ sơ lập nhầm</summary>

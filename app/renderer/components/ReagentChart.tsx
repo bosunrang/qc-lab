@@ -6,7 +6,7 @@ import { CHART_BIAS_TEXT, CHART_DANGER, CHART_GRID_SOFT, CHART_INK, CHART_LINE, 
 // Ở desktop, mỗi biểu đồ rộng gần bằng một cột và cao xấp xỉ 280px.
 const SIZE = { width: 760, height: 280 };
 // Chừa đủ lề cho nhãn trục dọc và các tick có nhiều chữ số (vd. 143.17).
-const PAD = { left: 72, right: 18, top: 18, bottom: 46 };
+const PAD = { left: 72, right: 30, top: 18, bottom: 46 };
 const COLOR = {
   teal: CHART_TEAL,
   ink: CHART_INK,
@@ -102,7 +102,7 @@ function Axis({ xRange, yRange, xLabel, yLabel, scale }: {
       <g key={index}>
         <line x1={scale.px(xValue)} y1={PAD.top} x2={scale.px(xValue)} y2={SIZE.height - PAD.bottom} stroke={COLOR.grid} />
         <line x1={PAD.left} y1={scale.py(yValue)} x2={scale.px(xMax)} y2={scale.py(yValue)} stroke={COLOR.grid} />
-        <text x={scale.px(xValue)} y={SIZE.height - PAD.bottom + 15} className="rc-chart-tick" fill={COLOR.muted} textAnchor="middle">{tick(xValue)}</text>
+        <text x={scale.px(xValue)} y={SIZE.height - PAD.bottom + 19} className="rc-chart-tick" fill={COLOR.muted} textAnchor="middle">{tick(xValue)}</text>
         <text x={PAD.left - 7} y={scale.py(yValue) + 3} className="rc-chart-tick" fill={COLOR.muted} textAnchor="end">{tick(yValue)}</text>
       </g>,
     );
@@ -117,6 +117,26 @@ function Axis({ xRange, yRange, xLabel, yLabel, scale }: {
       <text transform={`translate(13, ${(PAD.top + SIZE.height - PAD.bottom) / 2}) rotate(-90)`} className="rc-chart-axis-label" fill={COLOR.ink} textAnchor="middle">{yLabel}</text>
     </>
   );
+}
+
+function regressionLine(fit: ReagentComparisonResult['pb'], [low, high]: Range, scale: Scale) {
+  if (!fit) return null;
+  const { a, b } = fit;
+  // Hai trục dùng chung miền giá trị. Cắt cả hoành độ tại giao điểm với
+  // cạnh trên và dưới để giữ nguyên độ dốc của đường Passing–Bablok.
+  let start = low, end = high;
+  if (b === 0) {
+    if (a < low || a > high) return null;
+  } else {
+    const atLow = (low - a) / b, atHigh = (high - a) / b;
+    start = Math.max(low, Math.min(atLow, atHigh));
+    end = Math.min(high, Math.max(atLow, atHigh));
+    if (start >= end) return null;
+  }
+  // Chặn sai số dấu phẩy động tại hai mép khung.
+  const y = (x: number) => scale.py(Math.min(high, Math.max(low, a + b * x)));
+  return <line data-reference="passing-bablok" x1={scale.px(start)} y1={y(start)}
+    x2={scale.px(end)} y2={y(end)} stroke={COLOR.teal} strokeWidth="2" />;
 }
 
 function scatterContent(result: ReagentComparisonResult, lotOld?: string, lotNew?: string) {
@@ -135,7 +155,7 @@ function scatterContent(result: ReagentComparisonResult, lotOld?: string, lotNew
         yLabel={`Lô mới (${lotNew || 'mới'})`}
       />
       <line x1={scale.px(low)} y1={scale.py(low)} x2={scale.px(high)} y2={scale.py(high)} stroke={COLOR.muted} strokeWidth="1.4" strokeDasharray="5 4" />
-      {result.pb && <line x1={scale.px(low)} y1={scale.py(result.pb.a + result.pb.b * low)} x2={scale.px(high)} y2={scale.py(result.pb.a + result.pb.b * high)} stroke={COLOR.teal} strokeWidth="2" />}
+      {regressionLine(result.pb, range, scale)}
       {result.o.map((value, index) => (
         <circle key={index} cx={scale.px(value)} cy={scale.py(result.n[index])} r="4.5" fill={COLOR.teal} fillOpacity="0.78" stroke={CHART_SURFACE} strokeWidth="1.2" />
       ))}

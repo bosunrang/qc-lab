@@ -218,7 +218,7 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
       <div className="rcfg-toolbar">
         <TableTitle>Chuyển tiếp lô QC</TableTitle>
         <input className="search-input" {...list.search} placeholder="Tìm panel, số lô hoặc trạng thái…" aria-label="Tìm hồ sơ chuyển lô" />
-        <button className="btn teal" onClick={openNew}>＋ Thêm hồ sơ chuyển lô</button>
+        <button className="btn teal" onClick={openNew}>+ Thêm hồ sơ chuyển lô</button>
       </div>
       <div ref={list.scrollRef} className="panel rcfg-list transition-list">
         {list.rows.length ? <table className="transition-table">
@@ -230,7 +230,6 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
               const toLot = lotsById.get(tr.to_lot_id);
               const fromLotLabel = fromLot ? `${fromLot.lot_no} · Mức ${fromLot.level}` : '—';
               const toLotLabel = toLot ? `${toLot.lot_no} · Mức ${toLot.level}` : '—';
-              const toLotNo = toLot?.lot_no || '';
               return <tr key={tr.id}>
                 <td className="num">{index + list.from}</td>
                 <td className="table-emphasis">{panelNames.get(tr.panel_id) || '—'}</td>
@@ -239,7 +238,6 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
                 <td>
                   <span className={`tag ${status.cls}`}>{status.text}</span>
                   {tr.parallel_conflict && <div className="hint" role="alert">{tr.parallel_conflict}</div>}
-                  {tr.status === 'accepted' && toLotNo ? <div className="hint">Đã chuyển tiếp qua lô {toLotNo}</div> : null}
                   {tr.approved_by ? <div className="hint">Duyệt: {tr.approved_by}{tr.approved_at ? ` · ${formatDateTimeVN(tr.approved_at)}` : ''}</div> : null}
                 </td>
                 <td><div className="manage-actions">
@@ -254,7 +252,7 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
           </tbody>
         </table> : lotTransitions.length
           ? <EmptyState title="Không tìm thấy hồ sơ chuyển lô">Thử đổi từ khoá tìm kiếm hoặc xoá bộ lọc hiện tại.</EmptyState>
-          : <EmptyState title="Chưa có hồ sơ chuyển lô">Tạo hồ sơ để theo dõi chuyển từ lô cũ sang lô mới.</EmptyState>}
+          : <EmptyState title="Chưa có hồ sơ chuyển lô" />}
         {creating && (
           <Modal busy={saving.busy} title={editing ? 'Sửa hồ sơ chuyển lô' : 'Thêm hồ sơ chuyển lô'} onClose={() => setCreating(null)} size="lg" className="rcfg-modal lot-trans-modal"
             footer={requestClose => <>

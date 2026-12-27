@@ -1,9 +1,10 @@
 // Dòng thời gian tổng thể ở bước Phê duyệt & lịch sử; bằng chứng của từng
 // lần QC vẫn mở tại mốc tương ứng. Nhật ký chi tiết giữ nguyên để tra cứu.
 import type { ReactNode } from 'react';
+import { ChevronDownIcon } from '../../components/BtnIcons';
 import type { NceDossierView } from '../../../shared/qc-api';
 import { nceHistory, nceRunText } from '../../../main/domain/nce/presentation';
-import { dateText, timeText, RUN_ROLE_LABEL, runPoints, SnapshotTable } from './shared';
+import { dateText, Facts, timeText, RUN_ROLE_LABEL, runPoints, SnapshotTable } from './shared';
 
 type DossierRun = NceDossierView['runs'][number];
 
@@ -51,7 +52,13 @@ export function DossierHistorySection({ dossier }: { dossier: NceDossierView }) 
     </section>
     {history.length > 0 && <details className="nce-timeline-disclosure nce-history-disclosure">
       <summary><span>Chi tiết quyết định &amp; chỉnh sửa ({history.length})</span><span className="nce-timeline-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d="m4 6 4 4 4-4" /></svg></span></summary>
-      <ol className="nce-history">{history.map((item, index) => <li key={`${item.at}-${index}`}><b>{item.title}</b><span>{item.detail}</span><small>{item.actor} · {timeText(item.at)}</small></li>)}</ol>
+      <ol className="nce-history">{history.map((item, index) => <li key={`${item.at}-${index}`}>
+        <b>{item.title}</b><span>{item.detail}</span><small>{item.actor} · {timeText(item.at)}</small>
+        {!!item.fields?.length && <details className="nce-timeline-disclosure">
+          <summary>Xem số liệu và nội dung thay đổi<span className="nce-timeline-chevron" aria-hidden="true"><ChevronDownIcon /></span></summary>
+          <Facts items={item.fields} />
+        </details>}
+      </li>)}</ol>
     </details>}
   </section>;
 }

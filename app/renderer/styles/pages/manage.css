@@ -21,6 +21,12 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
   .manage-page .config-shell-tabs button{gap:var(--space-1);padding-inline:var(--space-1);}
   .manage-page .config-shell-tabs button.on{padding-left:var(--space-0-5);}
 }
+@container manage (max-width:1060px){
+  .manage-page .config-shell-tabs{width:100%;}
+  .manage-page .config-shell-tabs-scroll{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));}
+  .manage-page .config-shell-tabs button{justify-content:center;}
+  .manage-page .config-shell-tabs button>b{white-space:normal;}
+}
 /* Các thẻ một bảng dùng chung khung cho thanh công cụ, bộ lọc và bảng.
    Thẻ Lô & Nhóm QC có hai khung riêng. */
 .config-shell-main{
@@ -709,7 +715,7 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
    textarea và nút thao tác trong bảng giữ kích thước chuyên biệt. */
 .config-shell input:not([type="checkbox"]):not([type="radio"]),
 .config-shell select,
-.config-shell button.btn:not(.restore,tbody .btn.sm){
+.config-shell button.btn:not(.restore,tbody .btn.sm,.stock-overview .btn.sm){
   height:var(--control-h);
   min-height:var(--control-h);
 }

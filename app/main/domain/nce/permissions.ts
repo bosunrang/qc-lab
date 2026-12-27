@@ -6,6 +6,7 @@
 // - Duyệt, trả lại: capability `nce.approve`; người duyệt phải độc lập.
 // Quản trị viên mặc nhiên có cả hai capability.
 import { canWriteRole, roleOf } from '../page-roles';
+import { uncorrectedPatientImpacts } from './tier';
 import type { NceCapability, NceDossier } from './types';
 import { isOneOf, NCE_CAPABILITIES } from './types';
 
@@ -45,10 +46,46 @@ export function canSubmitNce(actor: NceActorLike, dossier: Pick<NceDossier, 'own
 }
 
 /** Huỷ (chỉ khi còn `open`): người báo cáo, người phụ trách hoặc người có quyền duyệt. */
-export function canCancelNce(actor: NceActorLike, dossier: Pick<NceDossier, 'ownerUserId' | 'reportedByUserId'>): NceDecision {
+export function canCancelNce(actor: NceActorLike, dossier: NceDossier): NceDecision {
   const denied = canWriteNce(actor); if (!denied.ok) return denied;
-  return actor.userId === dossier.ownerUserId || actor.userId === dossier.reportedByUserId || hasNceCapability(actor, 'nce.approve') ? ALLOW
-    : { ok: false, code: 'forbidden-cancel', message: 'Chỉ người báo cáo, người phụ trách hoặc người duyệt được huỷ hồ sơ.' };
+  const approver = hasNceCapability(actor, 'nce.approve');
+  if (!approver && actor.userId !== dossier.ownerUserId && actor.userId !== dossier.reportedByUserId) {
+    return { ok: false, code: 'forbidden-cancel', message: 'Chỉ người báo cáo, người phụ trách hoặc người duyệt được huỷ hồ sơ.' };
+  }
+  if (dossier.release) return { ok: false, code: 'cancel-after-release', message: 'Không thể huỷ hồ sơ từng cho phép hoạt động trở lại.' };
+  if (uncorrectedPatientImpacts(dossier.patientImpacts).length) {
+    return { ok: false, code: 'cancel-patient-impact', message: 'Không thể huỷ hồ sơ có kết quả đã trả bị ảnh hưởng. Tiếp tục xử lý CAPA hoặc đính chính quyết định nếu đã nhập nhầm.' };
+  }
+  // Hồ sơ gắn kết quả ngoại kiểm được tự xếp CAPA ngay khi lập. Khi chưa ghi
+  // gì, tầng này chưa phải nghĩa vụ do người đánh giá đặt ra: người có quyền
+  // duyệt vẫn huỷ được hồ sơ lập nhầm và kết quả đó lập lại được hồ sơ khác.
+  const autoCapa = !!dossier.eqaLinked && !dossier.causeStatus && !dossier.patientImpacts.length
+    && !dossier.technicalAssessments.length && dossier.actions.every(a => a.status === 'cancelled');
+  if ((dossier.tier === 'capa' && !autoCapa) || dossier.unconfirmedCapaDowngrade || dossier.effectivenessReviews.length
+    || dossier.actions.some(a => a.status === 'done') || (dossier.riskLevel && dossier.riskLevel !== 'low')) {
+    return { ok: false, code: 'cancel-capa', message: 'Không thể huỷ hồ sơ còn nghĩa vụ CAPA hoặc đã có hành động hoàn thành. Rà soát và xử lý các nội dung đã ghi.' };
+  }
+  if (!approver && (dossier.patientImpacts.length || dossier.technicalAssessments.length || dossier.actions.some(a => a.status === 'open')
+    || dossier.causeStatus === 'undetermined' || dossier.actionCorrectionCount
+    || dossier.runs.some(r => r.role === 'repeat_reject') || dossier.source === 'eqa' || dossier.recurrence)) {
+    return { ok: false, code: 'cancel-needs-approval', message: 'Hồ sơ đã có nội dung cần đối chiếu. Chỉ người có quyền duyệt mới được huỷ khi xác định lập nhầm.' };
+  }
+  return ALLOW;
+}
+
+/** Bàn giao cho người khác và đổi hạn thuần tuý không phải quyết định chuyên môn. */
+const PROFESSIONAL_FIELDS = new Set([
+  'description', 'correction', 'holdResults', 'phase', 'containmentNote', 'occurredNote', 'detectedAt', 'checklist', 'technicalDraft',
+  'tier', 'tierReason', 'riskSeverity', 'riskProbability', 'riskLevel', 'riskBasis', 'causeStatus', 'causeCategory',
+  'causeText', 'causeCheckPlan', 'effectivenessCriteria',
+]);
+export function nceContentRevision(changes: Record<string, unknown>): boolean {
+  return Object.entries(changes).some(([key, pair]) => {
+    if (PROFESSIONAL_FIELDS.has(key)) return true;
+    if (!key.startsWith('action:') || !Array.isArray(pair)) return false;
+    const [before, after] = pair;
+    return !before || !after || key.endsWith(':amend') || before.kind !== after.kind || before.description !== after.description;
+  });
 }
 
 export function canReturnNce(actor: NceActorLike): NceDecision {
@@ -57,13 +94,23 @@ export function canReturnNce(actor: NceActorLike): NceDecision {
 }
 
 /** Những vai trò của một người trong hồ sơ làm họ mất tính độc lập khi duyệt. */
-export function nceParticipantRoles(userId: string, dossier: Pick<NceDossier, 'reportedByUserId' | 'ownerUserId' | 'release' | 'actions' | 'technicalAssessments' | 'patientImpacts' | 'effectivenessReviews' | 'containmentConfirmers'>): string[] {
+type NceParticipants = Pick<NceDossier, 'reportedByUserId' | 'ownerUserId' | 'release' | 'actions' | 'technicalAssessments' | 'evidenceConfirmers'
+  | 'patientImpacts' | 'effectivenessReviews' | 'containmentConfirmers' | 'checklistConfirmers' | 'previousSubmitters' | 'capaCorrectors'
+  | 'previousOwners' | 'contentAuthors' | 'previousReleasers'>;
+
+export function nceParticipantRoles(userId: string, dossier: NceParticipants): string[] {
   if (!userId) return [];
   const roles: string[] = [];
   if (dossier.reportedByUserId === userId) roles.push('người báo cáo');
   if (dossier.ownerUserId === userId) roles.push('người phụ trách');
-  if (dossier.release?.actorUserId === userId) roles.push('người cho chạy lại');
+  else if (dossier.previousOwners?.includes(userId)) roles.push('người từng phụ trách hồ sơ');
+  if (dossier.contentAuthors?.includes(userId)) roles.push('người ghi nội dung chuyên môn');
+  if (dossier.previousSubmitters?.includes(userId)) roles.push('người đã nộp duyệt');
+  if (dossier.release?.actorUserId === userId || dossier.previousReleasers?.includes(userId)) roles.push('người cho chạy lại');
+  if (dossier.evidenceConfirmers?.includes(userId)) roles.push('người bổ sung hoặc xác nhận lại bằng chứng QC');
   if (dossier.containmentConfirmers?.includes(userId)) roles.push('người xác nhận lại phạm vi kiểm soát');
+  if (dossier.checklistConfirmers?.includes(userId)) roles.push('người xác nhận lại kiểm tra nhanh');
+  if (dossier.capaCorrectors?.includes(userId)) roles.push('người đính chính phân tầng CAPA');
   if (dossier.actions.some((action) => action.status === 'done' && action.doneByUserId === userId)) roles.push('người hoàn thành hành động');
   if (dossier.technicalAssessments.some((assessment) => assessment.actorUserId === userId)) roles.push('người xác minh kỹ thuật');
   if (dossier.patientImpacts.some((impact) => impact.actorUserId === userId)) roles.push('người đánh giá ảnh hưởng bệnh nhân');
@@ -79,7 +126,7 @@ export type NceApprovalDecision = { ok: true; usedException: boolean; conflicts:
 
 export function canApproveNce(
   actor: NceActorLike,
-  dossier: Pick<NceDossier, 'reportedByUserId' | 'ownerUserId' | 'release' | 'actions' | 'technicalAssessments' | 'patientImpacts' | 'effectivenessReviews' | 'containmentConfirmers'>,
+  dossier: NceParticipants,
   exception: NceSeparationException = { enabled: false, sopRef: '' },
 ): NceApprovalDecision {
   const denied = canReturnNce(actor); if (!denied.ok) return denied;

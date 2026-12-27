@@ -1,3 +1,4 @@
+import { teaVersion } from './helpers/tea-config.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
@@ -44,7 +45,7 @@ function scenario(t, levelCount, deviations, configure = () => {}) {
 
   const sigma = createSigmaHandlers(db);
   must(sigma.saveTeaConfig({
-    testId: assay.id, source: 'eflm', tea: 8, eflmAnalyte: 'Natri',
+    testId: assay.id, expectedVersion: teaVersion(db, assay.id), source: 'eflm', tea: 8, eflmAnalyte: 'Natri',
     eflmAps: 'desirable', eflmLookupDate: `${PERIOD}-01`, eflmRef: 'Nguồn mô phỏng để kiểm thử',
   }, actor), 'lưu TEa');
   const readPeriod = () => sigma.listPeriods(assay.id, 'operational')[0].levels;

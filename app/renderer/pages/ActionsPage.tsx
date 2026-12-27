@@ -33,7 +33,7 @@ export function ActionsPage() {
 
   return (
     <div className="nce-page">
-      <PageHeader title="Khắc phục sự cố" subtitle="Ghi nhận sự cố, xử lý và theo dõi hồ sơ theo từng bước" />
+      <PageHeader title="Khắc phục sự cố" />
       {today && clockError && <div className="alert rej" role="alert">{clockError} <button className="btn ghost sm" onClick={refreshDay}>Thử lại</button></div>}
       {!today ? <LoadNotice state={clockError ? 'error' : 'loading'} what="ngày làm việc" error={clockError} onRetry={refreshDay} />
         : <BusinessDayContext.Provider value={today}>

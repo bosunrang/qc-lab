@@ -25,7 +25,7 @@ export const standaloneToolbars = ['.users-toolbar', '.eqa-scope-controls', '.co
 export const panelContentSurfaces = {
   'Tổng quan': ['.dash-device'],
   'Nhập QC & Biểu đồ': ['.tree-tools'],
-  'So sánh hoá chất': ['.rc-toolbar-panel', '.rc-toolbar'],
+  'So sánh hoá chất': ['.rc-info-grid', '.rc-pair-wrap'],
   'Khắc phục sự cố': ['.nce-filters'],
   'Báo cáo & Biểu mẫu': ['.report-export-bar', '.monthly-review-controls', '.report-lock-controls'],
 };
@@ -33,12 +33,10 @@ export const panelContentSurfaces = {
 // Mốc đo từ mép dưới tiêu đề đến khối đầu tiên. Với phần đệm trong,
 // đo tới nhãn hoặc phần tử con để bắt cả khoảng hở do lớp bọc tạo ra.
 export const panelSpacing = [
-  ['.rc-toolbar', '--panel-header-py', 'label[for="rcSel"]'],
-  ['.rc-info-grid', '--panel-content-gap', 'label[for="rc-reagent"]'],
-  ['.rc-pair-panel>.rc-pair-wrap', '--panel-content-gap'],
+  ['.rc-info-grid', '--panel-content-gap', '.rc-name-line'],
+  ['.rc-pair-panel>.rc-pair-wrap', '--space-0'],
   ['.rc-stats-panel>.rc-stats-content', '--panel-content-gap', '.rc-stat-kpis'],
   ['.rc-crit-panel>.rc-criteria-content', '--panel-content-gap'],
-  ['.rc-charts', '--panel-content-gap', '.rc-chart-box'],
   ['.report-panel-body', '--panel-padding', ':scope > :first-child'],
   ['.dash-list', '--panel-content-gap'],
   ['.settings-admin-panel > .alert', '--panel-content-gap'],
@@ -104,7 +102,7 @@ export const headerMetrics = [
   header(['.nce-queue-tools'], '--toolbar-h', '--panel-header-px'),
   header(['.rcfg-toolbar'], '--toolbar-h', '--panel-header-px', '.rcfg-toolbar:not(.stock-item-detail *)'),
   header(['.lj-toolbar', '.wg-lj-heading', '.wg-cusum-heading', '.sg-data-head', '.audit-log-head',
-    '.users-toolbar', '.target-selector', '.target-level-toolbar', '.rc-toolbar', '.eqa-scope-controls'],
+    '.users-toolbar', '.target-selector', '.target-level-toolbar', '.eqa-scope-controls'],
     '--toolbar-h', '--panel-header-px'),
   header(['.qc-sheet-heading'], '--toolbar-h', '--panel-header-px', '.qc-sheet-heading:not(.tree-collapsed *)'),
   header(['.lot-panel-head'], '--toolbar-h', '--split-header-px'),
@@ -119,7 +117,7 @@ export const headerMetrics = [
   header(['.modal-h'], '--modal-header-h', '--modal-padding', undefined, '--modal-header-py'),
   role(['.panel-head', '.rcfg-toolbar', '.lot-panel-head', '.target-selector', '.lj-toolbar', '.lj-filter',
     '.wg-lj-heading', '.wg-date-filter', '.audit-log-head', '.sg-data-head', '.eqa-scope-controls',
-    '.users-toolbar', '.history-points-toolbar', '.target-level-toolbar', '.rc-toolbar'],
+    '.users-toolbar', '.history-points-toolbar', '.target-level-toolbar', '.rc-header-actions'],
     { gap: '--toolbar-gap' }),
   role(['th'], { 'padding-left': '--table-cell-px', 'padding-right': '--table-cell-px' }, 'thead th'),
   role(gridHeaders, { 'min-height': '--table-header-h' }),

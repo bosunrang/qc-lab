@@ -12,7 +12,8 @@ import { PageHeader } from '../components/PageHeader';
 import { useWestgardStore } from '../store/westgard-store';
 import { TABS, type TabId } from './manage/shared';
 import { HistoryTab, historyRowCount } from './manage/HistoryTab';
-import { TeaRefsTab, teaReferenceRows } from './manage/TeaRefsTab';
+import { TeaRefsTab } from './manage/TeaRefsTab';
+import { teaReferenceRows } from '../lib/tea-reference-rows';
 import { InstrumentsTab } from './manage/InstrumentsTab';
 import { TestsTab, testCatalogKey } from './manage/TestsTab';
 import { PanelsTab } from './manage/PanelsTab';
@@ -54,7 +55,7 @@ export function ManagePage() {
 
   return (
     <>
-      <PageHeader title="Cấu hình chung" subtitle="Quản lý máy, Panel QC, lô QC, Mean/SD và luật QC" />
+      <PageHeader title="Cấu hình chung" />
       {clockError && <div className="alert rej" role="alert">{clockError} <button className="btn ghost sm" onClick={refreshDay}>Thử lại</button></div>}
       {catalog.state === 'error' && <LoadNotice state="error" what="danh mục cấu hình" error={catalog.error} onRetry={catalog.retry} />}
       {catalog.state === 'ready' && <RefreshNotice error={catalog.error} what="danh mục cấu hình" onRetry={catalog.retry} />}

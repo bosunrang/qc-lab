@@ -501,10 +501,10 @@ test('CSS gắn đúng token chữ và màu theo vai trò, kể cả khi hai tok
 });
 
 test('nhóm nút trên các thanh công cụ dùng khoảng cách theo vai trò', () => {
-  for (const selector of ['.wg-export-actions', '.sg-data-head-actions', '.eqa-report-actions', '.report-actions', '.rc-toolbar-primary > div']) {
+  for (const selector of ['.wg-export-actions', '.sg-data-head-actions', '.eqa-report-actions', '.report-actions', '.rc-header-actions']) {
     assert.equal(styleOf(selector).gap, 'var(--toolbar-gap)', selector);
   }
-  assert.equal(styleOf('.rc-toolbar-selcol select')['font-weight'], undefined, 'ô chọn hoá chất kế thừa độ đậm của select');
+  assert.equal(styleOf('.rc-filters').gap, 'var(--toolbar-gap)');
 });
 
 test('bộ chọn tháng và nút về hôm nay dùng một khai báo kích thước chung', () => {
@@ -599,7 +599,7 @@ test('nhãn đứng trên control dùng thang form chung', () => {
     'nhãn field toàn app dùng token 13.5px/600/màu phụ');
   assert.match(reagent, /\.rc-field label\s*\{\s*display:\s*block;\s*margin:\s*0 0 var\(--field-label-gap\);\s*\}/,
     'nhãn field So sánh hoá chất dùng khoảng cách chuẩn');
-  assert.doesNotMatch(reagent, /\.rc-field label,.rc-toolbar-selcol label\{[^}]*font-size/,
+  assert.doesNotMatch(reagent, /\.rc-field label\{[^}]*font-size/,
     'Reagent dùng cùng thang nhãn control và không tự tăng độ đậm lên 700');
   // `.field>label` đã bỏ margin-top ở mọi nơi. Rule trang chỉ để đặt lại
   // `margin-top:0` cho nhãn là thừa — từng có 9 rule như vậy (Cài đặt, Sigma,
@@ -683,7 +683,7 @@ test('sidebar tự thu gọn ở cửa sổ hẹp: đúng bề rộng và còn t
   const shell = readFileSync(join(ROOT, 'renderer/components/AppShell.tsx'), 'utf8');
   assert.equal(styleOf('.app-shell.nav-collapsed')['grid-template-columns'], 'var(--sidebar-collapsed-width) minmax(0,1fr)');
   assert.equal(styleOf('.nav-collapsed #primary-navigation :is(.nav-group,.nav-label)').display, 'none');
-  assert.match(shell, /NAV_ICON_ONLY_QUERY = '\(max-width: 1050px\)'/);
+  assert.match(shell, /NAV_ICON_ONLY_QUERY = '\(max-width: 1179px\)'/);
   assert.match(shell, /title=\{iconOnly \? item\.label : undefined\} aria-label=\{iconOnly \? item\.label : undefined\}/,
     'mục điều hướng chỉ còn icon phải có tooltip và tên truy cập');
 });
@@ -700,8 +700,9 @@ test('Nhập QC không rò kiểu dáng sang Sigma và không giữ dữ liệu 
     'legend trạng thái dùng token thay vì mã màu trong JSX');
   assert.doesNotMatch(page, /style=\{\{\s*background:/,
     'legend Nhập QC không được viết màu trực tiếp trong JSX');
-  assert.match(page, /key=\{`note:\$\{testId\}:\$\{date\}:\$\{dayNote\}`\}/,
-    'textarea ghi chú phải remount khi dữ liệu nguồn đổi, tránh ghi đè ghi chú mới');
+  assert.match(page, /value=\{draft\?\.text \?\? saved\}/, 'khi không có bản nháp phải hiện ghi chú mới nhất');
+  assert.match(page, /base: draft\?\.base \?\? saved/, 'lưu mốc đối chiếu từ lần sửa đầu tiên');
+  assert.match(page, /onSave\(date, value, draft\.base\)/, 'gửi ghi chú gốc để chặn ghi đè');
 });
 
 test('mật độ control dùng token component, không viết lại số chuẩn tại trang', () => {
@@ -1087,9 +1088,9 @@ test('Bảy bước NCE dùng token điều hướng, biểu mẫu dài và bả
   assert.equal(styleOf('.nce-gate-label small').color, 'var(--text-secondary)');
   assert.equal(styleOf('.nce-identity-status').gap, 'var(--field-gap)');
   assert.equal(styleOf('.nce-detected-value').gap, 'var(--toolbar-gap)');
-  assert.equal(styleOf('.nce-sticky-actions').background, 'var(--surface)');
-  assert.equal(styleOf('.nce-sticky-actions')['border-top'], '1px solid var(--surface-divider)');
-  assert.equal(styleOf('.nce-sticky-actions')['z-index'], 'var(--z-sticky)');
+  assert.equal(styleOf('.nce-editor-actions').background, 'var(--surface)');
+  assert.equal(styleOf('.nce-editor-actions')['border-top'], '1px solid var(--surface-divider)');
+  assert.equal(styleOf('.nce-editor-actions')['padding-top'], 'var(--space-3)');
   assert.equal(styleOf('.nce-capa-actions-table thead th').background, 'var(--table-head-bg)');
 });
 
@@ -1130,9 +1131,29 @@ test('Hồ sơ NCE: tiêu đề gọn, phân biệt lời nhắc và trạng th�
   assert.equal(styleOf('.nce-release-permission')['font-size'], 'var(--text-base)');
 });
 
+test('Số liệu điền sẵn dùng kiểu hướng dẫn thu gọn của Sigma, không có khung trạng thái', () => {
+  const guide = styleOf(':is(.sg-tea-guide,.nce-technical-prefill)>summary');
+  assert.equal(guide.color, 'var(--text-accent)');
+  assert.equal(guide['font-size'], 'var(--text-sm)');
+  assert.equal(guide['min-height'], 'var(--control-h-sm)');
+  const prefill = styleOf('.nce-technical-prefill');
+  for (const prop of ['border', 'border-left', 'background']) assert.equal(prefill[prop], undefined);
+  assert.equal(styleOf('.nce-prefill-count').color, 'var(--warning-text)');
+});
+
+test('Ảnh hưởng bệnh nhân dùng hướng dẫn không khung và các thẻ kết luận chọn trực tiếp', () => {
+  for (const selector of ['.nce-impact-window', '.nce-impact-caution']) {
+    const style = styleOf(selector);
+    assert.equal(style.display, 'flex');
+    for (const prop of ['border', 'border-left', 'background']) assert.equal(style[prop], undefined);
+  }
+  assert.equal(styleOf('.nce-impact-choices')['grid-template-columns'], 'repeat(3,minmax(0,1fr))');
+  assert.equal(styleOf('.nce-impact-choices input')['accent-color'], 'var(--accent)');
+});
+
 test('Viền trạng thái của từng bước hồ sơ dùng chung độ rộng, kể cả khi chưa chọn trạng thái', () => {
-  for (const name of ['identity-heading', 'checklist-row', 'technical-record-head', 'technical-prefill',
-    'impact-caution', 'release-intro', 'release-record-main', 'capa-overview', 'capa-guidance',
+  for (const name of ['identity-heading', 'checklist-row', 'technical-record-head',
+    'release-intro', 'release-record-main', 'capa-overview', 'capa-guidance',
     'effectiveness-item', 'review-overview']) {
     const color = name === 'checklist-row' ? 'transparent' : name === 'identity-heading' ? 'var(--warning-accent)' : 'var(--info-accent)';
     assert.equal(styleOf('.nce-' + name)['border-left'], 'var(--status-stripe-width) solid ' + color, name);

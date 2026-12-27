@@ -9,7 +9,7 @@ export const RECENT_LOT_DAYS = 14;
 /** Lô hết hạn trong chừng này ngày sau sự cố thì nhắc ở mục "Vật liệu QC". */
 export const EXPIRY_WARN_DAYS = 14;
 
-export interface HintLot { lotNo: string; exp: string; firstUsed: string }
+export interface HintLot { lotNo: string; exp: string; firstUsed: string; ambiguous?: boolean }
 
 function daysBetween(from: string, to: string): number {
   const [y1, m1, d1] = from.split('-').map(Number), [y2, m2, d2] = to.split('-').map(Number);
@@ -22,6 +22,11 @@ const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
 export function nceChecklistHints(incidentDate: string, lots: readonly HintLot[]): Record<string, string> {
   const material: string[] = [], change: string[] = [];
   for (const lot of lots) {
+    if (lot.ambiguous) {
+      material.push(`Đối chiếu hạn dùng của lô QC ${lot.lotNo} vì không xác định được duy nhất một lô.`);
+      change.push(`Đối chiếu ngày bắt đầu dùng lô QC ${lot.lotNo} trên hồ sơ gốc.`);
+      continue;
+    }
     if (isDate(lot.exp)) {
       const left = daysBetween(incidentDate, lot.exp);
       if (left < 0) material.push(`Lô QC ${lot.lotNo} đã hết hạn ngày ${viDate(lot.exp)}, trước ngày sự cố.`);

@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { QC_CONFIG_DENIED_MESSAGE } from '../../../main/domain/capabilities';
 import type { Test } from '../../../shared/qc-api';
 import { DateField } from '../../components/DateField';
@@ -20,11 +21,13 @@ interface SigmaTeaFieldsProps {
   writable: boolean;
   editable: boolean;
   saving: boolean;
-  onSave: (patch: TeaConfigPatch) => Promise<void>;
+  onSave: (patch: TeaConfigPatch, version?: string) => Promise<void>;
 }
 
 /** Chỉ gửi trường vừa sửa. Các ô nhập EFLM giữ bản nháp đến khi rời ô. */
 export function SigmaTeaFields({ test, source, valueText, writable, editable, saving, onSave }: SigmaTeaFieldsProps) {
+  const version = useRef(test.tea_version);
+  const startEdit = () => { version.current = test.tea_version; };
   const disabled = !editable || saving;
   const isEflm = source === 'eflm';
   const valueLabel = source === 'clia' ? 'Tiêu chí CLIA' : 'TEa% tham chiếu';
@@ -49,9 +52,10 @@ export function SigmaTeaFields({ test, source, valueText, writable, editable, sa
         <input id="sg-tea-value" key={source + ':' + eflmTea} type={isEflm ? 'number' : 'text'} step="any"
           aria-label={valueLabel} defaultValue={isEflm ? eflmTea : valueText} disabled={!isEflm || disabled}
           readOnly={!isEflm} placeholder={isEflm ? 'Chưa có' : undefined}
+          onFocus={startEdit}
           onBlur={({ currentTarget }) => {
             if (isEflm && (currentTarget.validity.badInput || currentTarget.value !== eflmTea)) {
-              void onSave({ tea: currentTarget.value });
+              void onSave({ tea: currentTarget.value }, version.current);
             }
           }} />
       </div>
@@ -60,8 +64,9 @@ export function SigmaTeaFields({ test, source, valueText, writable, editable, sa
       <div className="field sg-eflm-field">
         <label htmlFor="sg-eflm-analyte">Xét nghiệm trên EFLM</label>
         <input id="sg-eflm-analyte" key={analyte} disabled={disabled} defaultValue={analyte} placeholder="VD: Glucose"
+          onFocus={startEdit}
           onBlur={({ currentTarget: { value } }) => {
-            if (value.trim() !== analyte.trim()) void onSave({ eflmAnalyte: value });
+            if (value.trim() !== analyte.trim()) void onSave({ eflmAnalyte: value }, version.current);
           }} />
       </div>
       <div className="field sg-eflm-field">
@@ -73,17 +78,18 @@ export function SigmaTeaFields({ test, source, valueText, writable, editable, sa
           <option value="optimum">optimum</option>
         </select>
       </div>
-      <div className="field sg-eflm-field">
+      <div className="field sg-eflm-field" onFocusCapture={startEdit}>
         <label htmlFor="sg-eflm-lookup-date">Ngày tra cứu</label>
         <DateField id="sg-eflm-lookup-date" value={lookupDate} disabled={disabled}
-          onChange={value => { if (value !== lookupDate) void onSave({ eflmLookupDate: value }); }} />
+          onChange={value => { if (value !== lookupDate) void onSave({ eflmLookupDate: value }, version.current); }} />
       </div>
       <div className="field sg-eflm-field">
         <label htmlFor="sg-eflm-ref">Link/tài liệu EFLM</label>
         <input id="sg-eflm-ref" key={reference} disabled={disabled} defaultValue={reference}
           placeholder="biologicalvariation.eu / bản in PDF"
+          onFocus={startEdit}
           onBlur={({ currentTarget: { value } }) => {
-            if (value.trim() !== reference.trim()) void onSave({ eflmRef: value });
+            if (value.trim() !== reference.trim()) void onSave({ eflmRef: value }, version.current);
           }} />
       </div>
     </div>}

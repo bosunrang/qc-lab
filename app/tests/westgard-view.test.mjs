@@ -223,6 +223,63 @@ test('nút sang Cấu hình chung và luật chung chỉ hiện với quản tr�
   assert.match(page, /const ruleSettingsEditable = admin && !lanStation;/);
 });
 
+test('LJ trên màn hình căn giữa từng hàng mức phía trên, giữ chiều cao vùng vẽ và bỏ tiêu đề lặp', () => {
+  const { drawMulti, multiLegend } = loadMultiCharts();
+  for (const width of [460, 1100]) {
+    const labels = [], stack = [];
+    let dx = 0, dy = 0;
+    const ctx = new Proxy({
+      measureText(text) { return { width: text.length * 8 }; },
+      save() { stack.push([dx, dy]); },
+      restore() { [dx, dy] = stack.pop(); },
+      translate(x, y) { dx += x; dy += y; },
+      fillText(text, x, y) { labels.push({ text, x: x + dx, y: y + dy }); },
+    }, { get: (target, key) => target[key] ?? (() => {}) });
+    const series = [1, 2, 3].map(level => ({
+      level, label: 'Mức ' + level + ' · Lô ' + 'A'.repeat(14),
+      points: [{ date: '2026-01-01', runId: '1', z: level, val: 12, verdict: 'ok', rules: [] }],
+    }));
+    const layout = multiLegend(ctx, width, series, true);
+    assert.equal(layout.extra, width === 460 ? 40 : 0);
+    assert.equal(drawMulti(ctx, width, 320, series, layout).overlap, false);
+    assert.ok(!labels.some(l => l.text.includes('Levey-Jennings')));
+    const legend = labels.filter(l => l.text.startsWith('Mức'));
+    assert.deepEqual(legend.map(l => l.text), series.map(s => s.label));
+    for (const y of new Set(legend.map(l => l.y))) {
+      const line = legend.filter(l => l.y === y);
+      const left = line[0].x - 29, right = line.at(-1).x + ctx.measureText(line.at(-1).text).width;
+      assert.equal((left + right) / 2, width / 2 - 11);
+      assert.ok(y >= 10 && y < 34 + layout.extra - 12);
+    }
+    assert.equal(labels.find(l => l.text === '0SD').y, 34 + layout.extra + (320 - 34 - 48) / 2);
+  }
+});
+
+test('LJ dùng đúng điểm đã vẽ khi rê chuột qua các mức trùng và các lần chạy cùng ngày', () => {
+  const { drawMulti, multiLegend, multiReadingAt } = loadMultiCharts();
+  const ctx = new Proxy({
+    measureText(text) { return { width: text.length * 8 }; },
+  }, { get: (target, key) => target[key] ?? (() => {}) });
+  const series = [1, 2, 3].map(level => ({
+    level, lot: 'L' + level, label: 'Mức ' + level + ' · ' + 'X'.repeat(30),
+    points: ['2', '10'].map(runId => ({
+      date: '2026-01-01', runId, z: level === 3 ? 0 : 1, val: level, verdict: level === 1 ? 'warn' : 'ok', rules: [],
+    })),
+  }));
+  const layout = multiLegend(ctx, 460, series, true);
+  const { marks, overlap } = drawMulti(ctx, 460, 320, series, layout);
+  assert.equal(overlap, true);
+  assert.equal(marks.length, 6);
+  const { x, y } = marks[1];
+  const { hit, readings } = multiReadingAt(marks, x, y);
+  assert.equal(hit.point.runId, '10');
+  assert.deepEqual(Array.from(readings, m => [m.lot, m.point.runId]), [['L1', '10'], ['L2', '10']]);
+  assert.equal(multiReadingAt(marks, x - 15, y), null);
+  assert.equal(multiReadingAt(marks, x, y + 14).hit.level, 1);
+  const empty = drawMulti(ctx, 460, 320, [], multiLegend(ctx, 460, [], true));
+  assert.equal(multiReadingAt(empty.marks, x, y), null);
+});
+
 test('LJ tổng hợp xuống dòng tên lô dài và giữ đủ vòng màu ở cùng Z, CUSUM giữ cả nhánh trùng khác 0', () => {
   const { drawMulti, drawMultiCusum, multiLegend } = loadMultiCharts();
   for (const count of [4, 5, 6]) for (const length of [41, 80]) for (const width of [460, 1100]) {

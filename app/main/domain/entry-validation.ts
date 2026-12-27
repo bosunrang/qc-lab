@@ -1,4 +1,5 @@
 // Xác thực dữ liệu thêm và huỷ điểm QC tại cổng ghi của module Nhập QC.
+import { qcZScore } from './westgard-engine';
 import { cleanId, cleanText, finiteNumber } from './text-utils';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -18,6 +19,7 @@ export interface QcPointInput {
    * chỉ được main process chấp nhận nếu là lô song song của hồ sơ chuyển lô
    * đang active — validation thuần chỉ làm sạch, không tự tin dữ liệu này. */
   lotNo?: unknown;
+  expectedTarget?: { mean: number | null; sd: number | null };
   note?: unknown;
   operatorName?: unknown;
   /** Lý do khi điểm làm đổi trạng thái loại bỏ của lần chạy đã có (nhập lùi
@@ -64,9 +66,11 @@ export function extremeQcPointDeviation(value: unknown, mean: unknown, sd: unkno
   if (value == null || mean == null || sd == null || value === '' || mean === '' || sd === '') return null;
   const valueN = Number(value), meanN = Number(mean), sdN = Number(sd);
   if (!Number.isFinite(valueN) || !Number.isFinite(meanN) || !Number.isFinite(sdN) || sdN <= 0) return null;
-  const z = (valueN - meanN) / sdN;
+  const z = qcZScore(valueN, meanN, sdN);
   return Math.abs(z) > 5 ? z : null;
 }
+
+export const QC_NOTE_LIMIT = 1000;
 
 export function validateQcPointInput(input: QcPointInput, knownLevels: readonly number[]): ValidationResult<PreparedQcPoint> {
   const testId = cleanId(input.testId);
@@ -80,10 +84,12 @@ export function validateQcPointInput(input: QcPointInput, knownLevels: readonly 
   if (!DATE_RE.test(date) || !isRealDate(date)) return { ok: false, code: 'invalid-date', message: 'Ngày không hợp lệ (định dạng YYYY-MM-DD).' };
   const val = parseQcValue(input.val);
   if (!Number.isFinite(val)) return { ok: false, code: 'invalid-value', message: 'Giá trị QC không hợp lệ.' };
+  const note = String(input.note ?? '').trim();
+  if (note.length > QC_NOTE_LIMIT) return { ok: false, code: 'note-too-long', message: 'Ghi chú tối đa 1.000 ký tự.' };
   const runId = cleanText(input.runId, 120).trim() || `${date}-1`;
   return {
     ok: true,
-    data: { testId, level, date, val, runId, lotNo: cleanText(input.lotNo, 80).trim(), note: cleanText(input.note, 1000).trim(), operatorName: cleanText(input.operatorName, 120).trim(), retroReason: cleanText(input.retroReason, 1000).trim() },
+    data: { testId, level, date, val, runId, lotNo: cleanText(input.lotNo, 80).trim(), note: cleanText(note, QC_NOTE_LIMIT).trim(), operatorName: cleanText(input.operatorName, 120).trim(), retroReason: cleanText(input.retroReason, 1000).trim() },
   };
 }
 

@@ -54,6 +54,7 @@ test('NCE CAPA: điều tra, hoàn thành hành động và giữ lịch sử đ
     assert.equal(await page.locator('.nce-capa-shell').count(), 1, 'phần 6 nằm trong một khung thống nhất');
     assert.equal(await tier.evaluate((element) => getComputedStyle(element).boxShadow), 'none', 'các nhóm không còn đổ bóng như thẻ riêng');
     await tier.getByRole('button', { name: 'Sửa', exact: true }).click();
+    await tier.locator('.nce-editor-actions').getByRole('button', { name: 'Lưu', exact: true }).waitFor();
     await tier.locator('#tierSel').selectOption('capa');
     await tier.locator('#riskS').selectOption('2');
     await tier.locator('#riskP').selectOption('2');

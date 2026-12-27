@@ -1,7 +1,7 @@
 // Phân tích Westgard theo máy, xét nghiệm và nhóm lô QC.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { TestSummary } from '../../shared/qc-api';
+import type { LevelAnalysis, TestSummary } from '../../shared/qc-api';
 import { useShallow } from 'zustand/react/shallow';
 import { useCatalog } from '../lib/useCatalog';
 import { useManageStore } from '../store/manage-store';
@@ -37,6 +37,20 @@ function westgardTestOption(test: TestSummary) {
     value: test.testId, label: test.testName,
     keywords: [test.testAbbreviation, ...test.levels.map(level => level.lot)].filter(Boolean).join(' '),
   };
+}
+
+function CusumPlot(props: { series: QcMultiCusumSeries[] } | { analysis: LevelAnalysis }) {
+  const summary = 'series' in props;
+  return <>
+    <div className="chart-scroll wg-cusum-plot">
+      {summary
+        ? <QcMultiCusumChart className="wgCusumMulti" series={props.series} height={300} responsiveHeight />
+        : <QcChart className="cusumChart" mode="cusum" points={props.analysis.points} cusum={props.analysis.cusum} height={300} responsiveHeight />}
+    </div>
+    <div className="hint wg-cusum-note">{summary
+      ? 'Mỗi mức tính CUSUM riêng theo Mean/SD của mức đó, hiển thị toàn bộ chuỗi. Dấu +/− trong chú giải chỉ nhánh CUSUM. Tam giác vàng báo vượt h, cần rà soát xu hướng. Tín hiệu này không tự loại điểm QC.'
+      : 'CUSUM+ và CUSUM− cộng dồn độ lệch z-score. Tam giác vàng báo vượt vạch đỏ ±h, cần rà soát xu hướng. Tín hiệu này không tự loại điểm QC. Đường xám nét đứt là trung bình động 5 điểm.'}</div>
+  </>;
 }
 
 export function WestgardPage() {
@@ -161,6 +175,8 @@ export function WestgardPage() {
   // CUSUM là cấu hình CHUNG của cả xét nghiệm (`tests.cusum_on`), không theo
   // từng mức — mọi mức cùng trả về đúng 1 giá trị `cusumOn`.
   const cusumOn = !!analysisByLevel[levels[0]?.level]?.cusumOn;
+  const showCusum = operating && analysisReady && chartMode === 'cusum';
+  const showCusumLevels = showCusum && cusumOn && (levels.length < 2 || cusumView === 'levels');
 
   async function updateRules(write: () => Promise<void>) {
     if (savingRules || rulesPending || rulesError || !ruleSettingsEditable) return;
@@ -223,7 +239,7 @@ export function WestgardPage() {
     const clockIssue = !today;
     const loadError = clockIssue ? clockError : catalog.error;
     return <>
-      <PageHeader title="Phân tích Westgard" subtitle="Đối chiếu luật theo mức QC, lô và lần chạy" />
+      <PageHeader title="Phân tích Westgard" />
       <LoadNotice state={loadError ? 'error' : 'loading'}
         what={clockIssue ? 'ngày làm việc' : 'danh mục nội kiểm'} error={loadError}
         onRetry={clockIssue ? () => void refreshDay() : catalog.retry} />
@@ -235,7 +251,7 @@ export function WestgardPage() {
   // thái rỗng của trang Sigma để hai màn phân tích có một ngôn ngữ UI.
   if (!summaries.length) {
     return <>
-      <PageHeader title="Phân tích Westgard" subtitle="Đối chiếu luật theo mức QC, lô và lần chạy" />
+      <PageHeader title="Phân tích Westgard" />
       <div className="panel"><EmptyState
         title="Chưa có xét nghiệm nào để phân tích Westgard"
         action={admin && <button className="btn teal" onClick={() => navigate('/manage', { state: { tab: 'tests' } })}>Mở Cấu hình chung</button>}
@@ -245,7 +261,7 @@ export function WestgardPage() {
 
   return (
     <div>
-      <PageHeader title="Phân tích Westgard" subtitle="Đối chiếu luật theo mức QC, lô và lần chạy" />
+      <PageHeader title="Phân tích Westgard" />
       <RefreshNotice error={catalog.error} what="danh mục nội kiểm" onRetry={catalog.retry} />
       <RefreshNotice error={clockError} what="ngày làm việc" onRetry={() => void refreshDay()} />
 
@@ -265,8 +281,8 @@ export function WestgardPage() {
           </div>
           {chartMode === 'lj' && (
             <div className="wg-export-actions">
-              <button className="btn teal" disabled={!exportReady || exporting || noOperationalLevels} title="Xuất báo cáo Westgard kèm biểu đồ và bảng điểm" onClick={() => exportReport('xlsx')}><SpreadsheetIcon />Xuất Excel</button>
               <button className="btn teal" disabled={!exportReady || exporting || noOperationalLevels} title="In bảng điểm, lô, Mean/SD và bằng chứng đang xem" onClick={() => exportReport('pdf')}><PrintIcon />In PDF</button>
+              <button className="btn ghost" disabled={!exportReady || exporting || noOperationalLevels} title="Xuất báo cáo Westgard kèm biểu đồ và bảng điểm" onClick={() => exportReport('xlsx')}><SpreadsheetIcon />Xuất Excel</button>
             </div>
           )}
         </div>
@@ -334,14 +350,14 @@ export function WestgardPage() {
 
       {/* CUSUM vẫn tính riêng từng mức (không quy đổi chung một trục như LJ)
           và chỉ hiện khi xét nghiệm đã bật CUSUM. */}
-      {operating && analysisReady && chartMode === 'cusum' && !cusumOn && (
+      {showCusum && !cusumOn && (
         <div className="panel"><EmptyState
           title="Chưa bật CUSUM cho xét nghiệm này"
           // Cấu hình chung chỉ quản trị viên vào được — cùng cách trang Sigma, Báo cáo.
           action={admin && <button className="btn teal" onClick={() => navigate('/manage', { state: { tab: 'tests', editTestId: testId } })}>Mở cấu hình xét nghiệm</button>}
         >{admin ? 'Bật trong cấu hình xét nghiệm để xem biểu đồ xu hướng CUSUM.' : 'Liên hệ quản trị viên để bật CUSUM cho xét nghiệm này.'}</EmptyState></div>
       )}
-      {operating && analysisReady && chartMode === 'cusum' && cusumOn && levels.length >= 2 && (
+      {showCusum && cusumOn && levels.length >= 2 && (
         <div className="panel wg-multi-panel">
           <div className="wg-cusum-heading">
             <h2 className="panel-title">{cusumView === 'summary' ? 'Xu hướng CUSUM tổng hợp' : 'Xu hướng CUSUM theo từng mức'}</h2>
@@ -351,29 +367,21 @@ export function WestgardPage() {
             </div>
           </div>
           {cusumView === 'summary' && <>
-            <div className="hint wg-panel-intro">Mỗi mức tính CUSUM riêng theo Mean/SD của mức đó, hiển thị toàn bộ chuỗi. Dấu +/− trong chú giải chỉ nhánh CUSUM. Tam giác vàng báo vượt h, cần rà soát xu hướng. Tín hiệu này không tự loại điểm QC.</div>
             {missingTargets.length > 0 && <div className="alert warn wg-target-warning">
               Chưa tính được CUSUM vì thiếu Mean/SD hợp lệ ở mức {missingTargets.map(l => l.level).join(', ')}.
             </div>}
-            {multiCusumSeries.length ? <div className="chart-scroll"><QcMultiCusumChart className="wgCusumMulti" series={multiCusumSeries} height={300} responsiveHeight /></div>
-              : <EmptyState title="Chưa có điểm để tính CUSUM" />}
+            {multiCusumSeries.length ? <CusumPlot series={multiCusumSeries} /> : <EmptyState title="Chưa có điểm để tính CUSUM" />}
           </>}
         </div>
       )}
-      {operating && analysisReady && chartMode === 'cusum' && cusumOn && (levels.length < 2 || cusumView === 'levels') && levels.map((l) => {
+      {showCusumLevels && levels.map((l) => {
         const analysis = analysisByLevel[l.level];
-        const pointCount = analysis?.points.length || 0;
         return (
           <div className="panel wg-level-panel" key={l.level}>
             <h3><div className="wg-level-title"><span>Mức {l.level}</span><span className="wg-lot-name is-current">Lô {l.lot || '—'}</span></div></h3>
-            {missingTargets.includes(l) ? <EmptyState title="Chưa tính được CUSUM">Mức {l.level} chưa có Mean/SD hợp lệ.</EmptyState> : !pointCount ? (
+            {missingTargets.includes(l) ? <EmptyState title="Chưa tính được CUSUM">Mức {l.level} chưa có Mean/SD hợp lệ.</EmptyState> : !analysis?.points.length ? (
               <EmptyState title="Chưa có dữ liệu">LOT đang dùng chưa có điểm QC.</EmptyState>
-            ) : (
-              <>
-                <div className="hint wg-panel-intro">CUSUM+ và CUSUM− cộng dồn độ lệch z-score. Tam giác vàng báo vượt vạch đỏ ±h, cần rà soát xu hướng. Tín hiệu này không tự loại điểm QC. Đường xám nét đứt là trung bình động 5 điểm.</div>
-                <div className="chart-scroll"><QcChart className="cusumChart" mode="cusum" points={analysis?.points || []} cusum={analysis?.cusum} height={300} responsiveHeight /></div>
-              </>
-            )}
+            ) : <CusumPlot analysis={analysis} />}
           </div>
         );
       })}
@@ -386,7 +394,7 @@ export function WestgardPage() {
             <h2 className="panel-title">{showMultiChart ? 'Levey-Jennings tổng hợp' : 'Levey-Jennings'}</h2>
             <WestgardDateFilter today={today} range={ljRange} onChange={(range, preset) => operating ? setPeriod(preset ?? range) : setHistoryRange(range)} />
           </div>
-          <div className="hint wg-panel-intro">Khoảng xem dùng chung cho biểu đồ, bảng điểm và file xuất. Kết luận Westgard giữ theo toàn bộ chuỗi; Mean/SD đích giữ nguyên.</div>
+          <div className="hint wg-panel-intro">Khoảng xem áp dụng cho biểu đồ, bảng điểm và tệp xuất. Kết luận Westgard và Mean/SD đích giữ nguyên.</div>
           {multiSeries.some((series) => series.points.length) ? <>
             <div className="chart-scroll"><QcMultiChart className="wgLJMulti" series={multiSeries} height={300} responsiveHeight decimals={currentSummary?.decimalPlaces ?? 2} /></div>
             <QcChartLegend />

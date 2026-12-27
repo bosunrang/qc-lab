@@ -1,3 +1,4 @@
+import { openComparison } from './reagent-helpers.mjs';
 import { checkColors, checkPanelSpacing, checkRoles } from './ui-roles.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -13,6 +14,8 @@ test('In PDF hoá chất đang chọn: đủ nội dung, hai biểu đồ và d�
     await bootstrapAndLogin(page);
     const selectedId = await page.evaluate(async () => {
       const api = window.qcApi;
+      const operator = await api.createUser({ data: { username: 'ktv_pdf', name: 'Nguyễn Văn Vừa Nhập', role: 'technician', password: 'mat-khau-e2e-2' } });
+      if (!operator.ok) throw new Error(operator.error.message);
       const selected = await api.createReagentComparison({ data: { name: 'Glucose chọn in', unit: 'mmol/L' } });
       if (!selected.ok) throw new Error(selected.error.message);
       const id = selected.data.id;
@@ -28,11 +31,18 @@ test('In PDF hoá chất đang chọn: đủ nội dung, hai biểu đồ và d�
       return id;
     });
     await openPage(page, 'So sánh hoá chất');
-    await page.locator('#rcSel').selectOption(selectedId);
-    await page.locator('#rc-reagent').waitFor();
+    await openComparison(page, selectedId);
+    await page.locator('.rc-name').waitFor();
     await checkRoles(page, 'reagent');
-    await checkPanelSpacing(page, ['.rc-toolbar', '.rc-info-grid', '.rc-pair-panel>.rc-pair-wrap',
-      '.rc-stats-panel>.rc-stats-content', '.rc-crit-panel>.rc-criteria-content', '.rc-charts']);
+    await checkPanelSpacing(page, ['.rc-info-grid', '.rc-pair-panel>.rc-pair-wrap',
+      '.rc-stats-panel>.rc-stats-content', '.rc-crit-panel>.rc-criteria-content']);
+    const boxes = await page.locator('.rc-chart-box').evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect()));
+    assert.equal(boxes.length, 2);
+    assert.equal(boxes[0].top, boxes[1].top);
+    const gap = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--panel-stack-gap')));
+    assert.equal(boxes[1].left - boxes[0].right, gap);
+    const gridBottom = await page.locator('.rc-entry-grid').evaluate(el => el.getBoundingClientRect().bottom);
+    assert.equal(boxes[0].top - gridBottom, gap);
     for (const [kind, token] of [['ideal', '--text-tertiary'], ['limit', '--chart-point-reject']]) {
       const selector = '.rc-chart-legend .' + kind;
       await page.locator(selector).first().waitFor();
@@ -95,10 +105,17 @@ test('In PDF hoá chất đang chọn: đủ nội dung, hai biểu đồ và d�
     await retry.click();
     await retry.waitFor({ state: 'detached' });
     assert.equal(await first.inputValue(), '10.0');
+    await page.locator('.rc-edit-btn').click();
+    await page.locator('.rc-editor summary').first().click();
+    assert.equal(await page.locator('#rc-operator').inputValue(), 'Người thực hiện ban đầu');
+    await page.locator('#rc-operator').selectOption({ label: 'Nguyễn Văn Vừa Nhập' });
+    await page.locator('.rc-save-btn').click();
+    await page.locator('.rc-editor').waitFor({ state: 'detached' });
     // Bấm in trực tiếp từ ô đang sửa để kiểm tra lần lưu do blur trước click.
-    await page.locator('#rc-operator').fill('Nguyễn Văn Vừa Nhập');
+    await first.fill('10.00');
     await page.getByRole('button', { name: 'In PDF', exact: true }).click();
-    await page.getByRole('button', { name: 'In PDF', exact: true }).waitFor();
+    // Tên truy cập giữ nguyên trong lúc xuất. Chờ ghi tệp xong và nút mở lại.
+    await page.locator('.rc-report-btn:enabled').waitFor();
     const bytes = await readFile(output);
     assert.equal(await app.evaluate(() => globalThis.__reagentName), 'So sánh hoá chất - Glucose chọn in - 11-11-2026.pdf');
     assert.ok(bytes.length > 10_000);
@@ -152,7 +169,7 @@ test('Bland–Altman · hiệu số cố định chỉ còn một nhãn trên bi
       return id;
     });
     await openPage(page, 'So sánh hoá chất');
-    await page.locator('#rcSel').selectOption(id);
+    await openComparison(page, id);
     const label = page.locator('.rc-chart-svg [data-reference] text');
     await label.waitFor();
     assert.equal(await label.count(), 1);

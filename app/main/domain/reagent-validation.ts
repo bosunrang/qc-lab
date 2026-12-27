@@ -1,6 +1,7 @@
 import { cleanText } from './text-utils';
+import type { ReagentComparisonView } from '../../shared/qc-api';
 import { validLocalDate } from './local-date';
-import { reagentFiniteCell } from './reagent-stats';
+import { reagentFiniteCell, RC_SCREENING_PAIRS } from './reagent-stats';
 
 export interface ReagentMetadataInput {
   reagent?: unknown; lotOld?: unknown; lotNew?: unknown; date?: unknown; operator?: unknown;
@@ -18,9 +19,8 @@ export type ReagentMetadataValidation =
 export function prepareReagentMetadata(input: ReagentMetadataInput, existing?: Partial<PreparedReagentMetadata>): PreparedReagentMetadata {
   const biasTargetNum = Number(input.biasTarget);
   const alphaNum = Number(input.alpha);
-  // Mỗi ô trên giao diện lưu độc lập khi rời ô. Vì vậy input thường CHỈ có
-  // một field; field không có trong input phải giữ nguyên dữ liệu đã lưu,
-  // còn field có mặt với chuỗi rỗng mới là yêu cầu xoá giá trị đó.
+  // Xác nhận bao phủ được lưu riêng. Trường vắng mặt giữ dữ liệu hiện có,
+  // trường có mặt với chuỗi rỗng mới là yêu cầu xoá giá trị đó.
   const has = (field: keyof ReagentMetadataInput) => Object.prototype.hasOwnProperty.call(input, field);
   const text = (field: 'reagent' | 'lotOld' | 'lotNew' | 'date' | 'operator' | 'sampleType' | 'unit', max: number, fallback = '') =>
     has(field) ? cleanText(input[field], max).trim() : String(existing?.[field] ?? fallback);
@@ -62,6 +62,29 @@ export function validateReagentMetadata(input: ReagentMetadataInput, existing?: 
     }
   }
   return { ok: true, data: prepareReagentMetadata(input, existing) };
+}
+
+/** Giữ nguyên số 0 đầu mã. Chỉ bỏ khác biệt kiểu chữ, dạng Unicode và khoảng trắng thừa. */
+export function reagentLotIssue(oldLot: string, newLot: string): string {
+  const key = (code: string) => code.normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase();
+  const a = key(oldLot), b = key(newLot);
+  if (!a || !b) return 'Nhập đủ số lô cũ và số lô mới trước khi xác nhận độ bao phủ.';
+  return a === b ? 'Số lô cũ và số lô mới phải khác nhau.' : '';
+}
+
+/** Chốt hồ sơ là giữ lại cả kết quả không đạt. Không đồng nghĩa duyệt dùng lô. */
+export function reagentCloseIssue(row: ReagentComparisonView, today: string): string {
+  const issue = reagentLotIssue(row.lot_old, row.lot_new);
+  if (issue) return issue;
+  if (![row.reagent, row.unit, row.operator, row.sample_type].every(value => value.trim()) ||
+      !validLocalDate(row.date) || row.date > today) return 'Kiểm tra thông tin và ngày thực hiện trước khi chốt.';
+  if (row.rows.some(pair => pair.some(value => value.trim()) && pair.some(value => reagentFiniteCell(value) === null))) {
+    return 'Còn mẫu nhập thiếu hoặc sai số liệu.';
+  }
+  if (!row.result?.enoughN) return `Cần ít nhất ${RC_SCREENING_PAIRS} cặp hợp lệ để chốt hồ sơ.`;
+  if (row.result.bias === null) return 'Chưa tính được Bias.';
+  if (!row.coverage_confirmed) return 'Cần xác nhận độ bao phủ mẫu.';
+  return '';
 }
 
 export type QuickValueType = 'operator' | 'sampleType';

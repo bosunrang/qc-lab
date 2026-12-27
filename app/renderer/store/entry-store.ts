@@ -36,8 +36,8 @@ interface EntryState {
   rangeError: string | null;
   loadTestData: (testId: string, request: EntryWindowRequest) => Promise<void>;
   resetTestData: () => void;
-  addPoint: (data: { testId: string; level: number; date: string; val: number; runId?: string; lotNo?: string; note?: string; operatorName?: string; retroReason?: string }) => Promise<IpcResult<QcPointView & { retroChanges: QcRunConclusionChange[] }>>;
-  setDayNote: (testId: string, date: string, note: string) => Promise<IpcResult<{ note: string; updated: number }>>;
+  addPoint: (data: { testId: string; level: number; date: string; val: number; runId?: string; lotNo?: string; note?: string; operatorName?: string; retroReason?: string; expectedTarget?: { mean: number | null; sd: number | null } }) => Promise<IpcResult<QcPointView & { retroChanges: QcRunConclusionChange[] }>>;
+  setDayNote: (testId: string, date: string, note: string, expectedNote: string) => Promise<IpcResult<{ note: string; updated: number }>>;
   voidPoint: (
     pointId: string, reason: string, kind: 'analytical' | 'data-entry' | 'other', openNce: boolean,
   ) => Promise<IpcResult<{ id: string; nceId: string | null; reusedAction: boolean; retroChanges: QcRunConclusionChange[] }>>;
@@ -98,7 +98,7 @@ export const useEntryStore = create<EntryState>((set, get) => ({
   // `useStoreInvalidation`. Trước 2026-09-26 store tự nạp thêm một lượt, kèm
   // một lần `listTestSummaries()` chỉ để lấy danh sách mức: mỗi điểm nhập vào
   // làm main tính Westgard cho mọi xét nghiệm hai lần.
-  setDayNote: async (testId, date, note) => window.qcApi.setDayNote({ data: { testId, date, note } }),
+  setDayNote: async (testId, date, note, expectedNote) => window.qcApi.setDayNote({ data: { testId, date, note, expectedNote } }),
   addPoint: async (data) => window.qcApi.addPoint({ data }),
   voidPoint: async (pointId, reason, kind, openNce) => window.qcApi.voidPoint({ data: { pointId, reason, kind, openNce } }),
   loadRangeCandidate: async (testId, level) => {

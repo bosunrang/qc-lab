@@ -1,3 +1,4 @@
+import { teaVersion } from './helpers/tea-config.mjs';
 // Quyền cấu hình tiêu chí QC (gói GV1 của kế hoạch khắc phục 2026-10-31):
 // - `qc.config` mới chặn lập dải PXN, hoàn dải NSX và cấu hình TEa Six Sigma;
 // - hành động luật Westgard theo xét nghiệm chỉ admin;
@@ -50,23 +51,23 @@ function fixture(t) {
 const reason = 'Đủ 20 ngày dữ liệu ổn định của lô mới';
 
 test('KTV không có qc.config bị chặn lập dải, hoàn dải và cấu hình TEa', (t) => {
-  const { entry, sigma, assay } = fixture(t);
+  const { db, entry, sigma, assay } = fixture(t);
   assert.equal(entry.rangeCandidate(assay.id, 1).data.eligible, true, 'dữ liệu phải đủ điều kiện để lỗi chỉ đến từ quyền');
   assert.equal(entry.applyLabRange({ data: { testId: assay.id, level: 1, reason } }, tech).error.code, 'forbidden-qc-config');
   assert.equal(entry.revertManufacturerRange({ data: { testId: assay.id, level: 1, reason } }, tech).error.code, 'forbidden-qc-config');
-  assert.equal(sigma.saveTeaConfig({ testId: assay.id, source: 'clia' }, tech).error.code, 'forbidden-qc-config');
-  assert.equal(sigma.saveTeaConfig({ testId: assay.id, source: 'clia' }, viewer).error.code, 'forbidden-qc-config');
+  assert.equal(sigma.saveTeaConfig({ testId: assay.id, expectedVersion: teaVersion(db, assay.id), source: 'clia' }, tech).error.code, 'forbidden-qc-config');
+  assert.equal(sigma.saveTeaConfig({ testId: assay.id, expectedVersion: teaVersion(db, assay.id), source: 'clia' }, viewer).error.code, 'forbidden-qc-config');
 });
 
 test('Cấp qc.config thì KTV làm được; thu hồi thì bị chặn ngay ở lần ghi kế tiếp', (t) => {
   const { db, entry, sigma, auth, assay } = fixture(t);
   assert.deepEqual(auth.setNceCapabilities({ id: tech.userId, capabilities: ['qc.config'] }, admin).data.capabilities, ['qc.config']);
   assert.equal(entry.applyLabRange({ data: { testId: assay.id, level: 1, expectedFingerprint: entry.rangeCandidate(assay.id, 1).data.fingerprint, reason } }, tech).ok, true);
-  assert.equal(sigma.saveTeaConfig({ testId: assay.id, source: 'clia' }, tech).ok, true);
+  assert.equal(sigma.saveTeaConfig({ testId: assay.id, expectedVersion: teaVersion(db, assay.id), source: 'clia' }, tech).ok, true);
   const grant = listActivity(db).find((row) => row.type === 'Phân quyền nghiệp vụ');
   assert.match(grant.detail, /không có quyền riêng → qc\.config/);
   assert.equal(auth.setNceCapabilities({ id: tech.userId, capabilities: [] }, admin).ok, true);
-  assert.equal(sigma.saveTeaConfig({ testId: assay.id, source: 'ricos' }, tech).error.code, 'forbidden-qc-config');
+  assert.equal(sigma.saveTeaConfig({ testId: assay.id, expectedVersion: teaVersion(db, assay.id), source: 'ricos' }, tech).error.code, 'forbidden-qc-config');
   assert.equal(auth.setNceCapabilities({ id: viewer.userId, capabilities: ['qc.config'] }, admin).error.code, 'viewer-capabilities');
 });
 
@@ -109,7 +110,7 @@ test('manualRangeDeviation: chỉ vượt ngưỡng khi SD rộng hơn hoặc Me
 
 test('Cấu hình TEa Six Sigma ghi trước → sau của trường đổi', (t) => {
   const { db, sigma, assay } = fixture(t);
-  assert.equal(sigma.saveTeaConfig({ testId: assay.id, source: 'eflm', tea: 6.9, eflmLookupDate: '2026-10-01' }, admin).ok, true);
+  assert.equal(sigma.saveTeaConfig({ testId: assay.id, expectedVersion: teaVersion(db, assay.id), source: 'eflm', tea: 6.9, eflmLookupDate: '2026-10-01' }, admin).ok, true);
   const detail = listActivity(db).find((row) => row.type === 'Cập nhật TEa Six Sigma').detail;
   assert.match(detail, /nguồn: .* → eflm/);
   assert.match(detail, /ngày tra EFLM: — → 2026-10-01/);

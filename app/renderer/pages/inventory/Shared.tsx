@@ -185,7 +185,7 @@ export function Exports({ buildSheet, disabled, sheetName, files }: {
     } catch (e) { await errorDialog((e as Error).message, { title: 'Chưa xuất được báo cáo' }); }
   }
   return <>
-    <AsyncButton className="btn ghost" disabled={disabled} onClick={() => run(false)}><SpreadsheetIcon />Xuất Excel</AsyncButton>
     <AsyncButton className="btn teal" disabled={disabled} onClick={() => run(true)}><PrintIcon />In PDF</AsyncButton>
+    <AsyncButton className="btn ghost" disabled={disabled} onClick={() => run(false)}><SpreadsheetIcon />Xuất Excel</AsyncButton>
   </>;
 }

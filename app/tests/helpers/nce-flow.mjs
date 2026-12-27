@@ -46,6 +46,7 @@ export function receivePendingRejectedRuns(db, actor) {
 }
 
 export const validTechnicalAssessment = {
+  controlStatus: 'controlled', classificationReason: 'Đã đối chiếu chuỗi, xác minh lỗi riêng của thao tác hút mẫu',
   errorNature: 'random', verificationMethod: 'Đối chiếu vật liệu, máy và nhật ký thao tác',
   correctiveEvidence: 'Đã vệ sinh kim hút và chạy lại đủ các mức QC',
   technicalConclusion: 'QC sau xử lý ổn định, chưa ghi nhận lệch hệ thống',

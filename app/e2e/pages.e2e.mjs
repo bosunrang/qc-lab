@@ -49,7 +49,10 @@ test('mọi trang ở thanh điều hướng mở được không lỗi', { time
     await page.waitForFunction(() => location.hash === '#/dashboard');
     for (const label of labels) {
       await openPage(page, label.trim());
-      await page.locator('main .head').first().waitFor();
+      await page.locator('main .head').getByRole('heading', { name: label.trim(), level: 1, exact: true }).waitFor();
+      const subtitle = page.locator('main .head > div:first-child > p');
+      await subtitle.filter({ hasText: 'Đang mở trang…' }).waitFor({ state: 'hidden' });
+      assert.equal(await subtitle.count(), label.trim() === 'Tổng quan' ? 1 : 0, `Kiểm tra dòng phụ dưới tiêu đề "${label}"`);
       // Cho các lệnh nạp dữ liệu bất đồng bộ của trang kịp chạy xong.
       await page.waitForTimeout(400);
       const insets = await page.locator('main .head').evaluate((header) => {
@@ -112,6 +115,9 @@ test('menu trái giữ lựa chọn thu gọn, tên liên kết và chỉ hiện
     await page.setViewportSize({ width: 1050, height: 768 });
     await nav.locator('a[title="Phân tích ngoại kiểm"]').waitFor();
     assert.equal(await eqa.getAttribute('aria-label'), 'Phân tích ngoại kiểm');
+    await page.getByRole('button', { name: 'Mở thanh điều hướng' }).click();
+    await eqa.locator('.nav-label').waitFor();
+    await page.getByRole('button', { name: 'Thu gọn thanh điều hướng' }).click();
     await page.setViewportSize(wide);
     await eqa.locator('.nav-label').waitFor();
     assert.equal(await eqa.getAttribute('title'), null, 'mở rộng cửa sổ khôi phục menu có chữ');

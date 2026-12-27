@@ -147,7 +147,7 @@ test('so sánh hoá chất, khoá kỳ, hồ sơ đơn vị, LIS đều nguyên 
   reagent.createComparison({ data: { name: 'Ure' } }, admin);
   assertAtomic(db, ['reagent_tests'], 'reagent.create', () => reagent.createComparison({ data: { name: 'Mới' } }, admin));
   assertAtomic(db, ['reagent_tests'], 'reagent.saveRows', () => reagent.saveRows({ id: comparison.id, expectedVersion: comparison.edit_version, rows: [['1', '2']] }, admin));
-  assertAtomic(db, ['reagent_tests'], 'reagent.remove', () => reagent.removeComparison({ id: comparison.id, expectedVersion: comparison.edit_version }, admin));
+  assertAtomic(db, ['reagent_tests'], 'reagent.remove', () => reagent.removeComparison({ id: comparison.id, expectedVersion: comparison.edit_version, reason: 'Nhập nhầm' }, admin));
   assertAtomic(db, ['app_meta'], 'reagent.addQuickValue', () => reagent.addQuickListValue({ type: 'operator', value: 'KTV A' }, admin));
 
   assertAtomic(db, ['period_locks'], 'report.lockPeriod', () => confirmLock(report, { ym: '2026-03', note: 'chốt kỳ' }, admin));

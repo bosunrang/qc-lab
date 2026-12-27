@@ -1,0 +1,82 @@
+QC Lab 1.2.0 · 26/12/2026
+33 ca hồi quy mới trong bộ NCE
+✔ 01: xóa dấu giữ chỗ hoặc xóa hai dòng trả lời không làm mẫu trống hợp lệ (306.9655ms)
+✔ 02: đổi tầng sau khi lưu hạn thủ công giữ nguyên hạn đã chọn (105.5455ms)
+✔ 02: lưu bản nháp mô tả sau khi đổi tầng không ghi đè hạn CAPA và báo xung đột khi sửa hạn (76.5239ms)
+✔ 03: cảnh báo đúng mức, bỏ qua điểm đã huỷ và yêu cầu đối chiếu nếu lô không duy nhất trong cùng mức (86.0226ms)
+✔ 04: thay đổi bất thường sau khi cho hoạt động lại cần căn cứ, đúng quyền và người duyệt độc lập (270.6353ms)
+✔ 05 · các cửa sổ 2-2s chồng nhau chỉ lấy đúng cặp gây loại ở lần đang xét (132.1243ms)
+✔ 05 · hai lần 1-3s riêng lẻ không tạo thành nhóm hai điểm, giữ đủ khoảng rà soát (175.9087ms)
+✔ 06 · hồ sơ bổ sung sau khi đóng dùng M2 mới bị loại dù M1 lệch nhiều hơn (231.1516ms)
+✔ 07 · hồ sơ cũ thiếu dữ liệu điền sẵn có thể ghi nguồn độc lập sau khi lưu nháp (101.871ms)
+✔ 07 · huỷ điểm nền tại máy khác chặn approveNce kể cả khi cỡ mẫu và SD sự cố không đổi (293.0373ms)
+✔ 07 · huỷ điểm nền tại máy khác chặn releaseNce kể cả khi cỡ mẫu và SD sự cố không đổi (227.4038ms)
+✔ 07 · huỷ điểm nền tại máy khác chặn submitNce kể cả khi cỡ mẫu và SD sự cố không đổi (296.4335ms)
+✔ 07 · kiểm nguồn khi sửa SD hoặc TEa, tách số liệu xác minh hoàn toàn độc lập (145.5547ms)
+✔ 07b · nháp giữ nguyên dữ liệu cũ, cần đối chiếu nguồn trước khi chốt (126.2432ms)
+✔ 08 · số điền sẵn giữ đủ độ chính xác ở hai phía ngưỡng (1.3014ms)
+✔ 09 · phân loại lại sau 2-2s cần căn cứ, chưa kiểm soát được lưu nhưng không cho hoạt động lại (181.1625ms)
+✔ 10 · Không có lần đạt trước đó, nhập lùi một lần thiếu mức vẫn phải rà soát lại (563.0817ms)
+✔ 11 · Ghi quyết định mới không làm mất yêu cầu CAPA, chỉ đính chính đúng bản nhập nhầm có lý do (567.6727ms)
+✔ 12 · Bổ sung điểm vào cùng lần khởi đầu, mức đầu tiên M1 (646.019ms)
+✔ 12 · Bổ sung điểm vào cùng lần khởi đầu, mức đầu tiên M2 (277.497ms)
+✔ 12 · Mức nhập thêm trong khi chờ duyệt buộc trả hồ sơ và đánh giá lại trước khi đóng (281.4309ms)
+✔ 12–13 · Mức xác minh nhập bù sau khi ký phải được xác nhận trước khi dùng làm bằng chứng (256.8164ms)
+✔ 13 · Huỷ điểm bổ sung đã ký chặn nộp và đòi xác nhận đủ quyền, giữ nguyên bản gốc (325.961ms)
+✔ 14 · Thêm mức M3 không làm mất hiệu lực bằng chứng hiệu chuẩn M1 và M2 đã ký (91.2234ms)
+✔ 15 · Mốc hiệu chuẩn chỉ cắt chuỗi sau khi vi phạm IQC đã liên kết và được xác nhận (147.9571ms)
+✔ 16 · Không hạ tầng khi phải theo dõi thêm hoặc căn cứ hiệu lực thay đổi, kể cả cùng bản sửa (381.8576ms)
+✔ 16 · Mở CAPA nhầm chỉ đính chính khi đủ quyền, có lý do, xác nhận và lưu dấu người quyết định (248.2966ms)
+✔ 17 · Kiểm mức phân loại ngoài điểm nguy cơ, kiểm lại bản cũ cả khi cùng điểm (191.3718ms)
+✔ 18 · Ngày tạo PDF sớm hơn ngày chạy cần đối chiếu nguồn, lưu căn cứ cùng quyết định (535.1724ms)
+✔ 18 · Phát hành trước ngày chạy ở riêng mẫu thứ hai chặn ghi hiệu quả và kiểm lại khi duyệt (683.2119ms)
+✔ 19 · Ngày dự kiến không trước phát hiện, kiểm cả hồ sơ cũ và cho phép cùng ngày (220.9999ms)
+✔ 20 · Bàn giao không khôi phục tính độc lập của người từng nộp duyệt (586.3541ms)
+✔ 21 · Lịch sử phân biệt nháp và bản chính thức, đối chiếu kết luận và nguồn tại thời điểm ghi (172.1927ms)
+
+25 ca Electron liên quan NCE, gồm 24 ca trong 11 tệp và 1 ca liên trạm chạy riêng
+✔ bảng nhập không dùng lần đạt trước che lần bị loại sau trong cùng ngày (5126.2394ms)
+✔ Ghi chú ngày giữ nháp khi trạm khác lưu, Esc tải bản đã lưu và chặn ghi chú dài (5725.548ms)
+✔ nhập điểm, điểm vi phạm, lập NCE, huỷ điểm (26714.2901ms)
+✔ BC05 · Xuất đúng máy chỉ có hồ sơ NCE trước và sau khi ký (5440.0199ms)
+✔ NCE CAPA: điều tra, hoàn thành hành động và giữ lịch sử đánh giá hiệu lực (11159.6739ms)
+✔ NCE: lập hồ sơ chặn gửi trùng, giữ nháp và thoát được khi mất phản hồi (5503.1293ms)
+✔ NCE: bảng bằng chứng giữ cả điểm đã huỷ và điểm nhập lại; gắn lần chạy xử lý lỗi đọc/ghi (7498.9166ms)
+✔ NCE: mất phản hồi hoàn thành hành động không nhốt người dùng trong hộp thoại (5681.8163ms)
+✔ Lập NCE một màn hình: nhiều mức, hồi cứu, hạn cấu hình, huỷ và lưu khi chưa giữ kết quả (7852.1507ms)
+✔ NCE từ nguồn khác: lưu ngày hồi cứu và hạn tự chọn sau khi sửa lỗi (5488.6874ms)
+✔ Kỹ thuật viên lập hồ sơ dùng hạn tự động mà không gọi kênh Cài đặt (7734.0039ms)
+✔ NCE: nhận diện lần bị loại, đi tới đúng mục, đếm bằng chứng và lưu hai bước cùng phiên (8050.3075ms)
+✔ NCE: hướng dẫn nguồn khác, chặn quyết định khi còn nháp ẩn và khoá biểu mẫu sau nộp (7032.7604ms)
+✔ NCE LAN: thử lại khi tải lỗi, giữ nháp khi mất phản hồi ghi và bỏ đọc cũ sau ghi (7723.2003ms)
+✔ NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi mở hồ sơ (12105.125ms)
+✔ NCE hồi cứu: đính chính có lịch sử, giải thích QC bị lọc và tự tải QC mới (6447.9586ms)
+✔ NCE phê duyệt: điều kiện dẫn về đúng bước, huỷ có xác nhận và giữ lịch sử (6082.0146ms)
+✔ NCE 02: bản nháp bước 1 giữ hạn CAPA tự gia hạn ở bước 6 khi chỉ sửa mô tả (5272.8019ms)
+✔ NCE: lưu bước 3 tự mở bước 4 khi chưa đánh giá ảnh hưởng bệnh nhân (5745.5106ms)
+✔ NCE: khung bước và nội dung thẳng hàng khi mở hoặc thu gọn menu (7184.8519ms)
+✔ NCE: rời hồ sơ có bản nháp ở bước ẩn phải xác nhận, lưu xong được rời ngay (6984.0904ms)
+✔ NCE: tìm không dấu, chuyển bước giữ bản nháp và chặn ghi đè nội dung/hành động (6630.1649ms)
+✔ NCE: modal hoàn thành và huỷ không xác nhận hành động đã được người khác sửa (6066.0439ms)
+✔ NCE: kiểm tra nhanh phủ đủ khung, lưu bằng chứng và không tràn khi đổi độ rộng (7659.244ms)
+✔ hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lập duyệt đóng (44030.5362ms)
+
+Tổng bộ NCE trong app/tests
+ℹ tests 215
+ℹ suites 0
+ℹ pass 215
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 23318.5781
+
+Tổng bộ kiểm thử ứng dụng qua npm test
+ℹ tests 1392
+ℹ suites 0
+ℹ pass 1392
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 80772.363

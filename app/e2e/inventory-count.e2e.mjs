@@ -181,6 +181,23 @@ test('kiểm kê · giữ số đang đếm, không tự thêm lô mới và ch�
     await modal.getByText(/Sổ kho đã thay đổi/).waitFor();
     assert.ok(await button('Chốt kiểm kê').isDisabled());
     await click('Sửa nháp');
+    // Khi ghi và đồng bộ cùng tải lại kho, cho lượt lấy tiêu điểm về sau cùng.
+    // Chi tiết phải mở đúng phiên bản vừa lưu, vẫn chặn thay đổi thật ở bước sau.
+    await app.evaluate(({ ipcMain }) => {
+      const channel = 'inventory:read';
+      const read = ipcMain._invokeHandlers.get(channel);
+      let calls = 0;
+      ipcMain._invokeHandlers.set(channel, async (event, ...args) => {
+        const index = ++calls;
+        const result = await read(event, ...args);
+        if (index === 2) await event.sender.executeJavaScript("window.dispatchEvent(new Event('focus'))");
+        if (index >= 3) {
+          ipcMain._invokeHandlers.set(channel, read);
+          await new Promise(resolve => setTimeout(resolve, 350));
+        }
+        return result;
+      });
+    });
     await saveRevised();
     await page.evaluate(async () => {
       const {data} = await window.qcApi.getInventory();

@@ -7,10 +7,15 @@
 import type { NceMissing, NcePatientImpact, NcePatientImpactCoverage, NceRunKey, NceSource, NceValidation } from './types';
 import { isOneOf, NCE_PATIENT_OUTCOMES } from './types';
 import { compareRun, runKeyOf, runLabel } from './format';
+import type { NceDossier, NcePatientOutcome } from './types';
 
 /** Luật Westgard đã đánh dấu trên một mức của lần chạy: luật nổ tại điểm đó
  * và luật mà điểm đó là bằng chứng (điểm trước trong cùng chuỗi đếm). */
-export interface NceRunMark { level: number; rules: readonly string[]; twoOfThreeRuns?: readonly string[] }
+export interface NceRunMark {
+  violations?: readonly string[];
+  level: number; rules: readonly string[]; twoOfThreeRuns?: readonly string[];
+  pointId?: string; evidenceRuns?: Record<string, string[]>;
+}
 
 export interface NceRunOutcome extends NceRunKey {
   rejected: boolean; complete: boolean; marks?: readonly NceRunMark[];
@@ -55,7 +60,9 @@ const keyOf = (run: NceRunKey): NceRunKey => ({ date: run.date, runId: run.runId
  * đo mức đó thì bỏ qua (chuỗi đếm theo mức không tính lần chạy ấy). */
 function chainOnset(sorted: readonly NceRunOutcome[], trigger: NceRunKey, chain: NceSuspectChain | undefined): { onset: NceRunKey; rules: string[] } {
   if (!chain?.rules.length) return { onset: keyOf(trigger), rules: [] };
-  const chainRules = new Set(chain.rules), chainLevels = new Set(chain.levels);
+  // Vi phạm độc lập không tạo thành chuỗi chỉ vì trùng tên luật.
+  const chainRules = new Set(chain.rules.filter(rule => !['1-2s', '1-3s', 'R4s'].includes(rule)));
+  const chainLevels = new Set(chain.levels);
   let onset = keyOf(trigger);
   const used = new Set<string>();
   const before = sorted.filter((run) => compareRun(run, trigger) < 0);
@@ -99,7 +106,9 @@ export function nceSuspectWindow(allRuns: readonly NceRunOutcome[], trigger: Nce
  * lại, quyết định rà soát đúng tới lần rerun. */
 export function ncePatientImpactCoverage(window: NceSuspectWindow, latestRun: NceRunKey | null): NcePatientImpactCoverage {
   const through = window.rerun ?? latestRun ?? window.trigger;
-  return { lastAccepted: window.lastAccepted, onset: window.onset, through: keyOf(through), runCount: window.runs.length };
+  const reviewedRuns = window.runs.filter(run => compareRun(run, through) <= 0).map(keyOf);
+  return { lastAccepted: window.lastAccepted, onset: window.onset, through: keyOf(through), runCount: reviewedRuns.length,
+    firstRun: reviewedRuns[0] ?? keyOf(window.trigger), reviewedRuns };
 }
 
 /** Quyết định ảnh hưởng hiện hành có bao phủ khoảng nghi ngờ hiện tại không.
@@ -111,13 +120,22 @@ export function ncePatientImpactCoverageMissing(impact: NcePatientImpact | undef
   const coverage = impact.coverage;
   if (!coverage?.through) return [{ code: 'patient-impact-scope', message: 'Quyết định ảnh hưởng bệnh nhân chưa ghi phạm vi khoảng nghi ngờ đã rà soát: ghi lại quyết định.' }];
   const missing: NceMissing[] = [];
-  const startCovered = !coverage.lastAccepted || (!!window.lastAccepted && compareRun(coverage.lastAccepted, window.lastAccepted) <= 0);
-  if (!startCovered) {
-    const now = window.lastAccepted ? `sau lần đạt ${runLabel(window.lastAccepted)}` : 'từ lần chạy đầu tiên đang có';
-    missing.push({ code: 'patient-impact-start', message: `Khoảng nghi ngờ hiện bắt đầu ${now}, sớm hơn phạm vi quyết định ảnh hưởng bệnh nhân đã rà soát (sau lần đạt ${runLabel(coverage.lastAccepted!)}): ghi lại quyết định.` });
+  // Chưa có lần đạt đủ mức không có nghĩa đã rà soát vô hạn về trước.
+  // Với bản cũ thiếu mốc đầu, chỉ có thể chứng minh đã xét từ đầu chuỗi.
+  const first = window.runs[0] ?? window.trigger;
+  const earlier = coverage.lastAccepted
+    ? !window.lastAccepted || compareRun(coverage.lastAccepted, window.lastAccepted) > 0
+    : compareRun(first, coverage.firstRun ?? coverage.onset) < 0;
+  if (earlier) {
+    const now = window.lastAccepted ? `sau lần đạt ${runLabel(window.lastAccepted)}` : `từ lần chạy ${runLabel(first)}`;
+    missing.push({ code: 'patient-impact-start', message: `Khoảng nghi ngờ hiện bắt đầu ${now}, sớm hơn phạm vi đã rà soát. Ghi lại quyết định ảnh hưởng bệnh nhân.` });
+  } else if (coverage.reviewedRuns) {
+    const reviewed = new Set(coverage.reviewedRuns.map(runKeyOf));
+    const added = window.runs.find(run => compareRun(run, coverage.through) <= 0 && !reviewed.has(runKeyOf(run)));
+    if (added) missing.push({ code: 'patient-impact-scope', message: `Có thêm lần chạy ${runLabel(added)} trong khoảng đã rà soát. Ghi lại quyết định ảnh hưởng bệnh nhân.` });
   }
   if (window.rerun && compareRun(coverage.through, window.rerun) < 0) {
-    missing.push({ code: 'patient-impact-end', message: `Quyết định ảnh hưởng bệnh nhân chỉ rà soát tới lần chạy ${runLabel(coverage.through)}, chưa tới lần rerun ${runLabel(window.rerun)}: ghi lại quyết định.` });
+    missing.push({ code: 'patient-impact-end', message: `Quyết định ảnh hưởng bệnh nhân chỉ rà soát tới lần chạy ${runLabel(coverage.through)}, chưa tới lần chạy lại QC ${runLabel(window.rerun)}: ghi lại quyết định.` });
   }
   return missing;
 }
@@ -129,9 +147,29 @@ export const NCE_PATIENT_OUTCOME_LABEL: Readonly<Record<string, string>> = {
   not_applicable: 'Không liên quan kết quả bệnh nhân',
 };
 
-export type NcePatientImpactInput = Pick<NcePatientImpact, 'outcome' | 'description' | 'resultCount' | 'reference' | 'notified'>;
+type ImpactContext = Partial<Pick<NceDossier, 'eqaLinked' | 'causeCategory' | 'causeStatus' | 'acceptedBeforeTrigger' | 'technicalAssessments'>>;
+export type NcePatientImpactInput = Pick<NcePatientImpact, 'outcome' | 'description' | 'resultCount' | 'reference' | 'notified'
+  | 'reviewBasis' | 'reviewedSignal' | 'acceptedBeforeTrigger'>;
 
-export function validateNcePatientImpact(raw: unknown, source: NceSource, context?: { eqaLinked?: boolean; causeCategory?: string; causeStatus?: string }): NceValidation<NcePatientImpactInput> {
+/** Dấu hiệu cần đối chiếu không cho biết đã trả bao nhiêu kết quả hay có thiệt hại lâm sàng. */
+export function patientReviewPrompt(outcome: NcePatientOutcome | '', accepted: number, exceeds: boolean): string {
+  if (outcome === 'not_reported' && accepted) return `Trong khoảng rà soát có ${accepted} lần QC đủ mức từng được chấp nhận trước khi phát hiện vi phạm. Ghi nguồn và kết quả kiểm tra việc trả kết quả.`;
+  if (outcome === 'reported_no_impact' && exceeds) return 'Tín hiệu kỹ thuật vượt ngưỡng. Ghi căn cứ chuyên môn để kết luận không ảnh hưởng lâm sàng.';
+  return '';
+}
+
+function reviewContext(outcome: NcePatientOutcome, context?: ImpactContext) {
+  const technical = context?.technicalAssessments?.at(-1);
+  const accepted = context?.acceptedBeforeTrigger ?? [];
+  const prompt = patientReviewPrompt(outcome, accepted.length, technical?.technicalSignal === 'exceeds_threshold');
+  if (!prompt) return null;
+  const signal = technical && outcome === 'reported_no_impact'
+    ? JSON.stringify([technical.tea, technical.unit, technical.stableBias, technical.incidentBias, technical.sd, technical.observedDispersion, technical.technicalSignal])
+    : undefined;
+  return { prompt, signal, runs: outcome === 'not_reported' ? accepted : undefined };
+}
+
+export function validateNcePatientImpact(raw: unknown, source: NceSource, context?: ImpactContext): NceValidation<NcePatientImpactInput> {
   const input = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   if (!isOneOf(NCE_PATIENT_OUTCOMES, input.outcome)) return { ok: false, code: 'invalid-outcome', message: 'Chọn kết luận ảnh hưởng kết quả bệnh nhân.' };
   // Sự cố IQC luôn có thể chạm tới kết quả bệnh nhân của khoảng nghi ngờ.
@@ -158,14 +196,22 @@ export function validateNcePatientImpact(raw: unknown, source: NceSource, contex
     if (reference.length < 2) return { ok: false, code: 'missing-reference', message: 'Ghi mã phiếu sửa báo cáo / tham chiếu kết quả đã sửa.' };
     if (notified.length < 5) return { ok: false, code: 'missing-notified', message: 'Ghi người sử dụng đã được thông báo, thời điểm và kênh thông báo.' };
   }
-  return { ok: true, data: { outcome: input.outcome, description, resultCount, reference, notified } };
+  const check = source === 'iqc' ? reviewContext(input.outcome, context) : null;
+  const reviewBasis = typeof input.reviewBasis === 'string' ? input.reviewBasis.trim().slice(0, 2000) : '';
+  if (check && reviewBasis.length < 10) return { ok: false, code: 'missing-impact-review', message: check.prompt + ' Ít nhất 10 ký tự.' };
+  return { ok: true, data: { outcome: input.outcome, description, resultCount, reference, notified,
+    ...(check ? { reviewBasis, reviewedSignal: check.signal, acceptedBeforeTrigger: check.runs } : {}) } };
 }
 
 /** Quyết định ảnh hưởng hiện hành có đủ để cho chạy lại không. */
-export function ncePatientImpactMissing(impacts: readonly NcePatientImpact[], source: NceSource, context?: { eqaLinked?: boolean; causeCategory?: string; causeStatus?: string }): NceMissing[] {
+export function ncePatientImpactMissing(impacts: readonly NcePatientImpact[], source: NceSource, context?: ImpactContext): NceMissing[] {
   const latest = impacts.at(-1);
   if (!latest) return [{ code: 'patient-impact', message: 'Chưa có quyết định ảnh hưởng kết quả bệnh nhân cho khoảng nghi ngờ.' }];
   const checked = validateNcePatientImpact(latest, source, context);
+  if (checked.ok && (checked.data.reviewedSignal && checked.data.reviewedSignal !== latest.reviewedSignal
+    || checked.data.acceptedBeforeTrigger?.some(run => !latest.acceptedBeforeTrigger?.some(previous => compareRun(previous, run) === 0)))) {
+    return [{ code: 'patient-impact-review', message: 'Dữ liệu QC hoặc tín hiệu kỹ thuật cần đối chiếu đã đổi. Ghi lại quyết định ảnh hưởng bệnh nhân.' }];
+  }
   return checked.ok ? [] : [{ code: 'patient-impact-invalid', message: checked.message }];
 }
 

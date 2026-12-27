@@ -55,10 +55,14 @@ export function operationalDashboardSummaries(summaries: TestSummary[], tests: T
 
 /** Thông tin hiển thị cho hồ sơ quá hạn. Số ngày do main tính
  * (`NceRecordRow.overdue_days`); ở đây chỉ dựng nhãn và người phụ trách. */
-export function dashboardNceOverdue(record: Pick<NceRecordRow, 'overdue_days' | 'owner_name'> | null | undefined): DashboardOverdueInfo {
-  const days = Number(record?.overdue_days) || 0;
+export function dashboardNceOverdue(record: Pick<NceRecordRow, 'overdue_days' | 'owner_name' | 'overdue_action_days' | 'overdue_review_days' | 'review_due_today'> | null | undefined): DashboardOverdueInfo {
+  const general = Number(record?.overdue_days) || 0;
+  const action = record?.overdue_action_days ?? 0, review = record?.overdue_review_days ?? 0;
+  const days = Math.max(general, action, review);
   const owner = String(record?.owner_name || '').trim();
-  return days > 0 ? { overdue: true, days, label: `Quá hạn ${days} ngày`, owner } : { overdue: false, days: 0, label: '', owner };
+  const labels = [general && `Quá hạn ${general} ngày`, action && `Hành động quá hạn ${action} ngày`,
+    review && `Đánh giá hiệu lực quá hạn ${review} ngày`, record?.review_due_today && 'Đến hạn đánh giá hiệu lực hôm nay'];
+  return { overdue: days > 0, days, label: labels.filter(Boolean).join(' · '), owner };
 }
 
 /** Thứ tự xét nghiệm trong thẻ thiết bị: loại bỏ → cảnh báo → chưa đủ QC hôm nay
@@ -293,7 +297,7 @@ export function buildDashboardViewModel(
   const expiringLots = [...grouped.values()].sort((a, b) => a.days - b.days);
 
   const shift = dashboardShiftStatus({
-    testCount: tests.length, unevaluated, rejected, overdueActions: overdueActions.length, warnings, missingToday,
+    testCount: tests.length, unevaluated, rejected, overdueActions: overdueActions.filter(item => item.overdueDays > 0).length, warnings, missingToday,
     hasPointsMissingTarget: noTarget.some(({ level }) => level.latest != null),
   });
 

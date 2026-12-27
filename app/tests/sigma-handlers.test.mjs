@@ -1,3 +1,4 @@
+import { teaVersion } from './helpers/tea-config.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
@@ -21,14 +22,14 @@ config.saveTestLevel({ testId: test.id, data: { level: 2, mean: 200, sd: 4 } }, 
 
 // TEa/EFLM được chỉnh tại Sigma nhưng là cấu hình cho kỳ SAU; không đụng dữ
 // liệu kỳ đã lưu. Các trường truy xuất phải được lưu cùng xét nghiệm.
-const teaConfig = sigmaHandlers.saveTeaConfig({ testId: test.id, source: 'eflm', tea: 5.5, eflmAnalyte: 'Glucose', eflmAps: 'desirable', eflmLookupDate: '2026-09-09', eflmRef: 'https://biologicalvariation.eu' }, actor);
+const teaConfig = sigmaHandlers.saveTeaConfig({ testId: test.id, expectedVersion: teaVersion(db, test.id), source: 'eflm', tea: 5.5, eflmAnalyte: 'Glucose', eflmAps: 'desirable', eflmLookupDate: '2026-09-09', eflmRef: 'https://biologicalvariation.eu' }, actor);
 assert.equal(teaConfig.ok, true);
 assert.equal(teaConfig.data.tea_source, 'eflm');
 assert.equal(teaConfig.data.tea, 5.5);
 assert.equal(teaConfig.data.eflm_analyte, 'Glucose');
 // Đổi nguồn riêng không được xoá metadata EFLM đã nhập; đây là lời gọi từ
 // dropdown thật, không kèm lại toàn bộ form EFLM.
-const switchTeaSource = sigmaHandlers.saveTeaConfig({ testId: test.id, source: 'lab' }, actor);
+const switchTeaSource = sigmaHandlers.saveTeaConfig({ testId: test.id, expectedVersion: teaVersion(db, test.id), source: 'lab' }, actor);
 assert.equal(switchTeaSource.ok, true);
 assert.equal(switchTeaSource.data.eflm_analyte, 'Glucose');
 assert.equal(switchTeaSource.data.eflm_ref, 'https://biologicalvariation.eu');

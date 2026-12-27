@@ -50,7 +50,7 @@ async function loadDashboard() {
   const testNameById = new Map(tests.map(t => [t.id, t.name]));
   const overdueActions = nceRecords
     .map(record => ({ record, info: dashboardNceOverdue(record) }))
-    .filter(item => item.info.overdue)
+    .filter(item => item.info.overdue || item.record.review_due_today)
     .sort((a, b) => b.info.days - a.info.days)
     .map(({ record, info }) => ({
       ...record,

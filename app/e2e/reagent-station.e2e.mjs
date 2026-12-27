@@ -1,3 +1,4 @@
+import { openComparison } from './reagent-helpers.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 // Hồ sơ Electron tạm. Máy trạm chỉ kết nối đến ứng dụng thử nghiệm vừa tạo.
@@ -21,7 +22,8 @@ test('SS08, SS10 · So sánh trên máy chủ và máy trạm giữ kết quả 
   },technician);
   await openPage(page,'So sánh hoá chất');
   const stat=target=>target.locator('.rc-stat-row').filter({hasText:'t Stat'}).first().innerText();
-  const first=await page.locator('#rcSel').inputValue();
+  await openComparison(page, id);
+  const first=await page.locator('.rc-entry-grid').getAttribute('data-comparison-id');
   assert.equal(first, id);
   assert.match(await stat(page), /Không tính được/);
     const ca = readFileSync(path.join(userDataDir, 'lan-tls', 'ca-cert.pem'), 'utf8');
@@ -46,14 +48,17 @@ test('SS08, SS10 · So sánh trên máy chủ và máy trạm giữ kết quả 
     station.setDefaultTimeout(20_000);
     await login(station, technician);
   await openPage(station,'So sánh hoá chất');
-  await station.locator('#rcSel').selectOption(id);
+  await openComparison(station, id);
   assert.match(await stat(station), /Không tính được/);
+  assert.ok((await station.evaluate(() => window.qcApi.listReagentOperators())).includes(technician.name));
+  await page.locator('.rc-edit-btn').click();
   const input=page.locator('#rc-reagent');
-  await input.fill('ZZZ đổi tên');
-  await input.blur();
-  await page.waitForFunction(async id=>(await window.qcApi.listReagentComparisons()).find(r=>r.id===id)?.reagent==='ZZZ đổi tên',id);
-  await page.locator('#rcSel option').filter({ hasText: 'ZZZ đổi tên' }).waitFor({ state: 'attached' });
-  assert.equal(await page.locator('#rcSel').inputValue(), id);
+  await input.fill('Urea');
+  await input.press('Enter');
+  await page.locator('.rc-save-btn').click();
+  await page.waitForFunction(async id=>(await window.qcApi.listReagentComparisons()).find(r=>r.id===id)?.reagent==='Urea',id);
+  await page.waitForFunction(() => document.querySelector('.rc-name')?.textContent === 'Urea');
+  assert.equal(await page.locator('.rc-entry-grid').getAttribute('data-comparison-id'), id);
   const cell = page.locator('[aria-label="Mẫu 1 – lô cũ"]');
   await cell.fill('812');
   await cell.blur();
