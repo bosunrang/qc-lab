@@ -5,6 +5,7 @@
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { reporterArgs } = require('./github-reporter.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..', '..');
 const ROOT = path.join(__dirname, '..');
@@ -36,7 +37,7 @@ const buildMock = spawnSync(process.execPath, [
 ], { cwd: REPO_ROOT, stdio: 'inherit' });
 if (buildMock.status !== 0) { console.error('Build bản giả lập trình duyệt thất bại — dừng, không chạy test.'); process.exit(1); }
 
-const args = ['--test', ...files.map(name => path.join('tests', name)), ...process.argv.slice(2)];
+const args = ['--test', ...reporterArgs(), ...files.map(name => path.join('tests', name)), ...process.argv.slice(2)];
 const res = spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit' });
 if (res.error) { console.error(res.error); process.exit(1); }
 process.exit(res.status === null ? 1 : res.status);
