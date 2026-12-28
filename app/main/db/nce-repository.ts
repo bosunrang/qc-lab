@@ -204,6 +204,8 @@ export function loadNce(db: Db, id: string, today: string, recurrenceWindowDays:
   const capaCorrectors: string[] = [];
   const previousOwners = new Set<string>();
   const contentAuthors = new Set<string>();
+  const previousActionOwners = new Set<string>();
+  const liveActions = new Set(actions.filter(a => a.status !== 'cancelled').map(a => 'action:' + a.id));
   for (const r of revisions) {
     const changes = parseJson<{ dueDateSource?: [unknown, string]; dueDate?: unknown; confirmContainment?: unknown; confirmChecklist?: unknown; technicalDraft?: [unknown, NceTechnicalAssessmentInput | null];
       confirmCapaCorrection?: [null, string]; tier?: [string, string];
@@ -226,6 +228,11 @@ export function loadNce(db: Db, id: string, today: string, recurrenceWindowDays:
     }
     if (changes.ownerUserId?.[0]) previousOwners.add(changes.ownerUserId[0]);
     if (nceContentRevision(changes)) contentAuthors.add(r.actor_user_id);
+    for (const [key, pair] of Object.entries(changes as Record<string, unknown>)) {
+      if (!liveActions.has(key) || !Array.isArray(pair)) continue;
+      const [before, after] = pair as ({ ownerUserId?: string } | null)[];
+      if (before?.ownerUserId && before.ownerUserId !== after?.ownerUserId) previousActionOwners.add(before.ownerUserId);
+    }
     countReviewChanges(dossier, changes);
     if (changes.triggerEvidence || changes.rerunEvidence) evidenceConfirmers.push(r.actor_user_id);
     if (row.suspended && changes.serviceSuspension?.[1]?.after) dossier.suspendedAfter = changes.serviceSuspension[1].after;
@@ -253,6 +260,7 @@ export function loadNce(db: Db, id: string, today: string, recurrenceWindowDays:
   dossier.capaCorrectors = capaCorrectors;
   dossier.previousOwners = [...previousOwners];
   dossier.contentAuthors = [...contentAuthors];
+  dossier.previousActionOwners = [...previousActionOwners];
   dossier.technicalDraftPending = !!technicalDraft;
   return { row, runs, actions, decisions, revisions, dossier, manualDueDate, technicalDraft, rerunConfirmation, nearbyIncidents: nearby, reviewedEntries };
 }

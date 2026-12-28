@@ -96,7 +96,7 @@ export function canReturnNce(actor: NceActorLike): NceDecision {
 /** Những vai trò của một người trong hồ sơ làm họ mất tính độc lập khi duyệt. */
 type NceParticipants = Pick<NceDossier, 'reportedByUserId' | 'ownerUserId' | 'release' | 'actions' | 'technicalAssessments' | 'evidenceConfirmers'
   | 'patientImpacts' | 'effectivenessReviews' | 'containmentConfirmers' | 'checklistConfirmers' | 'previousSubmitters' | 'capaCorrectors'
-  | 'previousOwners' | 'contentAuthors' | 'previousReleasers'>;
+  | 'previousOwners' | 'previousActionOwners' | 'contentAuthors' | 'previousReleasers'>;
 
 export function nceParticipantRoles(userId: string, dossier: NceParticipants): string[] {
   if (!userId) return [];
@@ -112,6 +112,9 @@ export function nceParticipantRoles(userId: string, dossier: NceParticipants): s
   if (dossier.checklistConfirmers?.includes(userId)) roles.push('người xác nhận lại kiểm tra nhanh');
   if (dossier.capaCorrectors?.includes(userId)) roles.push('người đính chính phân tầng CAPA');
   if (dossier.actions.some((action) => action.status === 'done' && action.doneByUserId === userId)) roles.push('người hoàn thành hành động');
+  // Người khác có thể bấm ghi hoàn thành hộ, nên xét cả người được giao.
+  else if (dossier.actions.some((action) => action.status !== 'cancelled' && action.ownerUserId === userId)) roles.push('người được giao hành động');
+  else if (dossier.previousActionOwners?.includes(userId)) roles.push('người từng được giao hành động');
   if (dossier.technicalAssessments.some((assessment) => assessment.actorUserId === userId)) roles.push('người xác minh kỹ thuật');
   if (dossier.patientImpacts.some((impact) => impact.actorUserId === userId)) roles.push('người đánh giá ảnh hưởng bệnh nhân');
   if (dossier.effectivenessReviews.some((review) => review.reviewerUserId === userId)) roles.push('người đánh giá hiệu lực');

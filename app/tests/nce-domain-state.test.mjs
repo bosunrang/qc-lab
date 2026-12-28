@@ -88,7 +88,7 @@ test('ngoại lệ phân tách nhiệm vụ chỉ dùng được khi bật và c
   const result = canApproveNce(owner, d, { enabled: true, sopRef: 'SOP-QM-02' });
   assert.equal(result.ok, true);
   assert.equal(result.usedException, true);
-  assert.deepEqual(result.conflicts, ['người phụ trách', 'người xác minh kỹ thuật', 'người đánh giá ảnh hưởng bệnh nhân']);
+  assert.deepEqual(result.conflicts, ['người phụ trách', 'người được giao hành động', 'người xác minh kỹ thuật', 'người đánh giá ảnh hưởng bệnh nhân']);
 });
 
 test('nộp duyệt và huỷ theo vai trò trong hồ sơ', () => {

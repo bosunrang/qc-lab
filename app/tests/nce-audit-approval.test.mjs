@@ -14,6 +14,7 @@ const { openDatabase } = from('db/open-database');
 const { createConfigHandlers } = from('ipc/config-handlers');
 const { createEntryHandlers } = from('ipc/entry-handlers');
 const { createNceHandlers } = from('ipc/nce-handlers');
+const { patientImpactWorsened } = from('domain/nce/patient-impact');
 const { actionCompletionCorrections, nceHistory } = from('domain/nce/presentation');
 const admin = { userId: 'a', username: 'a', name: 'Người lập', role: 'admin', clientId: 'test' };
 const sign = { ...admin, userId: 'b', username: 'b', name: 'Người duyệt', role: 'technician' };
@@ -493,6 +494,93 @@ test('Hiệu lực · căn cứ đánh giá sớm không thay cho dữ liệu b�
   assert.ok(!reviewed.missing.some(m => m.code === 'effectiveness-observation'));
   must(f.entry.voidPoint({ data: { pointId: point.id, kind: 'data-entry', reason: 'Nhập nhầm sang xét nghiệm khác', openNce: false } }, admin));
   assert.ok(f.read(reviewed).missing.some(m => m.code === 'effectiveness-observation'));
+});
+
+const corrected = { outcome: 'reported_corrected', description: 'Rà soát thấy kết quả đã trả bị sai', resultCount: 4, reviewedCount: 20, reference: 'BC-01', notified: 'Khoa Nội, 9 giờ, điện thoại' };
+const changedImpact = d => d.missing.some(m => m.code === 'effectiveness-impact-changed');
+
+test('Hiệu lực · ảnh hưởng bệnh nhân nặng hơn sau khi kết luận hiệu quả phải đánh giá lại', t => {
+  const f = fixture(t);
+  const save = (d, fields) => f.write('recordNcePatientImpact', d, { impact: { ...corrected, ...fields } });
+  let d = f.write('reviewNceEffectiveness', f.complete(), { review });
+  assert.ok(!changedImpact(d));
+  // Ghi lại cùng kết luận với mô tả rõ hơn không làm mất đánh giá.
+  d = f.write('recordNcePatientImpact', d, { impact: { ...impact, description: 'Bổ sung cách đối chiếu nhật ký trả kết quả' } });
+  assert.ok(!changedImpact(d));
+
+  d = save(d);
+  assert.ok(changedImpact(d));
+  assert.equal(f.attempt('submitNce', d).error.code, 'gate');
+  d = f.write('reviewNceEffectiveness', d, { review });
+  assert.ok(!changedImpact(d));
+  d = save(d, { description: 'Sửa lỗi chính tả trong phần mô tả', reference: ' bc-01 ', resultCount: 3 });
+  assert.ok(!changedImpact(d));
+  assert.ok(changedImpact(save(d, { resultCount: 5 })));
+  d = f.write('reviewNceEffectiveness', f.read(d), { review });
+  d = save(d, { reference: 'BC-02' });
+  assert.ok(changedImpact(d));
+
+  // Quyết định ghi nhầm đã đính chính thì đánh giá trước đó có hiệu lực lại.
+  const wrong = d.decisions.at(-1).id;
+  d = f.write('recordNcePatientImpact', d, { impact: { ...impact, correctsDecisionId: wrong, correctionReason: 'Nhập nhầm phiếu của hồ sơ khác' } });
+  assert.ok(!changedImpact(d));
+  assert.equal(f.write('approveNce', f.write('submitNce', d), {}, sign).record.status, 'closed');
+});
+
+test('Hiệu lực · bản ký cũ đối chiếu theo thời điểm, mở rộng phạm vi rà soát cũng phải đánh giá lại', () => {
+  const row = (decisionId, decidedAt, runs, more) => ({ decisionId, decidedAt, outcome: 'not_reported', reference: '', resultCount: 0,
+    coverage: { reviewedRuns: runs.map(run) }, ...more });
+  const first = row('1', '2026-09-05T01:00:00Z', [2, 3]), old = { decidedAt: '2026-09-05T02:00:00Z' };
+  const next = (runs, more) => [first, row('2', '2026-09-05T03:00:00Z', runs, more)];
+  assert.equal(patientImpactWorsened([first], old), false);
+  assert.equal(patientImpactWorsened(next([2, 3]), old), false);
+  assert.equal(patientImpactWorsened(next([1, 2, 3]), old), true);
+  assert.equal(patientImpactWorsened(next([2, 3], corrected), old), true);
+  assert.equal(patientImpactWorsened(next([1, 2, 3], corrected), { impactDecisionId: '2' }), false);
+});
+
+test('Độc lập · người được giao hành động không duyệt đóng dù người khác ghi hoàn thành', t => {
+  const f = fixture(t);
+  const pending = (assign, change = d => d) => {
+    let d = f.patch(f.released(), { ...low, tier: 'capa', ...cause, effectivenessCriteria: 'Không tái diễn sau khắc phục' });
+    d = change(f.write('addNceAction', d, { action: { ...action, ownerUserId: assign } }));
+    d = f.write('completeNceAction', d, { actionId: d.actions.find(a => a.status === 'open').id, doneAt: day(4), evidence: 'Xác nhận sau vệ sinh' });
+    return f.write('submitNce', f.write('reviewNceEffectiveness', d, { review }));
+  };
+  const d = pending(sign.userId);
+  assert.equal(d.actions[0].done_by_user_id ?? admin.userId, admin.userId);
+  assert.equal(f.read(d, sign).can.approve, false);
+  const refused = f.attempt('approveNce', d, {}, sign).error;
+  assert.equal(refused.code, 'not-independent');
+  assert.match(refused.message, /người được giao hành động/);
+  must(f.n.saveNceConfig({ data: { ...f.n.getNceConfig(), separationException: { enabled: true, sopRef: 'SOP-PD-02' } } }, admin));
+  const approved = f.write('approveNce', d, {}, sign);
+  assert.ok(JSON.parse(approved.decisions.at(-1).payload_json).conflicts.includes('người được giao hành động'));
+});
+
+test('Độc lập · đổi người được giao trước khi nộp không bỏ được kiểm tra, hành động đã huỷ thì không tính', t => {
+  const f = fixture(t);
+  const start = () => f.write('addNceAction', f.patch(f.released(), { ...low, tier: 'capa', ...cause, effectivenessCriteria: 'Không tái diễn sau khắc phục' }),
+    { action: { ...action, ownerUserId: sign.userId } });
+  let d = start();
+  const actionId = d.actions[0].id;
+  d = f.write('updateNceAction', d, { actionId, action: { ...action, ownerUserId: tech.userId } });
+  const finish = (d, id) => f.write('submitNce', f.write('reviewNceEffectiveness',
+    f.write('completeNceAction', d, { actionId: id, doneAt: day(4), evidence: 'Xác nhận sau vệ sinh' }, tech), { review }));
+  d = finish(d, actionId);
+  assert.match(f.attempt('approveNce', d, {}, sign).error.message, /người từng được giao hành động/);
+  assert.equal(f.write('approveNce', d, {}, release).record.status, 'closed');
+});
+
+test('Độc lập · hành động giao nhầm đã huỷ không làm mất quyền duyệt', t => {
+  const f = fixture(t);
+  let d = f.patch(f.released(), { ...low, tier: 'capa', ...cause, effectivenessCriteria: 'Không tái diễn sau khắc phục' });
+  d = f.write('addNceAction', d, { action: { ...action, ownerUserId: sign.userId } });
+  d = f.write('cancelNceAction', d, { actionId: d.actions[0].id, reason: 'Giao nhầm người, lập lại hành động' });
+  d = f.write('addNceAction', d, { action });
+  d = f.write('completeNceAction', d, { actionId: d.actions.find(a => a.status === 'open').id, doneAt: day(4), evidence: 'Xác nhận sau vệ sinh' }, tech);
+  d = f.write('submitNce', f.write('reviewNceEffectiveness', d, { review }));
+  assert.equal(f.write('approveNce', d, {}, sign).record.status, 'closed');
 });
 
 for (const source of ['reagent', 'calibration']) test('Phạm vi còn thiếu · phải gắn xét nghiệm khi đã giữ kết quả · ' + source, t => {

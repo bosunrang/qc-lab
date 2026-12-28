@@ -8,7 +8,7 @@ import { cleanDate, compareRun, runLabel, textLength } from './format';
 import { checklistMissing } from './checklist';
 import { nceRiskScore, nceTierMissing } from './tier';
 import { riskClassificationProblem } from './risk-matrix';
-import { ncePatientImpactCoverageMissing, ncePatientImpactMissing, type NceSuspectWindow } from './patient-impact';
+import { ncePatientImpactCoverageMissing, ncePatientImpactMissing, patientImpactWorsened, type NceSuspectWindow } from './patient-impact';
 import { nceTechnicalAssessmentMissing } from './technical-assessment';
 import { effectivenessFollowupProblem, latestActionDoneDate, nceEffectivenessBasis, residualRiskProblem } from './actions';
 import type { NceRerunResult } from './rerun';
@@ -231,6 +231,9 @@ export function nceEffectivenessMissing(dossier: NceDossier): NceMissing[] {
         const shown = later.slice(0, 3).map(run => runLabel({ date: run.date, runId: run.run_id })).join('; ');
         add('effectiveness-qc-later', `QC bị loại sau ngày đánh giá hiệu lực (${shown}${later.length > 3 ? ` và ${later.length - 3} lần khác` : ''}). Đánh giá lại hiệu lực trước khi đóng hồ sơ.`);
       }
+    }
+    if (patientImpactWorsened(dossier.patientImpacts, last)) {
+      add('effectiveness-impact-changed', 'Ảnh hưởng bệnh nhân đã thay đổi sau khi kết luận hiệu quả: thêm kết quả bị ảnh hưởng, sửa báo cáo hoặc mở rộng phạm vi. Đánh giá lại hiệu lực trước khi đóng.');
     }
     if (followup) add('effectiveness-' + followup.code, followup.message);
     if (last.reviewedAt < latestActionDoneDate(dossier.actions)) add('effectiveness-stale', 'Có hành động hoàn thành sau lần đánh giá hiệu lực gần nhất: phải đánh giá lại.');

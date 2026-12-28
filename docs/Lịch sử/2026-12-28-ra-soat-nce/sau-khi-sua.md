@@ -16,14 +16,12 @@
 
 ## Đề xuất cần phê duyệt trong SOP
 
-Bốn đề xuất dưới đây chưa bật trong phần mềm. [Sổ tay quản lý chất lượng phòng xét nghiệm của WHO, chương 14](https://www.who.int/publications/i/item/9789241548274) là tài liệu tham khảo chung về quản lý sự cố. Phòng xét nghiệm quyết định các điều kiện cụ thể, người có thẩm quyền và trường hợp ngoại lệ.
+Cập nhật cùng ngày: đề xuất 3 và 4 đã được duyệt và bật trong phần mềm. Đề xuất 1 và 2 chưa bật. Với đề xuất 4, ngoại lệ lưu mã SOP và vai trò xung đột, chưa có ô riêng cho phiên bản SOP và lý do. [Sổ tay quản lý chất lượng phòng xét nghiệm của WHO, chương 14](https://www.who.int/publications/i/item/9789241548274) là tài liệu tham khảo chung về quản lý sự cố. Phòng xét nghiệm quyết định các điều kiện cụ thể, người có thẩm quyền và trường hợp ngoại lệ.
 
 1. **Tách dừng dịch vụ khỏi giữ kết quả.** Ghi riêng hai quyết định. Nếu chỉ giữ kết quả, ghi phạm vi và cách xử lý kết quả đang giữ. Nếu đã dừng dịch vụ, yêu cầu quyết định cho hoạt động trở lại. Khi thay đổi câu trả lời, lưu lý do và người xác nhận. Không tự suy đoán hai trạng thái cho hồ sơ cũ.
 2. **Đổi từ Đạt sang Không áp dụng sau khi đã cho chạy lại.** Mọi thay đổi cần lý do. Lập danh sách mục quan trọng theo loại sự cố trong SOP. Với mục quan trọng hoặc chưa phân loại, yêu cầu người có quyền cho hoạt động trở lại xác nhận tác động trước khi nộp duyệt. Ghi rõ phiên bản danh sách và người xác nhận.
 3. **Ảnh hưởng bệnh nhân thay đổi sau khi kết luận CAPA hiệu quả.** Nếu tăng số kết quả bị ảnh hưởng, phát sinh sửa báo cáo, mở rộng phạm vi hoặc thay đổi căn cứ liên quan tiêu chí hiệu lực, tạm chặn nộp và duyệt. Người đánh giá xác nhận lại bằng chứng hoặc mở hành động bổ sung. Đính chính chính tả có lý do chỉ cần lưu lịch sử. Giữ bản đánh giá trước.
 4. **Độc lập của người duyệt.** Đề xuất tính cả người được giao hành động và người thực tế ghi hoàn thành. Không cho phép đổi người phụ trách sát lúc nộp để bỏ kiểm tra. Nếu đơn vị ít nhân sự, chỉ dùng ngoại lệ được phê duyệt, lưu mã và phiên bản SOP, vai trò xung đột, lý do và người chấp thuận.
-
-Ưu tiên đối chiếu mục 3 và 4 trước vì liên quan trực tiếp đến quyền đóng hồ sơ.
 
 ## Phạm vi xác minh
 

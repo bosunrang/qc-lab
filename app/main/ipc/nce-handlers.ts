@@ -968,6 +968,7 @@ export function createNceHandlers(db: Db) {
     }
     return commitEdit(w, loaded, version, ['Đánh giá hiệu lực NCE', `${review.data.result} · ${review.data.reviewedAt}`], {},
       (_tx, now) => insertNceDecision(db, loaded.row.id, 'effectiveness', { ...review.data, basis: nceEffectivenessBasis(loaded.dossier),
+        impactDecisionId: loaded.dossier.patientImpacts.at(-1)?.decisionId,
         ...(eqaDateBasis && { eqaDateBasis }),
         ...(followup ? { eqa_basis: followup.fingerprint, eqa_evidence: followup.evidence, eqa_sample_reports: followup.sample_reports } : {}) }, w.actor, now));
   });

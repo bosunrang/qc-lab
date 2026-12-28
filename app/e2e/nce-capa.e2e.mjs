@@ -202,6 +202,18 @@ test('NCE CAPA: điều tra, hoàn thành hành động và giữ lịch sử đ
     for (const group of [tier, cause, actions, effectiveness]) {
       assert.equal(await group.locator(':scope > .nce-section-body').isVisible(), true, 'xem toàn bộ mở đầy đủ bằng chứng');
     }
+    // Phát hiện thêm kết quả đã trả sai: điều kiện còn thiếu mở đúng biểu mẫu hiệu lực.
+    await page.evaluate(async (id) => {
+      const view = await window.qcApi.getNce(id);
+      const result = await window.qcApi.recordNcePatientImpact({ data: { id, expectedVersion: view.record.row_version, impactScopeKey: view.impact_scope_key,
+        impact: { outcome: 'reported_corrected', description: 'Rà soát thêm thấy kết quả đã trả sai', resultCount: 2, reviewedCount: 9, reference: 'BC-CAPA-01', notified: 'Khoa Nội, 9 giờ, điện thoại' } } });
+      if (!result.ok) throw new Error(JSON.stringify(result.error));
+    }, created.record.id);
+    await page.getByRole('button', { name: 'Quay về từng bước' }).click();
+    const missing = page.locator('.nce-workflow-missing');
+    if (await missing.getAttribute('open') === null) await missing.locator('summary').click();
+    await missing.getByRole('button', { name: /Ảnh hưởng bệnh nhân đã thay đổi sau khi kết luận hiệu quả/ }).click();
+    await effectiveness.locator('#revResult').waitFor();
     assert.deepEqual(errors, []);
     console.log(`Ảnh CAPA: ${userDataDir}`);
   } finally { await app.close(); }

@@ -7,7 +7,8 @@
 import type { NceMissing, NcePatientImpact, NcePatientImpactCoverage, NceRunKey, NceSource, NceValidation } from './types';
 import { isOneOf, NCE_PATIENT_OUTCOMES } from './types';
 import { compareRun, runKeyOf, runLabel } from './format';
-import type { NceDossier, NcePatientOutcome, NceTechnicalAssessment } from './types';
+import type { NceDossier, NceEffectivenessReview, NcePatientOutcome, NceTechnicalAssessment } from './types';
+import { uncorrectedPatientImpacts } from './tier';
 
 /** Luật Westgard đã đánh dấu trên một mức của lần chạy: luật nổ tại điểm đó
  * và luật mà điểm đó là bằng chứng (điểm trước trong cùng chuỗi đếm). */
@@ -242,6 +243,29 @@ export function ncePatientImpactMissing(impacts: readonly NcePatientImpact[], so
     return [{ code: 'patient-impact-review', message: 'Dữ liệu QC hoặc tín hiệu kỹ thuật cần đối chiếu đã đổi. Ghi lại quyết định ảnh hưởng bệnh nhân.' }];
   }
   return checked.ok ? [] : [{ code: 'patient-impact-invalid', message: checked.message }];
+}
+
+/** Ảnh hưởng bệnh nhân nặng hơn sau khi ký đánh giá hiệu lực: thêm kết quả bị
+ * ảnh hưởng, thêm phiếu sửa báo cáo hoặc mở rộng phạm vi rà soát. Bản ký cũ
+ * chưa lưu mã quyết định thì đối chiếu theo thời điểm ghi. */
+export function patientImpactWorsened(impacts: readonly NcePatientImpact[], review: Pick<NceEffectivenessReview, 'impactDecisionId' | 'decidedAt'>): boolean {
+  const { impactDecisionId, decidedAt } = review;
+  if (!impactDecisionId && !decidedAt) return false;
+  const later = impactDecisionId
+    ? impacts.slice(impacts.findIndex(impact => impact.decisionId === impactDecisionId) + 1)
+    : impacts.filter(impact => impact.decidedAt > decidedAt!);
+  if (!later.length) return false;
+  const before = impacts.slice(0, impacts.length - later.length);
+  const reference = (impact: NcePatientImpact) => (impact.reference ?? '').trim().toLowerCase();
+  const known = uncorrectedPatientImpacts(before);
+  const references = new Set(known.map(reference));
+  const most = Math.max(0, ...known.map(impact => impact.resultCount ?? 0));
+  // Quyết định ghi nhầm đã được đính chính thì không tính.
+  if (uncorrectedPatientImpacts(impacts).some(impact => later.includes(impact)
+    && ((impact.resultCount ?? 0) > most || !references.has(reference(impact))))) return true;
+  const signed = before.at(-1)?.coverage?.reviewedRuns;
+  const reviewed = new Set(signed?.map(runKeyOf));
+  return !!signed && !!later.at(-1)?.coverage?.reviewedRuns?.some(run => !reviewed.has(runKeyOf(run)));
 }
 
 export function ncePatientImpactLabel(impact: Pick<NcePatientImpact, 'outcome'> | null | undefined): string {

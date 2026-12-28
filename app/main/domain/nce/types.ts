@@ -187,6 +187,8 @@ export interface NceRelease {
 export interface NceEffectivenessReview {
   observationReason?: string;
   observationKey?: string;
+  /** Quyết định ảnh hưởng bệnh nhân hiện hành khi ký đánh giá. */
+  impactDecisionId?: string;
   /** Xét nghiệm chưa có lần QC đủ mức tại thời điểm ký đánh giá. */
   observationGaps?: string[];
   observationSummary?: string;
@@ -218,6 +220,8 @@ export interface NceDossier {
   previousReleasers?: readonly string[];
   previousOwners?: readonly string[];
   contentAuthors?: readonly string[];
+  /** Người từng được giao hành động còn hiệu lực trước khi đổi sang người khác. */
+  previousActionOwners?: readonly string[];
   actionCorrectionCount?: number;
   riskMatrix?: NceRiskMatrix | null;
   /** Hồ sơ ngoại kiểm có kết quả nguồn và ảnh chụp, áp dụng checklist N-10. */

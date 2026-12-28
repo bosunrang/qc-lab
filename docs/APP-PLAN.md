@@ -989,7 +989,15 @@ chuyển tầng. Đính chính nhầm lẫn phải có lý do, đúng quyền v�
 gốc. Kiểm lại hiệu lực khi căn cứ thay đổi, kiểm cả điểm và mức nguy cơ
 còn lại, ngày chạy và ngày báo cáo từng mẫu ngoại kiểm. Người đã nộp hồ sơ
 hoặc xác nhận lại bằng chứng cần được tính khi xét tính độc lập của người
-duyệt. Xem [đợt rà soát bảy bước](<Lịch sử/2026-12-26-ra-soat-nce/sau-khi-sua.md>).
+duyệt. Người đang hoặc từng được giao hành động cũng không được duyệt, dù
+người khác ghi hoàn thành. Hành động đã huỷ thì không tính. Đơn vị ít người
+dùng ngoại lệ kèm mã SOP trong Cài đặt.
+
+Sau khi kết luận CAPA hiệu quả, nếu ghi thêm kết quả bị ảnh hưởng, thêm phiếu
+sửa báo cáo hoặc mở rộng phạm vi rà soát thì phải đánh giá lại hiệu lực trước
+khi nộp và duyệt. Chỉ sửa mô tả thì không phải đánh giá lại. Đính chính quyết
+định ghi nhầm có lý do thì đánh giá trước có hiệu lực lại.
+Xem [đợt rà soát bảy bước](<Lịch sử/2026-12-26-ra-soat-nce/sau-khi-sua.md>).
 
 Kiểm tra thêm người phụ trách cũ và người đã quyết định nội dung chuyên môn.
 Đối chiếu kết luận về bệnh nhân với khoảng nghi ngờ và tín hiệu kỹ thuật.
