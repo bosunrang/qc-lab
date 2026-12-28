@@ -18,7 +18,7 @@ import type { NceRunKey, NceRunPoint, NceRunSnapshot, NceStatus } from '../domai
 import { buildNceQueue, type NceQueuePoint, type NceQueueRow } from '../domain/nce/queue';
 import type { NceRunMark, NceRunOutcome, NceSuspectChain } from '../domain/nce/patient-impact';
 import { nceRejectedRunMembers, nceRunMembers } from '../domain/nce/rerun';
-import { computeTechnicalPrefill, STABLE_POINTS, type NceTechnicalPrefillView } from '../domain/nce/technical-prefill';
+import { computeTechnicalPrefill, STABLE_POINTS, teaUsage, type NceTechnicalPrefillView } from '../domain/nce/technical-prefill';
 import { sha256Hex } from '../domain/sha256';
 import { nceChecklistHints } from '../domain/nce/checklist-hints';
 import { capturePointTea } from './operational-tea';
@@ -394,20 +394,32 @@ function readPointTea(json: string): NceRunPoint['teaSnapshot'] {
   return { tea: null, teaSource: '' };
 }
 
+interface SignedTea { tea: number | null; teaSource: string; evidenceKey?: string; prefillTea?: { tea: number | null; teaSource: string } }
+
 /** Số liệu gợi ý cho form "Xác minh kỹ thuật IQC" (`computeTechnicalPrefill`):
- * chọn mức bị loại có |z| lớn nhất trong lần khởi đầu, lấy điểm của đúng mức +
- * lô đó ở giai đoạn ổn định (lần chạy được chấp nhận trước lần đầu chuỗi vi
- * phạm) và giai đoạn sự cố (lần đầu chuỗi vi phạm tới lần khởi đầu), cùng TEa
- * vận hành. Chỉ đọc. */
+ * chọn mức bị loại có sai số tổng chiếm nhiều TEa nhất trong lần khởi đầu (mỗi
+ * mức có TEa, SD riêng nên |z| lớn nhất chưa chắc là mức nguy cơ nhất). Có mức
+ * thiếu số liệu để so thì chọn theo |z|. Lấy điểm của đúng mức + lô đó ở giai
+ * đoạn ổn định (lần chạy được chấp nhận trước lần đầu chuỗi vi phạm) và giai
+ * đoạn sự cố (lần đầu chuỗi vi phạm tới lần khởi đầu), cùng TEa vận hành. Chỉ
+ * đọc. */
 export function nceTechnicalPrefill(db: Db, testId: string, trigger: NceRunSnapshot, onset: NceRunKey,
   outcomes: readonly NceRunOutcome[] = nceRunOutcomes(db, testId, [], trigger),
-  signed?: { tea: number | null; teaSource: string; evidenceKey?: string; prefillTea?: { tea: number | null; teaSource: string } }): NceTechnicalPrefillView | null {
+  signed?: SignedTea): NceTechnicalPrefillView | null {
   const candidates = nceRunMembers(trigger).filter(point => !point.voided && point.verdict !== 'none'
     && (!trigger.supplementalPointIds || trigger.supplementalPointIds.includes(point.pointId)));
   const rejected = candidates.filter((point) => point.verdict === 'rej');
-  const chosen = (rejected.length ? rejected : candidates)
-    .reduce<NceRunPoint | null>((best, point) => (!best || Math.abs(point.z ?? 0) > Math.abs(best.z ?? 0) ? point : best), null);
-  if (!chosen) return null;
+  const byZ = [...(rejected.length ? rejected : candidates)].sort((a, b) => Math.abs(b.z ?? 0) - Math.abs(a.z ?? 0));
+  if (!byZ.length) return null;
+  const options = byZ.map(point => levelPrefill(db, testId, trigger, onset, outcomes, point, signed));
+  const usages = options.map(teaUsage);
+  if (usages.some(usage => usage == null)) return options[0];
+  return options[usages.indexOf(Math.max(...usages as number[]))];
+}
+
+/** Số liệu gợi ý của một mức trong lần khởi đầu. */
+function levelPrefill(db: Db, testId: string, trigger: NceRunSnapshot, onset: NceRunKey, outcomes: readonly NceRunOutcome[],
+  chosen: NceRunPoint, signed?: SignedTea): NceTechnicalPrefillView {
   const onsetKey = qcRunKey(onset), triggerKey = qcRunKey(trigger);
   const before = (run: NceRunKey, other: string) => compareQcRunKey(qcRunKey(run), other) < 0;
   const stableRuns = new Set(outcomes.filter((run) => before(run, onsetKey) && !run.rejected && run.complete).map(qcRunKey));

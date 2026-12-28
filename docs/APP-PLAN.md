@@ -870,6 +870,51 @@ mức, lô, bối cảnh và đích. Tính cỡ mẫu và độ phân tán trên
 chọn, giữ riêng Bias lúc sự cố. Dùng nhóm độc lập cần ghi cỡ mẫu, độ phân tán
 và nguồn. Không tự chuyển sang Không áp dụng định lượng khi thiếu số liệu.
 
+Bias ổn định trước sự cố chỉ tự điền khi đủ 20 điểm QC nền hợp lệ gần nhất
+của cùng xét nghiệm, mức và lô, thuộc các lần chạy đầy đủ được chấp nhận
+trước khi bắt đầu chuỗi vi phạm. Với 1–19 điểm, hiện riêng Bias tạm tính
+để tham khảo. Với 0 điểm, để trống. QC xác minh sau sự cố không bổ sung vào
+nhóm nền. Cho phép lưu nháp khi thiếu Bias. Khi ghi đánh giá định lượng,
+Bias nhập riêng cần căn cứ. Hồ sơ còn xử lý đã dùng Bias từ nhóm thiếu điểm
+mà không có căn cứ cần đánh giá lại. Giữ nguyên lịch sử và hồ sơ đã đóng.
+
+Với lô mới chưa thiết lập được Bias nền, bước 3 cho phép chọn xác minh
+theo SOP thay thế, kể cả với sai số hệ thống. Chỉ hiện khi xác định được
+lô, điểm khởi đầu chưa bị huỷ và có dưới 20 điểm nền hợp lệ. Khi dữ liệu
+còn khớp, có thể bấm Theo SOP ngay trong ô Bias thay vì mở Cách đánh giá.
+Chỉ chuyển sang xác minh lô mới khi người dùng chọn. Người ghi
+phải nêu lý do, mã và phiên bản SOP đã phê duyệt, tiêu chí chấp nhận và
+bằng chứng đối chiếu. Không gán Bias bằng 0, không tính ngưỡng hoặc dùng
+nhánh này để cho phép xây lại Mean/SD. Nếu kết luận kết quả đã trả không
+bị ảnh hưởng, cần giải trình theo đúng bản xác minh đang áp dụng.
+
+Ở bước 5, người có quyền cho hoạt động trở lại phải xác nhận lô mới đạt
+tiêu chí thay thế của đúng bản đánh giá. Phần mềm lưu nội dung SOP do
+người dùng khai và xác nhận, không kiểm chứng tài liệu bên ngoài. Vẫn cần
+kết luận đã kiểm soát, rà soát bệnh nhân, QC xác minh và các điều kiện
+thông thường. Đổi bản xác minh liên quan đến SOP thay thế sau khi đã cho
+hoạt động trở lại sẽ tạm dừng quyết định cũ, yêu cầu rà soát bệnh nhân
+và QC mới. Khi nộp và duyệt, đối chiếu lại dữ liệu QC và bản được xác nhận.
+
+Tín hiệu kỹ thuật so TEa với sai số tổng lúc sự cố. Khi độ phân tán tăng,
+cộng cả hai phần: |Bias sự cố| + 1,65 × số lớn hơn giữa SD và độ phân tán.
+Vẫn giữ phép so từ Bias ổn định để tín hiệu khớp SEobs/ΔSEcrit và
+REobs/ΔREcrit. Khi nhiều mức cùng bị loại, điền sẵn mức có sai số tổng chiếm
+nhiều TEa nhất. Nếu có mức thiếu số liệu để so, chọn theo |z| lớn nhất.
+Chưa tính ngưỡng không đồng nghĩa với dưới ngưỡng: kết luận kết quả đã trả
+không bị ảnh hưởng phải có giải trình, và phải đối chiếu lại khi ghi bản
+xác minh mới.
+
+Khi đánh giá định lượng, bước 3 hiện lưu ý nhưng không chặn ghi trong ba
+trường hợp: ΔSEcrit không lớn hơn 0, Bias lúc sự cố chỉ từ 1 điểm QC, độ
+phân tán tính từ dưới 20 điểm. Bản đã ghi hiện lại lưu ý tính từ số đã lưu.
+
+Ở bước 4, kết luận chưa trả kết quả mà có mẫu đang giữ phải ghi hướng xử
+lý. Kết luận cần sửa báo cáo ghi cả số bị ảnh hưởng và tổng số đã rà soát.
+Ở bước 5, lần chạy lại thiếu mức đang vận hành vẫn được chọn nhưng phải ghi
+căn cứ theo SOP. Ba yêu cầu này áp dụng khi ghi mới, quyết định đã lưu
+không phải ghi lại.
+
 Từ phiên bản dữ liệu 28, lưu TEa theo từng mức khi ghi điểm QC. Đổi cấu hình
 cho các lần sau không tự thay thế TEa đã lưu. Điểm cũ thiếu TEa lúc nhập
 cần đối chiếu nguồn. Quá trình nâng phiên bản không điền hồi tố.

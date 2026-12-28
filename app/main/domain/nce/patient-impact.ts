@@ -7,7 +7,7 @@
 import type { NceMissing, NcePatientImpact, NcePatientImpactCoverage, NceRunKey, NceSource, NceValidation } from './types';
 import { isOneOf, NCE_PATIENT_OUTCOMES } from './types';
 import { compareRun, runKeyOf, runLabel } from './format';
-import type { NceDossier, NcePatientOutcome } from './types';
+import type { NceDossier, NcePatientOutcome, NceTechnicalAssessment } from './types';
 
 /** Luật Westgard đã đánh dấu trên một mức của lần chạy: luật nổ tại điểm đó
  * và luật mà điểm đó là bằng chứng (điểm trước trong cùng chuỗi đếm). */
@@ -149,27 +149,34 @@ export const NCE_PATIENT_OUTCOME_LABEL: Readonly<Record<string, string>> = {
 
 type ImpactContext = Partial<Pick<NceDossier, 'eqaLinked' | 'causeCategory' | 'causeStatus' | 'acceptedBeforeTrigger' | 'technicalAssessments'>>;
 export type NcePatientImpactInput = Pick<NcePatientImpact, 'outcome' | 'description' | 'resultCount' | 'reference' | 'notified'
-  | 'reviewBasis' | 'reviewedSignal' | 'acceptedBeforeTrigger'>;
+  | 'heldHandling' | 'reviewedCount' | 'reviewBasis' | 'reviewedSignal' | 'acceptedBeforeTrigger'>;
 
 /** Dấu hiệu cần đối chiếu không cho biết đã trả bao nhiêu kết quả hay có thiệt hại lâm sàng. */
-export function patientReviewPrompt(outcome: NcePatientOutcome | '', accepted: number, exceeds: boolean): string {
+export function patientReviewPrompt(outcome: NcePatientOutcome | '', accepted: number,
+  technical?: Partial<Pick<NceTechnicalAssessment, 'metricMode' | 'technicalSignal'>> | null): string {
+  if (outcome === 'reported_no_impact' && technical?.metricMode === 'new_lot') return 'Lô mới chưa có Bias nền. Ghi căn cứ rà soát để kết luận không ảnh hưởng lâm sàng khi chưa tính được ngưỡng.';
   if (outcome === 'not_reported' && accepted) return `Trong khoảng rà soát có ${accepted} lần QC đủ mức từng được chấp nhận trước khi phát hiện vi phạm. Ghi nguồn và kết quả kiểm tra việc trả kết quả.`;
-  if (outcome === 'reported_no_impact' && exceeds) return 'Tín hiệu kỹ thuật vượt ngưỡng. Ghi căn cứ chuyên môn để kết luận không ảnh hưởng lâm sàng.';
+  // Không tính ngưỡng không đồng nghĩa với dưới ngưỡng.
+  if (outcome === 'reported_no_impact' && technical?.metricMode === 'not_applicable') return 'Chưa tính ngưỡng kỹ thuật. Ghi căn cứ chuyên môn để kết luận không ảnh hưởng lâm sàng.';
+  if (outcome === 'reported_no_impact' && technical?.technicalSignal === 'exceeds_threshold') return 'Tín hiệu kỹ thuật vượt ngưỡng. Ghi căn cứ chuyên môn để kết luận không ảnh hưởng lâm sàng.';
   return '';
 }
 
 function reviewContext(outcome: NcePatientOutcome, context?: ImpactContext) {
   const technical = context?.technicalAssessments?.at(-1);
   const accepted = context?.acceptedBeforeTrigger ?? [];
-  const prompt = patientReviewPrompt(outcome, accepted.length, technical?.technicalSignal === 'exceeds_threshold');
+  const prompt = patientReviewPrompt(outcome, accepted.length, technical);
   if (!prompt) return null;
   const signal = technical && outcome === 'reported_no_impact'
-    ? JSON.stringify([technical.tea, technical.unit, technical.stableBias, technical.incidentBias, technical.sd, technical.observedDispersion, technical.technicalSignal])
+    ? technical.metricMode !== 'calculated' ? JSON.stringify([technical.metricMode, technical.decisionId])
+      : JSON.stringify([technical.tea, technical.unit, technical.stableBias, technical.incidentBias, technical.sd, technical.observedDispersion, technical.technicalSignal])
     : undefined;
   return { prompt, signal, runs: outcome === 'not_reported' ? accepted : undefined };
 }
 
-export function validateNcePatientImpact(raw: unknown, source: NceSource, context?: ImpactContext): NceValidation<NcePatientImpactInput> {
+/** `recording`: đang ghi quyết định mới. Khi đọc lại quyết định đã lưu, không
+ * đòi các trường được thêm sau thời điểm ghi. */
+export function validateNcePatientImpact(raw: unknown, source: NceSource, context?: ImpactContext, recording = false): NceValidation<NcePatientImpactInput> {
   const input = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
   if (!isOneOf(NCE_PATIENT_OUTCOMES, input.outcome)) return { ok: false, code: 'invalid-outcome', message: 'Chọn kết luận ảnh hưởng kết quả bệnh nhân.' };
   // Sự cố IQC luôn có thể chạm tới kết quả bệnh nhân của khoảng nghi ngờ.
@@ -191,8 +198,16 @@ export function validateNcePatientImpact(raw: unknown, source: NceSource, contex
   const reference = String(input.reference ?? '').trim().slice(0, 200);
   const notified = String(input.notified ?? '').trim().slice(0, 1000);
   if (input.outcome === 'reported_no_impact' && !resultCount) return { ok: false, code: 'invalid-count', message: 'Khi đã trả kết quả, số kết quả đã rà soát phải lớn hơn 0. Nếu chưa trả kết quả nào, chọn kết luận tương ứng.' };
+  const heldHandling = input.outcome === 'not_reported' && resultCount && typeof input.heldHandling === 'string' ? input.heldHandling.trim().slice(0, 2000) : '';
+  if (recording && input.outcome === 'not_reported' && resultCount && heldHandling.length < 10) {
+    return { ok: false, code: 'missing-held-handling', message: 'Ghi hướng xử lý mẫu và kết quả đang giữ: chạy lại, lấy lại mẫu hoặc huỷ (ít nhất 10 ký tự).' };
+  }
+  let reviewedCount: number | undefined;
   if (input.outcome === 'reported_corrected') {
     if (!resultCount) return { ok: false, code: 'missing-affected-count', message: 'Kết luận có sửa báo cáo phải ghi số kết quả bị ảnh hưởng lớn hơn 0.' };
+    const total = input.reviewedCount;
+    if (typeof total === 'number' && Number.isSafeInteger(total) && total >= resultCount) reviewedCount = total;
+    else if (recording) return { ok: false, code: 'missing-reviewed-count', message: 'Ghi tổng số kết quả đã rà soát, không nhỏ hơn số bị ảnh hưởng.' };
     if (reference.length < 2) return { ok: false, code: 'missing-reference', message: 'Ghi mã phiếu sửa báo cáo / tham chiếu kết quả đã sửa.' };
     if (notified.length < 5) return { ok: false, code: 'missing-notified', message: 'Ghi người sử dụng đã được thông báo, thời điểm và kênh thông báo.' };
   }
@@ -200,6 +215,7 @@ export function validateNcePatientImpact(raw: unknown, source: NceSource, contex
   const reviewBasis = typeof input.reviewBasis === 'string' ? input.reviewBasis.trim().slice(0, 2000) : '';
   if (check && reviewBasis.length < 10) return { ok: false, code: 'missing-impact-review', message: check.prompt + ' Ít nhất 10 ký tự.' };
   return { ok: true, data: { outcome: input.outcome, description, resultCount, reference, notified,
+    ...(heldHandling ? { heldHandling } : {}), ...(reviewedCount !== undefined ? { reviewedCount } : {}),
     ...(check ? { reviewBasis, reviewedSignal: check.signal, acceptedBeforeTrigger: check.runs } : {}) } };
 }
 

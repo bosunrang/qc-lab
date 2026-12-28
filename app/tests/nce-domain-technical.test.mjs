@@ -7,6 +7,7 @@ import { dossier, point, run } from './helpers/nce-fixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { validateNceTechnicalAssessment, nceRequiresMeanResetReview, nceTechnicalAssessmentMissing } = require('../../app-dist/main/domain/nce/technical-assessment.js');
+const { technicalCautions } = require('../../app-dist/main/domain/nce/technical-prefill.js');
 
 const calculated = (over = {}) => ({
   errorNature: 'systematic', verificationMethod: 'Đối chiếu biểu đồ QC và nhật ký hiệu chuẩn',
@@ -36,6 +37,32 @@ test('N06: so sánh SE và RE ngay dưới, bằng và trên ngưỡng trước 
     assert.equal(se.seObs, (6.7 + offset) / 2);
     for (const result of [se, re]) assert.equal(result.technicalSignal, offset < 0 ? 'below_threshold' : 'exceeds_threshold');
   }
+});
+
+test('sai số hỗn hợp cộng độ lệch với độ phân tán tăng khi so TEa', () => {
+  const signal = over => validateNceTechnicalAssessment(calculated({ errorNature: 'mixed', stableBias: 0, ...over }), dossier()).data.technicalSignal;
+  // Riêng độ lệch (5 + 3,3) hay riêng độ phân tán (6,6) đều dưới TEa 10,
+  // nhưng cùng xảy ra thì 5 + 1,65 × 4 = 11,6 vượt TEa.
+  assert.equal(signal({ incidentBias: 5 }), 'below_threshold');
+  assert.equal(signal({ incidentBias: 0, observedDispersion: 4 }), 'below_threshold');
+  assert.equal(signal({ incidentBias: 5, observedDispersion: 4 }), 'exceeds_threshold');
+  assert.equal(signal({ incidentBias: -5, observedDispersion: 4 }), 'exceeds_threshold');
+  // Dịch chuyển ngược phía Bias nền vẫn khớp SEobs 3,5 ≥ ΔSEcrit 2,35.
+  assert.equal(signal({ stableBias: 2, incidentBias: -5 }), 'exceeds_threshold');
+});
+
+test('lưu ý độ tin cậy: phương pháp không đạt TEa, Bias từ một điểm, độ phân tán ít điểm', () => {
+  const count = (v, pattern) => technicalCautions(v).filter(text => pattern.test(text)).length;
+  // 1,65 × 1,786 = 2,947 > TEa 2,857 dù chưa biết Bias ổn định.
+  assert.equal(count({ tea: 2.857, sd: 1.786, stableBias: null }, /ΔSEcrit/), 1);
+  assert.equal(count({ tea: 10, sd: 2, stableBias: 6.8 }, /ΔSEcrit/), 1);
+  assert.equal(count({ tea: 3.3, sd: 2, stableBias: 0 }, /ΔSEcrit/), 1, 'đúng bằng ngưỡng');
+  assert.equal(count({ tea: 10, sd: 2, stableBias: 1 }, /ΔSEcrit/), 0);
+  assert.equal(count({ incidentBiasCount: 1 }, /1 điểm QC/), 1);
+  assert.equal(count({ incidentBiasCount: 2 }, /1 điểm QC/), 0);
+  assert.equal(count({ sampleCount: 2 }, /Độ phân tán/), 1);
+  assert.equal(count({ sampleCount: 20 }, /Độ phân tán/), 0);
+  assert.deepEqual(technicalCautions({ tea: null, sd: null, stableBias: null, sampleCount: null }), []);
 });
 
 test('SEobs đo dịch chuyển so với Bias ổn định; Bias sau khắc phục không chặn release', () => {

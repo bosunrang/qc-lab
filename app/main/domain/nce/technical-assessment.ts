@@ -7,12 +7,13 @@
 // SEobs đo độ dịch chuyển lúc sự cố so với CÙNG mốc Bias ổn định mà ΔSEcrit
 // dùng: |Bias sự cố − Bias ổn định| / SD. Khi dịch chuyển cùng phía với Bias
 // nền, SEobs ≥ ΔSEcrit tương đương |Bias sự cố| + 1,65·SD ≥ TEa — tức kết quả
-// lúc sự cố có thể vượt sai số tổng cho phép. Mọi số liệu này có trước khi
+// lúc sự cố có thể vượt sai số tổng cho phép. Khi độ phân tán cũng tăng, cộng
+// cả hai phần (`incidentTotalError`) thay vì xét riêng từng phần. Mọi số liệu này có trước khi
 // cho hoạt động trở lại; Bias sau khắc phục (cần nhiều lần chạy sau sửa) chỉ
 // bắt buộc khi xét xây lại Mean/SD, không chặn release (D-02).
 import type { NceDossier, NceMissing, NceTechnicalAssessment, NceValidation } from './types';
 import type { NceTechnicalAssessmentInput as TechnicalForm, NceTechnicalPrefillView } from '../../../shared/qc-api';
-import { verificationGroup } from './technical-prefill';
+import { canReviewNewLot, incidentTotalError, newLotContext, verificationGroup } from './technical-prefill';
 import {
   isOneOf, NCE_MEAN_RESET_DECISIONS, NCE_TECHNICAL_ERROR_NATURES, NCE_TECHNICAL_METRIC_MODES,
 } from './types';
@@ -27,8 +28,21 @@ const controlStatusOf = (value: unknown) =>
 
 const LONG_SHIFT_RULES = new Set(['8x', '9x', '10x', '12x']);
 const text = (value: unknown, max: number) => String(value ?? '').trim().slice(0, max);
+const written = (value: unknown, max: number) => typeof value === 'string' ? text(value, max) : '';
+function newLotFields(v: Record<string, unknown>) {
+  return {
+    newLotSop: written(v.newLotSop, 500),
+    newLotCriteria: written(v.newLotCriteria, 2000),
+    newLotEvidence: written(v.newLotEvidence, 4000),
+  };
+}
+// Không lưu các ô tính ngưỡng bị ẩn khi chuyển sang xác minh lô mới.
+const noMetrics = {
+  unit: '', tea: null, teaSource: '', stableBias: null, incidentBias: null, postCorrectionBias: null,
+  sd: null, sdSource: '', sampleCount: null, observedDispersion: null,
+};
 const finite = (value: unknown): number | null => {
-  if (value === '' || value === null || value === undefined) return null;
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 };
@@ -49,21 +63,23 @@ export function validateTechnicalDraft(raw: unknown, source: NceDossier['source'
     || (v.dispersionMode !== undefined && v.dispersionMode !== 'automatic' && v.dispersionMode !== 'external' && v.dispersionMode !== 'verification')) {
     return { ok: false, code: 'technical-draft', message: 'Kiểm tra lựa chọn trong bản nháp kỹ thuật.' };
   }
-  const external = v.dispersionMode === 'external';
+  const newLot = v.metricMode === 'new_lot';
+  const external = !newLot && v.dispersionMode === 'external';
   return { ok: true, data: {
     errorNature: v.errorNature, metricMode: v.metricMode, meanResetDecision: v.meanResetDecision,
     controlStatus: controlStatusOf(v.controlStatus), classificationReason: text(v.classificationReason, 2000),
-    evidenceKey: text(v.evidenceKey, 64), biasSource: text(v.biasSource, 500),
+    evidenceKey: text(v.evidenceKey, 64), biasSource: typeof v.biasSource === 'string' ? text(v.biasSource, 500) : '',
     verificationMethod: text(v.verificationMethod, 2000), correctiveEvidence: text(v.correctiveEvidence, 4000),
-    technicalConclusion: text(v.technicalConclusion, 4000), metricReason: text(v.metricReason, 2000),
+    technicalConclusion: text(v.technicalConclusion, 4000), metricReason: written(v.metricReason, 2000),
     unit: text(v.unit, 40), tea: finite(v.tea), teaSource: text(v.teaSource, 500),
     stableBias: finite(v.stableBias), incidentBias: finite(v.incidentBias), postCorrectionBias: finite(v.postCorrectionBias),
     sd: finite(v.sd), sdSource: text(v.sdSource, 500),
-    dispersionMode: v.dispersionMode === 'verification' ? 'verification' : external ? 'external' : 'automatic',
-    ...(v.dispersionMode === 'verification' ? { verificationFrom: text(v.verificationFrom, 200), verificationTo: text(v.verificationTo, 200),
+    dispersionMode: !newLot && v.dispersionMode === 'verification' ? 'verification' : external ? 'external' : 'automatic',
+    ...(!newLot && v.dispersionMode === 'verification' ? { verificationFrom: text(v.verificationFrom, 200), verificationTo: text(v.verificationTo, 200),
       verificationKey: text(v.verificationKey, 64) } : {}),
     dispersionSource: external ? text(v.dispersionSource, 500) : '',
     sampleCount: external ? finite(v.sampleCount) : null, observedDispersion: external ? finite(v.observedDispersion) : null,
+    ...(newLot ? { ...noMetrics, biasSource: '', ...newLotFields(v) } : {}),
     meanResetReason: text(v.meanResetReason, 2000), meanResetEvidence: text(v.meanResetEvidence, 4000),
   } };
 }
@@ -83,9 +99,11 @@ export function validateNceTechnicalAssessment(
   if (verificationMethod.length < 10) return { ok: false, code: 'technical-method', message: 'Ghi phương pháp xác minh kỹ thuật (ít nhất 10 ký tự).' };
   if (correctiveEvidence.length < 10) return { ok: false, code: 'technical-evidence', message: 'Ghi xử lý kỹ thuật và bằng chứng sau khắc phục (ít nhất 10 ký tự).' };
   if (technicalConclusion.length < 10) return { ok: false, code: 'technical-conclusion', message: 'Ghi kết luận kỹ thuật (ít nhất 10 ký tự).' };
-  if (!isOneOf(NCE_TECHNICAL_METRIC_MODES, input.metricMode)) return { ok: false, code: 'technical-metric-mode', message: 'Chọn có tính đánh giá định lượng hay không áp dụng.' };
+  if (!isOneOf(NCE_TECHNICAL_METRIC_MODES, input.metricMode)) return { ok: false, code: 'technical-metric-mode', message: 'Chọn cách đánh giá kỹ thuật.' };
 
-  const metricReason = text(input.metricReason, 2000);
+  const metricReason = written(input.metricReason, 2000);
+  const newLot = input.metricMode === 'new_lot';
+  const alternative = newLotFields(input);
   const unit = text(input.unit, 40);
   const tea = finite(input.tea);
   const teaSource = text(input.teaSource, 500);
@@ -97,7 +115,7 @@ export function validateNceTechnicalAssessment(
   const calculated = input.metricMode === 'calculated';
   const controlStatus = controlStatusOf(input.controlStatus);
   const classificationReason = text(input.classificationReason, 2000);
-  const biasSource = text(input.biasSource, 500);
+  const biasSource = typeof input.biasSource === 'string' ? text(input.biasSource, 500) : '';
   let independentMetrics = false;
   const observedDispersion = calculated ? finite(input.observedDispersion) : null;
   const sampleCount = calculated ? finite(input.sampleCount) : null;
@@ -112,13 +130,23 @@ export function validateNceTechnicalAssessment(
   let reObs: number | null = null;
   let technicalSignal: NceTechnicalAssessmentInput['technicalSignal'] = 'not_calculated';
 
-  if (input.metricMode === 'not_applicable') {
+  if (newLot) {
+    if (current && !canReviewNewLot(current.prefill)) return { ok: false, code: 'technical-new-lot', message: 'Chỉ áp dụng cho lô QC mới thiếu điểm nền, có lô và điểm khởi đầu còn hiệu lực.' };
+    if (current && input.evidenceKey !== current.prefill?.evidenceKey) return { ok: false, code: 'technical-basis-changed', message: 'Dữ liệu QC đã thay đổi. Đối chiếu lại trước khi ghi.' };
+    if (metricReason.length < 10) return { ok: false, code: 'technical-metric-reason', message: 'Ghi lý do lô mới chưa thiết lập được Bias nền (ít nhất 10 ký tự).' };
+    if (alternative.newLotSop.length < 5) return { ok: false, code: 'technical-new-lot-sop', message: 'Ghi mã và phiên bản SOP đã được phê duyệt (ít nhất 5 ký tự).' };
+    if (alternative.newLotCriteria.length < 10) return { ok: false, code: 'technical-new-lot-criteria', message: 'Ghi tiêu chí chấp nhận thay thế theo SOP (ít nhất 10 ký tự).' };
+    if (alternative.newLotEvidence.length < 10) return { ok: false, code: 'technical-new-lot-evidence', message: 'Ghi kết quả đối chiếu tiêu chí và bằng chứng xác minh (ít nhất 10 ký tự).' };
+  } else if (input.metricMode === 'not_applicable') {
     if (metricReason.length < 10) return { ok: false, code: 'technical-metric-reason', message: 'Ghi lý do không áp dụng đánh giá TEa/Bias/SD (ít nhất 10 ký tự).' };
-    if (input.errorNature === 'systematic') return { ok: false, code: 'technical-systematic-metrics', message: 'Sai số hệ thống phải có đánh giá định lượng TEa, Bias và SD.' };
+    if (input.errorNature === 'systematic') return { ok: false, code: 'technical-systematic-metrics', message: 'Sai số hệ thống cần đánh giá định lượng TEa, Bias và SD.' + (canReviewNewLot(current?.prefill ?? null) ? ' Với lô mới chưa có Bias nền, chọn đánh giá theo SOP thay thế.' : '') };
   } else {
     if (!unit) return { ok: false, code: 'technical-unit', message: 'Ghi đơn vị chung của TEa, Bias, SD và độ phân tán.' };
     if (tea === null || tea <= 0) return { ok: false, code: 'technical-tea', message: 'TEa phải là số lớn hơn 0.' };
     if (teaSource.length < 5) return { ok: false, code: 'technical-tea-source', message: 'Ghi nguồn TEa/APS và phiên bản áp dụng.' };
+    if (stableBias === null && current && current.prefill?.stableBias == null) {
+      return { ok: false, code: 'technical-stable-bias', message: 'Nhập Bias ổn định có căn cứ hoặc lưu nháp.' + (canReviewNewLot(current.prefill) ? ' Với lô mới, có thể chọn đánh giá theo SOP thay thế.' : '') };
+    }
     if (stableBias === null || incidentBias === null) return { ok: false, code: 'technical-bias', message: 'Nhập Bias ổn định trước sự cố và Bias lúc sự cố.' };
     if (sd === null || sd <= 0) return { ok: false, code: 'technical-sd', message: 'SD nội bộ phải là số lớn hơn 0.' };
     if (sdSource.length < 5) return { ok: false, code: 'technical-sd-source', message: 'Ghi nguồn và khoảng dữ liệu SD/CV nội bộ.' };
@@ -166,7 +194,7 @@ export function validateNceTechnicalAssessment(
     if (![deltaSeCrit, deltaReCrit, seObs, reObs].every(Number.isFinite)) return { ok: false, code: 'technical-sd', message: 'Kiểm tra lại đơn vị và SD. Không tính được các đại lượng kỹ thuật hữu hạn.' };
     // So sánh trên cùng thang TEa. Tránh chia rồi trừ làm lệch ngưỡng đúng
     // bằng, ví dụ TEa 8,3 và SD 2 cho 8,3 / 2 − 1,65 = 2,5000000000000004.
-    const observed = Math.abs(stableBias) + Math.max(Math.abs(incidentBias - stableBias) + 1.65 * sd, 1.65 * observedDispersion);
+    const observed = incidentTotalError({ stableBias, incidentBias, sd, observedDispersion });
     technicalSignal = observed >= tea || tea - observed <= 4 * Number.EPSILON * tea ? 'exceeds_threshold' : 'below_threshold';
   }
 
@@ -189,7 +217,12 @@ export function validateNceTechnicalAssessment(
   return { ok: true, data: {
     errorNature: input.errorNature, verificationMethod, correctiveEvidence, technicalConclusion,
     controlStatus, classificationReason,
-    ...(calculated && current ? { biasSource, independentMetrics, ...(independentMetrics ? {} :
+    ...(calculated && current ? { biasSource, independentMetrics,
+      ...(!independentMetrics && current.prefill && !current.prefill.triggerVoided && unit === current.prefill.unit
+        && stableBias === current.prefill.stableBias ? { stableBiasCount: current.prefill.stableCount } : {}),
+      ...(!independentMetrics && current.prefill && !current.prefill.triggerVoided && unit === current.prefill.unit
+        && incidentBias === current.prefill.incidentBias ? { incidentBiasCount: current.prefill.incidentCount } : {}),
+      ...(independentMetrics ? {} :
       { evidenceKey: current.prefill?.evidenceKey,
         prefillTea: current.prefill ? { tea: current.prefill.tea, teaSource: current.prefill.teaSource } : undefined,
         evidencePointIds: group ? [...(current.prefill?.evidencePointIds ?? []), ...group.ids] : current.prefill?.evidencePointIds }) } : {}),
@@ -197,6 +230,11 @@ export function validateNceTechnicalAssessment(
       verificationKey: group.verificationKey, verificationEnd: group.verificationEnd } : {}),
     metricMode: input.metricMode, metricReason, unit,
     tea, teaSource, stableBias, incidentBias, postCorrectionBias, sd, sdSource, observedDispersion, sampleCount,
+    ...(newLot ? { ...noMetrics, ...alternative, ...(current?.prefill ? {
+      newLotContext: newLotContext(current.prefill), evidenceKey: current.prefill.evidenceKey,
+      evidencePointIds: current.prefill.evidencePointIds,
+      prefillTea: { tea: current.prefill.tea, teaSource: current.prefill.teaSource },
+    } : {}) } : {}),
     ...(calculated && (current || input.dispersionMode) ? { dispersionMode, dispersionSource } : {}),
     deltaSeCrit, deltaReCrit, seObs, reObs, technicalSignal,
     meanResetDecision, meanResetReason, meanResetEvidence,
@@ -204,13 +242,14 @@ export function validateNceTechnicalAssessment(
 }
 
 export function nceTechnicalAssessmentMissing(
-  dossier: Pick<NceDossier, 'source' | 'runs' | 'technicalAssessments' | 'technicalDraftPending' | 'technicalBasisChanged'>,
+  dossier: Pick<NceDossier, 'source' | 'runs' | 'technicalAssessments' | 'technicalDraftPending' | 'technicalBasisChanged' | 'technicalBiasUnverified'>,
 ): NceMissing[] {
   if (dossier.source !== 'iqc') return [];
   if (dossier.technicalDraftPending) return [{ code: 'technical-draft', message: 'Xác minh kỹ thuật đang lưu nháp. Bổ sung bằng chứng và ghi đánh giá chính thức.' }];
   const latest = dossier.technicalAssessments.at(-1);
   if (!latest) return [{ code: 'technical-assessment', message: 'Chưa có đánh giá xác minh kỹ thuật IQC.' }];
   if (dossier.technicalBasisChanged) return [{ code: 'technical-basis-changed', message: 'Bằng chứng QC hoặc TEa đã đổi. Đối chiếu và ghi lại đánh giá kỹ thuật.' }];
+  if (dossier.technicalBiasUnverified) return [{ code: 'technical-bias-unverified', message: 'Đánh giá cũ dùng Bias nền khi chưa đủ điểm QC. Cần ghi lại đánh giá với Bias có căn cứ.' }];
   if (latest.controlStatus !== 'controlled') return [{ code: 'technical-control', message: 'Chưa có kết luận đã kiểm soát sự cố. Cần xác minh kỹ thuật lại.' }];
   const checked = validateNceTechnicalAssessment(latest, dossier);
   return checked.ok ? [] : [{ code: 'technical-assessment-invalid', message: checked.message }];

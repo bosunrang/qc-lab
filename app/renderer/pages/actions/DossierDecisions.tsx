@@ -25,11 +25,13 @@ import {
 import { nceRerunChoices, nceRiskText, nceRunLabel, type NceRunChoice } from '../../../main/domain/nce/presentation';
 import { NCE_PATIENT_OUTCOMES, type NcePatientOutcome } from '../../../main/domain/nce/types';
 import { uncorrectedPatientImpacts } from '../../../main/domain/nce/tier';
-import { verificationGroup } from '../../../main/domain/nce/technical-prefill';
+import { canReviewNewLot, newLotContext, STABLE_POINTS, technicalCautions, verificationGroup } from '../../../main/domain/nce/technical-prefill';
 import { useStoreInvalidation } from '../../lib/useStoreInvalidation';
 import { useEditor, useMissingEditor, type SectionProps } from './DossierContent';
 import { dateText, Facts, Field, InlineFieldErrorContext, OptionSelect, runPoints, ScaleSelect, Section, SnapshotTable, timeText } from './shared';
 import { decisionPayload as payload } from './decision-data';
+import { ReleasePrerequisites, ReleasePreview } from './ReleasePreview';
+import { stageForMissing } from './workflow';
 
 // ------------------------------------------ 3. Xác minh kỹ thuật IQC
 
@@ -41,6 +43,7 @@ function TechnicalGuide({ source }: { source: NceTechnicalPrefillView | null }) 
       <p>Số liệu điền sẵn tính theo % so với Mean đích. Kiểm tra lại trước khi ghi.</p>
       <ul>
         {source.stableBias != null && <li>Bias ổn định tính từ {source.stableCount} điểm QC được chấp nhận trước sự cố.</li>}
+        {source.provisionalBias != null && <li>Bias tạm tính {metricDisplay(source.provisionalBias, source.provisionalBias)}% từ {source.stableCount} điểm QC nền, chỉ để tham khảo.</li>}
         {source.incidentCount > 0 && <li>Bias lúc sự cố tính từ {source.incidentCount} điểm trong chuỗi vi phạm.</li>}
         <li>Cỡ dữ liệu xác minh là số điểm dùng tính độ phân tán. Cả hai ô dùng cùng nhóm điểm, mặc định là SD mẫu của Bias% trong chuỗi sự cố.</li>
         {source.sdSource && <li>Nguồn SD ban đầu · {source.sdSource}</li>}
@@ -72,11 +75,28 @@ function TechnicalGuide({ source }: { source: NceTechnicalPrefillView | null }) 
 }
 
 interface TechnicalPayload extends NceTechnicalAssessmentInput {
+  newLotContext?: string;
+  stableBiasCount?: number;
+  incidentBiasCount?: number;
   deltaSeCrit: number | null; deltaReCrit: number | null; seObs: number | null; reObs: number | null;
   technicalSignal: 'below_threshold' | 'exceeds_threshold' | 'not_calculated';
 }
 
 const METRIC_MODE_LABEL = { calculated: 'Tính ngưỡng TEa / Bias / SD', not_applicable: 'Không áp dụng định lượng' } as const;
+const NEW_LOT_MODE = { ...METRIC_MODE_LABEL, new_lot: 'Lô mới chưa thiết lập được Bias nền' };
+
+function TechnicalCautions({ items }: { items: readonly string[] }) {
+  return items.length ? <div className="alert warn"><ul className="nce-list">{items.map(item => <li key={item}>{item}</li>)}</ul></div> : null;
+}
+
+function NewLotEvidence({ value }: { value: Partial<TechnicalPayload> }) {
+  return <dl className="nce-technical-evidence">
+    <div><dt>Lô mới chưa có Bias nền</dt><dd><b>{value.newLotContext}</b><p>{value.metricReason}</p></dd></div>
+    <div><dt>SOP và phiên bản</dt><dd>{value.newLotSop}</dd></div>
+    <div><dt>Tiêu chí thay thế</dt><dd>{value.newLotCriteria}</dd></div>
+    <div><dt>Kết quả và bằng chứng</dt><dd>{value.newLotEvidence}</dd></div>
+  </dl>;
+}
 const EMPTY_TECHNICAL: NceTechnicalAssessmentInput = {
   dispersionMode: 'automatic', dispersionSource: '',
   errorNature: 'undetermined', verificationMethod: '', correctiveEvidence: '', technicalConclusion: '',
@@ -97,6 +117,9 @@ function metricDisplay(value: number | null | undefined, original: number | null
 const TECHNICAL_FIELD_ERRORS: FieldErrorMap = {
   'technical-error-nature': 'techNature', 'technical-method': 'techMethod',
   'technical-control': 'techControl', 'technical-classification': 'techClassification',
+  'technical-stable-bias': 'techStableBias',
+  'technical-new-lot': 'techMode', 'technical-new-lot-sop': 'techNewLotSop',
+  'technical-new-lot-criteria': 'techNewLotCriteria', 'technical-new-lot-evidence': 'techNewLotEvidence',
   'technical-bias-source': 'techBiasSource',
   'technical-evidence': 'techEvidence', 'technical-conclusion': 'techConclusion',
   'technical-metric-mode': 'techMode', 'technical-metric-reason': 'techMetricReason',
@@ -133,6 +156,7 @@ export function TechnicalAssessmentSection(props: SectionProps) {
     .some((run) => runPoints(run).some((point) => point.rules.some((rule) => ['8x', '9x', '10x', '12x'].includes(rule))));
   const latest = assessments.at(-1);
   const savedDraft = props.dossier.technical_draft;
+  const biasWarning = props.dossier.missing.find(item => item.code === 'technical-bias-unverified');
 
   function set<K extends keyof NceTechnicalAssessmentInput>(key: K, value: NceTechnicalAssessmentInput[K]) {
     setFieldError(null);
@@ -150,13 +174,31 @@ export function TechnicalAssessmentSection(props: SectionProps) {
   const group = verification ? verificationGroup(verificationSource, form?.verificationFrom, form?.verificationTo) : null;
   const dispersion = verification ? group : prefilled;
   const currentSource = props.dossier.technical_prefill;
+  const newLot = form?.metricMode === 'new_lot';
+  const eligible = canReviewNewLot(currentSource);
   const independent = external && (form?.biasSource?.trim().length ?? 0) >= 5
     && form?.sdSource.trim() !== currentSource?.sdSource && form?.teaSource.trim() !== currentSource?.teaSource;
-  const stale = form?.metricMode === 'calculated' && !independent && ((form.evidenceKey ?? '') !== (currentSource?.evidenceKey ?? '')
+  const stale = newLot ? !eligible || form.evidenceKey !== currentSource.evidenceKey
+    : form?.metricMode === 'calculated' && !independent && ((form.evidenceKey ?? '') !== (currentSource?.evidenceKey ?? '')
     || (verification && !!form.verificationKey && form.verificationKey !== verificationGroup(currentSource, form.verificationFrom, form.verificationTo)?.verificationKey));
+  const offerNewLot = eligible && !stale && form?.evidenceKey === currentSource.evidenceKey;
   const insufficient = form?.metricMode === 'calculated' && !external && (dispersion?.observedDispersion == null || prefilled?.triggerVoided);
   const customBias = form && (!prefilled || prefilled.triggerVoided || form.unit !== prefilled.unit
     || form.stableBias !== prefilled.stableBias || form.incidentBias !== prefilled.incidentBias);
+  const cautions = form?.metricMode === 'calculated' ? technicalCautions({
+    tea: form.tea, sd: form.sd, stableBias: form.stableBias,
+    sampleCount: external ? form.sampleCount : dispersion?.sampleCount,
+    incidentBiasCount: prefilled && !prefilled.triggerVoided && form.unit === prefilled.unit
+      && form.incidentBias === prefilled.incidentBias ? prefilled.incidentCount : null,
+  }) : [];
+  function changeMode(mode: NceTechnicalAssessmentInput['metricMode']) {
+    if (!form || mode === form.metricMode) return;
+    setFieldError(null);
+    const base = { ...form, metricMode: mode, metricReason: '', controlStatus: undefined };
+    if (mode === 'new_lot') base.meanResetDecision = requiresMeanReview ? 'not_allowed' : 'not_applicable';
+    // Nháp lô mới không chứa số liệu ẩn của chế độ tính ngưỡng.
+    setForm(mode === 'calculated' && !form.unit && prefilled ? withSource(base, prefilled) : base);
+  }
   function withSource(base: NceTechnicalAssessmentInput, p: NceTechnicalPrefillView): NceTechnicalAssessmentInput {
     return { ...base, evidenceKey: p.evidenceKey, unit: p.unit, tea: p.tea, teaSource: p.teaSource,
       stableBias: p.stableBias, incidentBias: p.incidentBias, sd: p.sd, sdSource: p.sdSource,
@@ -178,8 +220,9 @@ export function TechnicalAssessmentSection(props: SectionProps) {
 
   async function save(advance = false, draft = false) {
     if (!form) return;
-    if (!draft && record.status === 'released' && (form.controlStatus === 'uncontrolled' || form.controlStatus === 'insufficient')
-      && !await confirmDialog('Kết luận này sẽ tạm dừng hoạt động trở lại trong hồ sơ. Cần xác minh kỹ thuật, rà soát lại ảnh hưởng bệnh nhân và có QC mới trước khi cho phép lại. Quyết định và mốc QC cũ vẫn được lưu.', {
+    const reviewAgain = newLot || (latest && payload<TechnicalPayload>(latest).metricMode === 'new_lot');
+    if (!draft && record.status === 'released' && (reviewAgain || form.controlStatus === 'uncontrolled' || form.controlStatus === 'insufficient')
+      && !await confirmDialog('Bản đánh giá mới sẽ tạm dừng hoạt động trở lại trong hồ sơ. Cần rà soát lại ảnh hưởng bệnh nhân và có QC mới trước khi cho phép lại. Quyết định và mốc QC cũ vẫn được lưu.', {
         title: 'Tạm dừng hoạt động trở lại', confirmLabel: 'Ghi và tạm dừng', cancelAsBack: true,
       })) return;
     setFieldError(null);
@@ -216,9 +259,10 @@ export function TechnicalAssessmentSection(props: SectionProps) {
         const calculated = value.metricMode === 'calculated';
         const tone = value.technicalSignal === 'exceeds_threshold' ? 'warn' : value.technicalSignal === 'below_threshold' ? 'ok' : 'none';
         return <div className="nce-technical-record">
+          {biasWarning && <p className="nce-editor-warning" role="alert">{biasWarning.message}</p>}
           <div className="nce-technical-record-head">
             <div><p className="nce-eyebrow">Kết luận kỹ thuật gần nhất</p><h3>{NCE_TECHNICAL_ERROR_LABEL[value.errorNature ?? ''] ?? 'Chưa ghi nhận bản chất sai số'}</h3><p className="nce-technical-conclusion">{value.technicalConclusion}</p><p className="nce-technical-record-meta">{latest.actor_name} · {timeText(latest.decided_at)}</p></div>
-            <span className={`tag ${tone}`}>{NCE_TECHNICAL_SIGNAL_LABEL[value.technicalSignal ?? ''] ?? 'Chưa tính'}</span>
+            <span className={`tag ${tone}`}>{value.metricMode === 'new_lot' ? 'Theo SOP · Không tính ngưỡng' : NCE_TECHNICAL_SIGNAL_LABEL[value.technicalSignal ?? ''] ?? 'Chưa tính'}</span>
           </div>
           <dl className="nce-technical-evidence">
             <div><dt>Trạng thái kiểm soát</dt><dd>{value.controlStatus ? NCE_CONTROL_LABEL[value.controlStatus] : 'Chưa ghi trạng thái riêng'}</dd></div>
@@ -226,6 +270,7 @@ export function TechnicalAssessmentSection(props: SectionProps) {
             <div><dt>Phương pháp xác minh</dt><dd>{value.verificationMethod}</dd></div>
             <div><dt>Xử lý và bằng chứng</dt><dd>{value.correctiveEvidence}</dd></div>
           </dl>
+          {calculated && <TechnicalCautions items={technicalCautions(value)} />}
           {calculated ? <details className="nce-technical-calculations">
           <summary>Số liệu và căn cứ định lượng</summary>
           <div className="nce-technical-metrics">
@@ -236,14 +281,15 @@ export function TechnicalAssessmentSection(props: SectionProps) {
           </div>
           <Facts items={[
             ['Đơn vị chung', value.unit], ['TEa / APS', numberText(value.tea)], ['Nguồn TEa / APS', value.teaSource],
-            ['Bias ổn định trước sự cố', numberText(value.stableBias)], ['Bias lúc sự cố', numberText(value.incidentBias)],
+            ['Bias ổn định trước sự cố', numberText(value.stableBias) + (value.stableBiasCount ? ` · ${value.stableBiasCount} điểm QC nền` : '')],
+            ['Bias lúc sự cố', numberText(value.incidentBias)],
             ['SD nội bộ', numberText(value.sd)], ['Nguồn / khoảng dữ liệu SD', value.sdSource],
             ['Độ phân tán quan sát', numberText(value.observedDispersion)], ['Cỡ dữ liệu xác minh', numberText(value.sampleCount)],
             ['Nguồn dữ liệu xác minh', value.dispersionSource || 'Chưa ghi nguồn riêng'],
             ...(value.biasSource ? [['Căn cứ Bias nhập riêng', value.biasSource] as [string, string]] : []),
             ['Bias sau khắc phục', numberText(value.postCorrectionBias)],
           ]} />
-          </details> : <dl className="nce-technical-evidence"><div><dt>Đánh giá định lượng</dt><dd><b>{value.metricMode === 'not_applicable' ? 'Không áp dụng' : 'Chưa ghi nhận'}</b><p>{value.metricReason}</p></dd></div></dl>}
+          </details> : value.metricMode === 'new_lot' ? <NewLotEvidence value={value} /> : <dl className="nce-technical-evidence"><div><dt>Đánh giá định lượng</dt><dd><b>{value.metricMode === 'not_applicable' ? 'Không áp dụng' : 'Chưa ghi nhận'}</b><p>{value.metricReason}</p></dd></div></dl>}
           {requiresMeanReview && <div className="nce-technical-mean"><p className="nce-eyebrow">Xem xét Mean/SD mới</p><b>{NCE_MEAN_RESET_LABEL[value.meanResetDecision ?? ''] ?? 'Chưa ghi nhận'}</b><p>{value.meanResetReason}</p>{value.meanResetEvidence && <small>{value.meanResetEvidence}</small>}</div>}
         </div>;
       })() : !form && !savedDraft && <EmptyState size="compact" title="Chưa có đánh giá kỹ thuật" action={can.edit && <button type="button" className="btn ghost" onClick={startForm}>Ghi đánh giá</button>}>Ghi bản chất sai số, bằng chứng xử lý và kết luận xác minh.</EmptyState>}
@@ -265,8 +311,29 @@ export function TechnicalAssessmentSection(props: SectionProps) {
 
         <section className="nce-technical-form-section" aria-label="Đánh giá định lượng">
         <h3>Đánh giá định lượng</h3>
-        <div className="nce-technical-mode"><Field label="Cách đánh giá" htmlFor="techMode" required><OptionSelect id="techMode" required value={form.metricMode} options={METRIC_MODE_LABEL} onChange={(value) => set('metricMode', value as NceTechnicalAssessmentInput['metricMode'])} /></Field></div>
-        {form.metricMode === 'calculated' ? <div className="nce-technical-inputs">
+        <div className="nce-technical-mode"><Field label="Cách đánh giá" htmlFor="techMode" required><OptionSelect id="techMode" required value={form.metricMode} options={eligible || newLot ? NEW_LOT_MODE : METRIC_MODE_LABEL} onChange={(value) => changeMode(value as NceTechnicalAssessmentInput['metricMode'])} /></Field></div>
+        {newLot ? <div className="nce-technical-inputs">
+          {stale ? <div className="nce-editor-warning" role="alert">
+            {eligible ? <>Dữ liệu QC đã đổi. Đối chiếu lại lô và tiêu chí trước khi ghi.
+              <button type="button" className="btn ghost sm" onClick={() => {
+                setPrefilled(currentSource); setForm({ ...withSource(form, currentSource), newLotEvidence: '' }); setFieldError(null);
+              }}>Cập nhật số liệu QC</button></> : 'Dữ liệu hiện tại không còn phù hợp với đánh giá lô mới. Chọn lại cách đánh giá.'}
+          </div> : <p className="nce-note">{currentSource && newLotContext(currentSource)} · Không tính ngưỡng khi chưa có Bias nền.</p>}
+          <div className="nce-form-grid">
+            <Field label="Lý do chưa thiết lập được Bias nền" htmlFor="techMetricReason" required>
+              <input id="techMetricReason" aria-required="true" maxLength={2000} value={form.metricReason} onChange={e => set('metricReason', e.target.value)} />
+            </Field>
+            <Field label="SOP đã phê duyệt và phiên bản" htmlFor="techNewLotSop" required>
+              <input id="techNewLotSop" aria-required="true" maxLength={500} value={form.newLotSop ?? ''} onChange={e => set('newLotSop', e.target.value)} />
+            </Field>
+            <Field label="Tiêu chí chấp nhận thay thế" htmlFor="techNewLotCriteria" required>
+              <textarea id="techNewLotCriteria" aria-required="true" rows={3} maxLength={2000} value={form.newLotCriteria ?? ''} onChange={e => set('newLotCriteria', e.target.value)} />
+            </Field>
+            <Field label="Kết quả đối chiếu và bằng chứng" htmlFor="techNewLotEvidence" required>
+              <textarea id="techNewLotEvidence" aria-required="true" rows={3} maxLength={4000} value={form.newLotEvidence ?? ''} onChange={e => set('newLotEvidence', e.target.value)} />
+            </Field>
+          </div>
+        </div> : form.metricMode === 'calculated' ? <div className="nce-technical-inputs">
           {stale && currentSource && <div className="nce-editor-warning" role="alert">
             Số liệu QC đã đổi. Kiểm tra lại trước khi thay các ô TEa, Bias và SD bằng số liệu hiện tại.
             <button type="button" className="btn ghost sm" onClick={() => {
@@ -279,16 +346,28 @@ export function TechnicalAssessmentSection(props: SectionProps) {
             <Field label="TEa / APS" htmlFor="techTea" required><input id="techTea" aria-required="true" type="number" step="any" value={metricDisplay(form.tea, prefilled?.tea)} onChange={(event) => set('tea', metricNumber(event.target.value))} /></Field>
             <Field label="SD nội bộ" htmlFor="techSd" required><input id="techSd" aria-required="true" type="number" min="0" step="any" value={metricDisplay(form.sd, prefilled?.sd)} onChange={(event) => set('sd', metricNumber(event.target.value))} /></Field>
             <Field label="Cỡ dữ liệu xác minh" htmlFor="techN" required={external}><input id="techN" aria-required={external} type="number" min="2" step="1" readOnly={!external} placeholder={insufficient ? 'Chưa đủ dữ liệu' : undefined} value={(external ? form.sampleCount : dispersion?.sampleCount) ?? ''} onChange={(event) => set('sampleCount', metricNumber(event.target.value))} /></Field>
-            <Field label="Bias ổn định trước sự cố" htmlFor="techStableBias" required><input id="techStableBias" aria-required="true" type="number" step="any" value={metricDisplay(form.stableBias, prefilled?.stableBias)} onChange={(event) => set('stableBias', metricNumber(event.target.value))} /></Field>
+            <Field label="Bias ổn định trước sự cố" htmlFor="techStableBias" required={!offerNewLot}>
+              <input id="techStableBias" aria-required={!offerNewLot} type="number" step="any"
+                placeholder={prefilled?.provisionalBias != null
+                  ? `Tạm tính ${metricDisplay(prefilled.provisionalBias, prefilled.provisionalBias)}% · ${prefilled.stableCount}/${STABLE_POINTS}`
+                  : prefilled?.stableBias == null ? 'Chưa có điểm nền' : undefined}
+                value={metricDisplay(form.stableBias, prefilled?.stableBias)} onChange={event => set('stableBias', metricNumber(event.target.value))} />
+              {offerNewLot && <button type="button" className="nce-bias-sop" aria-label="Đánh giá lô mới theo SOP"
+                title="Đánh giá lô mới theo SOP khi chưa thiết lập được Bias nền" onClick={() => {
+                  changeMode('new_lot');
+                  requestAnimationFrame(() => formRoot.current?.querySelector<HTMLInputElement>('#techMetricReason')?.focus());
+                }}><span>Theo </span>SOP</button>}
+            </Field>
             <Field label="Bias lúc sự cố" htmlFor="techIncidentBias" required><input id="techIncidentBias" aria-required="true" type="number" step="any" value={metricDisplay(form.incidentBias, prefilled?.incidentBias)} onChange={(event) => set('incidentBias', metricNumber(event.target.value))} /></Field>
             <Field label="Bias sau khắc phục (khi xét Mean/SD)" htmlFor="techPostBias" required={requiresMeanReview && form.meanResetDecision === 'eligible'}><input id="techPostBias" aria-required={requiresMeanReview && form.meanResetDecision === 'eligible'} type="number" step="any" value={form.postCorrectionBias ?? ''} onChange={(event) => set('postCorrectionBias', metricNumber(event.target.value))} /></Field>
             <Field label="Độ phân tán quan sát" htmlFor="techDispersion" required={external}><input id="techDispersion" aria-required={external} type="number" min="0" step="any" readOnly={!external} placeholder={insufficient ? 'Chưa đủ dữ liệu' : undefined} value={external ? (form.observedDispersion ?? '') : metricDisplay(dispersion?.observedDispersion, dispersion?.observedDispersion)} onChange={(event) => set('observedDispersion', metricNumber(event.target.value))} /></Field>
             <Field label="Nguồn TEa / APS và phiên bản" htmlFor="techTeaSource" required><input id="techTeaSource" aria-required="true" value={form.teaSource} onChange={(event) => set('teaSource', event.target.value)} /></Field>
             <Field label="Nguồn / khoảng dữ liệu SD" htmlFor="techSdSource" required><input id="techSdSource" aria-required="true" value={form.sdSource} onChange={(event) => set('sdSource', event.target.value)} /></Field>
           </div>
+          <TechnicalCautions items={cautions} />
           <div className="nce-dispersion-source">
             {(customBias || external) && <Field label="Căn cứ của Bias nhập riêng" htmlFor="techBiasSource" required={!!customBias}>
-              <input id="techBiasSource" aria-required={!!customBias} maxLength={500} value={form.biasSource ?? ''} onChange={e => set('biasSource', e.target.value)} />
+              <input id="techBiasSource" aria-required={!!customBias} maxLength={500} placeholder="Nguồn dữ liệu, mã phiếu hoặc khoảng thời gian đối chiếu" value={form.biasSource ?? ''} onChange={e => set('biasSource', e.target.value)} />
             </Field>}
             {insufficient && <p className="nce-note" role="status">{prefilled?.triggerVoided ? 'Điểm khởi đầu đã huỷ. Cần nguồn xác minh khác.' : 'Chưa đủ 2 điểm QC hợp lệ trong chuỗi sự cố. Bạn có thể lưu nháp và bổ sung bằng chứng sau.'}</p>}
             {!external && (points.length >= 2 || verification) && <>
@@ -328,7 +407,7 @@ export function TechnicalAssessmentSection(props: SectionProps) {
         {requiresMeanReview && <div className="nce-technical-mean-form">
           <div><p className="nce-eyebrow">Luật dịch chuyển dài</p><h3>Quyết định riêng về Mean/SD</h3><p>Chỉ xem xét Mean/SD mới khi có thay đổi hợp lệ, đủ số liệu và Bias sau khắc phục không vượt 1/4 TEa.</p></div>
           <div className="nce-form-grid">
-            <Field label="Kết luận" htmlFor="techMean" required><OptionSelect id="techMean" required value={form.meanResetDecision} options={NCE_MEAN_RESET_LABEL} onChange={(value) => set('meanResetDecision', value as NceTechnicalAssessmentInput['meanResetDecision'])} /></Field>
+            <Field label="Kết luận" htmlFor="techMean" required><OptionSelect id="techMean" required value={form.meanResetDecision} options={newLot ? { not_allowed: NCE_MEAN_RESET_LABEL.not_allowed } : NCE_MEAN_RESET_LABEL} onChange={(value) => set('meanResetDecision', value as NceTechnicalAssessmentInput['meanResetDecision'])} /></Field>
             <Field label="Căn cứ" htmlFor="techMeanReason" required><input id="techMeanReason" aria-required="true" value={form.meanResetReason} onChange={(event) => set('meanResetReason', event.target.value)} /></Field>
             {form.meanResetDecision === 'eligible' && <Field label="Bằng chứng thay đổi hợp lệ và tập dữ liệu" htmlFor="techMeanEvidence" required wide><textarea id="techMeanEvidence" aria-required="true" rows={2} value={form.meanResetEvidence} onChange={(event) => set('meanResetEvidence', event.target.value)} /></Field>}
           </div>
@@ -355,7 +434,7 @@ export function TechnicalAssessmentSection(props: SectionProps) {
 
 // ------------------------------------------------ Ảnh hưởng bệnh nhân
 
-interface ImpactPayload { outcome: NcePatientOutcome | ''; description: string; resultCount: number | null; reference: string; notified: string; correctsDecisionId?: string; correctionReason?: string; reviewBasis?: string }
+interface ImpactPayload { outcome: NcePatientOutcome | ''; description: string; resultCount: number | null; reference: string; notified: string; correctsDecisionId?: string; correctionReason?: string; reviewBasis?: string; heldHandling?: string; reviewedCount?: number | null }
 const IMPACT_CHOICES: Record<NcePatientOutcome, [string, string]> = {
   not_reported: ['Chưa trả kết quả', 'Đã giữ kịp toàn bộ kết quả'],
   reported_no_impact: ['Đã trả kết quả', 'Không ảnh hưởng lâm sàng'],
@@ -377,7 +456,7 @@ function impactTone(outcome: string): 'ok' | 'warn' | 'none' {
 }
 
 const IMPACT_FIELD_ERRORS: FieldErrorMap = {
-  'missing-impact-review': 'impReviewBasis',
+  'missing-impact-review': 'impReviewBasis', 'missing-held-handling': 'impHeld', 'missing-reviewed-count': 'impReviewed',
   'invalid-outcome': 'impOutcome', 'outcome-not-applicable': 'impOutcome',
   'missing-description': 'impDesc', 'invalid-count': 'impCount', 'missing-count': 'impCount',
   'missing-affected-count': 'impCount', 'missing-reference': 'impRef', 'missing-notified': 'impNotified',
@@ -391,10 +470,12 @@ function ImpactDecision({ row, numbers }: { row: NceDecisionRow; numbers: Readon
   return <li className="nce-impact-decision">
     <div className="nce-impact-decision-head">
       <div><strong>{NCE_PATIENT_OUTCOME_LABEL[value.outcome ?? ''] ?? 'Chưa ghi nhận kết luận'}</strong><span className="nce-impact-decision-meta">#{numbers.get(row.id)} · {row.actor_name} · {timeText(row.decided_at)}</span></div>
-      <span className={`tag ${tone}`}>{value.resultCount ?? '—'} kết quả</span>
+      <span className={`tag ${tone}`}>{value.resultCount ?? '—'}{value.reviewedCount != null && `/${value.reviewedCount}`} kết quả</span>
     </div>
     <dl className="nce-impact-decision-details">
       <div><dt>Căn cứ / cách rà soát</dt><dd>{value.description || 'Chưa ghi căn cứ / cách rà soát.'}</dd></div>
+      {value.reviewedCount != null && <div><dt>Số kết quả</dt><dd>{value.resultCount} bị ảnh hưởng trên {value.reviewedCount} đã rà soát</dd></div>}
+      {value.heldHandling && <div><dt>Xử lý mẫu và kết quả đang giữ</dt><dd>{value.heldHandling}</dd></div>}
       {value.reviewBasis && <div><dt>Đối chiếu và giải trình</dt><dd>{value.reviewBasis}</dd></div>}
       <div><dt>Phạm vi đã rà soát</dt><dd>{coverageText(value.coverage)}</dd></div>
       {value.reference && <div><dt>Mã tham chiếu</dt><dd>{value.reference}</dd></div>}
@@ -415,8 +496,8 @@ export function PatientImpactSection(props: SectionProps) {
   const [draftForm, setForm] = useState<ImpactPayload | null>(null);
   const form = can.patient_impact ? draftForm : null;
   const technical = decisions.filter(item => item.type === 'technical_assessment').at(-1);
-  const exceeds = !!technical && payload<{ technicalSignal: string }>(technical).technicalSignal === 'exceeds_threshold';
-  const reviewPrompt = record.source === 'iqc' ? patientReviewPrompt(form?.outcome ?? '', props.dossier.accepted_before_trigger ?? 0, exceeds) : '';
+  const assessment = technical && payload<TechnicalPayload>(technical);
+  const reviewPrompt = record.source === 'iqc' ? patientReviewPrompt(form?.outcome ?? '', props.dossier.accepted_before_trigger ?? 0, assessment) : '';
   const reported = form?.outcome === 'reported_no_impact' || form?.outcome === 'reported_corrected';
   const countRequired = reported || record.source === 'iqc' || (!!record.eqa_result_id && form?.outcome !== 'not_applicable');
   const changed = useDossierForm(draftForm, 'impact');
@@ -447,6 +528,9 @@ export function PatientImpactSection(props: SectionProps) {
       ...current, outcome, reviewBasis: '',
       ...(outcome === 'reported_corrected' && { correctsDecisionId: '', correctionReason: '' }),
       resultCount: (current.outcome === 'reported_corrected') !== (outcome === 'reported_corrected') ? null : current.resultCount,
+      reviewedCount: outcome !== 'reported_corrected' ? null
+        : current.outcome === 'reported_corrected' ? current.reviewedCount
+        : current.outcome === 'reported_no_impact' ? current.resultCount : null,
     });
   }
   async function save(advance = false) {
@@ -533,6 +617,10 @@ export function PatientImpactSection(props: SectionProps) {
                 <p className="nce-impact-privacy" id="impPrivacy">Chỉ ghi mã tham chiếu cần thiết. Không nhập thông tin định danh người bệnh.</p>
               </Field>
             </div>
+            {form.outcome === 'not_reported' && !!form.resultCount && <Field label="Hướng xử lý mẫu và kết quả đang giữ" htmlFor="impHeld" required wide>
+              <textarea id="impHeld" aria-required="true" rows={2} maxLength={2000} placeholder="Chạy lại sau khi QC đạt, lấy lại mẫu hoặc huỷ; người thực hiện…"
+                value={form.heldHandling ?? ''} onChange={e => set('heldHandling', e.target.value)} />
+            </Field>}
             {reviewPrompt && <Field label="Đối chiếu và giải trình" htmlFor="impReviewBasis" required wide>
               <p className="nce-note" id="impReviewHint">{reviewPrompt}</p>
               <textarea id="impReviewBasis" aria-required="true" aria-describedby="impReviewHint" rows={2} maxLength={2000}
@@ -551,6 +639,7 @@ export function PatientImpactSection(props: SectionProps) {
               </Field>}
             </div>}
             {form.outcome === 'reported_corrected' && <div className="nce-impact-form-grid">
+              <Field label="Tổng số kết quả đã rà soát" htmlFor="impReviewed" required><input id="impReviewed" aria-required="true" type="number" min={1} step={1} value={form.reviewedCount ?? ''} onChange={(e) => set('reviewedCount', e.target.value === '' ? null : Number(e.target.value))} /></Field>
               <Field label="Mã phiếu sửa báo cáo / tham chiếu" htmlFor="impRef" required><input id="impRef" aria-required="true" value={form.reference} onChange={(e) => set('reference', e.target.value)} /></Field>
               <Field label="Người nhận, thời điểm và kênh thông báo" htmlFor="impNotified" required><input id="impNotified" aria-required="true" value={form.notified} onChange={(e) => set('notified', e.target.value)} /></Field>
             </div>}
@@ -568,7 +657,7 @@ export function PatientImpactSection(props: SectionProps) {
 
 // --------------------------------------- Cho phép hoạt động trở lại
 
-interface ReleasePayload { reason: string; notApplicable: boolean; rerun: { date: string; runId: string } | null; lotChangeNote: string; cutReason?: string; verificationWarnings?: { code: string; message: string }[] }
+interface ReleasePayload { newLotSop?: string; reason: string; notApplicable: boolean; rerun: { date: string; runId: string } | null; lotChangeNote: string; cutReason?: string; missingLevelReason?: string; verificationWarnings?: { code: string; message: string }[] }
 
 /** Đếm số lần chạy theo từng lý do bị loại khỏi danh sách rerun. */
 function reasonCounts(choices: readonly { exclusionReasons: string[] }[]): [string, number][] {
@@ -604,11 +693,18 @@ function useRerunOptions(testId: string | null, failures: { date: string; runId:
   return { choices, loading, error, refresh, revision };
 }
 
-export function ReleaseSection(props: SectionProps & { onReady: (ready: boolean) => void }) {
+export function ReleaseSection(props: SectionProps & {
+  onReady: (ready: boolean) => void;
+  onMissing: (item: SectionProps['dossier']['missing'][number]) => void;
+}) {
   const { record, runs, decisions, can } = props.dossier;
   const { release, previewRelease, attachRun } = useNceStore(useShallow((s) => ({ release: s.release, previewRelease: s.previewRelease, attachRun: s.attachRun })));
   const { trigger_additions: additions, rerun_review: review, rerun_confirmation: confirmed } = props.dossier;
   const decision = decisions.filter((d) => d.type === 'release').at(-1);
+  const technical = decisions.filter(d => d.type === 'technical_assessment').at(-1);
+  const assessment = technical && payload<TechnicalPayload>(technical);
+  const newLotId = assessment?.metricMode === 'new_lot' ? technical?.id : undefined;
+  const [confirmedNewLot, setConfirmedNewLot] = useState('');
   const activeRerun = decision ? payload<ReleasePayload>(decision).rerun : null;
   const rerunRun = runs.find((r) => r.role === 'rerun' && r.date === activeRerun?.date && r.run_id === activeRerun.runId);
   const failures = runs.filter((r) => r.role !== 'rerun').map((r) => ({ date: r.date, runId: r.run_id }));
@@ -620,6 +716,7 @@ export function ReleaseSection(props: SectionProps & { onReady: (ready: boolean)
   const [runKey, setRunKey] = useState('');
   const [preview, setPreview] = useState<NceReleasePreview | null>(null);
   const [lotChangeNote, setLotChangeNote] = useState('');
+  const [missingLevelReason, setMissingLevelReason] = useState('');
   const [reason, setReason] = useState('');
   const [notApplicable, setNotApplicable] = useState(false);
   const [previewError, setPreviewError] = useState('');
@@ -628,13 +725,16 @@ export function ReleaseSection(props: SectionProps & { onReady: (ready: boolean)
   const equipment = props.dossier.instrument_review;
   const [confirmedEquipment, setConfirmedEquipment] = useState('');
   const equipmentReady = !equipment || (!!equipment.fingerprint && confirmedEquipment === equipment.fingerprint);
-  const modified = !!(runKey || reason || lotChangeNote || notApplicable || confirmedEquipment);
+  const modified = !!(runKey || reason || lotChangeNote || missingLevelReason || notApplicable || confirmedNewLot || confirmedEquipment);
   useEffect(() => { if (!modified) setDraftVersion(null); }, [modified]);
   useDossierDraft(open && modified, 'release');
-  const releaseError = useFormError({ 'missing-rerun': 'relRun', 'invalid-rerun': 'relRun', 'missing-reason': 'relReason', 'rerun-lot-change': 'relLot' });
+  const releaseError = useFormError({ 'missing-rerun': 'relRun', 'invalid-rerun': 'relRun', 'missing-reason': 'relReason', 'rerun-lot-change': 'relLot', 'missing-level-reason': 'relLevels' });
+  const missingLevels = !!preview?.warnings.some(w => w.code === 'rerun-operational-levels');
   const chosen = options.find((o) => o.key === runKey) ?? null;
   const iqc = record.source === 'iqc';
+  const [showScope, setShowScope] = useState(false);
   const prerequisites = props.dossier.missing.filter((item) => item.code !== 'missing-rerun');
+  const localIssues = prerequisites.filter(item => stageForMissing(item, !!record.eqa_result_id) === 'release');
   const chosenDate = chosen?.date, chosenRunId = chosen?.runId;
 
   // Tính lại preview khi QC đổi hoặc giải thích đổi lô đổi; bỏ phản hồi cũ
@@ -655,12 +755,13 @@ export function ReleaseSection(props: SectionProps & { onReady: (ready: boolean)
   const otherDrafts = props.dirtySteps.some(step => step !== 'release');
   const stale = modified && draftVersion !== null && props.versionFor(draftVersion) !== record.row_version;
   const ready = open && can.release && equipmentReady && !otherDrafts && !stale && !candidates.loading && !previewLoading && !prerequisites.length
+    && (!newLotId || confirmedNewLot === newLotId) && (!missingLevels || missingLevelReason.trim().length >= 10)
     && reason.trim().length >= (iqc ? 5 : 10) && (!iqc || !!chosen) && (!runKey || !!chosen)
     && (!chosen || (preview?.ok === true && !preview.impact_problems.length));
   const { onReady } = props;
   useLayoutEffect(() => { onReady(ready); }, [ready, onReady]);
   function discard() {
-    setRunKey(''); setLotChangeNote(''); setReason(''); setNotApplicable(false); setConfirmedEquipment('');
+    setRunKey(''); setLotChangeNote(''); setMissingLevelReason(''); setReason(''); setNotApplicable(false); setConfirmedEquipment(''); setConfirmedNewLot('');
     setDraftVersion(null); setPreview(null); releaseError.clear();
   }
   async function submit() {
@@ -673,7 +774,7 @@ export function ReleaseSection(props: SectionProps & { onReady: (ready: boolean)
       if (!basis) return;
       cutReason = basis;
     } else if (!(await confirmDialog(`${target}hồ sơ sẽ không huỷ được nữa. Cho phép hoạt động trở lại?`, { title: 'Cho phép hoạt động trở lại', confirmLabel: 'Cho phép', cancelAsBack: true }))) return;
-    if (await props.run((base) => release({ ...base, expectedVersion: props.versionFor(draftVersion ?? record.row_version), release: { reason, rerun: chosen ? { date: chosen.date, runId: chosen.runId } : null, lotChangeNote, notApplicable: !chosen && notApplicable, confirmCut: preview?.cut_fingerprint, cutReason, confirmInstrument: equipment ? confirmedEquipment : undefined } }), { handleValidationError: releaseError.handle })) discard();
+    if (await props.run((base) => release({ ...base, expectedVersion: props.versionFor(draftVersion ?? record.row_version), release: { reason, rerun: chosen ? { date: chosen.date, runId: chosen.runId } : null, lotChangeNote, notApplicable: !chosen && notApplicable, confirmCut: preview?.cut_fingerprint, cutReason, missingLevelReason: missingLevels ? missingLevelReason : undefined, confirmNewLotId: newLotId ? confirmedNewLot : undefined, confirmInstrument: equipment ? confirmedEquipment : undefined } }), { handleValidationError: releaseError.handle })) discard();
   }
 
   async function addEvidence() {
@@ -751,7 +852,9 @@ export function ReleaseSection(props: SectionProps & { onReady: (ready: boolean)
             </div>
           )}
         </div>
+        {p.newLotSop && <p>Đã xác nhận đạt tiêu chí thay thế theo {p.newLotSop}.</p>}
         {!!p.verificationWarnings?.length && <div className="alert warn"><ul className="nce-list">{p.verificationWarnings.map((w) => <li key={w.code}>{w.message}</li>)}</ul></div>}
+        {p.missingLevelReason && <p><strong>Căn cứ chấp nhận thiếu mức QC</strong> · {p.missingLevelReason}</p>}
         {p.cutReason && <p><strong>Căn cứ đối chiếu các lần QC</strong> · {p.cutReason}</p>}
       </Section>
     );
@@ -764,57 +867,57 @@ export function ReleaseSection(props: SectionProps & { onReady: (ready: boolean)
     </Section>;
   }
   return (
-    <Section title="Cho phép hoạt động trở lại">
+    <Section title="Cho phép hoạt động trở lại" group="release" actions={
+      <button type="button" className="nce-release-help" aria-expanded={showScope} aria-controls="relScope" onClick={() => setShowScope(value => !value)}>
+        <InfoIcon /> Phạm vi quyết định <ChevronDownIcon />
+      </button>
+    }>
+      {showScope && <div id="relScope" className="nce-release-intro">
+        {can.release && <strong className="nce-release-permission">Bạn có quyền quyết định cho hoạt động trở lại</strong>}
+        <p>{record.source === 'eqa'
+          ? 'Ngoại kiểm phản ánh lần chạy mẫu đã qua. Chỉ cho tiếp tục khi nội kiểm hiện tại đạt đủ các mức theo SOP. Ghi kết quả chạy lại mẫu lưu nếu còn.'
+          : iqc ? 'QC sau xử lý phải đạt yêu cầu và đủ mức theo SOP. Lần QC được chọn sẽ bắt đầu chuỗi Westgard và CUSUM mới.'
+          : 'Xem xét phạm vi sự cố. Nếu không phải dừng dịch vụ, chọn xác nhận bên dưới và ghi rõ lý do.'}</p>
+        <p>Quyết định này không tự trả các kết quả đang giữ hoặc đóng hồ sơ CAPA.</p>
+      </div>}
       {props.dossier.suspended_after && <div className="alert warn" role="alert">
         Đã tạm dừng sau kết luận kỹ thuật mới. Cần xác minh và đánh giá lại ảnh hưởng bệnh nhân, sau đó chọn lần QC mới sau {nceRunLabel(props.dossier.suspended_after)}. Mốc QC trước vẫn được lưu.
       </div>}
       {equipmentPanel}
-      <div className="nce-release-intro">
-        <strong className="nce-release-permission">{can.release ? 'Bạn có quyền quyết định cho hoạt động trở lại' : 'Bạn chưa được cấp quyền cho hoạt động trở lại'}</strong>
-        {/* Ngoại kiểm phát hiện muộn so với ngày chạy mẫu: căn cứ là hiệu năng hiện tại. */}
-        <p>{record.source === 'eqa'
-          ? 'Ngoại kiểm phản ánh lần chạy mẫu đã qua: chỉ cho tiếp tục khi nội kiểm hiện tại đạt đủ các mức theo SOP; ghi kết quả chạy lại mẫu lưu nếu còn.'
-          : iqc ? 'Chỉ cho phép hoạt động trở lại khi QC xác minh sau xử lý đạt yêu cầu và đủ các mức theo SOP.'
-          : 'Xem xét phạm vi sự cố và ghi căn cứ cho hoạt động trở lại. Nếu không phải dừng dịch vụ, chọn xác nhận bên dưới và ghi rõ lý do.'}</p>
-        <p>Quyết định này không đồng nghĩa cho trả các kết quả cũ đang giữ hoặc đóng hồ sơ CAPA.</p>
-      </div>
       {additionPanel}
-      {!can.release ? <p className="hint-inline">Chuyển hồ sơ cho người có thẩm quyền để xem xét.</p> : (
+      {!can.release ? <p className="hint-inline">Bạn chưa được cấp quyền cho hoạt động trở lại. Chuyển hồ sơ cho người có thẩm quyền để xem xét.</p> : (
         <div className="nce-release-flow" ref={releaseError.rootRef}>
           <FormErrorMessage rootRef={releaseError.rootRef} error={releaseError.error} id={releaseError.errorId} />
           {record.test_id && (
-            <div className="nce-release-choice">
-              <div className="nce-release-selector">
-                <Field label={iqc ? 'Lần chạy QC xác minh' : equipment ? `Mốc bắt đầu chuỗi mới cho ${record.test_name} (nếu cần)` : 'Lần chạy QC xác minh (nếu có)'} htmlFor="relRun" required={iqc}>
-                  <select id="relRun" title={chosen?.runId} aria-required={iqc} disabled={candidates.loading} value={chosen ? runKey : ''} onChange={(e) => { releaseError.clear(); setDraftVersion((v) => v ?? record.row_version); setPreview(null); setRunKey(e.target.value); }}>
-                    <option value="">{candidates.loading ? '— Đang tải các lần QC —' : options.length ? '— Chọn lần QC để đánh giá —' : '— Chưa có lần QC phù hợp để chọn —'}</option>
-                    {options.map((o) => <option key={o.key} value={o.key} title={o.runId}>{o.label} · {o.levels.map((l) => `M${l}`).join(', ')}</option>)}
-                  </select>
-                </Field>
-                <button type="button" className="btn ghost sm" disabled={candidates.loading} onClick={candidates.refresh}>Cập nhật lần chạy QC</button>
+            <div className="field nce-release-choice">
+              <div className="nce-release-label">
+                <label htmlFor="relRun">{iqc ? <>Lần chạy QC xác minh<span className="req" aria-hidden="true"> *</span></> : equipment ? `Mốc bắt đầu chuỗi mới cho ${record.test_name} (nếu cần)` : 'Lần chạy QC xác minh (nếu có)'}</label>
+                <span className="nce-release-date">
+                  <svg className="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                    <rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4M17 3v4M3 10h18" />
+                  </svg>
+                  Phát hiện ngày {dateText(record.detected_at)}
+                </span>
               </div>
-              <p className="nce-release-helper">Ngày phát hiện: {dateText(record.detected_at)}. Danh sách đã được lọc theo ngày và thứ tự lần chạy.</p>
+              <div className="nce-release-selector">
+                <select id="relRun" title={chosen?.runId} aria-required={iqc} disabled={candidates.loading} value={chosen ? runKey : ''} onChange={(e) => { releaseError.clear(); setDraftVersion((v) => v ?? record.row_version); setPreview(null); setRunKey(e.target.value); }}>
+                  <option value="">{candidates.loading ? 'Đang tải các lần QC…' : options.length ? 'Chọn lần QC để đánh giá' : 'Chưa có lần QC phù hợp để chọn'}</option>
+                  {options.map((o) => <option key={o.key} value={o.key} title={o.runId}>{o.label} · {o.levels.map((l) => `M${l}`).join(', ')}</option>)}
+                </select>
+                <button type="button" className="btn ghost nce-release-refresh" aria-label="Cập nhật lần chạy QC" title="Cập nhật lần chạy QC" disabled={candidates.loading} onClick={candidates.refresh}>
+                  <svg className="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5" />
+                  </svg>
+                </button>
+              </div>
               {candidates.error && <div className="alert rej" role="alert">Không tải được danh sách QC: {candidates.error}</div>}
               {!candidates.loading && !candidates.error && !candidates.choices.length && <div className="alert info">Không tìm thấy điểm QC ở các mức đang vận hành của xét nghiệm này. Kiểm tra đúng xét nghiệm, mức và dữ liệu đã lưu.</div>}
             </div>
           )}
           {(chosen || previewLoading || previewError) && <div className="nce-release-verification" aria-busy={previewLoading}>
-            <div className="nce-release-stage-heading">
-              <h3>Kết quả QC xác minh</h3>
-              <span className={`tag ${preview?.ok ? 'ok' : preview ? 'rej' : 'none'}`}>{previewLoading ? 'Đang đánh giá' : preview?.ok ? 'Đạt' : preview ? 'Chưa đạt' : 'Chờ đánh giá'}</span>
-            </div>
             {previewError && <div className="alert rej" role="alert">{previewError}</div>}
             {previewLoading && <p className="nce-release-helper" role="status">Đang đánh giá lại lần QC đã chọn…</p>}
-            {preview && !previewLoading && (
-              <div className="nce-release-preview">
-                <div className="nce-release-evidence-table"><SnapshotTable points={preview.points} /></div>
-                {preview.warnings.length > 0 && <div className="alert warn"><ul className="nce-list">{preview.warnings.map((w) => <li key={w.code}>{w.message}</li>)}</ul></div>}
-                {preview.ok
-                  ? <p className="nce-release-result" role="status">Lần chạy đạt khi đánh giá trong giai đoạn mới.</p>
-                  : <div className="alert rej"><ul className="nce-list">{preview.problems.map((p) => <li key={p.message}>{p.message}</li>)}</ul></div>}
-                {preview.impact_problems.length > 0 && <div className="alert rej"><ul className="nce-list">{preview.impact_problems.map((p) => <li key={p.code}>{p.message}</li>)}</ul></div>}
-              </div>
-            )}
+            {preview && !previewLoading && <ReleasePreview preview={preview} testId={record.test_id} trigger={iqc ? runs.find(r => r.role === 'trigger') : undefined} />}
           </div>}
           {/* Chỉ giải thích khi không còn lần nào chọn được, và gom theo lý do
               thay vì liệt kê từng lần chạy (danh sách sẽ dài dần theo thời gian). */}
@@ -828,19 +931,34 @@ export function ReleaseSection(props: SectionProps & { onReady: (ready: boolean)
           {preview && preview.lot_changed_levels.length > 0 && (
             <Field label="Giải thích dùng lô QC khác lần chạy khởi đầu" htmlFor="relLot" required wide><input id="relLot" aria-required="true" value={lotChangeNote} onChange={(e) => { releaseError.clear(); setDraftVersion((v) => v ?? record.row_version); setLotChangeNote(e.target.value); }} /></Field>
           )}
+          {missingLevels && (
+            <Field label="Căn cứ chấp nhận thiếu mức QC theo SOP" htmlFor="relLevels" required wide><input id="relLevels" aria-required="true" maxLength={2000} value={missingLevelReason} onChange={(e) => { releaseError.clear(); setDraftVersion((v) => v ?? record.row_version); setMissingLevelReason(e.target.value); }} /></Field>
+          )}
           {!iqc && !chosen && (
             <label className="nce-check nce-field-wide"><input type="checkbox" checked={notApplicable} onChange={(e) => { setDraftVersion(v => v ?? record.row_version); setNotApplicable(e.target.checked); }} /> Không phải dừng dịch vụ (ghi lý do ở dưới)</label>
           )}
+          {newLotId && assessment && <div className="nce-release-verification">
+            <NewLotEvidence value={assessment} />
+            <label className="nce-check"><input type="checkbox" id="relNewLot" checked={confirmedNewLot === newLotId}
+              onChange={e => { setDraftVersion(v => v ?? record.row_version); setConfirmedNewLot(e.target.checked ? newLotId : ''); }} />
+              Tôi đã đối chiếu bằng chứng và xác nhận lô mới đạt tiêu chí thay thế theo SOP đã phê duyệt.
+            </label>
+          </div>}
           <div className="nce-release-decision">
-            <h3>Xác nhận cho phép hoạt động trở lại</h3>
-            <Field label="Căn cứ cho phép hoạt động trở lại" htmlFor="relReason" required><textarea id="relReason" aria-required="true" rows={2} value={reason} onChange={(e) => { releaseError.clear(); setDraftVersion((v) => v ?? record.row_version); setReason(e.target.value); }} /></Field>
-            {!!prerequisites.length && <div className="alert warn nce-release-prerequisites"><p>Trước khi cho hoạt động trở lại, cần hoàn tất:</p><ul className="nce-list">{prerequisites.map((item) => <li key={item.code}>{item.message}</li>)}</ul></div>}
+            <Field label="Căn cứ cho phép hoạt động trở lại" htmlFor="relReason" required><textarea id="relReason" aria-required="true" rows={2} placeholder={iqc ? 'Ghi kết quả xác minh sau xử lý và căn cứ theo SOP…' : 'Ghi căn cứ theo SOP hoặc lý do không cần dừng dịch vụ…'} value={reason} onChange={(e) => { releaseError.clear(); setDraftVersion((v) => v ?? record.row_version); setReason(e.target.value); }} /></Field>
+            {localIssues.map(item => <p className="nce-draft-note" key={item.code + item.message}>{item.message}</p>)}
             {stale && <p className="nce-draft-note">Hồ sơ đã thay đổi ở nơi khác. Đối chiếu nội dung rồi bỏ thay đổi và chọn lại căn cứ.</p>}
             {otherDrafts && <p className="nce-draft-note">Lưu hoặc bỏ thay đổi ở các bước có bản nháp trước khi quyết định.</p>}
             {runKey && !chosen && !candidates.loading && <p className="nce-draft-note">Lần QC đã chọn không còn khả dụng. Chọn lại hoặc bỏ thay đổi.</p>}
-            <div className="nce-form-actions nce-editor-actions">
+            <div className="nce-form-actions nce-editor-actions nce-release-footer">
+              <ReleasePrerequisites items={prerequisites} eqa={!!record.eqa_result_id} onMissing={props.onMissing} />
               {modified && <button type="button" className="btn ghost" disabled={props.pending} onClick={() => void discardDossierForm(modified, discard)}>Huỷ</button>}
-              <button type="button" className="btn" disabled={props.busy || !ready} onClick={() => void submit()}>Cho phép hoạt động trở lại</button>
+              <button type="button" className="btn" disabled={props.busy || !ready} onClick={() => void submit()}>
+                {!ready && <svg className="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                  <rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 1 1 8 0v3" />
+                </svg>}
+                Cho phép hoạt động trở lại
+              </button>
             </div>
           </div>
         </div>

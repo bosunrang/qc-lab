@@ -24,6 +24,7 @@ const run = day => ({ date: '2026-09-' + String(day).padStart(2, '0'), runId: '1
 const assessment = 'recordNceTechnicalAssessment';
 const low = { tier: 'low', tierReason: 'Đã kiểm tra số liệu toàn bộ', riskSeverity: 1, riskProbability: 1, riskLevel: 'low', riskBasis: 'Căn cứ SOP mẫu' };
 const quant = p => ({ ...validTechnicalAssessment, ...p, errorNature: 'systematic', metricMode: 'calculated',
+  stableBias: p.stableBias ?? 0.5, biasSource: p.stableBias == null ? 'Phiếu đối chiếu Bias độc lập 01' : '',
   metricReason: '', tea: 8, teaSource: 'SOP 01', classificationReason: '' });
 
 function setup(t) {
@@ -83,7 +84,176 @@ test('06 · hồ sơ bổ sung sau khi đóng dùng M2 mới bị loại dù M1 
   assert.deepEqual(get(closed).decisions, closed.decisions);
 });
 
+test('đánh giá lưu số điểm tính Bias lúc sự cố khi giữ nguyên số điền sẵn', t => {
+  const { both, create, write } = setup(t);
+  both(1, 100); both(2, 107);
+  let d = create(2);
+  const p = d.technical_prefill;
+  const save = over => {
+    d = write(assessment, d, { assessment: { ...quant(p), dispersionMode: 'external', sampleCount: 10,
+      observedDispersion: 2, dispersionSource: 'Phiếu đo 10 lần', ...over } });
+    return JSON.parse(d.decisions.at(-1).payload_json).incidentBiasCount;
+  };
+  assert.equal(p.incidentCount, 1);
+  assert.equal(save({}), 1);
+  assert.equal(save({ incidentBias: 6.5 }), undefined, 'Bias nhập riêng không mang số điểm của app');
+});
+
+test('nhiều mức cùng bị loại: điền sẵn mức chiếm nhiều TEa nhất, thiếu TEa thì theo |z|', t => {
+  const prefill = tea => {
+    const { c, db, testId, put, create } = setup(t);
+    // M1 z = 4,5 nhưng chỉ lệch 4,5% + 1,65%; M2 z = 3,5 lệch 7% + 3,3%.
+    db.prepare('UPDATE test_levels SET sd=1 WHERE test_id=? AND level=1').run(testId);
+    if (tea) must(createSigmaHandlers(db).saveTeaConfig({ testId, expectedVersion: teaVersion(db, testId), source: 'eflm',
+      tea, eflmAnalyte: 'Glucose', eflmLookupDate: '2026-08-25', eflmRef: 'Nguồn thử' }, author));
+    put(1, 100); put(1, 100, 2); put(2, 104.5); put(2, 107, 2);
+    return create(2).technical_prefill;
+  };
+  const known = prefill(8);
+  assert.equal(known.tea, 8);
+  assert.equal(known.level, 2);
+  assert.equal(known.incidentBias, 7);
+  assert.equal(prefill(null).level, 1);
+});
+
 const release = { release: { rerun: run(5), reason: 'Đối chiếu kết quả chạy lại đủ mức' } };
+const newLotData = d => ({ ...validTechnicalAssessment, metricMode: 'new_lot', errorNature: 'systematic',
+  evidenceKey: d.technical_prefill.evidenceKey, metricReason: 'Lô QC mới đưa vào sử dụng, chưa đủ điểm nền.',
+  newLotSop: 'SOP kiểm thử 01 v2', newLotCriteria: 'Tiêu chí thay thế tại mục 4.2 của quy trình thử.',
+  newLotEvidence: 'Đối chiếu đạt theo phiếu kiểm thử số 15.' });
+const confirmLot = d => ({ release: { ...release.release, confirmNewLotId: d.decisions.filter(x => x.type === 'technical_assessment').at(-1).id } });
+
+test('Lô mới · thiếu Bias và độ phân tán, giữ nháp và ghi theo SOP mà không tạo số liệu giả', t => {
+  const { db, both, create, prep, write, attempt, impact } = setup(t);
+  const tech = { ...author, userId: 'T', username: 'tech', name: 'Kỹ thuật viên', role: 'technician' };
+  ensureUser(db, tech);
+  both(1, 107); both(5, 100);
+  let d = prep(create(1));
+  const a = { ...newLotData(d), stableBias: 0, tea: 8, sampleCount: 8, observedDispersion: 2, technicalSignal: 'below_threshold',
+    independentMetrics: true, newLotContext: 'Lô không có thật', deltaSeCrit: 1 };
+  assert.equal(d.technical_prefill.stableCount, 0);
+  assert.equal(d.technical_prefill.sampleCount, null);
+  for (const [key, code] of [['metricReason', 'metric-reason'], ['newLotSop', 'new-lot-sop'],
+    ['newLotCriteria', 'new-lot-criteria'], ['newLotEvidence', 'new-lot-evidence']]) {
+    for (const bad of ['    ', {}]) {
+      assert.equal(attempt(assessment, d, { assessment: { ...a, [key]: bad } }).error.code, 'technical-' + code);
+    }
+  }
+  assert.equal(attempt(assessment, d, { assessment: { ...a, evidenceKey: 'cũ' } }).error.code, 'technical-basis-changed');
+  assert.equal(attempt(assessment, d, { assessment: { ...a, meanResetDecision: 'eligible', postCorrectionBias: 0 } }).error.code, 'technical-mean-reset-metrics');
+  d = write(assessment, d, { draft: true, assessment: { ...a, newLotEvidence: '' } });
+  assert.equal(d.technical_draft.assessment.newLotSop, a.newLotSop);
+  assert.equal(d.technical_draft.assessment.stableBias, null);
+  assert.ok(d.missing.some(m => m.code === 'technical-draft'));
+  d = write(assessment, d, { assessment: a });
+  const saved = JSON.parse(d.decisions.at(-1).payload_json);
+  assert.match(saved.newLotContext, /Mức 1 · Lô A1 · 0\/20/);
+  assert.equal(saved.technicalSignal, 'not_calculated');
+  assert.equal(saved.independentMetrics, undefined);
+  for (const key of ['stableBias', 'tea', 'sampleCount', 'observedDispersion', 'deltaSeCrit', 'deltaReCrit', 'seObs', 'reObs']) {
+    assert.equal(saved[key], null, key);
+  }
+  assert.equal(attempt('releaseNce', d, confirmLot(d)).error.code, 'gate');
+  const reported = { outcome: 'reported_no_impact', resultCount: 1, description: 'Đã rà soát' };
+  assert.equal(attempt('recordNcePatientImpact', d, { impact: reported }).error.code, 'missing-impact-review');
+  d = impact(d);
+  assert.equal(attempt('releaseNce', d, release).error.code, 'gate');
+  assert.equal(attempt('releaseNce', d, { release: { ...release.release, confirmNewLotId: 'sai' } }).error.code, 'gate');
+  assert.equal(attempt('releaseNce', d, { release: { ...confirmLot(d).release, rerun: null } }).error.code, 'missing-rerun');
+  assert.equal(attempt('releaseNce', d, confirmLot(d), tech).error.code, 'forbidden-release');
+  d = write('releaseNce', d, confirmLot(d));
+  assert.equal(JSON.parse(d.decisions.at(-1).payload_json).confirmNewLotId, confirmLot(d).release.confirmNewLotId);
+  d = write('submitNce', d);
+  assert.equal(write('approveNce', d, {}, other).record.status, 'closed');
+});
+
+test('Lô mới · khi đổi đánh giá phải đối chiếu lại và không tái sử dụng xác nhận của bản cũ', t => {
+  const { both, create, prep, write, attempt, impact } = setup(t);
+  both(1, 101); both(2, 105); both(3, 105); both(5, 100);
+  let d = prep(create(3));
+  const a = newLotData(d);
+  d = impact(write(assessment, d, { assessment: { ...a, controlStatus: 'insufficient' } }));
+  assert.equal(attempt('releaseNce', d, confirmLot(d)).error.code, 'gate');
+  const old = confirmLot(d);
+  d = write(assessment, d, { assessment: a });
+  assert.equal(attempt('releaseNce', d, old).error.code, 'gate');
+  d = write('releaseNce', d, confirmLot(d));
+  d = write(assessment, d, { assessment: { ...newLotData(d), newLotEvidence: 'Đối chiếu bổ sung theo phiếu số 20.' } });
+  assert.equal(d.record.status, 'open');
+  assert.deepEqual(d.suspended_after, run(5));
+  assert.ok(d.missing.some(m => m.code === 'patient-late'));
+  both(6, 100);
+  const confirmAgain = { release: { ...confirmLot(d).release, rerun: run(6) } };
+  assert.equal(attempt('releaseNce', d, confirmAgain).error.code, 'gate');
+  d = impact(d);
+  assert.equal(attempt('releaseNce', d, confirmLot(d)).error.code, 'gate');
+  assert.equal(write('releaseNce', d, confirmAgain).record.status, 'released');
+});
+
+test('Lô mới · thay đổi điểm nền khi đang chờ duyệt chặn đóng hồ sơ', t => {
+  const { both, create, prep, get, write, attempt, impact, cancel } = setup(t);
+  const prior = both(1, 101);
+  both(2, 105); both(3, 105); both(5, 100);
+  let d = prep(create(3));
+  d = impact(write(assessment, d, { assessment: newLotData(d) }));
+  d = write('submitNce', write('releaseNce', d, confirmLot(d)));
+  cancel(prior);
+  assert.ok(get(d).missing.some(m => m.code === 'technical-basis-changed'));
+  assert.equal(attempt('approveNce', d, {}, other).error.code, 'gate');
+});
+
+test('Lô mới · từ chối nếu đã đủ 20 điểm, thiếu thông tin lô hoặc đã huỷ điểm khởi đầu', () => {
+  const base = { stableCount: 19, stableBias: null, evidenceKey: 'test', lot: 'A1', level: 1 };
+  const a = newLotData({ technical_prefill: base });
+  const check = prefill => validateNceTechnicalAssessment(a, { source: 'iqc', runs: [] }, { prefill });
+  assert.equal(check(base).ok, true);
+  for (const p of [null, { ...base, lot: '' }, { ...base, triggerVoided: true }, { ...base, stableCount: 20, stableBias: 0 }]) {
+    assert.equal(check(p).code, 'technical-new-lot');
+  }
+});
+
+test('Bias tạm tính không tự trở thành Bias chính thức khi lưu nháp hoặc ghi đánh giá', t => {
+  const { both, create, prep, attempt, write, impact } = setup(t);
+  both(1, 101); both(2, 105); both(3, 105); both(5, 100);
+  let d = prep(create(3));
+  const p = d.technical_prefill;
+  assert.equal(p.provisionalBias, 1);
+  assert.equal(p.stableBias, null);
+  const raw = { ...quant(p), stableBias: p.stableBias, biasSource: '', stableBiasCount: 20 };
+  d = write(assessment, d, { draft: true, assessment: raw });
+  assert.equal(d.technical_draft.assessment.stableBias, null);
+  assert.equal(d.technical_draft.assessment.provisionalBias, undefined);
+  for (const stableBias of [null, '   ', false]) {
+    assert.equal(attempt(assessment, d, { assessment: { ...raw, stableBias } }).error.code, 'technical-stable-bias');
+  }
+  for (const biasSource of ['', '    ', {}, 'abc']) {
+    const data = { ...raw, stableBias: p.provisionalBias, biasSource };
+    assert.equal(attempt(assessment, d, { assessment: data }).error.code, 'technical-bias-source');
+  }
+  d = write(assessment, d, { assessment: { ...raw, stableBias: 0, biasSource: 'Phiếu Bias độc lập 03' } });
+  const saved = JSON.parse(d.decisions.at(-1).payload_json);
+  assert.equal(saved.stableBias, 0);
+  assert.equal(saved.stableBiasCount, undefined);
+  assert.equal(saved.provisionalBias, undefined);
+  assert.equal(write('releaseNce', impact(d), release).record.status, 'released');
+});
+
+test('Hồ sơ cũ dùng Bias từ một điểm thiếu căn cứ phải đánh giá lại và giữ nguyên bản đã ghi', t => {
+  const { db, both, create, prep, impact, get, write, attempt } = setup(t);
+  both(1, 101); both(2, 105); both(3, 105); both(5, 100);
+  let d = prep(create(3));
+  const data = { ...quant(d.technical_prefill), stableBias: 1 };
+  d = impact(write(assessment, d, { assessment: data }));
+  const decision = d.decisions.find(x => x.type === 'technical_assessment');
+  const legacy = JSON.stringify({ ...JSON.parse(decision.payload_json), biasSource: '' });
+  db.prepare('UPDATE nce_decisions SET payload_json=? WHERE id=?').run(legacy, decision.id);
+  assert.ok(get(d).missing.some(item => item.code === 'technical-bias-unverified'));
+  assert.equal(attempt('releaseNce', d, release).error.code, 'gate');
+  d = write(assessment, d, { assessment: data });
+  assert.equal(d.decisions.find(x => x.id === decision.id).payload_json, legacy);
+  assert.equal(write('releaseNce', d, release).record.status, 'released');
+});
+
 for (const stage of ['releaseNce', 'submitNce', 'approveNce']) {
   test('07 · huỷ điểm nền tại máy khác chặn ' + stage + ' kể cả khi cỡ mẫu và SD sự cố không đổi', t => {
     const { both, create, write, attempt, cancel, get, prep, impact } = setup(t);
@@ -91,7 +261,8 @@ for (const stage of ['releaseNce', 'submitNce', 'approveNce']) {
     both(2, 100); both(3, 105); both(4, 105); both(5, 100);
     let d = prep(create(4));
     const data = quant(d.technical_prefill);
-    assert.equal(data.stableBias, 1);
+    assert.equal(d.technical_prefill.stableBias, null);
+    assert.equal(d.technical_prefill.provisionalBias, 1);
     d = impact(write(assessment, d, { assessment: data }));
     if (stage !== 'releaseNce') d = write('releaseNce', d, release);
     if (stage === 'approveNce') d = write('submitNce', d);
@@ -102,7 +273,7 @@ for (const stage of ['releaseNce', 'submitNce', 'approveNce']) {
     assert.equal(attempt(stage, d, release, stage === 'approveNce' ? other : author).error.code, 'gate');
     assert.deepEqual(get(d).decisions, d.decisions);
     if (stage === 'releaseNce') {
-      assert.equal(updated.technical_prefill.stableBias, 0);
+      assert.equal(updated.technical_prefill.provisionalBias, 0);
       assert.equal(attempt(assessment, d, { assessment: data }).error.code, 'technical-basis-changed');
       const reviewed = write(assessment, updated, { assessment: quant(updated.technical_prefill) });
       assert.equal(write('releaseNce', reviewed, release).record.status, 'released');
@@ -115,7 +286,7 @@ test('07b · nháp giữ nguyên dữ liệu cũ, cần đối chiếu nguồn t
   const p = both(1, 101);
   both(2, 105); both(3, 105);
   const d = create(3);
-  const saved = write(assessment, d, { draft: true, assessment: quant(d.technical_prefill) });
+  const saved = write(assessment, d, { draft: true, assessment: { ...quant(d.technical_prefill), stableBias: 1, biasSource: '' } });
   cancel(p);
   const updated = get(saved);
   assert.equal(updated.technical_prefill.stableBias, null);
@@ -162,7 +333,7 @@ test('07 · hồ sơ cũ thiếu dữ liệu điền sẵn có thể ghi nguồn
 
 test('08 · số điền sẵn giữ đủ độ chính xác ở hai phía ngưỡng', () => {
   const point = val => ({ val, mean: 56, sd: 1.37 });
-  const p = computeTechnicalPrefill({ level: 1, lot: 'A', target: point(56), stable: [point(56), point(56)],
+  const p = computeTechnicalPrefill({ level: 1, lot: 'A', target: point(56), stable: Array.from({ length: 20 }, () => point(56)),
     incident: [point(58.78), point(58.78)], tea: 9, teaSource: 'SOP 01' });
   const check = tea => validateNceTechnicalAssessment({ ...quant(p), tea, teaSource: 'SOP 02' }, { source: 'iqc', runs: [] }, { prefill: p }).data.technicalSignal;
   assert.ok(p.incidentBias + 1.65 * p.sd > 9);

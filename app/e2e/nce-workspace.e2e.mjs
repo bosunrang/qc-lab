@@ -301,7 +301,7 @@ test('NCE: rời hồ sơ có bản nháp ở bước ẩn phải xác nhận, l
   });
   await open.click();
   await nav.getByRole('button', { name: /Cho hoạt động trở lại/ }).click();
-  await page.getByText('Bạn chưa được cấp quyền cho hoạt động trở lại', { exact: true }).waitFor();
+  await page.getByText('Bạn chưa được cấp quyền cho hoạt động trở lại. Chuyển hồ sơ cho người có thẩm quyền để xem xét.', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Cho phép hoạt động trở lại', exact: true }).count(), 0);
   assert.deepEqual(errors, []);
 });

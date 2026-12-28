@@ -289,7 +289,7 @@ export function toDossier(row: RecordColumns, runs: readonly NceRunRow[], action
   const patientImpacts: NcePatientImpact[] = of<Omit<NcePatientImpact, 'decidedAt' | 'actorUserId'>>('patient_impact')
     .map(({ decision, payload }) => ({ ...payload, decisionId: decision.id, decidedAt: decision.decided_at, actorUserId: decision.actor_user_id }));
   const technicalAssessments: NceTechnicalAssessment[] = of<Omit<NceTechnicalAssessment, 'decidedAt' | 'actorUserId'>>('technical_assessment')
-    .map(({ decision, payload }) => ({ ...payload, decidedAt: decision.decided_at, actorUserId: decision.actor_user_id }));
+    .map(({ decision, payload }) => ({ ...payload, decisionId: decision.id, decidedAt: decision.decided_at, actorUserId: decision.actor_user_id }));
   const releases = of<Omit<NceRelease, 'decidedAt' | 'actorUserId'>>('release');
   const lastRelease = releases.at(-1);
   const release: NceRelease | null = lastRelease ? { ...lastRelease.payload, decidedAt: lastRelease.decision.decided_at, actorUserId: lastRelease.decision.actor_user_id } : null;

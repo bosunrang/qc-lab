@@ -196,6 +196,7 @@ test('khắc phục ngoại kiểm: hàng chờ, phạm vi máy, lập NCE và q
     assert.equal(await stepPicker.locator('option').count(), 6);
     assert.equal(await stepPicker.locator('option[value="technical"]').count(), 0);
     await stepPicker.selectOption('release');
+    await page.getByRole('button', { name: 'Phạm vi quyết định' }).click();
     assert.match(await page.locator('.nce-release-intro:visible').innerText(), /Ngoại kiểm phản ánh lần chạy mẫu đã qua/);
     assert.equal(await page.locator('.nce-incident-context').innerText(), expectedEvidence.result.instrument_name);
     await stepPicker.selectOption('check');

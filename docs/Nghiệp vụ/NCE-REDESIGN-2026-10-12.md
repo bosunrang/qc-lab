@@ -365,6 +365,26 @@ Còn chờ PXN: một bộ TEa/Bias/SD cho cả hồ sơ dù nhiều mức, thô
 khi ΔSEcrit ≤ 0, EQA được chọn "không liên quan kết quả bệnh nhân", tín hiệu
 vượt ngưỡng chưa là tiêu chí ép CAPA.
 
+### Bổ sung 28/12/2026 — ba lỗi ở bước xác minh và ảnh hưởng bệnh nhân
+
+- Chọn "Không áp dụng định lượng" từng bỏ qua giải trình khi kết luận kết quả
+  đã trả không bị ảnh hưởng. Nay luôn phải ghi căn cứ, như với lô mới.
+- Sai số hỗn hợp từng chỉ xét phần lớn hơn giữa độ lệch và độ phân tán. Nay
+  cộng cả hai: `|Bias sự cố| + 1,65 × max(SD, độ phân tán) ≥ TEa`. Hai phép so
+  từ Bias ổn định của D-20 vẫn giữ.
+- Khi nhiều mức cùng bị loại, số liệu điền sẵn từng lấy mức có |z| lớn nhất.
+  Nay lấy mức có sai số tổng chiếm nhiều TEa nhất. Hồ sơ vẫn dùng một bộ
+  TEa/Bias/SD.
+
+Cùng ngày bổ sung sáu mục theo yêu cầu người dùng: lưu ý khi ΔSEcrit ≤ 0
+(không còn chờ PXN), khi Bias lúc sự cố chỉ từ 1 điểm và khi độ phân tán
+dưới 20 điểm; hướng xử lý mẫu đang giữ (`heldHandling`); tổng số đã rà soát
+khi sửa báo cáo (`reviewedCount`); căn cứ khi lần chạy lại thiếu mức đang vận
+hành (`missingLevelReason`). Tín hiệu vượt ngưỡng vẫn chưa ép CAPA.
+
+Hồi quy: `nce-audit-impact` (02c, 02d), `nce-domain-technical`,
+`nce-final-technical`, `nce-hardening` (H10b).
+
 ### Bổ sung 10/11/2026 — gom Điều tra & CAPA vào một khung
 
 - Phần 6 nằm trong một khung Điều tra & CAPA. Các nhóm nối tiếp bằng đường

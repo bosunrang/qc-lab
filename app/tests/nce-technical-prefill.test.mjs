@@ -27,11 +27,29 @@ test('hàm thuần: Bias% theo Mean đích, CV% quan sát khi đủ 20 điểm �
   assert.equal(result.stableCount, STABLE_POINTS, 'chỉ lấy 20 điểm ổn định gần nhất');
   assert.equal(result.sampleCount, 2, 'cỡ mẫu đúng với hai điểm tính độ phân tán');
   assert.equal(result.stableBias, 0);
+  assert.equal(result.provisionalBias, null);
   assert.equal(result.incidentBias, 5.5);
   assert.ok(result.sd > 0.9 && result.sd < 1.1, `CV% quan sát ≈ 1: ${result.sd}`);
   assert.match(result.sdSource, /CV% quan sát của 20 điểm/);
   assert.equal(result.observedDispersion, Math.sqrt(0.5), 'Giữ đủ độ chính xác của SD hai điểm sự cố');
   assert.deepEqual(result.notes, []);
+});
+
+test('Bias trước sự cố chỉ tự điền khi có đủ 20 điểm hợp lệ, phân biệt thiếu dữ liệu với 0%', () => {
+  const compute = stable => computeTechnicalPrefill({ level: 1, lot: 'L1', stable,
+    incident: [point(105), point(106)], target: point(100), tea: 8, teaSource: 'SOP 01' });
+  for (const count of [0, 1, 19, 20]) {
+    const p = compute(Array.from({ length: count }, () => point(99)));
+    assert.equal(p.stableCount, count);
+    assert.equal(p.stableBias, count === 20 ? -1 : null);
+    assert.equal(p.provisionalBias, count > 0 && count < 20 ? -1 : null);
+    assert.equal(p.incidentBias, 5.5);
+    assert.equal(p.sd, 2);
+  }
+  const invalid = compute([...Array(19).fill(point(100)), { ...point(100), mean: 0 }]);
+  assert.equal(invalid.stableBias, null);
+  assert.equal(invalid.provisionalBias, 0);
+  assert.match(invalid.notes.join(' '), /19\/20/);
 });
 
 test('một điểm sự cố không ước lượng SD bằng chênh lệch Bias dù có dữ liệu nền', () => {
@@ -111,6 +129,8 @@ test('hồ sơ IQC thật: gợi ý lấy đúng mức bị loại, TEa vận h�
   } }, admin);
   assert.equal(saved.ok, true, `số gợi ý qua được cổng đánh giá kỹ thuật: ${JSON.stringify(saved.error)}`);
   const snapshot = JSON.parse(saved.data.decisions.at(-1).payload_json);
+  assert.equal(snapshot.stableBiasCount, 20);
+  assert.equal(snapshot.provisionalBias, undefined);
   assert.equal(snapshot.reObs, 0);
   assert.match(snapshot.dispersionSource, /2 điểm/);
   const changed = nce.recordNceTechnicalAssessment({ data: {

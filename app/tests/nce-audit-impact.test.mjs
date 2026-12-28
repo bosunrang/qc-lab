@@ -52,7 +52,7 @@ function setup(t) {
     return write('addNceAction', record, { action: { kind: 'corrective', description: 'Vệ sinh và thay kim hút', ownerUserId: user.userId, dueDate: day(-9) } });
   }
   const done = d => write('completeNceAction', d, { actionId: d.actions[0].id, doneAt: day(-10), evidence: 'Đã đối chiếu biên bản thay kim hút' });
-  return { n, c, w, put, create, read, write, attempt, patch, close, first, capa, done };
+  return { db, n, c, w, put, create, read, write, attempt, patch, close, first, capa, done };
 }
 
 test('02a · chuỗi 10x chưa trả kết quả cần đối chiếu nguồn, vẫn có thể xác minh số kết quả bằng 0', t => {
@@ -77,6 +77,7 @@ test('02b · tín hiệu vượt ngưỡng cần căn cứ lâm sàng khi kết 
   const impact = { outcome: 'reported_no_impact', description: 'Đã rà', resultCount: 1 };
   let d = write('recordNcePatientImpact', create(-5), { impact });
   const assessment = { ...validTechnicalAssessment, ...d.technical_prefill, errorNature: 'systematic', metricMode: 'calculated',
+    stableBias: 0, biasSource: 'Phiếu đối chiếu Bias độc lập 01',
     metricReason: '', tea: 4, teaSource: 'SOP 01', classificationReason: '' };
   d = write('recordNceTechnicalAssessment', d, { assessment });
   assert.equal(JSON.parse(d.decisions.at(-1).payload_json).technicalSignal, 'exceeds_threshold');
@@ -87,6 +88,51 @@ test('02b · tín hiệu vượt ngưỡng cần căn cứ lâm sàng khi kết 
   assert.ok(!d.missing.some(item => item.code.startsWith('patient-impact-')));
   d = write('recordNceTechnicalAssessment', d, { assessment: { ...assessment, tea: 3, teaSource: 'SOP 02' } });
   assert.ok(d.missing.some(item => item.code === 'patient-impact-review'));
+});
+
+test('02c · chưa tính ngưỡng vẫn cần căn cứ khi kết luận không ảnh hưởng, ghi lại xác minh thì đối chiếu lại', t => {
+  const { put, create, attempt, write } = setup(t);
+  put(-7, 100); put(-6, 93);
+  const impact = { outcome: 'reported_no_impact', description: 'Đã rà', resultCount: 1 };
+  // Quyết định ghi trước xác minh kỹ thuật không được lọt qua cổng.
+  let d = write('recordNcePatientImpact', create(-6), { impact });
+  d = write('recordNceTechnicalAssessment', d, { assessment: validTechnicalAssessment });
+  assert.equal(JSON.parse(d.decisions.at(-1).payload_json).technicalSignal, 'not_calculated');
+  assert.ok(d.missing.some(item => item.code === 'patient-impact-invalid'));
+  const denied = attempt('recordNcePatientImpact', d, { impact });
+  assert.equal(denied.error.code, 'missing-impact-review');
+  assert.match(denied.error.message, /Chưa tính ngưỡng/);
+  d = write('recordNcePatientImpact', d, { impact: { ...impact, reviewBasis: 'Đã đối chiếu từng báo cáo với phép đo thay thế.' } });
+  assert.ok(!d.missing.some(item => item.code.startsWith('patient-impact')));
+  d = write('recordNceTechnicalAssessment', d, { assessment: { ...validTechnicalAssessment, technicalConclusion: 'Bổ sung kết luận sau khi xem lại nhật ký' } });
+  assert.ok(d.missing.some(item => item.code === 'patient-impact-review'));
+  // Kết quả chưa trả không phải giải trình về ngưỡng.
+  assert.equal(attempt('recordNcePatientImpact', d, { impact: { ...impact, outcome: 'not_reported', resultCount: 0 } }).ok, true);
+});
+
+test('02d · ghi hướng xử lý mẫu đang giữ và tổng số đã rà soát, quyết định cũ không phải ghi lại', t => {
+  const { db, put, create, read, attempt, write } = setup(t);
+  put(-7, 100); put(-6, 107);
+  let d = write('recordNceTechnicalAssessment', create(-6), { assessment: validTechnicalAssessment });
+  const key = 'recordNcePatientImpact', error = impact => attempt(key, d, { impact }).error?.code;
+  const held = { outcome: 'not_reported', description: 'Đã giữ kết quả', resultCount: 12 };
+  assert.equal(error(held), 'missing-held-handling');
+  assert.equal(error({ ...held, resultCount: 0 }), undefined);
+  d = read(d);
+  const heldHandling = 'Chạy lại 12 mẫu sau khi QC đạt, KTV ca sáng thực hiện.';
+  d = write(key, d, { impact: { ...held, heldHandling } });
+  assert.ok(nceHistory(d).some(item => item.detail.includes(heldHandling)));
+  // Quyết định ghi trước khi có ô này vẫn còn hiệu lực.
+  const old = d.decisions.at(-1), { heldHandling: _, ...legacy } = JSON.parse(old.payload_json);
+  db.prepare('UPDATE nce_decisions SET payload_json=? WHERE id=?').run(JSON.stringify(legacy), old.id);
+  assert.ok(!read(d).missing.some(item => item.code.startsWith('patient-impact')));
+
+  const corrected = { outcome: 'reported_corrected', description: 'Đã đối chiếu báo cáo', resultCount: 3, reference: 'BC-01', notified: 'Đã báo khoa lúc 10 giờ' };
+  for (const reviewedCount of [undefined, null, 2, 3.5]) assert.equal(error({ ...corrected, reviewedCount }), 'missing-reviewed-count');
+  d = write(key, d, { impact: { ...corrected, reviewedCount: 40 } });
+  const saved = JSON.parse(d.decisions.at(-1).payload_json);
+  assert.deepEqual([saved.resultCount, saved.reviewedCount], [3, 40]);
+  assert.ok(nceHistory(d).some(item => item.detail.includes('3 bị ảnh hưởng trên 40 kết quả đã rà soát')));
 });
 
 test('04 · hiệu quả CAPA cần đối chiếu vi phạm cùng xét nghiệm kể cả hàng chờ, tái kiểm khi có thêm điểm hồi cứu', t => {

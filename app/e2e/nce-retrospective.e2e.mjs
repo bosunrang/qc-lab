@@ -58,7 +58,7 @@ test('NCE hồi cứu: đính chính có lịch sử, giải thích QC bị lọ
     const oldOption = release.locator('#relRun option', { hasText: /lần 2 ·/ });
     await oldOption.waitFor({ state: 'attached' });
     await release.locator('#relRun').selectOption(await oldOption.getAttribute('value'));
-    await release.locator('.nce-release-result', { hasText: 'Lần chạy đạt' }).waitFor();
+    await release.getByRole('status').filter({ hasText: '2/2 mức đạt' }).waitFor();
     assert.equal(await release.getByRole('button', { name: 'Cho phép hoạt động trở lại', exact: true }).isDisabled(), true, 'checklist và ảnh hưởng chưa đủ');
     await page.evaluate(async ({ testId, date }) => {
       for (const [level, val] of [[1, 5], [2, 15]]) {
@@ -69,7 +69,7 @@ test('NCE hồi cứu: đính chính có lịch sử, giải thích QC bị lọ
     const live = release.locator('#relRun option', { hasText: '3-live' });
     await live.waitFor({ state: 'attached' });
     await release.locator('#relRun').selectOption(await live.getAttribute('value'));
-    await release.locator('.nce-release-result', { hasText: 'Lần chạy đạt' }).waitFor();
+    await release.getByRole('status').filter({ hasText: '2/2 mức đạt' }).waitFor();
     // Huỷ một điểm ở cửa sổ khác: preview đang chọn phải tự đánh giá lại.
     await page.evaluate(async (testId) => {
       const point = (await window.qcApi.queryPoints(testId, 2)).find((p) => p.run_id === '3-live');

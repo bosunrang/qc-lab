@@ -122,10 +122,12 @@ const TECHNICAL_FIELDS: readonly [string, string, Readonly<Record<string, string
   ['controlStatus', 'Tình trạng kiểm soát', NCE_CONTROL_LABEL], ['technicalConclusion', 'Kết luận kỹ thuật'],
   ['errorNature', 'Bản chất sai số', NCE_TECHNICAL_ERROR_LABEL], ['classificationReason', 'Căn cứ phân loại'],
   ['verificationMethod', 'Phương pháp xác minh'], ['correctiveEvidence', 'Xử lý và bằng chứng'],
-  ['metricMode', 'Đánh giá định lượng', { calculated: 'Tính ngưỡng TEa / Bias / SD', not_applicable: 'Không áp dụng' }],
+  ['metricMode', 'Đánh giá định lượng', { calculated: 'Tính ngưỡng TEa / Bias / SD', new_lot: 'Lô mới chưa thiết lập được Bias nền', not_applicable: 'Không áp dụng' }],
+  ['newLotContext', 'Lô và số điểm nền'], ['newLotSop', 'SOP và phiên bản'],
+  ['newLotCriteria', 'Tiêu chí thay thế'], ['newLotEvidence', 'Kết quả đối chiếu và bằng chứng'],
   ['metricReason', 'Lý do không áp dụng'], ['unit', 'Đơn vị'], ['tea', 'TEa / APS'], ['teaSource', 'Nguồn TEa / APS và phiên bản'],
   ['stableBias', 'Bias ổn định trước sự cố'], ['incidentBias', 'Bias lúc sự cố'], ['postCorrectionBias', 'Bias sau khắc phục'],
-  ['biasSource', 'Nguồn Bias'], ['sd', 'SD nội bộ'], ['sdSource', 'Nguồn và khoảng dữ liệu SD'],
+  ['stableBiasCount', 'Số điểm QC nền tính Bias'], ['incidentBiasCount', 'Số điểm tính Bias lúc sự cố'], ['biasSource', 'Nguồn Bias'], ['sd', 'SD nội bộ'], ['sdSource', 'Nguồn và khoảng dữ liệu SD'],
   ['sampleCount', 'Cỡ dữ liệu xác minh'], ['observedDispersion', 'Độ phân tán quan sát'],
   ['dispersionMode', 'Cách lấy dữ liệu xác minh', { automatic: 'Tự động', verification: 'Nhóm QC xác minh', external: 'Nguồn khác' }],
   ['dispersionSource', 'Nguồn dữ liệu xác minh'], ['evidencePointIds', 'Mã điểm QC làm căn cứ'],
@@ -161,12 +163,16 @@ const FIELD_LABEL: Readonly<Record<string, string>> = {
 function decisionDetail(row: NceDecisionRow): string {
   const p = parse(row.payload_json);
   switch (row.type) {
-    case 'patient_impact': return NCE_PATIENT_OUTCOME_LABEL[String(p.outcome)] ?? String(p.outcome ?? '');
+    case 'patient_impact': return [NCE_PATIENT_OUTCOME_LABEL[String(p.outcome)] ?? String(p.outcome ?? ''),
+      p.reviewedCount != null ? `${p.resultCount} bị ảnh hưởng trên ${p.reviewedCount} kết quả đã rà soát` : '',
+      p.heldHandling ? `Xử lý mẫu và kết quả đang giữ: ${p.heldHandling}` : ''].filter(Boolean).join(' · ');
     case 'effectiveness': return [NCE_EFFECTIVENESS_RESULT_LABEL[String(p.result)] ?? p.result, p.evidence, p.qcReason].filter(Boolean).join(' · ');
     case 'release': {
       const rerun = p.rerun as { date?: string; runId?: string } | null;
       return [rerun?.date ? `Chạy lại QC ${nceRunLabel({ date: rerun.date, runId: rerun.runId ?? '' })}` : p.notApplicable ? 'không phải dừng dịch vụ' : '', String(p.reason ?? ''),
         Array.isArray(p.instrumentEvidence) ? instrumentEvidenceText(p.instrumentEvidence) : '',
+        p.confirmNewLotId ? `Đã xác nhận đạt tiêu chí lô mới theo ${p.newLotSop}` : '',
+        p.missingLevelReason ? `Căn cứ chấp nhận thiếu mức QC: ${p.missingLevelReason}` : '',
         p.cutReason ? `Đối chiếu thay đổi kết luận QC: ${p.cutReason}` : ''].filter(Boolean).join(' · ');
     }
     case 'return': return String(p.note ?? '');

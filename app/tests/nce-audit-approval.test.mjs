@@ -133,7 +133,7 @@ for (const source of ['iqc', 'other']) test('09 · Không huỷ để bỏ nghĩ
     source, description: 'Sự cố phát hành kết quả cần sửa báo cáo', correction: 'Rà soát quyết định trước đó',
     holdResults: true, detectedAt: day(2), ownerUserId: tech.userId,
   } }, admin));
-  const impact = { outcome: 'reported_corrected', description: 'Đối chiếu hồ sơ đã trả', resultCount: 3, reference: 'BC-03', notified: 'Đã báo cho khoa lúc 10 giờ' };
+  const impact = { outcome: 'reported_corrected', description: 'Đối chiếu hồ sơ đã trả', resultCount: 3, reviewedCount: 12, reference: 'BC-03', notified: 'Đã báo cho khoa lúc 10 giờ' };
   assert.equal(attempt('recordNcePatientImpact', d, { impact }, tech).error.code, 'forbidden-patient-impact');
   d = write('recordNcePatientImpact', d, { impact }, release);
   d = write('recordNcePatientImpact', d, { impact: { outcome: 'not_reported', description: 'Chưa trả kết quả khác', resultCount: 0 } }, release);

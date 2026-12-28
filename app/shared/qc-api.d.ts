@@ -690,6 +690,8 @@ export interface NceTechnicalPrefillView {
   /** Mức và lô dùng để tính: mức bị loại có |z| lớn nhất trong lần khởi đầu. */
   level: number; lot: string; unit: string;
   tea: number | null; teaSource: string;
+  /** Chỉ tham khảo khi chưa đủ điểm nền, không dùng làm đầu vào đánh giá. */
+  provisionalBias: number | null;
   stableBias: number | null; incidentBias: number | null;
   sd: number | null; sdSource: string;
   observedDispersion: number | null; sampleCount: number | null;
@@ -734,6 +736,9 @@ export interface NceConfigView {
 export interface NceWriteBase { id: string; expectedVersion: number }
 
 export interface NceTechnicalAssessmentInput {
+  newLotSop?: string;
+  newLotCriteria?: string;
+  newLotEvidence?: string;
   controlStatus?: 'controlled' | 'uncontrolled' | 'insufficient';
   classificationReason?: string;
   biasSource?: string;
@@ -745,7 +750,7 @@ export interface NceTechnicalAssessmentInput {
   dispersionSource?: string;
   errorNature: 'systematic' | 'random' | 'mixed' | 'undetermined';
   verificationMethod: string; correctiveEvidence: string; technicalConclusion: string;
-  metricMode: 'calculated' | 'not_applicable'; metricReason: string; unit: string;
+  metricMode: 'calculated' | 'new_lot' | 'not_applicable'; metricReason: string; unit: string;
   tea: number | null; teaSource: string; stableBias: number | null; incidentBias: number | null;
   postCorrectionBias: number | null; sd: number | null; sdSource: string;
   observedDispersion: number | null; sampleCount: number | null;
@@ -1416,8 +1421,8 @@ export interface QcApi {
   completeNceAction(input: { data: NceWriteBase & { actionId: string; doneAt: string; evidence: string; correction?: { mode: 'correct' | 'reopen'; reason: string } } }): Promise<IpcResult<NceDossierView>>;
   cancelNceAction(input: { data: NceWriteBase & { actionId: string; reason: string } }): Promise<IpcResult<NceDossierView>>;
   recordNceTechnicalAssessment(input: { data: NceWriteBase & { assessment: NceTechnicalAssessmentInput; draft?: boolean } }): Promise<IpcResult<NceDossierView>>;
-  recordNcePatientImpact(input: { data: NceWriteBase & { impact: { outcome: string; description: string; resultCount?: number | null; reference?: string; notified?: string; correctsDecisionId?: string; correctionReason?: string; reviewBasis?: string } } }): Promise<IpcResult<NceDossierView>>;
-  releaseNce(input: { data: NceWriteBase & { release: { reason: string; rerun?: NceRunKeyView | null; lotChangeNote?: string; notApplicable?: boolean; confirmEvidence?: string; confirmCut?: string; cutReason?: string; confirmInstrument?: string } } }): Promise<IpcResult<NceDossierView>>;
+  recordNcePatientImpact(input: { data: NceWriteBase & { impact: { outcome: string; description: string; resultCount?: number | null; reference?: string; notified?: string; correctsDecisionId?: string; correctionReason?: string; reviewBasis?: string; heldHandling?: string; reviewedCount?: number | null } } }): Promise<IpcResult<NceDossierView>>;
+  releaseNce(input: { data: NceWriteBase & { release: { reason: string; rerun?: NceRunKeyView | null; lotChangeNote?: string; notApplicable?: boolean; confirmEvidence?: string; confirmCut?: string; cutReason?: string; missingLevelReason?: string; confirmInstrument?: string; confirmNewLotId?: string } } }): Promise<IpcResult<NceDossierView>>;
   reviewNceEffectiveness(input: { data: NceWriteBase & { review: { result: string; reviewedAt: string; evidence: string; residualSeverity?: number; residualProbability?: number; residualLevel?: string; residualBasis?: string; eqaDateBasis?: string; qcReason?: string; qcFindings?: NceCapaFinding[] } } }): Promise<IpcResult<NceDossierView>>;
   submitNce(input: { data: NceWriteBase }): Promise<IpcResult<NceDossierView>>;
   approveNce(input: { data: NceWriteBase & { note?: string } }): Promise<IpcResult<NceDossierView>>;

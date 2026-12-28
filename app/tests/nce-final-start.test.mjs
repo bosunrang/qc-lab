@@ -52,7 +52,7 @@ test('01: xóa dấu giữ chỗ hoặc xóa hai dòng trả lời không làm m
   assert.ok(d.missing.some(item => item.code === 'containment-blank'));
   d = recordTechnicalAssessment(n, actor, d);
   d = must(attempt('recordNcePatientImpact', d, { impact: { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả trong khoảng', resultCount: 0 } }));
-  const release = { rerun: run(2), reason: 'Đã kiểm tra đầy đủ chứng từ' };
+  const release = { rerun: run(2), reason: 'Đã kiểm tra đầy đủ chứng từ', missingLevelReason: 'SOP thử cho phép xác minh riêng mức bị loại' };
   assert.equal(attempt('releaseNce', d, { release }).error.code, 'gate');
   d = patch(d, { containmentNote: template.replace('[cần ghi]', '08:15').replace('[cần ghi]', 'Trưởng ca') });
   assert.equal(must(attempt('releaseNce', d, { release })).record.status, 'released');

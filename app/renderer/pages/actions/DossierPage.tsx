@@ -256,7 +256,7 @@ export function DossierPage({ id, onBack }: { id: string; onBack: () => void }) 
           <div className="nce-stage" hidden={!showAll && activeStage !== 'check'}><QuickCheckSection onChecks={setDraftChecks} {...props} onContinue={eqaLinked ? undefined : onContinue} />{eqaLinked && <InvestigationSection {...props} onContinue={missing.some(item => item.code.startsWith('check-')) ? undefined : onContinue} />}</div>
           {!eqaLinked && <div className="nce-stage" hidden={!showAll && activeStage !== 'technical'}><TechnicalAssessmentSection {...props} onContinue={onContinue} /></div>}
           <div className="nce-stage" hidden={!showAll && activeStage !== 'impact'}><PatientImpactSection {...props} onContinue={onContinue} /></div>
-          <div className="nce-stage" hidden={!showAll && activeStage !== 'release'}><ReleaseSection onReady={setReady} {...props} /></div>
+          <div className="nce-stage" hidden={!showAll && activeStage !== 'release'}><ReleaseSection onReady={setReady} onMissing={openIssue} {...props} /></div>
           <div className="nce-stage" hidden={!showAll && activeStage !== 'capa'}><CapaWorkflow {...props} showAll={showAll} /></div>
           <div className="nce-stage" hidden={!showAll && activeStage !== 'review'}>
             <ReviewSection {...props} dossier={{ ...dossier, missing }} onViewEvidence={!showAll ? () => setShowAll(true) : undefined} onMissing={openIssue} />

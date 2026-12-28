@@ -117,7 +117,7 @@ test('N03: chỉ gắn lần hỏng bổ sung trước mốc khôi phục và bu
   d = write('attachNceRun', d, { run: run(3) });
   for (const code of ['tier-capa-required', 'technical-late', 'patient-late']) assert.ok(d.missing.some(m => m.code === code));
   d = write('recordNceTechnicalAssessment', d, { assessment: validTechnicalAssessment });
-  d = write('recordNcePatientImpact', d, { impact: { outcome: 'not_reported', description: 'Kiểm lại toàn bộ kết quả đã giữ', resultCount: 1 } });
+  d = write('recordNcePatientImpact', d, { impact: { outcome: 'not_reported', description: 'Kiểm lại toàn bộ kết quả đã giữ', resultCount: 1, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } });
   assert.ok(!d.missing.some(m => m.code.startsWith('recheck-') || m.code.endsWith('-late')));
   assert.deepEqual(db.prepare('SELECT date FROM nce_cuts').all().map(r => r.date), [run(4).date]);
 });

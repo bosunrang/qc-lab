@@ -29,7 +29,7 @@ import {
 } from '../domain/nce/permissions';
 import { iqcContainmentMissing, nceApproveMissing, nceEffectivenessMissing, nceNextStep, nceReleaseMissing, nceSubmitMissing, validateNceCreate, validateNceReleaseInput } from '../domain/nce/gates';
 import { checkNceRerun, nceRejectedRunMembers, nceRerunChanges, nceRunMembers, nceSignedLevels, nceTriggerMissing, type NceRerunResult } from '../domain/nce/rerun';
-import { verificationGroup } from '../domain/nce/technical-prefill';
+import { canReviewNewLot, newLotContext, verificationGroup } from '../domain/nce/technical-prefill';
 import { checkInstrument, instrumentScope } from '../db/nce-instrument';
 import { ncePatientImpactCoverage, ncePatientImpactCoverageMissing, nceSuspectWindow, validateNcePatientImpact, type NceSuspectWindow } from '../domain/nce/patient-impact';
 import { validateNceTechnicalAssessment, validateTechnicalDraft } from '../domain/nce/technical-assessment';
@@ -122,10 +122,14 @@ export function createNceHandlers(db: Db) {
     remindStaleReview(loaded.row, dossier, isoLocalDate());
     // Kiểm ở máy chính cả khi nộp và duyệt. Thay đổi điểm QC không tăng
     // phiên bản của hồ sơ NCE nên không thể chỉ so row_version.
-    if (dossier.source === 'iqc' && latest?.metricMode === 'calculated' && !latest.independentMetrics) {
+    if (dossier.source === 'iqc' && latest && (latest.metricMode === 'new_lot' || (latest.metricMode === 'calculated' && !latest.independentMetrics))) {
       const window = suspectOf(dossier);
       const current = window && technicalPrefillOf(dossier, window.onset);
+      // Bản cũ có thể đã tự điền Bias từ một điểm. Giữ bản ký và chỉ yêu cầu
+      // đối chiếu ở hồ sơ còn xử lý khi chưa có căn cứ nhập riêng.
+      dossier.technicalBiasUnverified = latest.metricMode === 'calculated' && current?.stableBias == null && (latest.biasSource?.trim().length ?? 0) < 5;
       dossier.technicalBasisChanged = !latest.evidenceKey || latest.evidenceKey !== current?.evidenceKey
+        || (latest.metricMode === 'new_lot' && (!canReviewNewLot(current) || latest.newLotContext !== newLotContext(current)))
         || (latest.dispersionMode === 'verification' && (!latest.verificationKey ||
           latest.verificationKey !== verificationGroup(current, latest.verificationFrom, latest.verificationTo)?.verificationKey));
     }
@@ -799,7 +803,9 @@ export function createNceHandlers(db: Db) {
       prefill, errorClass: loaded.row.error_class,
     });
     if (!assessment.ok) return fail(assessment.code, assessment.message);
-    const suspend = assessment.data.controlStatus !== 'controlled' ? transitionTo(loaded, 'suspend') : null;
+    // Quyết định cho chạy lại không thể xác nhận trước một bản SOP thay thế mới.
+    const reviewAgain = assessment.data.metricMode === 'new_lot' || loaded.dossier.technicalAssessments.at(-1)?.metricMode === 'new_lot';
+    const suspend = assessment.data.controlStatus !== 'controlled' || reviewAgain ? transitionTo(loaded, 'suspend') : null;
     const prior = loaded.dossier.release?.rerun;
     const latest = suspend && loaded.dossier.testId ? nceLatestRun(db, loaded.dossier.testId) : null;
     const after = latest && (!prior || compareRun(latest, prior) > 0) ? latest : prior;
@@ -821,7 +827,7 @@ export function createNceHandlers(db: Db) {
     const { loaded, version } = opened;
     const allowed = canReleaseNce(actorLike(w.actor));
     if (!allowed.ok) return fail('forbidden-patient-impact', 'Quyết định ảnh hưởng kết quả bệnh nhân cần người có thẩm quyền (quyền nce.release).');
-    const impact = validateNcePatientImpact(data.impact, loaded.dossier.source, loaded.dossier);
+    const impact = validateNcePatientImpact(data.impact, loaded.dossier.source, loaded.dossier, true);
     if (!impact.ok) return fail(impact.code, impact.message);
     const correction = validateImpactCorrection(objectInput(data.impact), loaded.dossier.patientImpacts);
     if (!correction.ok) return fail(correction.code, correction.message);
@@ -910,6 +916,11 @@ export function createNceHandlers(db: Db) {
     if (release.data.rerun && !dossier.testId) return fail('no-test', 'Hồ sơ không gắn xét nghiệm nên không dùng lần chạy QC xác minh.');
     const candidate = release.data.rerun ? checkCandidate(dossier, release.data.rerun, release.data.lotChangeNote) : null;
     const missing = nceReleaseMissing(dossier, candidate?.result ?? null, suspectOf(dossier, release.data.rerun));
+    const technical = dossier.technicalAssessments.at(-1);
+    const newLot = dossier.source === 'iqc' && technical?.metricMode === 'new_lot' ? technical : null;
+    if (newLot && (!newLot.decisionId || request.confirmNewLotId !== newLot.decisionId)) {
+      missing.push({ code: 'new-lot-confirm', message: 'Đối chiếu và xác nhận đã đạt tiêu chí thay thế theo SOP của lô QC mới.' });
+    }
     const equipment = checkInstrument(db, loaded);
     if (equipment) {
       missing.push(...equipment.missing);
@@ -932,6 +943,10 @@ export function createNceHandlers(db: Db) {
       }
     }
     if (request.confirmCut !== candidate?.cutFingerprint) return fail('stale', 'Cần đối chiếu lại các vi phạm IQC thay đổi khi bắt đầu chuỗi mới.');
+    // Thiếu mức so với cấu hình hiện tại vẫn được phép, nhưng phải có căn cứ.
+    const missingLevels = !!candidate?.warnings.some(w => w.code === 'rerun-operational-levels');
+    const missingLevelReason = missingLevels && typeof request.missingLevelReason === 'string' ? request.missingLevelReason.trim().slice(0, 2000) : '';
+    if (missingLevels && missingLevelReason.length < 10) return fail('missing-level-reason', 'Ghi căn cứ theo SOP khi lần chạy lại thiếu mức QC đang vận hành (ít nhất 10 ký tự).');
     const reviewCut = dossier.source === 'iqc' && !!candidate?.effects.length;
     const cutReason = reviewCut && typeof request.cutReason === 'string' ? request.cutReason.trim().slice(0, 2000) : '';
     if (reviewCut && cutReason.length < 10) return fail('cut-reason', 'Ghi căn cứ xử lý các lần QC thay đổi kết luận (ít nhất 10 ký tự).');
@@ -942,7 +957,9 @@ export function createNceHandlers(db: Db) {
       (_tx, now) => {
         if (candidate) insertNceRun(db, loaded.row.id, 'rerun', candidate.snapshot, w.actor, now);
         insertNceDecision(db, loaded.row.id, 'release', { ...release.data, ...(equipment && { instrumentEvidence: equipment.snapshots }),
-          lotChangedLevels: candidate?.result.lotChangedLevels ?? [], verificationWarnings: candidate?.warnings ?? [], cutEffects, cutReason }, w.actor, now);
+          ...(newLot && { confirmNewLotId: newLot.decisionId, newLotSop: newLot.newLotSop }),
+          lotChangedLevels: candidate?.result.lotChangedLevels ?? [], verificationWarnings: candidate?.warnings ?? [], cutEffects, cutReason,
+          ...(missingLevelReason && { missingLevelReason }) }, w.actor, now);
         // Mốc bắt đầu lại chuỗi có hiệu lực ngay khi cho chạy lại (D-03).
         if (rerun && dossier.testId) db.prepare('INSERT INTO nce_cuts(id,nce_record_id,test_id,date,run_id) VALUES (?,?,?,?,?)').run(uid(), loaded.row.id, dossier.testId, rerun.date, rerun.runId);
       },

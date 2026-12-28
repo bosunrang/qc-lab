@@ -59,7 +59,7 @@ function setup(t) {
 test('11 · Ghi quyết định mới không làm mất yêu cầu CAPA, chỉ đính chính đúng bản nhập nhầm có lý do', t => {
   const { basic, write, attempt, close } = setup(t);
   const key = 'recordNcePatientImpact';
-  const affected = { outcome: 'reported_corrected', description: 'Đã đối chiếu và sửa báo cáo', resultCount: 3, reference: 'BC-1', notified: 'Đã báo cho khoa lúc 10 giờ' };
+  const affected = { outcome: 'reported_corrected', description: 'Đã đối chiếu và sửa báo cáo', resultCount: 3, reviewedCount: 12, reference: 'BC-1', notified: 'Đã báo cho khoa lúc 10 giờ' };
   const held = { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 0 };
   let d = write(key, basic(), { impact: affected });
   const original = d.decisions.at(-1);

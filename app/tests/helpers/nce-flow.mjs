@@ -73,10 +73,11 @@ export function releaseWith(nce, actor, dossier, rerun, extra = {}) {
   } } }, actor), 'kiểm tra nhanh trước release');
   if (dossier.record.source === 'iqc') dossier = recordTechnicalAssessment(nce, actor, dossier);
   const impact = must(nce.recordNcePatientImpact({ data: { id: dossier.record.id, expectedVersion: dossier.record.row_version, impact: {
-    outcome: 'not_reported', description: 'Đã giữ kết quả trong khoảng nghi ngờ', resultCount: 12,
+    outcome: 'not_reported', description: 'Đã giữ kết quả trong khoảng nghi ngờ', resultCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt',
   } } }, actor), 'ảnh hưởng bệnh nhân');
   return must(nce.releaseNce({ data: { id: impact.record.id, expectedVersion: impact.record.row_version, release: {
-    reason: 'QC chạy lại đạt, cho hoạt động trở lại', rerun, ...extra,
+    // Nhiều ca chỉ dựng một mức. Main bỏ qua căn cứ này khi đã đủ mức.
+    reason: 'QC chạy lại đạt, cho hoạt động trở lại', rerun, missingLevelReason: 'SOP thử cho phép xác minh riêng mức bị loại', ...extra,
   } } }, actor), 'cho chạy lại');
 }
 

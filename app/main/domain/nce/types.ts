@@ -47,7 +47,7 @@ export type NceCheckStatus = typeof NCE_CHECK_STATUSES[number];
 export const NCE_TECHNICAL_ERROR_NATURES = ['systematic', 'random', 'mixed', 'undetermined'] as const;
 export type NceTechnicalErrorNature = typeof NCE_TECHNICAL_ERROR_NATURES[number];
 
-export const NCE_TECHNICAL_METRIC_MODES = ['calculated', 'not_applicable'] as const;
+export const NCE_TECHNICAL_METRIC_MODES = ['calculated', 'new_lot', 'not_applicable'] as const;
 export type NceTechnicalMetricMode = typeof NCE_TECHNICAL_METRIC_MODES[number];
 
 export const NCE_MEAN_RESET_DECISIONS = ['not_applicable', 'not_allowed', 'eligible'] as const;
@@ -106,6 +106,10 @@ export interface NcePatientImpactCoverage {
 }
 
 export interface NcePatientImpact {
+  /** Hướng xử lý mẫu và kết quả đang giữ khi chưa trả kết quả. */
+  heldHandling?: string;
+  /** Tổng số kết quả đã rà soát khi có sửa báo cáo; `resultCount` là số bị ảnh hưởng. */
+  reviewedCount?: number;
   reviewBasis?: string;
   reviewedSignal?: string;
   acceptedBeforeTrigger?: readonly NceRunKey[];
@@ -123,9 +127,17 @@ export interface NcePatientImpact {
  * dùng cùng đơn vị; kết quả so ngưỡng chỉ là tín hiệu kỹ thuật, không tự thay
  * quyết định ảnh hưởng lâm sàng của người có thẩm quyền. */
 export interface NceTechnicalAssessment {
+  decisionId?: string;
+  newLotContext?: string;
+  newLotSop?: string;
+  newLotCriteria?: string;
+  newLotEvidence?: string;
   controlStatus?: 'controlled' | 'uncontrolled' | 'insufficient';
   classificationReason?: string;
   biasSource?: string;
+  /** Chỉ ghi cho Bias nền do máy chính tính từ đủ điểm QC trước sự cố. */
+  stableBiasCount?: number;
+  incidentBiasCount?: number;
   evidenceKey?: string;
   evidencePointIds?: readonly string[];
   independentMetrics?: boolean;
@@ -166,6 +178,7 @@ export interface NceTechnicalAssessment {
 }
 
 export interface NceRelease {
+  confirmNewLotId?: string;
   notApplicable: boolean; reason: string; rerun: NceRunKey | null; lotChangeNote: string;
   decidedAt: string; actorUserId: string;
 }
@@ -217,6 +230,7 @@ export interface NceDossier {
   technicalAssessments: readonly NceTechnicalAssessment[];
   technicalDraftPending?: boolean;
   technicalBasisChanged?: boolean;
+  technicalBiasUnverified?: boolean;
   release: NceRelease | null;
   effectivenessReviews: readonly NceEffectivenessReview[];
   /** Có hồ sơ cùng xét nghiệm, cùng loại sai số trong cửa sổ tái diễn (tính ở `tier.ts`). */

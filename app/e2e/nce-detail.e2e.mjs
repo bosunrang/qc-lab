@@ -92,6 +92,7 @@ test('NCE: hướng dẫn nguồn khác, chặn quyết định khi còn nháp �
     }, await todayIn(page));
     const { stage, active, button } = await openDossier(page);
     await stage(/Cho hoạt động trở lại/);
+    await active.getByRole('button', { name: 'Phạm vi quyết định' }).click();
     assert.match(await active.innerText(), /Xem xét phạm vi sự cố/);
     assert.doesNotMatch(await active.innerText(), /đủ các mức theo SOP/);
     await active.getByRole('checkbox').check();

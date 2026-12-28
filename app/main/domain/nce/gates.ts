@@ -102,7 +102,7 @@ export function iqcContainmentMissing(dossier: Pick<NceDossier, 'holdResults' | 
  * bao phủ đúng khoảng đó (`undefined` chỉ dùng trong test thuần không có dữ
  * liệu QC). Không đòi hành động khắc phục đã xong (D-02, sửa R-01). */
 export function nceReleaseMissing(
-  dossier: Pick<NceDossier, 'status' | 'source' | 'patientImpacts' | 'technicalAssessments' | 'technicalDraftPending' | 'technicalBasisChanged' | 'runs' | 'holdResults' | 'containmentNote' | 'checklist' | 'eqaLinked' | 'causeCategory' | 'causeStatus' | 'lateEvidenceCount'>,
+  dossier: Pick<NceDossier, 'status' | 'source' | 'patientImpacts' | 'technicalAssessments' | 'technicalDraftPending' | 'technicalBasisChanged' | 'technicalBiasUnverified' | 'runs' | 'holdResults' | 'containmentNote' | 'checklist' | 'eqaLinked' | 'causeCategory' | 'causeStatus' | 'lateEvidenceCount'>,
   rerun: NceRerunResult | null,
   suspect?: NceSuspectWindow | null,
 ): NceMissing[] {
@@ -149,6 +149,10 @@ export function nceContentMissing(dossier: NceDossier, suspect?: NceSuspectWindo
   if (!dossier.ownerUserId) add('owner', 'Chưa có người phụ trách.');
   if (!cleanDate(dossier.dueDate)) add('due-date', 'Chưa có hạn hoàn thành hợp lệ.');
   if (!dossier.release) add('release', 'Chưa có quyết định cho phép hoạt động trở lại.');
+  const technical = dossier.technicalAssessments.at(-1);
+  if (technical?.metricMode === 'new_lot' && (!technical.decisionId || dossier.release?.confirmNewLotId !== technical.decisionId)) {
+    add('technical-new-lot-confirm', 'Cần xác nhận lại tiêu chí SOP cho đúng bản đánh giá lô QC mới.');
+  }
   if (!nceRiskScore(dossier.riskSeverity, dossier.riskProbability) || !dossier.riskLevel) add('risk', 'Chưa đánh giá nguy cơ ban đầu (mức độ, khả năng xảy ra, phân loại).');
   else if (textLength(dossier.riskBasis) < 5) add('risk-basis', 'Ghi căn cứ phân loại nguy cơ theo SOP.');
   const riskMismatch = riskClassificationProblem(dossier.riskMatrix, dossier.riskSeverity, dossier.riskProbability, dossier.riskLevel);

@@ -38,7 +38,7 @@ function setup(t) {
     d = recordTechnicalAssessment(n, actor, d);
     return write('recordNcePatientImpact', d, { impact: { outcome: 'not_reported', description: 'Đã giữ kết quả trong khoảng nghi ngờ', resultCount: 0 } });
   };
-  const release = (d, day, extra = {}) => attempt('releaseNce', d, { release: { reason: 'Đã khắc phục và đối chiếu nhật ký', rerun: run(day), ...extra } });
+  const release = (d, day, extra = {}) => attempt('releaseNce', d, { release: { reason: 'Đã khắc phục và đối chiếu nhật ký', rerun: run(day), missingLevelReason: 'SOP thử cho phép xác minh riêng mức bị loại', ...extra } });
   const preview = (d, day) => must(n.previewNceRelease({ data: { ...ref(d), rerun: run(day) } }), 'Xem trước');
   const close = d => write('approveNce', write('submitNce', write('updateNce', d, { patch: low })), {}, reviewer);
   const cuts = () => db.prepare('SELECT date FROM nce_cuts ORDER BY date').all().map(p => p.date);

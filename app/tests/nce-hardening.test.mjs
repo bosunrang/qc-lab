@@ -130,7 +130,7 @@ test('NCE-R05: rerun đạt và ảnh hưởng đã ghi nhưng checklist chưa �
     occurredNote: '08:00 phát hiện, 08:15 dừng trả kết quả, 09:00 xử lý xong',
   } } }, admin), 'ghi kiểm soát ban đầu');
   view = recordTechnicalAssessment(nce, admin, view);
-  view = must(nce.recordNcePatientImpact({ data: { ...ref(view), impact: { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 12 } } }, admin), 'ảnh hưởng');
+  view = must(nce.recordNcePatientImpact({ data: { ...ref(view), impact: { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } } }, admin), 'ảnh hưởng');
   const release = () => nce.releaseNce({ data: { ...ref(view), release: { rerun, reason: 'QC xác minh sau xử lý đạt' } } }, admin);
   assert.equal(release().error.code, 'gate');
   assert.match(release().error.message, /checklist/);
@@ -190,7 +190,7 @@ test('NCE-H04: kỳ khoá tại hoặc sau rerun chặn ghi mốc cắt, không 
       occurredNote: '08:00 phát hiện, 08:15 dừng trả kết quả, 09:00 xử lý xong',
     } } }, admin), 'kiểm tra nhanh');
     view = recordTechnicalAssessment(nce, admin, view);
-    view = must(nce.recordNcePatientImpact({ data: { ...ref(view), impact: { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 12 } } }, admin), 'ảnh hưởng');
+    view = must(nce.recordNcePatientImpact({ data: { ...ref(view), impact: { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } } }, admin), 'ảnh hưởng');
     db.prepare('INSERT INTO period_locks(id,ym) VALUES (?,?)').run(month, month);
     const auditBefore = db.prepare('SELECT COUNT(*) n FROM activity').get().n;
     const result = nce.releaseNce({ data: { ...ref(view), release: { rerun, reason: 'QC xác minh sau xử lý đạt' } } }, admin);
@@ -267,6 +267,29 @@ test('NCE-H10: cảnh báo mức vận hành thiếu không bị trình bày nh�
   assert.equal(checkNceRerun({ testId: 'T1', trigger: null, repeatRejects: [], candidate: { testId: 'T1', ...rerun, points: [] }, lotChangeNote: '', requiredLevels: [1, 2] }).ok, false);
 });
 
+test('NCE-H10b: chạy lại thiếu mức đang vận hành phải ghi căn cứ, đủ mức thì không lưu căn cứ thừa', () => {
+  const missingLevelReason = 'SOP 12 mục 4 cho phép xác minh riêng mức bị loại';
+  const run = partial => {
+    const { db, nce, create } = fixture();
+    if (partial) db.prepare('DELETE FROM qc_points WHERE date IN (?,?) AND level=2').run(trigger.date, rerun.date);
+    let view = must(nce.updateNce({ data: { ...ref(create()), patch: {
+      checklist: Object.fromEntries(checklistKeys('iqc').map((key) => [key, { status: 'ok', note: '' }])),
+      containmentNote: 'Đã giữ kết quả trong khoảng nghi ngờ và báo phụ trách ca',
+    } } }, admin), 'kiểm tra nhanh');
+    view = recordTechnicalAssessment(nce, admin, view);
+    view = must(nce.recordNcePatientImpact({ data: { ...ref(view), impact: { outcome: 'not_reported', description: 'Chưa có kết quả nào', resultCount: 0 } } }, admin), 'ảnh hưởng');
+    return (extra) => nce.releaseNce({ data: { ...ref(view), release: { rerun, reason: 'QC xác minh sau xử lý đạt', ...extra } } }, admin);
+  };
+  const partial = run(true);
+  assert.equal(partial({}).error.code, 'missing-level-reason');
+  assert.equal(partial({ missingLevelReason: 'ngắn' }).error.code, 'missing-level-reason');
+  const released = must(partial({ missingLevelReason }), 'thiếu mức có căn cứ');
+  assert.equal(JSON.parse(released.decisions.at(-1).payload_json).missingLevelReason, missingLevelReason);
+  assert.ok(nceHistory(released).some((item) => item.detail.includes(missingLevelReason)));
+  const full = must(run(false)({ missingLevelReason }), 'đủ mức');
+  assert.equal(JSON.parse(full.decisions.at(-1).payload_json).missingLevelReason, undefined);
+});
+
 test('NCE-H11: quyết định ảnh hưởng ghi trước lần rerun muộn hơn thì chặn release', () => {
   const { nce, create, addRun } = fixture();
   let view = create();
@@ -276,7 +299,7 @@ test('NCE-H11: quyết định ảnh hưởng ghi trước lần rerun muộn h�
     occurredNote: '08:00 phát hiện, 08:15 dừng trả kết quả, 09:00 xử lý xong',
   } } }, admin), 'kiểm tra nhanh');
   view = recordTechnicalAssessment(nce, admin, view);
-  const impact = { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 12 };
+  const impact = { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' };
   view = must(nce.recordNcePatientImpact({ data: { ...ref(view), impact } }, admin), 'ảnh hưởng tới lần 09-03');
   addRun('2026-09-04', 0, 0);
   const later = { date: '2026-09-04', runId: '1' };
