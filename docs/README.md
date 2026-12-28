@@ -4,6 +4,7 @@
 
 | Công việc | Tài liệu |
 | --- | --- |
+| Sử dụng toàn bộ ứng dụng | [Quy trình từ đầu đến cuối, theo từng thẻ, kèm công thức](<Vận hành/Quy trình sử dụng QC Lab.md>) · [Bản PDF có hình](<Vận hành/Quy trình sử dụng QC Lab.pdf>) |
 | Quản lý kho | [Nhập xuất, tồn theo lô, kiểm kê và sao lưu](<Vận hành/Kho vật tư và hoá chất.md>) |
 | Kết nối LIS | [Hướng dẫn vận hành Gateway](<Vận hành/LIS Gateway - Hướng dẫn vận hành.md>) · [Phiếu thông tin gửi nhà cung cấp LIS (Word)](<Vận hành/LIS Gateway - Thông tin kết nối.docx>) |
 | Quản lý phiên bản | [Cấp phép, đóng gói và phát hành bản cập nhật](<Vận hành/Cấp phép và phát hành.md>) |

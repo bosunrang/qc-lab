@@ -1,0 +1,862 @@
+# Quy trình sử dụng QC Lab
+
+Tài liệu hướng dẫn dùng QC Lab 1.2.0 từ lúc cài đặt tới khi khoá kỳ báo cáo, theo thứ tự công việc và theo từng thẻ. Công thức nằm ngay trong thẻ dùng nó, kèm ví dụ số. Bảng tra công thức gộp ở [Phụ lục A](#phụ-lục-a-bảng-tra-công-thức).
+
+Các ngưỡng trong tài liệu là **mặc định của phần mềm**, không phải yêu cầu của ISO 15189 hay CLSI. Phòng xét nghiệm (PXN) quyết định giá trị áp dụng trong SOP của mình.
+
+## Mục lục
+
+- [1. Toàn cảnh](#1-toàn-cảnh)
+- [2. Chuẩn bị ban đầu](#2-chuẩn-bị-ban-đầu)
+- [3. Lịch công việc định kỳ](#3-lịch-công-việc-định-kỳ)
+- [4. Tổng quan](#4-tổng-quan)
+- [5. Nhập QC & Biểu đồ](#5-nhập-qc--biểu-đồ)
+- [6. Phân tích Westgard](#6-phân-tích-westgard)
+- [7. Six Sigma & Sai số](#7-six-sigma--sai-số)
+- [8. Kho vật tư & hoá chất](#8-kho-vật-tư--hoá-chất)
+- [9. So sánh hoá chất](#9-so-sánh-hoá-chất)
+- [10. Phân tích ngoại kiểm](#10-phân-tích-ngoại-kiểm)
+- [11. Khắc phục sự cố](#11-khắc-phục-sự-cố)
+- [12. Báo cáo & Biểu mẫu](#12-báo-cáo--biểu-mẫu)
+- [13. Cấu hình chung](#13-cấu-hình-chung)
+- [14. Người dùng](#14-người-dùng)
+- [15. Nhật ký hoạt động](#15-nhật-ký-hoạt-động)
+- [16. Cài đặt & Kết nối](#16-cài-đặt--kết-nối)
+- [17. Tình huống thường gặp](#17-tình-huống-thường-gặp)
+- [Phụ lục A. Bảng tra công thức](#phụ-lục-a-bảng-tra-công-thức)
+- [Phụ lục B. Ngưỡng mặc định](#phụ-lục-b-ngưỡng-mặc-định)
+
+---
+
+## 1. Toàn cảnh
+
+### 1.1. Luồng công việc chính
+
+1. **Cấu hình chung**: khai máy, TEa, xét nghiệm, Panel, lô QC và Mean/SD.
+2. **Nhập QC & Biểu đồ**: nhập kết quả nội kiểm hằng ngày. App tính Z và xét luật Westgard ngay khi lưu.
+3. Lần chạy **đạt**: tiếp tục làm việc. Lần chạy **bị loại**: giữ kết quả bệnh nhân, sang **Khắc phục sự cố** lập hồ sơ NCE.
+4. **Phân tích ngoại kiểm**: nhập báo cáo của trung tâm, xem xét, lập hồ sơ khi không đạt. Bias ngoại kiểm được dùng cho Six Sigma.
+5. **Six Sigma & Sai số**: ghép TEa, Bias và CV để đánh giá phương pháp và chọn thiết kế QC.
+6. **Báo cáo & Biểu mẫu**: in báo cáo, ký biên bản tháng, khoá kỳ.
+
+### 1.2. Vai trò và quyền
+
+| Vai trò | Thẻ được dùng | Được ghi dữ liệu |
+| --- | --- | --- |
+| **Quản trị** | Cả 13 thẻ | Có, gồm cấu hình và quản trị |
+| **KTV** | 9 thẻ từ Tổng quan tới Báo cáo & Biểu mẫu | Có, trong phạm vi nghiệp vụ |
+| **Chỉ xem** | Như KTV, trừ Khắc phục sự cố | Không |
+
+Quản trị viên có thể thu hẹp thẻ của từng tài khoản, nhưng không mở rộng quá vai trò. Ba quyền nghiệp vụ được cấp riêng cho KTV. Quản trị viên luôn có đủ cả ba.
+
+| Quyền nghiệp vụ | Cho phép |
+| --- | --- |
+| **Cấu hình tiêu chí QC** | Lập dải Mean/SD ở Nhập QC, đặt TEa ở Six Sigma, ký biên bản tháng |
+| **Cho phép hoạt động trở lại sau sự cố** | Ghi quyết định ảnh hưởng bệnh nhân và cho hoạt động trở lại |
+| **Duyệt đóng hồ sơ NCE** | Duyệt hoặc trả lại hồ sơ, ký xem xét ngoại kiểm |
+
+### 1.3. Máy chính và máy trạm
+
+- **Máy chính** cài QC Lab và giữ toàn bộ dữ liệu. Máy này phải mở thì máy trạm mới dùng được.
+- **Máy trạm** mở app bằng Edge hoặc Chrome qua mạng nội bộ. Máy trạm nhập QC, xử lý NCE, Sigma, ngoại kiểm, so sánh hoá chất và ghi kho.
+- **Chỉ làm được trên máy chính**, kể cả khi đăng nhập bằng tài khoản quản trị: tài khoản, danh mục, lô, Mean/SD ở Cấu hình chung, bảng TEa, cấu hình luật Westgard, ký biên bản tháng, khoá kỳ, nhật ký, sao lưu và cài đặt.
+
+### 1.4. Thuật ngữ
+
+| Từ | Nghĩa trong app |
+| --- | --- |
+| Lần chạy | Các mức QC được chạy cùng một đợt. App kết luận theo cả lần chạy |
+| Mean/SD mục tiêu | Giá trị đang dùng để tính Z, chốt vào từng điểm lúc nhập |
+| Dải NSX, dải PXN | Mean/SD theo nhà sản xuất, Mean/SD do PXN tự lập |
+| TEa | Tổng sai số cho phép, tính theo % |
+| NCE | Hồ sơ sự không phù hợp |
+| CAPA | Điều tra nguyên nhân, khắc phục và đánh giá hiệu lực |
+
+---
+
+## 2. Chuẩn bị ban đầu
+
+Làm một lần khi bắt đầu dùng, theo đúng thứ tự vì bước sau cần dữ liệu của bước trước.
+
+| Bước | Việc | Nơi thực hiện |
+| --- | --- | --- |
+| 1 | Gửi **Mã máy** cho bên cấp phần mềm, dán **Mã kích hoạt**, bấm **Kích hoạt phần mềm** | Màn hình kích hoạt |
+| 2 | Tạo tài khoản quản trị đầu tiên (mật khẩu từ 8 ký tự) | **Thiết lập ban đầu** |
+| 3 | Nhập tên đơn vị, khoa, địa chỉ, logo | Cài đặt & Kết nối |
+| 4 | Đặt lịch sao lưu tự động, chọn thư mục ở ổ khác hoặc máy khác | Cài đặt & Kết nối |
+| 5 | Đặt hạn xử lý NCE, thời gian theo dõi tái diễn, ma trận nguy cơ theo SOP | Cài đặt & Kết nối |
+| 6 | Tạo tài khoản cho nhân viên, cấp quyền nghiệp vụ | Người dùng |
+| 7 | Thêm máy xét nghiệm | Cấu hình chung |
+| 8 | Lập hồ sơ TEa của PXN | Cấu hình chung → Bảng TEa tham chiếu |
+| 9 | Thêm xét nghiệm, chọn nguồn TEa, gán máy | Cấu hình chung → Danh mục xét nghiệm |
+| 10 | Tạo Panel QC cho từng máy | Cấu hình chung → Panel QC |
+| 11 | Thêm lô QC từng mức, tạo nhóm lô | Cấu hình chung → Lô & Nhóm QC |
+| 12 | Nhập Mean/SD từng mức | Cấu hình chung → Mean/SD |
+| 13 | Kết nối máy trạm (mục 2.1) | Khay hệ thống của máy chính |
+| 14 | Nhập thử, đối chiếu với cách làm cũ. Dùng **Xoá sạch dữ liệu** nếu cần làm lại | Cài đặt & Kết nối |
+| 15 | Khi bắt đầu dùng thật, bấm **Bật chế độ vận hành** | Cài đặt & Kết nối |
+
+> **Bật chế độ vận hành không thể đảo ngược.** Từ lúc đó app khoá vĩnh viễn chức năng xoá sạch dữ liệu. Phục hồi bản sao lưu cũng không tắt được chế độ này.
+
+Trước khi dùng thật, nên chạy bộ ca thẩm định và lưu biên bản. Xem [Thẩm định tính toán](../VALIDATION.md).
+
+### 2.1. Kết nối máy trạm
+
+1. Trên máy chính, bấm chuột phải biểu tượng QC Lab ở khay hệ thống → **Địa chỉ cho máy nhân viên…**.
+2. Lần đầu trên mỗi máy trạm, mở địa chỉ đó bằng `http://`. Trang hướng dẫn cho tải và cài chứng chỉ gốc.
+3. Khi Windows hỏi xác nhận, so **Thumbprint** với dấu vân tay hiện trên máy chính. Chỉ cài khi trùng.
+4. Từ lần sau mở bằng `https://`.
+
+Cổng mặc định là 3200. Chỉ dùng trong mạng nội bộ, không mở cổng này ra Internet. Nên bật **Khởi động cùng Windows** ở khay hệ thống của máy chính.
+
+### 2.2. Đăng nhập hằng ngày
+
+- Tài khoản mới hoặc vừa được đặt lại mật khẩu phải đổi mật khẩu ở lần đăng nhập đầu.
+- Nhập sai mật khẩu 5 lần khi đăng nhập từ máy trạm, hoặc khi app hỏi lại mật khẩu, thì phải chờ 15 phút.
+- Phiên không thao tác 15 phút (mặc định) sẽ tự khoá. Nhập lại mật khẩu để tiếp tục, nội dung đang gõ vẫn còn.
+- Một số thao tác quan trọng yêu cầu nhập lại mật khẩu dù đang đăng nhập.
+
+---
+
+## 3. Lịch công việc định kỳ
+
+### Mỗi ngày
+
+1. Mở **Tổng quan**, xem **Công việc trong ca**.
+2. Chạy QC đủ các mức, nhập ở **Nhập QC & Biểu đồ** trước khi trả kết quả bệnh nhân.
+3. Lần chạy đạt: tiếp tục làm việc. Có cảnh báo 1-2s: xem lại biểu đồ, chưa cần lập hồ sơ.
+4. Lần chạy bị loại: làm theo [mục 5.4](#54-khi-lần-chạy-bị-loại).
+5. Ghi phiếu nhập, xuất kho trong ngày.
+
+### Mỗi tuần
+
+1. Xem biểu đồ Levey-Jennings và **Xu hướng CUSUM** của từng xét nghiệm.
+2. Mở **Khắc phục sự cố**, xử lý hồ sơ và hành động quá hạn.
+3. Xem lịch ngoại kiểm sắp tới hạn nộp.
+4. Xem lô sắp hết hạn và mặt hàng hết tồn.
+
+### Mỗi tháng
+
+1. Đóng hoặc cập nhật các hồ sơ NCE của tháng.
+2. Kiểm kê kho.
+3. Thêm kỳ Sigma tháng, chọn CV và Bias, xác nhận rà soát.
+4. In báo cáo nội kiểm, ký **Biên bản xem xét QC tháng**.
+5. Khoá kỳ báo cáo.
+6. Xuất một bản sao lưu cất riêng và thử kiểm tra bản sao lưu đó.
+
+### Mỗi đợt ngoại kiểm
+
+Thêm lịch → chạy mẫu → ghi nhận nộp → nhập báo cáo PDF → ký xem xét → lập hồ sơ nếu không đạt.
+
+### Mỗi năm
+
+1. In tổng kết năm ngoại kiểm.
+2. Rà lại hồ sơ TEa, ma trận nguy cơ, quyền của từng tài khoản.
+3. Thẩm định lại phần tính toán sau mỗi lần cập nhật phiên bản.
+4. Lưu trữ nhật ký cũ nếu cần.
+
+---
+
+## 4. Tổng quan
+
+**Dùng để** xem việc cần làm trong ca. **Người dùng:** mọi vai trò.
+
+1. **Công việc trong ca** chia hai nhóm:
+   - *Cần xử lý*: lần chạy bị loại hoặc cảnh báo, hồ sơ NCE.
+   - *Theo dõi*: mức thiếu Mean/SD, lịch ngoại kiểm, lô sắp hết hạn.
+2. **Tỷ lệ điểm QC đạt**: chọn Hôm nay, 7, 14 hoặc 30 ngày.
+3. **Giám sát theo máy**: lọc theo Vi phạm, Cảnh báo, Chưa đủ mức, Chưa chạy, Đạt hoặc Thiếu Mean/SD.
+4. Biểu đồ Z-score theo máy: chọn ngày và lần chạy để so các xét nghiệm trên cùng một thang.
+
+**Công thức**
+
+```text
+Tỷ lệ đạt (%) = Số điểm đạt / Số điểm đã đánh giá × 100
+```
+
+Điểm cảnh báo và mọi điểm thuộc lần chạy bị loại **không** được tính là đạt. Vì vậy tỷ lệ này thấp hơn cách chỉ đếm điểm vi phạm.
+
+---
+
+## 5. Nhập QC & Biểu đồ
+
+**Dùng để** nhập kết quả nội kiểm, xem Levey-Jennings, lập dải Mean/SD của PXN và huỷ điểm sai.
+
+### 5.1. Nhập kết quả
+
+1. Chọn máy và xét nghiệm trong **Danh mục nội kiểm**.
+2. Ở **Bảng nhập QC**, bấm **Tới hôm nay** để về hàng của ngày hiện tại.
+3. Gõ kết quả từng mức. Dấu chấm hoặc dấu phẩy thập phân đều được. Rời ô hoặc nhấn Enter là lưu.
+4. Xem các cột **Cảnh báo**, **Loại bỏ** và **Chấp nhận**: `A` là đạt, `W(A)` là đạt kèm cảnh báo, `R` là bị loại.
+5. Cần chạy thêm trong ngày thì bấm **Thêm** ở ô của mức đó. Khi lần chạy bị loại, app tự mở sẵn ô chạy lại.
+6. Ghi chú của ngày nhập ở cột **Ghi chú**, tối đa 1.000 ký tự.
+
+App hỏi lại khi giá trị vượt ±5SD, thường do gõ sai dấu thập phân. App từ chối khi ngày ở tương lai, kỳ đã khoá, máy ngừng hoạt động, lô chưa mở hoặc đã hết hạn tại ngày chạy.
+
+Nếu nhập bù một ngày cũ làm đổi kết luận của lần chạy khác, app liệt kê thay đổi và yêu cầu lý do từ 10 ký tự.
+
+### 5.2. Cách app tính Z
+
+```text
+Z = (Kết quả − Mean mục tiêu) / SD mục tiêu
+```
+
+*Ví dụ:* Mean 5,0; SD 0,20; kết quả 5,45 → Z = (5,45 − 5,0) / 0,20 = **2,25**. Điểm vượt +2SD nên có cảnh báo 1-2s.
+
+Mean/SD được chốt vào điểm lúc nhập. Đổi dải sau này không làm đổi Z của điểm cũ.
+
+### 5.3. Biểu đồ và thống kê
+
+**Biểu đồ Levey-Jennings** hiện Mean, SD, CV thực tế bên cạnh giá trị mục tiêu.
+
+```text
+Mean  = Σx / n
+SD    = √[ Σ(x − Mean)² / (n − 1) ]
+CV(%) = SD / |Mean| × 100
+```
+
+*Ví dụ:* 5,0 – 5,2 – 4,9 – 5,1 – 4,8 → Mean 5,00; SD 0,158; CV 3,16%.
+
+- Thống kê bỏ điểm đã huỷ và **toàn bộ** lần chạy bị loại.
+- Dưới 20 kết quả hoặc dưới 10 ngày, app ghi là số liệu tạm thời.
+
+### 5.4. Khi lần chạy bị loại
+
+1. **Dừng hoặc giữ kết quả bệnh nhân** liên quan.
+2. Không xoá hay sửa điểm bị loại. Đó là bằng chứng.
+3. Kiểm tra vật liệu QC, hoá chất, hiệu chuẩn, máy và thao tác. Xử lý nguyên nhân.
+4. Chạy lại **đủ mọi mức**, nhập vào ô chạy lại.
+5. Sang **Khắc phục sự cố** → **Lần chạy QC** → **Lập hồ sơ** ([mục 11](#11-khắc-phục-sự-cố)).
+
+QC chạy lại đạt không tự xác nhận các kết quả bệnh nhân đã trả trước đó là đúng.
+
+### 5.5. Huỷ điểm QC
+
+App không xoá hẳn điểm QC. Ở **Điểm trong khoảng xem**, bấm biểu tượng thùng rác ở dòng của điểm, chọn **Loại huỷ** rồi bấm **Huỷ điểm này**:
+
+| Loại huỷ | Mở hồ sơ NCE | Lý do |
+| --- | --- | --- |
+| Kết quả QC thực tế không hợp lệ | Luôn mở | Khuyến nghị ghi |
+| Nhập sai dữ liệu | Không mở | Khuyến nghị ghi bằng chứng |
+| Lý do khác | Người huỷ chọn | Bắt buộc, từ 5 ký tự |
+
+Điểm thuộc lần chạy bị loại luôn phải ghi lý do từ 10 ký tự. Không huỷ điểm chỉ để làm đẹp số liệu.
+
+### 5.6. Lập dải Mean/SD của PXN
+
+Phần **Thống kê toàn bộ & Dải kiểm soát** hiện nút **Thiết lập dải PXN** khi đủ điều kiện:
+
+- Từ **20 kết quả** trên **20 ngày** khác nhau, SD lớn hơn 0.
+- Không tính lần chạy bị loại. Điểm cảnh báo 1-2s vẫn được tính.
+
+Các bước:
+
+1. Bấm **Thiết lập dải PXN**, xem số liệu và phần rà soát tính ổn định.
+2. Nếu app báo có xu hướng (7T) hoặc dịch chuyển (10x với 1–2 mức, 12x từ 3 mức), kiểm tra chuỗi rồi xác nhận đã rà soát.
+3. Chọn **Dải đề xuất** hoặc **Chỉnh thủ công**.
+4. Ghi giải trình từ 10 ký tự nếu Mean lệch hơn 1 SD hoặc SD lớn hơn 1,5 lần.
+5. Nếu đang có sai số hệ thống: xác nhận đã xử lý nguyên nhân và nhập Bias đo được. `|Bias|` phải không quá `TEa / 4`. Ví dụ TEa 10% thì Bias phải trong ±2,5%.
+6. Ghi lý do từ 10 ký tự và nhập lại mật khẩu.
+
+Muốn quay về dải cũ, dùng **Hoàn dải nhà sản xuất** (lý do từ 5 ký tự). Đổi Mean/SD sẽ bắt đầu chuỗi Westgard và CUSUM mới. Không đổi Mean/SD để che sai số.
+
+---
+
+## 6. Phân tích Westgard
+
+**Dùng để** xem lại toàn bộ vi phạm của một xét nghiệm và nhóm lô, theo dõi xu hướng, in báo cáo.
+
+1. Ở **Thiết lập phân tích**, chọn xét nghiệm và **Nhóm lô QC** (đang vận hành, lịch sử hoặc song song).
+2. Xem biểu đồ **Levey-Jennings** hoặc **Xu hướng CUSUM**, từng mức hoặc tổng hợp.
+3. Đọc bảng điểm: kết luận, luật vi phạm, loại sai số. Đổi khoảng ngày chỉ đổi phần hiển thị, không đổi kết luận.
+4. Bấm **In PDF** hoặc **Xuất Excel** khi cần lưu.
+
+### 6.1. Các luật
+
+| Luật | Điều kiện | Loại sai số | Bật sẵn |
+| --- | --- | --- | --- |
+| 1-2s | 1 điểm vượt ±2SD | Cảnh báo | Mọi số mức |
+| 1-3s | 1 điểm vượt ±3SD | Ngẫu nhiên | Mọi số mức |
+| R4s | Cùng lần chạy: một mức vượt +2SD, một mức vượt −2SD, chênh hơn 4SD | Ngẫu nhiên | Mọi số mức |
+| 2-2s | 2 điểm liên tiếp, hoặc 2 mức cùng lần chạy, cùng phía vượt 2SD | Hệ thống | 1–2 mức |
+| 4-1s | 4 điểm liên tiếp cùng phía vượt 1SD | Hệ thống | 1–2 mức |
+| 10x | 10 điểm liên tiếp cùng một phía của Mean | Hệ thống | 1–2 mức |
+| 2of3-2s | Trong 3 kết quả có từ 2 điểm cùng phía vượt 2SD | Hệ thống | Từ 3 mức |
+| 3-1s | 3 điểm liên tiếp, hoặc 3 mức, cùng phía vượt 1SD | Hệ thống | Từ 3 mức |
+| 12x | 12 điểm liên tiếp cùng một phía của Mean | Hệ thống | Từ 3 mức |
+| 6x, 8x, 9x | 6, 8, 9 điểm liên tiếp cùng một phía | Hệ thống | Không |
+| 7T | 7 điểm liên tiếp cùng tăng hoặc cùng giảm trong một mức | Hệ thống | Không |
+
+- Các luật đếm nhiều điểm xét cả trong từng mức và giữa các mức, trừ 7T (chỉ trong một mức) và 2of3-2s (mặc định xét các mức trong cùng lần chạy). Phạm vi này đổi được theo xét nghiệm.
+- "Vượt" là lớn hơn hẳn. Điểm đúng bằng 2SD chưa vi phạm 1-2s.
+- Một mức bị loại thì **cả lần chạy** bị loại.
+- Chuỗi nhiều điểm bắt đầu lại khi đổi Mean/SD và từ lần QC xác minh đã cho hoạt động trở lại.
+- Quản trị viên đổi luật dùng chung ở **Cấu hình chung của luật** trên máy chính, hoặc đặt riêng cho từng xét nghiệm ở Danh mục xét nghiệm.
+
+### 6.2. CUSUM
+
+CUSUM cộng dồn độ lệch nhỏ để thấy trôi dần sớm hơn luật từng điểm. CUSUM chỉ báo tín hiệu, không tự loại điểm.
+
+```text
+C+ = max(0; C+ trước + Z − k)
+C− = min(0; C− trước + Z + k)
+Báo tín hiệu khi C+ ≥ h hoặc C− ≤ −h        (mặc định k = 0,5; h = 4)
+```
+
+*Ví dụ:* Z lần lượt 1,2 – 1,5 – 1,8 – 1,6 → C+ = 0,7 – 1,7 – 3,0 – **4,1**. Lần thứ tư báo tín hiệu dù chưa điểm nào vượt 2SD.
+
+---
+
+## 7. Six Sigma & Sai số
+
+**Dùng để** đánh giá phương pháp theo TEa, chọn thiết kế QC và tính độ không đảm bảo đo (MU).
+
+### 7.1. Các bước cho một kỳ
+
+1. Chọn xét nghiệm ở **Thiết lập phân tích**, kiểm tra **Nguồn TEa vận hành**.
+2. Ở **Số liệu theo kỳ**, bấm **+ Thêm kỳ** (Tháng hoặc Năm).
+3. **CV**: bấm **Chọn dữ liệu CV IQC theo lô**, chọn lô cho từng mức, bấm **Dùng dữ liệu đã chọn**, rồi **Xác nhận rà soát IQC**. Có thể nhập tay, khi đó app ghi nguồn là "Nhập tay" và không gắn với lô nào.
+4. **Bias**: mở **Chi tiết** → **Lấy từ ngoại kiểm**, hoặc thêm từng vòng, rồi **Áp dụng Bias%**.
+5. Đọc Sigma, **Tình trạng**, **Thiết kế QC theo Westgard Sigma Rules** và **Khuyến nghị cải thiện**.
+6. Nếu cần MU, mở phần **Độ không đảm bảo đo (MU)**, bấm **Nhập MU** ở dòng của mức, nhập số liệu rồi **Áp dụng ngân sách MU**.
+7. Xuất PDF hoặc Excel cho kỳ này hoặc tổng hợp các kỳ.
+
+### 7.2. TEa
+
+App dùng nguồn TEa đã chọn cho xét nghiệm: PXN, EFLM, CLIA hoặc Ricos. Nguồn đã chọn thiếu dữ liệu thì app báo thiếu, không tự đổi sang nguồn khác. Với nguồn PXN, TEa riêng của mức được ưu tiên hơn TEa chung.
+
+Khi CLIA cho giới hạn tuyệt đối:
+
+```text
+TEa quy đổi (%) = |Giới hạn tuyệt đối / Mean| × 100
+Quy tắc "lớn hơn giữa hai giá trị": TEa = max(TEa %; TEa quy đổi)
+```
+
+Mỗi kỳ giữ TEa đã lưu tại kỳ đó. Đổi bảng TEa sau này không làm đổi kỳ cũ.
+
+### 7.3. CV theo lô
+
+App lấy điểm từ đầu lô tới cuối kỳ của cùng mức và cùng lô, bỏ lần chạy bị loại đã có hồ sơ NCE đóng.
+
+| Số điểm | Trạng thái |
+| --- | --- |
+| Dưới 20 | Chưa đủ, chỉ ước tính |
+| 20–29 | Tạm thời |
+| Từ 30 | Đủ điều kiện |
+
+Nếu lần chạy bị loại chưa có hồ sơ NCE đóng, app báo ngoài kiểm soát và không cho dùng CV đó.
+
+### 7.4. Bias từ ngoại kiểm
+
+```text
+Bias từng vòng (%) = (Kết quả PXN − Giá trị đích) / |Giá trị đích| × 100
+Bias dùng cho Sigma = Trung bình có dấu của các vòng
+Bias dùng cho MU    = √(Σ Bias² / n)                 (RMS)
+```
+
+*Ví dụ:* kết quả 5,2, đích 5,0 → Bias +4,0%. Ba vòng +4%, +2%, −1% → Bias cho Sigma **+1,67%**, Bias cho MU **2,65%**. App cảnh báo vì Bias đổi dấu giữa các vòng.
+
+Mặc định lấy 3 tháng báo cáo gần nhất, khuyến cáo có từ 3 mẫu. App bỏ mẫu có hồ sơ NCE kết luận lỗi hành chính hoặc lỗi chương trình.
+
+### 7.5. Sigma và các chỉ số
+
+```text
+Sigma        = (TEa − |Bias|) / CV
+DPMO         = [1 − Φ(Sigma − 1,5)] × 1.000.000
+Tỷ lệ đạt %  = 100 − DPMO / 10.000
+QGI          = |Bias| / (1,5 × CV)
+CV cần đạt   = (TEa − |Bias|) / 4          (để đạt 4 sigma)
+|Bias| cần đạt = TEa − 4 × CV              (để đạt 4 sigma)
+```
+
+Φ là hàm phân phối chuẩn tích luỹ.
+
+| QGI | Nên ưu tiên cải thiện |
+| --- | --- |
+| Dưới 0,8 | Độ chụm (giảm CV) |
+| 0,8 – 1,2 | Cả hai |
+| Trên 1,2 | Độ chệch (giảm Bias) |
+
+*Ví dụ:* TEa 10%, Bias 2%, CV 2% → Sigma = (10 − 2) / 2 = **4,0**; DPMO 6.210; tỷ lệ đạt 99,38%; QGI 0,67 nên ưu tiên giảm CV.
+
+*Ví dụ dưới 4 sigma:* TEa 10%, Bias 1,5%, CV 2,5% → Sigma **3,4**; DPMO 28.716. Để đạt 4 sigma khi giữ Bias, CV phải còn (10 − 1,5) / 4 = 2,125%.
+
+### 7.6. Thiết kế QC theo Sigma
+
+N là tổng số kết quả QC, R là số lần chạy dùng để xét luật.
+
+| Sigma | 2 mức QC | 3 mức QC |
+| --- | --- | --- |
+| Từ 6 | 1-3s · N2 R1 | 1-3s · N3 R1 |
+| 5 đến dưới 6 | 1-3s, 2-2s, R4s · N2 R1 | 1-3s, 2of3-2s, R4s · N3 R1 |
+| 4 đến dưới 5 | Thêm 4-1s · N4 R1 hoặc N2 R2 | Thêm 3-1s · N3 R1 |
+| 3 đến dưới 4 | Thêm 8x · N4 R2 hoặc N2 R4 | Thêm 6x · N6 R1 hoặc N3 R2 (N3 R3 dùng 9x thay 6x) |
+| Dưới 3 | Phải khắc phục phương pháp | Phải khắc phục phương pháp |
+
+Bảng chỉ là gợi ý. App không tự đổi luật đang chạy. Xét nghiệm chỉ có 1 mức không có gợi ý. Từ 4 mức, app dùng bảng 3 mức.
+
+### 7.7. Độ không đảm bảo đo
+
+```text
+u(Rw)   = CV nội kiểm
+u(bias) = √[ Bias(RMS)² + u(Cref)² ]
+u_c     = √[ u(Rw)² + u(bias)² + u(cal)² ]
+U       = k × u_c                          (mặc định k = 2)
+U tuyệt đối = U(%) × Giá trị / 100
+```
+
+*Ví dụ:* CV 2%; Bias 1,5%; u(Cref) 0,8%; u(cal) 0,6% → u(bias) = 1,70%; u_c = 2,69%; **U = 5,39%**. Tại 5,0 mmol/L, U = ±0,27 mmol/L. U nhỏ hơn TEa 10% nên đạt.
+
+- `u(Cref)` lấy từ nhà cung cấp ngoại kiểm hoặc chứng chỉ, `u(cal)` lấy từ chứng chỉ chất hiệu chuẩn. Nếu chứng chỉ ghi U thì u = U / k.
+- Thiếu thành phần nào, app báo ngân sách chưa đủ và không coi thành phần đó bằng 0.
+- Có cộng Bias vào MU hay không do người phụ trách quyết định. Tắt nhánh này khi Bias đã được hiệu chỉnh.
+
+---
+
+## 8. Kho vật tư & hoá chất
+
+**Dùng để** quản lý nhập, xuất, tồn theo lô, hạn dùng và kiểm kê. Hướng dẫn chi tiết từng nút ở [Kho vật tư và hoá chất](<Kho vật tư và hoá chất.md>).
+
+| Thẻ con | Việc chính |
+| --- | --- |
+| **Tổng quan** | Mặt hàng hết tồn, lô sắp hết hạn, giao dịch gần nhất |
+| **Nhập xuất** | Ghi phiếu **Nhập kho**, **Xuất kho**, tra lịch sử, in báo cáo |
+| **Tồn kho** | Xem tồn theo lô trong một khoảng ngày |
+| **Kiểm kê** | Lập phiếu, nhập số đếm, chốt |
+| **Danh mục** | Thêm mặt hàng, nhập danh sách từ Excel |
+
+Trình tự: tạo mặt hàng ở **Danh mục** → ghi **Nhập kho** kèm số lô, hạn dùng → ghi **Xuất kho** khi dùng (app gợi ý lô có hạn gần nhất) → kiểm kê định kỳ → quản trị viên chốt trên máy chính.
+
+**Công thức**
+
+```text
+Tồn cuối   = Tồn đầu + Nhập − Xuất − Huỷ + Điều chỉnh
+Chênh lệch = Thực đếm − Tồn sổ
+Số ngày    = Hạn dùng − Ngày chốt
+```
+
+*Ví dụ:* tồn đầu 10, nhập 50, xuất 35, huỷ 2, điều chỉnh −1 → tồn cuối **22**.
+
+- Lô sắp hết hạn là lô còn tồn và còn 0–30 ngày. Số ngày âm nghĩa là đã quá hạn.
+- Ô **Thực đếm** để trống nghĩa là chưa đếm. Nhập 0 khi xác nhận đã hết.
+- Chốt kiểm kê khoá giao dịch của các lô trong phiếu tới hết ngày kiểm kê.
+
+---
+
+## 9. So sánh hoá chất
+
+**Dùng để** so lô hoá chất cũ và mới trên cùng mẫu trước khi đổi lô.
+
+1. Bấm **+ Thêm**, nhập hoá chất, đơn vị, số lô cũ, số lô mới, người thực hiện, **Bias mong muốn** (mặc định 6%) và α (mặc định 0,05).
+2. Chạy mỗi mẫu trên cả hai lô, nhập từng cặp. App tự lưu.
+3. Từ 5 cặp app hiện thống kê. Cần **20 cặp** để kết luận sàng lọc.
+4. Đánh dấu xác nhận mẫu đã bao phủ khoảng đo hoặc điểm quyết định lâm sàng theo SOP.
+5. Xem kết luận, xuất **Báo cáo** PDF.
+
+**Đạt sàng lọc** khi có đủ cả ba: từ 20 cặp, đã xác nhận độ bao phủ và Bias nhỏ hơn ngưỡng.
+
+**Công thức**
+
+```text
+Bias (%)     = |Σ lô mới − Σ lô cũ| / |Σ lô cũ| × 100
+d            = Lô cũ − Lô mới (từng cặp)
+t bắt cặp    = d̄ / (SDd / √n),  bậc tự do n − 1
+Bland–Altman = d̄ ± 1,96 × SDd
+Hồi quy      : Lô mới = a + b × Lô cũ
+Chênh lệch tương đối TB theo cặp (%) = Trung bình( |d| / Trung bình của cặp ) × 100
+```
+
+*Ví dụ minh hoạ cách tính với 5 cặp:* lô cũ 4 – 5 – 6 – 7 – 8, lô mới 4,1 – 5,1 – 6,2 – 7,1 – 8,3.
+Bias = 0,8 / 30 = **2,67%**; d̄ = −0,16; SDd = 0,089; t = −4,00; p = 0,016; độ dốc 1,04; R² = 0,9985; Bland–Altman từ −0,34 tới 0,02. Bias dưới 6% nhưng mới có 5 cặp nên chưa đạt sàng lọc.
+
+Ví dụ này cũng cho thấy p < 0,05 vẫn có thể đi cùng Bias nhỏ. t, R² (≥ 0,95), độ dốc (0,9–1,1), Passing–Bablok và Bland–Altman là chỉ số tham khảo, không quyết định kết luận sàng lọc.
+
+---
+
+## 10. Phân tích ngoại kiểm
+
+Thẻ có bốn chế độ: **Tổng quan**, **Lịch**, **Báo cáo** và **Khắc phục**.
+
+### 10.1. Các bước cho một đợt
+
+1. **Lịch** → **Thêm đợt**: chương trình, loại mẫu, đợt, năm, ngày chạy, hạn nộp, người phụ trách, máy. App nhắc từ 7 ngày trước hạn và nhắc khi đăng nhập trong 3 ngày cuối.
+2. Chạy mẫu như mẫu bệnh nhân, nộp kết quả cho trung tâm, rồi bấm **Ghi nhận nộp**.
+3. Khi có báo cáo: **Tổng quan** → **Nhập báo cáo PDF** → chọn máy, năm, mã mẫu → **Xem trước** → ghép tên xét nghiệm → **Ghi đợt**. Đối chiếu số trên màn hình với PDF trước khi ghi.
+4. **Báo cáo**: ghi phần xem xét sơ khởi và phân tích, rồi **Ký xem xét** (cần quyền duyệt hồ sơ).
+5. **Khắc phục**: lập hồ sơ cho kết quả không chấp nhận hoặc có tín hiệu lặp lại. Hồ sơ mở ở thẻ Khắc phục sự cố và luôn xử lý theo CAPA.
+6. Cuối năm in **Tổng kết năm**.
+
+### 10.2. Công thức
+
+```text
+z     = (Kết quả PXN − Giá trị ấn định) / σp
+% lệch = (Kết quả PXN − Giá trị ấn định) / |Giá trị ấn định| × 100
+SDI   = (Kết quả PXN − Trung bình nhóm) / SD nhóm
+```
+
+| z | Kết luận |
+| --- | --- |
+| \|z\| ≤ 2 | Chấp nhận |
+| 2 < \|z\| < 3 | Cảnh báo |
+| \|z\| ≥ 3 | Không chấp nhận |
+
+*Ví dụ:* kết quả 5,6; ấn định 5,0; σp 0,25 → z = **2,40**, % lệch 12,0%, kết luận **Cảnh báo**.
+
+App dùng z của nhà cung cấp, thiếu thì tự tính. Hai số chênh không quá 0,02 được coi là khớp. App cũng so `|% lệch|` với TEa của PXN để tham khảo.
+
+**Độ chắc chắn của giá trị ấn định**
+
+```text
+u(ấn định) = 1,25 × SD nhóm / √N
+z′ = (Kết quả − Giá trị ấn định) / √(σp² + u²)
+```
+
+Khi u / σp trên 0,3, giá trị ấn định kém chắc chắn. Khi đó z′ chỉ để tham khảo, không thay kết luận theo z.
+*Ví dụ:* nhóm N = 25, SD 0,40 → u = 0,10; u / σp = 0,40; z′ = 2,23.
+
+### 10.3. Tín hiệu qua nhiều đợt
+
+| Tín hiệu | Điều kiện |
+| --- | --- |
+| Không chấp nhận | Một kết quả \|z\| ≥ 3 |
+| 2 trong 3 đợt | \|z\| > 2, cùng phía |
+| 6 đợt cùng phía | 6 đợt liên tiếp cùng dấu |
+| Điểm J | Cộng dồn từ 8 trở lên |
+
+Điểm J mỗi đợt là 0, 2, 4 hoặc 8 khi |z| dưới 1, dưới 2, dưới 3 hoặc từ 3. Điểm mang dấu của z, cộng dồn qua các đợt và bắt đầu lại khi đổi dấu. Cần từ 6 đợt để xem xu hướng.
+
+---
+
+## 11. Khắc phục sự cố
+
+**Dùng để** xử lý lần chạy QC bị loại, kết quả ngoại kiểm không đạt và sự cố khác, từ lúc ghi nhận tới khi duyệt đóng. **Người dùng:** Quản trị và KTV.
+
+### 11.1. Lập hồ sơ
+
+- Sự cố nội kiểm: tab **Lần chạy QC** → **Lập hồ sơ**. Nếu lần chạy này là diễn biến của sự cố đang xử lý, bấm **Gắn hồ sơ**.
+- Sự cố ngoại kiểm: lập từ thẻ Phân tích ngoại kiểm → **Khắc phục**.
+- Thiết bị, hoá chất, hiệu chuẩn, nguồn khác: **+ Lập từ nguồn khác**.
+
+Nhập mô tả (từ 10 ký tự), xử lý tức thời (từ 5 ký tự), có dừng/giữ kết quả hay không, ngày phát hiện và người phụ trách. Để trống hạn thì app tính theo cấu hình.
+
+Lần chạy chỉ có cảnh báo 1-2s không cần lập hồ sơ.
+
+### 11.2. Bảy bước
+
+| Bước | Nội dung | Điều kiện chính |
+| --- | --- | --- |
+| 1. Ghi nhận sự cố | Mô tả, xử lý tức thời, phạm vi đã giữ và người đã báo | Nội kiểm phải dừng/giữ kết quả |
+| 2. Kiểm tra nhanh | Đánh giá từng mục vật liệu, hoá chất, hiệu chuẩn, máy, thao tác | Mục bất thường hoặc không áp dụng phải có ghi chú |
+| 3. Xác minh kỹ thuật | Bản chất sai số, số liệu TEa/Bias/SD, trạng thái kiểm soát | Phải là **Đã kiểm soát** mới qua bước |
+| 4. Ảnh hưởng bệnh nhân | Rà kết quả trong khoảng nghi ngờ, chọn kết luận | Bao phủ đủ khoảng tới lần QC xác minh |
+| 5. Cho hoạt động trở lại | Chọn lần QC xác minh, ghi căn cứ | Cần quyền cho hoạt động trở lại |
+| 6. Điều tra & CAPA | Nguy cơ, phân tầng, nguyên nhân, hành động, hiệu lực | Xong mọi hành động đang mở |
+| 7. Phê duyệt & lịch sử | Nộp duyệt, duyệt đóng hoặc trả lại | Người duyệt phải độc lập |
+
+Đầu hồ sơ có danh sách **Còn … điều kiện** cho biết việc nào còn thiếu.
+
+### 11.3. Bước 3: xác minh kỹ thuật
+
+App điền sẵn số liệu, người thực hiện phải kiểm tra lại:
+
+- **Bias ổn định**: trung bình tối đa 20 điểm gần nhất được chấp nhận trước chuỗi vi phạm, cùng mức và cùng lô. Chưa đủ 20 điểm thì app chỉ hiện số tạm tính, không tự điền.
+- **Bias lúc sự cố**: trung bình các điểm trong chuỗi vi phạm.
+- **SD nội bộ**: CV% của giai đoạn ổn định khi đủ 20 điểm, nếu không thì CV% của dải mục tiêu.
+- **Độ phân tán quan sát**: SD của Bias% trong nhóm sự cố, cần từ 2 điểm.
+
+```text
+ΔSEcrit = (TEa − |Bias ổn định|) / SD − 1,65
+SEobs   = |Bias sự cố − Bias ổn định| / SD
+ΔREcrit = (TEa − |Bias ổn định|) / (1,65 × SD)
+REobs   = Độ phân tán quan sát / SD
+
+Sai số tổng lúc sự cố = giá trị lớn nhất trong ba số:
+  (1) |Bias sự cố| + 1,65 × max(SD; Độ phân tán)
+  (2) |Bias ổn định| + |Bias sự cố − Bias ổn định| + 1,65 × SD
+  (3) |Bias ổn định| + 1,65 × Độ phân tán
+Vượt ngưỡng kỹ thuật khi Sai số tổng ≥ TEa
+```
+
+*Ví dụ:* TEa 10%; Bias ổn định 1%; Bias sự cố 6%; SD 2%; độ phân tán 2,2%.
+ΔSEcrit = 9/2 − 1,65 = 2,85; SEobs = 2,50; ΔREcrit = 2,73; REobs = 1,10.
+Ba số là 9,63%, 9,30% và 4,63%. Sai số tổng **9,63%**, dưới TEa 10% nên chưa vượt ngưỡng, nhưng rất sát.
+
+Chưa vượt ngưỡng kỹ thuật không có nghĩa là bệnh nhân không bị ảnh hưởng. Bước 4 vẫn phải rà riêng.
+
+Lô QC mới chưa có Bias nền thì chọn **Lô mới chưa thiết lập được Bias nền** và đánh giá theo SOP thay thế. Với luật 8x, 9x, 10x, 12x phải kết luận riêng về việc có xét lại Mean/SD hay không. Chỉ xét khi thay đổi là hợp lệ và Bias sau khắc phục không quá TEa/4.
+
+### 11.4. Bước 4: ảnh hưởng bệnh nhân
+
+**Khoảng nghi ngờ** bắt đầu sau lần QC đạt đủ mức cuối cùng trước khi sai số xuất hiện, kết thúc ở lần QC xác minh. Với luật nhiều điểm như 10x hay 4-1s, app lùi về đầu chuỗi vi phạm, nên khoảng này có thể gồm nhiều ngày trước lần bị loại.
+
+| Kết luận | Phải ghi thêm |
+| --- | --- |
+| Chưa trả kết quả | Số đã rà soát, số mẫu hoặc kết quả đang giữ, hướng xử lý |
+| Đã trả, không ảnh hưởng lâm sàng | Số đã rà soát lớn hơn 0, căn cứ |
+| Cần sửa báo cáo | Số bị ảnh hưởng, tổng số đã rà soát, mã phiếu, người được thông báo |
+| Không liên quan | Không dùng cho sự cố nội kiểm |
+
+Không ghi tên hay thông tin định danh bệnh nhân, chỉ ghi mã tham chiếu cần thiết.
+
+### 11.5. Bước 5: cho hoạt động trở lại
+
+Lần QC xác minh phải:
+
+- Chạy sau mọi lần bị loại của hồ sơ và từ ngày phát hiện trở đi.
+- Có đủ mọi mức và không mức nào bị loại.
+- Có giải thích nếu dùng lô QC khác.
+
+Sau quyết định này, chuỗi Westgard và CUSUM bắt đầu lại từ lần QC xác minh, và hồ sơ không huỷ được nữa. App không tự trả các kết quả đang giữ.
+
+### 11.6. Bước 6: nguy cơ và CAPA
+
+```text
+Điểm nguy cơ = Mức độ nghiêm trọng (1–5) × Khả năng xảy ra (1–5)
+```
+
+*Ví dụ:* mức độ 4, khả năng 2 → 8 điểm. Mức Thấp, Trung bình, Cao hay Nghiêm trọng lấy theo ma trận trong SOP. App tự xếp nếu ma trận đã khai ở Cài đặt.
+
+**Bắt buộc CAPA** khi có một trong các điều sau:
+
+- Nguy cơ từ trung bình trở lên.
+- Kết quả bệnh nhân đã trả bị ảnh hưởng.
+- QC tiếp tục bị loại sau xử lý tức thời.
+- Chưa xác định được nguyên nhân.
+- Sự cố ngoại kiểm.
+- Tái diễn: cùng xét nghiệm, cùng loại sai số trong thời gian theo dõi (mặc định 90 ngày).
+- Lần đánh giá hiệu lực kết luận không hiệu quả hoặc cần theo dõi thêm mà chưa được đánh giá lại.
+
+Các trường hợp khác có thể chọn **Xử lý nhanh** và ghi lý do từ 10 ký tự.
+
+Trình tự CAPA: kết luận nguyên nhân → đặt **tiêu chí đánh giá hiệu lực trước** → thêm hành động, người chịu trách nhiệm, hạn → ghi hoàn thành kèm bằng chứng → theo dõi QC → ghi đánh giá hiệu lực và nguy cơ còn lại.
+
+- Nguy cơ còn lại không được cao hơn ban đầu.
+- Kết luận không hiệu quả thì phải có hành động khắc phục mới rồi đánh giá lại.
+- Phải đánh giá lại hiệu lực khi có QC bị loại sau ngày đánh giá, khi hành động hoặc nguyên nhân thay đổi, hoặc khi ảnh hưởng bệnh nhân nặng hơn.
+
+### 11.7. Bước 7: duyệt đóng
+
+1. Người phụ trách hoặc người báo cáo bấm **Nộp duyệt**. Hồ sơ khoá sửa.
+2. Người duyệt xem toàn bộ bằng chứng, chọn **Duyệt đóng hồ sơ** hoặc **Trả lại** (lý do từ 10 ký tự).
+
+Người duyệt không được là người báo cáo, phụ trách, xác minh, đánh giá, cho hoạt động trở lại, nộp duyệt, hoặc người được giao hay từng được giao hành động. PXN ít người có thể bật ngoại lệ ở Cài đặt, bắt buộc có mã SOP.
+
+Hồ sơ lập nhầm có thể **Huỷ hồ sơ** khi chưa cho hoạt động trở lại và chưa phát sinh nghĩa vụ CAPA. Hồ sơ đã huỷ vẫn được lưu.
+
+---
+
+## 12. Báo cáo & Biểu mẫu
+
+### 12.1. Báo cáo nội kiểm theo ngày
+
+Chọn Panel, xét nghiệm, nhóm lô và khoảng ngày. Chọn kèm phụ lục NCE nếu cần. **In PDF** dùng cho một xét nghiệm, **Xuất Excel** được cả tất cả xét nghiệm.
+
+### 12.2. Biên bản xem xét QC tháng
+
+Cần quyền cấu hình tiêu chí QC và làm trên máy chính.
+
+1. Chọn tháng, xem số liệu từng máy, xét nghiệm, mức và danh sách lần bị loại chưa có hồ sơ.
+2. Mở **Nhận xét & ký biên bản**, chọn kết luận **Đạt**, **Cần theo dõi** hoặc **Cần hành động**. Hai kết luận sau phải ghi nhận xét từ 10 ký tự.
+3. Bấm **Xem lại trước khi ký** rồi **Ký xem xét**. Số liệu đổi sau khi ký thì phải ký lại.
+
+```text
+Dịch (SD) = (Mean quan sát − Mean mục tiêu) / SD mục tiêu
+Bias (%)  = (Mean quan sát − Mean mục tiêu) / |Mean mục tiêu| × 100
+```
+
+*Ví dụ:* mục tiêu 5,00 và SD 0,20; Mean tháng 5,10 → dịch +0,5 SD, Bias +2,0%.
+
+Bias ở đây so với Mean mục tiêu của QC, khác Bias ngoại kiểm dùng cho Sigma. App không tự đặt ngưỡng đạt, người xem xét kết luận theo SOP.
+
+### 12.3. Khoá kỳ báo cáo
+
+Chỉ quản trị viên trên máy chính. Thứ tự nên theo: xử lý hồ sơ NCE → in báo cáo → ký biên bản → **Khoá kỳ này**.
+
+App liệt kê việc còn tồn trước khi khoá: lần bị loại chưa có hồ sơ, hồ sơ chưa đóng, biên bản chưa ký hoặc cần ký lại. Vẫn khoá được sau khi xác nhận, và việc này được ghi nhật ký.
+
+Kỳ đã khoá không cho thêm, huỷ điểm hoặc sửa ghi chú của mọi xét nghiệm. Mở khoá cần lý do từ 5 ký tự và mật khẩu.
+
+### 12.4. Biểu mẫu
+
+Ở **Biểu mẫu báo cáo PDF và Excel**, quản trị viên khai mã, phiên bản và ngày hiệu lực. Thông tin này in trên các báo cáo.
+
+---
+
+## 13. Cấu hình chung
+
+**Người dùng:** Quản trị, trên máy chính. Các thẻ con dưới đây xếp theo thứ tự khai lần đầu.
+
+### 13.1. Máy xét nghiệm
+
+**+ Thêm máy xét nghiệm**: tên hiển thị, khoa, nhà sản xuất, số sê-ri. Máy ngừng dùng thì bỏ chọn đang hoạt động, dữ liệu cũ vẫn giữ.
+
+### 13.2. Bảng TEa tham chiếu
+
+Lập hồ sơ TEa của PXN: áp dụng chung hoặc theo từng mức, kèm nguồn, tham chiếu, lý do, ngày duyệt và ngày hiệu lực. Mỗi lần sửa tạo phiên bản mới, bản cũ vẫn tra được.
+
+### 13.3. Danh mục xét nghiệm
+
+**+ Thêm xét nghiệm**: tên, đơn vị, phương pháp, số thập phân, **Nguồn TEa vận hành**, máy áp dụng. Chọn tên từ gợi ý để khớp bảng TEa, vì app chỉ khớp khi tên trùng.
+
+Phần nâng cao cho phép đặt riêng từng luật Westgard (không dùng, cảnh báo, loại) và bật CUSUM với k, h riêng.
+
+### 13.4. Panel QC
+
+Panel gom các xét nghiệm của **một máy** chạy chung bộ QC. Xét nghiệm phải thuộc Panel đang dùng thì mới nhập được QC.
+
+### 13.5. Lô & Nhóm QC
+
+1. **+ Thêm lô** cho từng mức: số lô, mức, ngày mở, hạn sử dụng.
+2. **+ Thêm nhóm lô** gồm từ 2 lô, mỗi mức một lô.
+3. Nhập Mean/SD cho nhóm, sau đó chọn **Kích hoạt nhóm lô** (cần mật khẩu).
+
+Lô đã có điểm QC không xoá được để giữ lịch sử.
+
+### 13.6. Mean/SD
+
+Chọn Panel, nhóm lô, mức. Nhập **một trong hai cách**, app tự tính phần còn lại rồi bấm **Lưu Mean/SD mức này**:
+
+```text
+Nhập Mean và SD:   Giới hạn dưới = Mean − k × SD;  Giới hạn trên = Mean + k × SD
+Nhập hai giới hạn: Mean = (Dưới + Trên) / 2;       SD = (Trên − Dưới) / (2 × k)
+Mặc định k = 2
+```
+
+*Ví dụ:* tờ hướng dẫn ghi 4,6 – 5,4 → Mean 5,0, SD 0,20.
+
+> Kiểm tra tờ hướng dẫn của nhà sản xuất ghi khoảng ±2SD hay ±3SD. Nếu là ±3SD, tự tính SD = (Trên − Dưới) / 6 rồi nhập Mean và SD. Nhập thẳng hai giới hạn sẽ làm SD lớn gấp 1,5 lần và luật Westgard bỏ sót lỗi.
+
+Nếu nhóm lô chưa chạy, chọn **Dự kiến** để lưu trước hoặc **Chuyển qua nhóm lô này** để áp dụng ngay. Dải PXN chỉ sửa ở thẻ Nhập QC & Biểu đồ.
+
+### 13.7. Chuyển tiếp lô
+
+Dùng khi sắp hết lô QC cũ:
+
+1. Thêm lô mới, bấm **+ Thêm hồ sơ chuyển lô**, chọn Panel, lô cũ, lô mới cùng mức, nhập Mean/SD ứng viên.
+2. Chọn **Đang chạy song song**. Thẻ Nhập QC hiện thêm cột **Song song** cho lô mới.
+3. Chạy đồng thời hai lô tới khi có từ **10 kết quả** trên **10 ngày**, không tính lần bị loại.
+4. Chọn **Chấp nhận lô mới** hoặc **Không chấp nhận**, nhập mật khẩu.
+5. Khi lô mới đủ 20 kết quả trên 20 ngày, lập dải PXN ([mục 5.6](#56-lập-dải-meansd-của-pxn)).
+
+### 13.8. Lịch sử dữ liệu
+
+Tra Mean/SD, điểm QC và thống kê của các nhóm lô cũ. Chỉ đọc.
+
+---
+
+## 14. Người dùng
+
+1. **+ Thêm người dùng**: họ tên, tên đăng nhập, vai trò, mật khẩu tạm.
+2. Chọn thẻ được truy cập và quyền nghiệp vụ.
+3. Nhân viên đổi mật khẩu ở lần đăng nhập đầu.
+
+- Mỗi người một tài khoản. Tài khoản dùng chung làm nhật ký và chữ ký mất giá trị.
+- Nên có ít nhất hai người giữ quyền duyệt NCE, vì người đã tham gia hồ sơ không được duyệt hồ sơ đó.
+- Nhân viên nghỉ việc: bàn giao hồ sơ, hành động NCE và lịch ngoại kiểm còn mở, rồi khoá tài khoản. App không cho xoá khi còn việc chưa bàn giao.
+
+---
+
+## 15. Nhật ký hoạt động
+
+- Lọc theo thời gian, người dùng hoặc từ khoá để tra ai đã làm gì.
+- **Kiểm tra chuỗi hash** xác nhận nhật ký không bị sửa ngoài app. Nên chạy trước mỗi đợt đánh giá.
+- **Xuất CSV nhật ký** để lưu hoặc gửi đoàn đánh giá.
+- **Lưu trữ nhật ký cũ** gỡ phần cũ khỏi app sau khi xuất CSV, giữ lại 12, 24 hoặc 36 tháng gần nhất. Không hoàn tác được, nên cất tệp CSV ở nơi an toàn.
+
+---
+
+## 16. Cài đặt & Kết nối
+
+| Mục | Dùng để | Mặc định |
+| --- | --- | --- |
+| Thông tin đơn vị, logo | In trên báo cáo | – |
+| **Sao lưu tự động** | Sao lưu mỗi ngày, tự kiểm tra tệp | 17 giờ, giữ 14 bản |
+| **Xuất bản sao lưu**, **Chọn tệp sao lưu** | Sao lưu tay, phục hồi | – |
+| **Hồ sơ sự không phù hợp (NCE)** | Hạn xử lý, theo dõi tái diễn, ma trận nguy cơ, ngoại lệ duyệt | 7 ngày, 30 ngày, 90 ngày |
+| **Tự khoá phiên** | Khoá khi không thao tác | 15 phút |
+| LIS Gateway | Nhận QC từ LIS qua hàng chờ | Tắt |
+| Đồng bộ đám mây (Firebase) | Bản sao dữ liệu trên đám mây | Chưa kết nối |
+| Nhật ký lỗi | **Xuất gói log…** gửi bộ phận hỗ trợ | – |
+| **Chế độ vận hành** | Khoá xoá sạch dữ liệu | Chưa bật |
+
+**Sao lưu.** Thư mục mặc định nằm cùng ổ với dữ liệu, nên hỏng ổ cứng là mất cả hai. Hãy chọn thư mục ở ổ khác hoặc máy khác.
+
+**Phục hồi.** Thao tác này thay toàn bộ dữ liệu hiện có. App kiểm tra tệp, tạo bản an toàn rồi mới ghi đè. Bạn chọn giữ tài khoản hiện tại hoặc lấy theo bản sao lưu.
+
+**LIS.** Kết quả từ LIS vào hàng chờ, người dùng đối chiếu rồi bấm **Nhận** hoặc **Bỏ**. App không tự ghi thành điểm QC. Xem [Hướng dẫn LIS Gateway](<LIS Gateway - Hướng dẫn vận hành.md>).
+
+**Cập nhật và giấy phép.** App tự tải bản mới rồi hỏi trước khi cài. Báo máy trạm lưu việc đang làm trước khi cập nhật. Xem [Cấp phép và phát hành](<Cấp phép và phát hành.md>).
+
+---
+
+## 17. Tình huống thường gặp
+
+| Tình huống | Cách xử lý |
+| --- | --- |
+| Không thấy ô nhập QC của xét nghiệm | Kiểm tra máy đang hoạt động, xét nghiệm thuộc Panel đang dùng, mức đã gán lô ở thẻ Mean/SD và nhóm lô đã kích hoạt |
+| Điểm đạt nhưng ngày vẫn hiện `R` | Mức khác trong cùng lần chạy bị loại. Chạy lại đủ mọi mức |
+| Gõ nhầm kết quả | Huỷ điểm, chọn Nhập sai dữ liệu, ghi bằng chứng, nhập lại |
+| Đã khắc phục nhưng 10x vẫn báo | Hoàn tất bước cho hoạt động trở lại, chuỗi sẽ bắt đầu lại từ lần QC xác minh |
+| Không chọn được lần QC xác minh | Đọc lý do app liệt kê. Thường do thiếu mức, chạy trước lần bị loại cuối hoặc trước ngày phát hiện |
+| Không cho hoạt động trở lại được | Mở danh sách điều kiện còn thiếu ở đầu hồ sơ |
+| Không duyệt được hồ sơ | Bạn đã tham gia hồ sơ. Nhờ người có quyền duyệt khác |
+| Không dùng được CV cho Sigma | Lần chạy bị loại chưa có hồ sơ NCE đóng, hoặc lô chưa đủ điểm |
+| Sigma không có TEa | Lập hồ sơ TEa hoặc chọn nguồn TEa cho xét nghiệm |
+| Không nhập hay sửa được ngày cũ | Kỳ đã khoá. Quản trị viên mở khoá có lý do nếu thật sự cần |
+| Máy trạm không vào được | Kiểm tra máy chính đang mở, đúng địa chỉ `https://`, đã cài chứng chỉ gốc |
+| Nút bị mờ hoặc không có trên máy trạm | Thao tác quản trị chỉ làm trên máy chính |
+
+---
+
+## Phụ lục A. Bảng tra công thức
+
+| Chỉ số | Công thức | Thẻ |
+| --- | --- | --- |
+| Tỷ lệ đạt | Điểm đạt / Điểm đã đánh giá × 100 | Tổng quan |
+| Z nội kiểm | (x − Mean) / SD | Nhập QC |
+| SD mẫu | √[Σ(x − Mean)² / (n − 1)] | Nhập QC |
+| CV% | SD / \|Mean\| × 100 | Nhập QC |
+| CUSUM | C+ = max(0; C+ + Z − k) và C− = min(0; C− + Z + k) | Westgard |
+| TEa quy đổi | \|Giới hạn / Mean\| × 100 | Six Sigma |
+| Bias ngoại kiểm | (Kết quả − Đích) / \|Đích\| × 100 | Six Sigma |
+| Sigma | (TEa − \|Bias\|) / CV | Six Sigma |
+| DPMO | [1 − Φ(Sigma − 1,5)] × 10⁶ | Six Sigma |
+| QGI | \|Bias\| / (1,5 × CV) | Six Sigma |
+| CV cần đạt | (TEa − \|Bias\|) / 4 | Six Sigma |
+| \|Bias\| cần đạt | TEa − 4 × CV | Six Sigma |
+| MU | U = k × √[u(Rw)² + u(bias)² + u(cal)²] | Six Sigma |
+| Tồn cuối | Tồn đầu + Nhập − Xuất − Huỷ + Điều chỉnh | Kho |
+| Bias lô hoá chất | \|Σmới − Σcũ\| / \|Σcũ\| × 100 | So sánh hoá chất |
+| t bắt cặp | d̄ / (SDd / √n) | So sánh hoá chất |
+| Bland–Altman | d̄ ± 1,96 × SDd | So sánh hoá chất |
+| z ngoại kiểm | (x − Ấn định) / σp | Ngoại kiểm |
+| SDI | (x − TB nhóm) / SD nhóm | Ngoại kiểm |
+| u(ấn định) | 1,25 × SD nhóm / √N | Ngoại kiểm |
+| z′ | (x − Ấn định) / √(σp² + u²) | Ngoại kiểm |
+| ΔSEcrit | (TEa − \|Bias ổn định\|) / SD − 1,65 | Khắc phục sự cố |
+| ΔREcrit | (TEa − \|Bias ổn định\|) / (1,65 × SD) | Khắc phục sự cố |
+| SEobs | \|Bias sự cố − Bias ổn định\| / SD | Khắc phục sự cố |
+| REobs | Độ phân tán / SD | Khắc phục sự cố |
+| Điểm nguy cơ | Mức độ × Khả năng | Khắc phục sự cố |
+| Dịch Mean tháng | (Mean quan sát − Mean mục tiêu) / SD mục tiêu | Báo cáo |
+| Giới hạn QC | Mean ± k × SD | Cấu hình chung |
+
+## Phụ lục B. Ngưỡng mặc định
+
+| Nội dung | Giá trị | Đổi được trong app |
+| --- | --- | --- |
+| Lập dải PXN | 20 kết quả trên 20 ngày | Không |
+| Chấp nhận lô QC mới | 10 kết quả trên 10 ngày | Không |
+| Giải trình khi đổi dải | Mean lệch hơn 1 SD hoặc SD hơn 1,5 lần | Không |
+| Bias khi đổi dải sau sai số hệ thống | Không quá TEa/4 | Không |
+| CV cho Sigma | Tạm thời từ 20 điểm, đủ từ 30 điểm | Không |
+| Cửa sổ Bias ngoại kiểm | 3 tháng báo cáo | Có, ở từng lần lấy |
+| Bias so sánh hoá chất | Dưới 6%, từ 20 cặp | Ngưỡng Bias: có. Số cặp: không |
+| CUSUM | k = 0,5; h = 4 | Có, theo xét nghiệm |
+| Ngoại kiểm | Cảnh báo trên 2, không chấp nhận từ 3 | Không |
+| Hạn NCE | Xử lý nhanh 7 ngày, CAPA 30 ngày | Có |
+| Theo dõi tái diễn | 90 ngày | Có |
+| Tự khoá phiên | 15 phút | Có, 5–60 phút hoặc tắt |
+| Sao lưu tự động | 17 giờ, giữ 14 bản | Có |
+
+Căn cứ chuyên môn của từng phân hệ nằm ở [mục Nghiệp vụ](../README.md#nghiệp-vụ) trong mục lục tài liệu.

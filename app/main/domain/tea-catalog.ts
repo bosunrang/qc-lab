@@ -41,7 +41,9 @@ export const TEA_CATALOG: readonly TeaCatalogItem[] = TEA_CATALOG_ROWS.map(
 
 /** Các giới hạn tuyệt đối của danh mục TEa. Tách
  * riêng khỏi tuple 77 dòng giúp phần danh mục dễ rà soát; giá trị là nguồn
- * tham chiếu, tuyệt đối không phải TEa% đã quy đổi. */
+ * tham chiếu, tuyệt đối không phải TEa% đã quy đổi.
+ * CK-MB không có ở đây: CLIA ghi ±3 ng/mL (khối lượng) còn danh mục dùng U/L
+ * (hoạt độ), hai đơn vị không quy đổi được cho nhau. */
 const CLIA_ABSOLUTE: Readonly<Record<string, readonly [number, string]>> = {
   'qclab-alt': [6, 'U/L'], 'qclab-ast': [6, 'U/L'],
   'qclab-bilirubin-total': [6.84, 'µmol/L'], 'qclab-calcium': [0.2495, 'mmol/L'],
@@ -49,7 +51,9 @@ const CLIA_ABSOLUTE: Readonly<Record<string, readonly [number, string]>> = {
   'qclab-glucose': [0.3331, 'mmol/L'], 'qclab-hdl-c': [0.1552, 'mmol/L'],
   'qclab-phosphate': [0.0969, 'mmol/L'], 'qclab-potassium': [0.3, 'mmol/L'],
   'qclab-sodium': [4, 'mmol/L'], 'qclab-troponin-i': [0.9, 'ng/mL'],
-  'qclab-troponin-t': [0.2, 'ng/mL'], 'qclab-cea': [1, 'ng/mL'],
+  'qclab-troponin-t': [0.2, 'ng/mL'],
+  // ±2 mg/dL nitơ urê = 0,714 mmol/L (× 0,357).
+  'qclab-urea': [0.714, 'mmol/L'], 'qclab-cea': [1, 'ng/mL'],
   'qclab-folate': [1, 'ng/mL'], 'qclab-fsh': [2, 'IU/L'],
   'qclab-hcg': [3, 'mIU/mL'], 'qclab-psa': [0.2, 'ng/mL'],
   'qclab-ft4': [3.861, 'pmol/L'], 'qclab-t4-total': [12.87, 'nmol/L'],

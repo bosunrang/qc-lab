@@ -3,6 +3,7 @@
 // không được thay bằng nhánh Ricos một cách im lặng.
 import assert from 'node:assert/strict';
 import { findCatalog, labLevelTeas, resolveTea } from '../../app-dist/main/domain/sigma-tea-core.js';
+import { TEA_CATALOG_WITH_CLIA_ABSOLUTE } from '../../app-dist/main/domain/tea-catalog.js';
 
 const sodium = {
   name: 'Sodium', tea_ref_key: '', unit: 'mmol/L', tea: 0,
@@ -92,3 +93,34 @@ assert.deepEqual(labLevelTeas(sodium, [otherAnalyteRef, ...labByGenericLevelRef]
 console.log('app sigma-tea resolver oracle tests passed');
 
 
+
+// Đối chiếu danh mục tích hợp với CMS-3355-F (42 CFR §§493.931, 493.933) cho
+// mọi analyte có tiêu chí "±% hoặc giới hạn tuyệt đối, lấy số lớn hơn" hoặc
+// chỉ có giới hạn tuyệt đối. Trước 2026-12-28 Urê thiếu vế ±2 mg/dL nên TEa
+// tại Mean 5 mmol/L là 9% thay vì 14,28%, làm Sigma mức thấp bị hạ sai.
+{
+  const row = (id) => TEA_CATALOG_WITH_CLIA_ABSOLUTE.find((item) => item.id === `qclab-${id}`);
+  // [mã, %, giới hạn tuyệt đối theo văn bản đã đổi sang đơn vị danh mục]
+  const law = [
+    ['alt', 15, 6], ['ast', 15, 6], ['bilirubin-total', 20, 0.4 * 17.104], ['blood-gas-pco2', 8, 5], ['blood-gas-po2', 15, 15],
+    ['calcium', null, 0.2495], ['hdl-c', 20, 6 * 0.02586], ['creatinine', 10, 0.2 * 88.4], ['ggt', 15, 5], ['glucose', 8, 6 * 0.05551],
+    ['phosphate', 10, 0.3 * 0.3229], ['potassium', null, 0.3], ['psa', 20, 0.2], ['sodium', null, 4], ['troponin-i', 30, 0.9], ['troponin-t', 30, 0.2],
+    ['urea', 9, 2 * 0.357], ['cea', 15, 1], ['folate', 30, 1], ['fsh', 18, 2], ['ft4', 15, 0.3 * 12.87], ['hcg', 18, 3],
+    ['testosterone', 30, 20 * 0.0347], ['tsh', 20, 0.2], ['t4-total', 20, 12.87], ['vitamin-b12', 25, 30],
+  ];
+  for (const [id, percent, absolute] of law) {
+    const item = row(id);
+    assert.equal(item?.clia, percent, `${id}: CLIA %`);
+    assert.ok(Math.abs((item.cliaAbsolute ?? 0) - absolute) <= absolute * 0.001, `${id}: giới hạn tuyệt đối phải là ${absolute}, danh mục ghi ${item.cliaAbsolute}`);
+    assert.equal(item.cliaAbsoluteUnit, item.unit, `${id}: đơn vị giới hạn tuyệt đối`);
+  }
+  assert.deepEqual(TEA_CATALOG_WITH_CLIA_ABSOLUTE.filter((item) => item.cliaAbsolute != null).map((item) => item.id).sort(),
+    law.map(([id]) => `qclab-${id}`).sort(), 'không thừa, không thiếu giới hạn tuyệt đối');
+
+  const urea = { name: 'Urea', tea_ref_key: '', unit: 'mmol/L', tea: 0 };
+  const at = (mean, unit = 'mmol/L') => resolveTea({ ...urea, unit }, [], TEA_CATALOG_WITH_CLIA_ABSOLUTE, 'clia', mean);
+  assert.ok(Math.abs(at(5).value - 14.28) < 1e-9, 'Mean thấp lấy ±0,714 mmol/L');
+  assert.equal(at(15).value, 9, 'Mean cao lấy 9%');
+  assert.match(at(5).criterion, /lớn hơn giữa ±9% và ±0\.714 mmol\/L/);
+  assert.equal(at(5, 'mg/dL').value, 9, 'đơn vị khác không áp dụng giới hạn tuyệt đối');
+}
