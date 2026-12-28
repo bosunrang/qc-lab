@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { _electron } from 'playwright-core';
+import { WINDOW_ARGS } from './helpers.mjs';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, cpSync, writeFileSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -24,7 +25,7 @@ test('công cụ cấp key: chọn khoá, tạo, sao chép, lưu và đổi thô
   const publicKey = keys.publicKey.export({ type: 'spki', format: 'pem' });
   writeFileSync(privatePath, keys.privateKey.export({ type: 'pkcs8', format: 'pem' }));
   writeFileSync(path.join(fixture, 'public-key.json'), JSON.stringify({ algorithm: 'Ed25519', publicKey }));
-  const start = () => _electron.launch({ args: [fixture], cwd: root, env: { ...process.env, QCLAB_ISSUER_TEST_USER_DATA: profile } });
+  const start = () => _electron.launch({ args: [...WINDOW_ARGS, fixture], cwd: root, env: { ...process.env, QCLAB_ISSUER_TEST_USER_DATA: profile } });
   let app = await start();
   try {
     const page = await app.firstWindow(); page.setDefaultTimeout(15_000);

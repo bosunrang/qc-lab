@@ -11,6 +11,11 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+/** Tham số đưa cửa sổ kiểm thử ra ngoài màn hình. Đặt `QCLAB_E2E_SHOW=1` khi
+ * cần nhìn cửa sổ để tìm lỗi. */
+export const WINDOW_ARGS = process.env.QCLAB_E2E_SHOW === '1' ? []
+  : ['-r', path.join(REPO_ROOT, 'app', 'e2e', 'offscreen-window.cjs')];
+
 export const ADMIN = { username: 'admin', name: 'Quản trị E2E', password: 'mat-khau-e2e-1' };
 export const TECH = { username: 'ktv', name: 'Kỹ thuật viên E2E', password: 'mat-khau-ktv-1' };
 
@@ -39,7 +44,7 @@ export async function launchApp(options = {}) {
   const env = { ...process.env, ...options.env, QCLAB_USER_DATA_DIR: userDataDir, QCLAB_LAN_PORT: String(port) };
   // Bản build phải nạp tệp trong `app-dist/renderer`, không trỏ sang Vite.
   delete env.QCLAB_DEV_SERVER_URL;
-  const app = await _electron.launch({ args: ['.'], cwd: REPO_ROOT, env });
+  const app = await _electron.launch({ args: [...WINDOW_ARGS, '.'], cwd: REPO_ROOT, env });
   const page = await app.firstWindow();
   // Cửa sổ kiểm thử bị che vẫn cần khung hình để đo bố cục và tự cuộn khi kéo.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(false));
