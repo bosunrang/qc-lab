@@ -563,6 +563,9 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
       }, { port, ca }),
     ]);
     ownerStation.setDefaultTimeout(20_000);
+    // Màn hình nhỏ (máy CI) ép cửa sổ xuống dưới 1100 px, khi đó các nút bước
+    // được thay bằng ô chọn. Đặt cỡ vùng xem để luôn dùng bố cục máy tính.
+    await ownerStation.setViewportSize({ width: 1366, height: 900 });
     await login(ownerStation, ADMIN);
     const ownerErrors = watchErrors(ownerStation);
     const review = section(page, 'Nộp duyệt và phê duyệt');

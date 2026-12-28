@@ -38,6 +38,9 @@ test('kiểm kê · xuất bù, kỹ thuật viên đếm, quản trị chốt, 
     const product = modal.getByRole('combobox',{name:'Mặt hàng',exact:true});
     await product.fill('VT-01');
     await product.press('Enter');
+    // Chọn hàng xong, tiêu điểm chuyển sang số lượng ở khung hình sau. Chờ xong
+    // mới gõ ngày, nếu không chữ gõ vào nhầm ô.
+    await modal.locator('#stock-move-quantity:focus').waitFor();
     const date = modal.getByLabel('Ngày',{exact:true});
     await date.fill('10/12/2025');
     await date.press('Enter');

@@ -270,12 +270,18 @@ test('Kéo thả Panel QC, đánh lại số và đồng bộ thứ tự sang Nh
   await page.mouse.up();
   await picker.locator('.panel-moving').waitFor({ state: 'detached' });
   names.unshift(...names.splice(2, 1));
+  // Nút vừa di chuyển lấy lại tiêu điểm ở khung hình sau. Chờ qua khung hình đó
+  // mới thao tác tiếp, nếu không phím hoặc chuột tác động nhầm hàng.
+  const settleFocus = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  await settleFocus();
   assert.deepEqual(await read(), names);
   assert.deepEqual(await numbers(), names.map((_, i) => String(i + 1).padStart(2, '0')));
   await handles.nth(1).press('ArrowDown');
   names.splice(2, 0, ...names.splice(1, 1));
+  await settleFocus();
   await handles.nth(2).click();
   await page.getByRole('button', { name: 'Đưa lên đầu' }).click();
+  await settleFocus();
   names.unshift(...names.splice(2, 1));
   const check = picker.getByRole('checkbox', { name: 'Chọn Glucose E2E', exact: true });
   await check.uncheck();

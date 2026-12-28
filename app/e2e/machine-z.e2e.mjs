@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
-import { bootstrapAndLogin, launchApp, openPage } from './helpers.mjs';
+import { bootstrapAndLogin, launchApp, openPage, resizeAndWaitForLayout } from './helpers.mjs';
 
 test('Tổng quan mở sẵn Z-score, đổi máy theo thẻ và mở Levey-Jennings đúng ngày', { timeout: 120_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
@@ -77,8 +77,8 @@ test('Tổng quan mở sẵn Z-score, đổi máy theo thẻ và mở Levey-Jenn
     console.log('Ảnh Z-score theo máy:', userDataDir);
     const heights = [];
     for (const [width, height] of [[1366, 960], [1050, 768]]) {
-      await page.setViewportSize({ width, height });
-      await page.evaluate(() => document.fonts.ready);
+      // Biểu đồ chia lại cột và đặt lại vị trí cuộn sau khi khung đổi bề rộng.
+      await resizeAndWaitForLayout(page, width, height);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       const aligned = await panel.evaluate(el => {
         const bars = el.querySelector('.mz-bars').getBoundingClientRect();
