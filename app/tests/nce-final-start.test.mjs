@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { dossierEditorPatch } from '../renderer/pages/actions/dossier-patch.ts';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
-import { createIqcNce, ensureUser, must, recordTechnicalAssessment, releaseWith } from './helpers/nce-flow.mjs';
+import { createIqcNce, ensureUser, must, recordTechnicalAssessment, releaseWith, reviewedInput } from './helpers/nce-flow.mjs';
 
 const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
@@ -31,7 +31,7 @@ function setup(t) {
   for (const level of [1, 2]) must(c.saveTestLevel({ testId, data: { level, qcLotId: op.lotIds[level - 1], mean: 100, sd: 2 } }, actor));
   const put = (day, val, level = 1) => must(e.addPoint({ data: { testId, level, ...run(day), val, retroReason: 'Đối chiếu nhật ký vận hành' } }, actor));
   const create = day => createIqcNce(n, actor, testId, run(day));
-  const attempt = (key, d, data = {}, who = actor) => n[key]({ data: { id: d.record.id, expectedVersion: d.record.row_version, ...data } }, who);
+  const attempt = (key, d, data = {}, who = actor) => n[key]({ data: reviewedInput(n, d, data) }, who);
   const patch = (d, changes) => must(attempt('updateNce', d, { patch: changes }));
   return { db, c, e, n, op, put, create, attempt, patch };
 }
@@ -51,7 +51,7 @@ test('01: xóa dấu giữ chỗ hoặc xóa hai dòng trả lời không làm m
   d = patch(d, { containmentNote: empty, checklist: Object.fromEntries(checklistKeys('iqc').map(key => [key, { status: 'ok', note: '' }])) });
   assert.ok(d.missing.some(item => item.code === 'containment-blank'));
   d = recordTechnicalAssessment(n, actor, d);
-  d = must(attempt('recordNcePatientImpact', d, { impact: { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả trong khoảng', resultCount: 0 } }));
+  d = must(attempt('recordNcePatientImpact', d, { impact: { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả trong khoảng', resultCount: 0, heldCount: 0 } }));
   const release = { rerun: run(2), reason: 'Đã kiểm tra đầy đủ chứng từ', missingLevelReason: 'SOP thử cho phép xác minh riêng mức bị loại' };
   assert.equal(attempt('releaseNce', d, { release }).error.code, 'gate');
   d = patch(d, { containmentNote: template.replace('[cần ghi]', '08:15').replace('[cần ghi]', 'Trưởng ca') });

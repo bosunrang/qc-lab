@@ -23,6 +23,24 @@ const progress = (fields = {}, issues = [], decisions = []) => Object.fromEntrie
   missing: missing(...issues), decisions: decisions.map(type => ({ type })),
 }).map(stage => [stage.id, stage]));
 
+test('NCE: hồ sơ đang xử lý không báo đủ phân tầng nếu thiếu căn cứ hoặc lý do xử lý nhanh', () => {
+  const low = { tier: 'low', risk_level: 'low', risk_severity: 1, risk_probability: 1, risk_basis: 'SOP 02', tier_reason: 'Đã loại trừ sai số' };
+  for (const field of ['risk_severity', 'risk_probability', 'risk_level', 'risk_basis', 'tier_reason']) {
+    const stage = progress({ ...low, [field]: field.startsWith('risk_') ? null : ' ' }).capa;
+    assert.equal(stage.hint, 'Cần bổ sung', field);
+    assert.equal(stage.done, false);
+  }
+  assert.equal(progress(low).capa.hint, 'Xử lý nhanh');
+  assert.equal(progress(low, ['risk']).capa.hint, 'Cần bổ sung');
+  assert.equal(progress({ ...low, tier: 'capa', tier_reason: '' }).capa.hint, 'Theo dõi CAPA');
+});
+
+test('NCE: dữ liệu kiểm tra nhanh lỗi hoặc sai nguồn không được tính là đã đánh giá', () => {
+  for (const checklist_json of ['{', 'null', '[]', '{"qcMaterial":{"status":"root"},"other":{"status":"ok"}}']) {
+    assert.equal(progress({ checklist_json }).check.hint, '0/7 mục đã đánh giá');
+  }
+});
+
 test('NCE: số điều kiện luôn gắn với quyết định sắp tới', () => {
   assert.equal(gateLabel({ next_step: 'release' }, 11), 'Còn 11 điều kiện trước khi cho hoạt động trở lại');
   assert.equal(gateLabel({ next_step: 'submit' }, 2), 'Còn 2 điều kiện trước khi nộp duyệt');

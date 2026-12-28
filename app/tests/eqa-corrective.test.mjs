@@ -142,7 +142,7 @@ function prepareEqaReview(f) {
   d = must(f.nce.updateNce({ data: { ...ref(d), patch: { checklist, riskSeverity: 1, riskProbability: 1, riskLevel: 'low', riskBasis: 'Theo ma trận SOP của đơn vị.',
     causeStatus: 'identified', causeCategory: 'eqa_administrative', causeText: 'Đã xác định lỗi trong khâu gửi kết quả.', effectivenessCriteria: 'Đợt ngoại kiểm tiếp theo chấp nhận và nội kiểm cùng ngày đạt.' } } }, admin));
   d = must(f.nce.recordNcePatientImpact({ data: { ...ref(d), impact: { outcome: 'not_applicable', description: 'Lỗi chỉ trong khâu gửi kết quả ngoại kiểm.', resultCount: null } } }, admin));
-  d = must(f.nce.releaseNce({ data: { ...ref(d), release: { notApplicable: true, reason: 'Lỗi hành chính chỉ ở khâu gửi ngoại kiểm.' } } }, admin));
+  d = must(f.nce.releaseNce({ data: { ...ref(d), release: { notApplicable: true, exemptionBasis: 'SOP-EQA-02 miễn cho lỗi hành chính', reason: 'Lỗi hành chính chỉ ở khâu gửi ngoại kiểm.' } } }, admin));
   d = must(f.nce.addNceAction({ data: { ...ref(d), action: { kind: 'corrective', description: 'Đối chiếu hai người trước khi gửi kết quả.', ownerUserId: admin.userId, dueDate: '2026-09-02' } } }, admin));
   d = must(f.nce.completeNceAction({ data: { ...ref(d), actionId: d.actions[0].id, doneAt: '2026-09-02', evidence: 'Đã triển khai quy trình đối chiếu hai người.' } }, admin));
   const review = { result: 'effective', reviewedAt: '2026-09-03', evidence: 'Đối chiếu đủ ngoại kiểm và nội kiểm sau khắc phục.', residualSeverity: 1, residualProbability: 1, residualLevel: 'low', residualBasis: 'Nguy cơ còn lại thấp theo SOP.' };
@@ -250,7 +250,12 @@ test('EQA kỹ thuật phải rà soát bệnh nhân; đổi nguyên nhân phả
     assert.equal(f.nce.recordNcePatientImpact({ data: { ...ref(d), impact } }, admin).error.code, 'outcome-not-applicable');
     assert.equal(f.nce.recordNcePatientImpact({ data: { ...ref(d), impact: { ...impact, outcome: 'not_reported' } } }, admin).error.code, 'missing-count');
     d = must(f.nce.recordNcePatientImpact({ data: { ...ref(d), impact: { ...impact, outcome: 'not_reported', resultCount: 0 } } }, admin));
-    d = must(f.nce.releaseNce({ data: { ...ref(d), release } }, admin));
+    assert.equal(f.nce.releaseNce({ data: { ...ref(d), release } }, admin).error.code, 'gate');
+    const op = makeOperationalQc(f.db, { testId: f.assay.id, instrumentId: f.machine.id, assignments: [{ level: 1, lotNo: 'X1' }] });
+    must(f.c.saveTestLevel({ testId: f.assay.id, data: { level: 1, qcLotId: op.lotIds[0], mean: 100, sd: 2 } }, admin));
+    must(f.entry.addPoint({ data: { testId: f.assay.id, date: '2026-09-02', runId: '1', level: 1, val: 100 } }, admin));
+    d = f.nce.getNce(d.record.id, admin);
+    d = must(f.nce.releaseNce({ data: { ...ref(d), release: { ...release, confirmInstrument: d.instrument_review.fingerprint } } }, admin));
     assert.equal(d.record.status, 'released');
   } finally { f.db.close(); }
 });

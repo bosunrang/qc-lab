@@ -1,0 +1,178 @@
+Kiểm thử chính thức NCE
+ℹ tests 277
+ℹ suites 0
+ℹ pass 277
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8826.6191
+
+Trạng thái phân tầng trên Electron, hồ sơ tạm
+header Đã phân tầng
+step 6
+Điều tra & CAPA
+Xử lý nhanh
+warning [
+  'Phải xử lý theo CAPA đầy đủ vì: mức nguy cơ ban đầu từ trung bình trở lên.'
+]
+errors []
+
+Các lượt thử bổ sung trên SQLite
+A dates
+{ date: '2026-09-04', runId: '1' }
+[ 'released', '' ]
+[ 'closed', '' ]
+B repeat
+[ 'open', 'missing-rerun,patient-impact' ]
+[ 'released', 'risk,tier' ]
+C tier
+[
+  'open',
+  'check-qcMaterial,check-reagent,check-calibration,check-instrument,check-environment,check-operator,check-lotChange,containment,technical-assessment,missing-rerun,patient-impact'
+]
+[ 'released', 'risk-basis,tier-reason' ]
+D actionOwner
+[ 'closed', '' ]
+E after release
+[ 'released', '' ]
+[ 'closed', '' ]
+F stale
+true 100 undefined
+[ 'released', '' ]
+[ [ 100, true ], [ 103, false ] ]
+G inactive
+[ 'open', 'missing-rerun' ]
+{
+  code: 'gate',
+  message: 'Chưa đủ điều kiện cho phép hoạt động trở lại: Mức M1 chưa có Mean/SD hợp lệ nên không đánh giá được lần chạy lại QC.'
+}
+H nonIQC
+1 true [ 'released', '' ]
+[ 'closed', '' ]
+I repeat already passed
+[ 'open', 'missing-rerun' ]
+[ 'released', 'risk,tier' ]
+J multiple
+[ 'open', 'technical-control,missing-rerun,patient-late' ] [
+  'open',
+  'check-qcMaterial,check-reagent,check-calibration,check-instrument,check-environment,check-operator,check-lotChange,containment,technical-assessment,missing-rerun,patient-impact'
+]
+[
+  [ '2026-09-05', undefined, 'NCE-20261228-02' ],
+  [ '2026-09-04', 'NCE-20261228-02', undefined ],
+  [ '2026-09-02', 'NCE-20261228-01', undefined ]
+]
+K impact changed
+before 1 3
+now 3 3
+{
+  lastAccepted: null,
+  onset: { date: '2026-09-02', runId: '1' },
+  through: { date: '2026-09-04', runId: '1' },
+  runCount: 3,
+  firstRun: { date: '2026-09-02', runId: '1' },
+  reviewedRuns: [
+    { date: '2026-09-02', runId: '1' },
+    { date: '2026-09-03', runId: '1' },
+    { date: '2026-09-04', runId: '1' }
+  ]
+}
+[ 'closed', '' ]
+L after close
+8 null 1 null
+8 { date: '2026-09-01', runId: '1' } 1 null
+M effective before QC
+[ 'released', '' ]
+[ 'closed', '' ]
+N secondary user checklist
+[ 'released', '' ]
+[ 'closed', '' ]
+O risk
+low [
+  {
+    code: 'risk',
+    message: 'mức nguy cơ ban đầu từ trung bình trở lên'
+  }
+] [
+  'open',
+  'check-qcMaterial,check-reagent,check-calibration,check-instrument,check-environment,check-operator,check-lotChange,containment,technical-assessment,missing-rerun,patient-impact'
+]
+[ 'released', 'tier-capa-required' ]
+P stale record
+{
+  code: 'stale',
+  message: 'Hồ sơ vừa được người khác cập nhật; hãy tải lại trước khi sửa.'
+}
+Q hidden
+[
+  [ 'Đánh giá định lượng', 'Không áp dụng' ],
+  [ 'TEa / APS', '11.234' ],
+  [ 'Bias ổn định trước sự cố', '0.9' ],
+  [ 'Bias lúc sự cố', '7' ],
+  [ 'SD nội bộ', '2.414' ],
+  [
+    'Nguồn và khoảng dữ liệu SD',
+    'CV% của Mean/SD đích mức 1, lô L1 (Mean 100, SD 2)'
+  ],
+  [ 'Quyết định về Mean/SD', 'Không áp dụng' ]
+]
+R user date
+start 2026-09-09
+manual 2026-09-09
+after 2026-10-02
+S parallel repeat
+queue-attach { id: 'gjjub7p', nce_id: 'NCE-20261228-01' }
+d1 [ 'released', '' ] []
+d2 [
+  'open',
+  'check-qcMaterial,check-reagent,check-calibration,check-instrument,check-environment,check-operator,check-lotChange,containment,technical-assessment,missing-rerun,patient-impact'
+]
+[ 'closed', '' ]
+T release re-eval
+stopped [ 'open', 'missing-rerun,patient-late' ]
+[ 'released', '' ]
+[ 'closed', '' ]
+U repeated closed low
+NCE-20261228-01 [ 'released', '' ] []
+[ 'closed', '' ]
+NCE-20261228-02 [ 'released', '' ] []
+[ 'closed', '' ]
+[
+  [Object: null prototype] { date: '2026-09-04', run_id: '1' },
+  [Object: null prototype] { date: '2026-09-04', run_id: '1' }
+]
+V impact contradicted by repeat after sign
+[ 'open', 'missing-rerun' ]
+[ 'released', 'risk,tier' ]
+W manual deadline
+2026-09-09
+2026-10-02
+X late change same old marker
+new failure after release [ 'released', '' ] []
+Y same patient review earlier no impact
+[ 'open', 'missing-rerun,patient-impact-invalid' ] {
+  code: 'gate',
+  message: 'Chưa đủ điều kiện cho phép hoạt động trở lại: Chưa tính ngưỡng kỹ thuật. Ghi căn cứ chuyên môn để kết luận không ảnh hưởng lâm sàng. Ít nhất 10 ký tự.'
+}
+Z late QC inside closed
+8 [ '2026-09-02' ] [ '2026-09-02', '2026-09-05' ]
+8 [ '2026-09-02', '2026-09-03' ] [ '2026-09-02', '2026-09-05' ]
+AA time-window
+findings []
+[ 'released', '' ]
+[ 'closed', '' ]
+AB changing previous adverse outcome
+{
+  code: 'review-new-action',
+  message: 'Sau kết luận không hiệu quả, cần bổ sung và hoàn thành hành động khắc phục mới trước khi đánh giá lại.'
+}
+AC control abnormal
+{
+  code: 'forbidden-release',
+  message: 'Bạn chưa được cấp quyền cho phép hoạt động trở lại (nce.release).'
+}
+AD two sessions
+step 4 1 3 3
+step 5 versions 4 4 preview 100 signed [ 103 ]
+[ 'closed', '' ]

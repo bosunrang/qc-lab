@@ -40,18 +40,21 @@ export function holdText(value: 0 | 1 | null, iqc = false): string {
 /** Một phần của hồ sơ; số bước chỉ xuất hiện ở thanh điều hướng quy trình. */
 export interface SectionDisclosure { expanded: boolean; summary: string; onToggle: () => void; onInteract: () => void }
 
-export function Section({ group, title, actions, children, disclosure, headingLevel = 2 }: { group?: string; title: string; actions?: ReactNode; children: ReactNode; disclosure?: SectionDisclosure; headingLevel?: 2 | 3 }) {
+export function Section({ group, title, actions, children, disclosure, headingLevel = 2, hideHeader }: { group?: string; title: string; actions?: ReactNode; children: ReactNode; disclosure?: SectionDisclosure; headingLevel?: 2 | 3; hideHeader?: boolean }) {
   const bodyId = useId();
   const Heading = headingLevel === 3 ? 'h3' : 'h2';
   return (
     <section className={`panel${disclosure ? ' nce-capa-group' : ''}`} data-nce-group={group} aria-label={title} onFocusCapture={() => { if (disclosure?.expanded) disclosure.onInteract(); }}>
-      <div className="panel-head">
+      {(!hideHeader || disclosure) && <div className="panel-head">
         <Heading>{disclosure ? <button type="button" className="nce-capa-toggle" aria-expanded={disclosure.expanded} aria-controls={bodyId} onClick={disclosure.onToggle}>
-          <span><span>{title}</span><small>{disclosure.summary}</small></span>
+          <span>
+            <span>{group === 'cause' ? 'Điều tra nguyên nhân' : group === 'actions' ? 'Hành động khắc phục' : title}</span>
+            <small>{disclosure.summary}</small>
+          </span>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
         </button> : title}</Heading>
         {actions && (!disclosure || disclosure.expanded) ? <div className="nce-section-actions">{actions}</div> : null}
-      </div>
+      </div>}
       <div className="nce-section-body" id={bodyId} hidden={disclosure ? !disclosure.expanded : undefined}>{children}</div>
     </section>
   );
@@ -71,6 +74,18 @@ export const InlineFieldErrorContext = createContext<{ field: string; id: string
 export function Field({ label, htmlFor, children, wide = false, required }: { required?: boolean; label: string; htmlFor?: string; children: ReactNode; wide?: boolean }) {
   const error = useContext(InlineFieldErrorContext);
   return <div className={`field${wide ? ' nce-field-wide' : ''}`}><label htmlFor={htmlFor}>{label}{required && <span className="req" aria-hidden="true"> *</span>}</label>{children}{error && error.field === htmlFor && <p className="field-error" id={error.id} role="alert">{error.message}</p>}</div>;
+}
+
+/** Chọn các xét nghiệm bị ảnh hưởng trên cùng một máy. */
+export function AffectedTests({ tests, selected, onChange, children }: { tests: readonly { id: string; name: string }[]; selected: readonly string[]; onChange: (ids: string[]) => void; children?: ReactNode }) {
+  return <div className="nce-dispersion-source" role="group" aria-label="Xét nghiệm bị ảnh hưởng">
+    <strong>Xét nghiệm bị ảnh hưởng · {selected.length}</strong>
+    <div className="nce-form-grid">
+      {tests.map(test => <label key={test.id} className="nce-check"><input type="checkbox" checked={selected.includes(test.id)}
+        onChange={event => onChange(event.target.checked ? [...selected, test.id] : selected.filter(id => id !== test.id))} />{test.name}</label>)}
+    </div>
+    {children}
+  </div>;
 }
 
 export function UserSelect({ id, value, users, onChange, disabled, required }: { required?: boolean; id: string; value: string; users: readonly NceUserOption[]; onChange: (value: string) => void; disabled?: boolean }) {

@@ -22,7 +22,7 @@ import { confirmDialog, errorDialog } from '../../state/dialog-store';
 import { NCE_PHASE_LABEL, NCE_SOURCE_LABEL } from '../../../main/domain/nce/labels';
 import type { EqaNceEvidence, NceConfigView, NceDossierView, NceQueueRowView, NceSource } from '../../../shared/qc-api';
 import { nceRunLabel } from '../../../main/domain/nce/presentation';
-import { Field, OptionSelect, UserSelect } from './shared';
+import { AffectedTests, Field, OptionSelect, UserSelect } from './shared';
 import { assertDossier } from './dossier-data';
 
 export interface NceCreatePrefill { testId: string; testName: string; date: string; runId: string; summary: string; rejectedLevels: NceQueueRowView['rejected_levels'] }
@@ -32,7 +32,7 @@ const CREATE_FIELDS = {
   'invalid-source': 'nceSource', 'missing-description': 'nceDescription', 'missing-correction': 'nceCorrection',
   'missing-hold': 'nceHold', 'invalid-detected': 'nceDetected', 'detected-before-run': 'nceDetected',
   'missing-owner': 'nceOwner', 'invalid-due-date': 'nceDue', 'due-before-detected': 'nceDue',
-  'eqa-run-date': 'nceEqaRunDate',
+  'eqa-run-date': 'nceEqaRunDate', 'missing-scope': 'nceInstrument',
 } as const;
 
 function IncidentSummary({ run, evidence }: { run: NceCreatePrefill | null; evidence?: EqaNceEvidence }) {
@@ -73,6 +73,8 @@ export function CreateNceModal({ prefill, eqaPrefill: originalEvidence, onClose,
   const [affected, setAffected] = useState<string[]>([]);
   const me = useAuthStore((s) => s.user);
   const [source, setSource] = useState<NceSource>(eqaPrefill ? 'eqa' : prefill ? 'iqc' : 'instrument');
+  const scoped = ['instrument', 'reagent', 'calibration'].includes(source);
+  const [lotNo, setLotNo] = useState('');
   const [phase, setPhase] = useState<'pre' | 'exam' | 'post'>('exam');
   const [testId, setTestId] = useState(eqaPrefill?.result.test_id || prefill?.testId || '');
   const [description, setDescription] = useState(eqaPrefill ? describeEqa(eqaPrefill) : prefill ? prefill.summary : '');
@@ -99,6 +101,7 @@ export function CreateNceModal({ prefill, eqaPrefill: originalEvidence, onClose,
     });
     return () => { active = false; };
   }, [canReadConfig]);
+  const scopeRequired = (source === 'reagent' || source === 'calibration') && hold === 'yes';
   const detectedAt = retrospective ? pastDate : today;
   // Chỉ kết quả ngoại kiểm liên kết mới được phân CAPA lúc lập. Để main
   // tính lại theo cấu hình khi lưu nếu người dùng chưa chọn hạn riêng.
@@ -117,7 +120,7 @@ export function CreateNceModal({ prefill, eqaPrefill: originalEvidence, onClose,
     try {
       const result = await withDeadline(() => create({
         source, phase: source === 'iqc' ? 'exam' : phase,
-        ...(source === 'instrument' ? { instrumentId, testIds: affected } : { testId: testId || undefined }),
+        ...(scoped ? { instrumentId, testIds: affected, lotNo } : { testId: testId || undefined }),
         trigger: prefill ? { date: prefill.date, runId: prefill.runId } : undefined,
         ...(eqaPrefill ? { eqaResultId: eqaPrefill.result.id, expectedEqaFingerprint: eqaPrefill.fingerprint, eqaRunDate } : {}),
         description, correction, holdResults: hold === 'yes', detectedAt, ownerUserId, dueDate: dueDate || undefined,
@@ -172,16 +175,16 @@ export function CreateNceModal({ prefill, eqaPrefill: originalEvidence, onClose,
           </Field>}
         </div> : <div className="nce-create-columns">
           <Field label="Nguồn phát hiện" htmlFor="nceSource" required>
-            <OptionSelect id="nceSource" required value={source} options={OTHER_SOURCES} onChange={(v) => { formError.clear(); setSource(v as NceSource); }} />
+            <OptionSelect id="nceSource" required value={source} options={OTHER_SOURCES} onChange={(v) => { formError.clear(); setSource(v as NceSource); setAffected([]); setInstrumentId(''); setLotNo(''); setTestId(''); }} />
           </Field>
           <Field label="Giai đoạn quá trình" htmlFor="ncePhase" required>
             <OptionSelect id="ncePhase" required value={phase} options={NCE_PHASE_LABEL} onChange={(v) => setPhase(v as typeof phase)} />
           </Field>
-          {source === 'instrument' ? <Field label="Máy xét nghiệm" htmlFor="nceInstrument">
-            <select id="nceInstrument" value={instrumentId} onChange={event => {
+          {scoped ? <Field label="Máy xét nghiệm" htmlFor="nceInstrument" required={scopeRequired}>
+            <select id="nceInstrument" aria-required={scopeRequired} value={instrumentId} onChange={event => {
               setInstrumentId(event.target.value); setAffected([]); formError.clear();
             }}>
-              <option value="">Thiết bị khác</option>
+              <option value="">{source === 'instrument' ? 'Thiết bị khác' : '— Chọn máy —'}</option>
               {instruments.map(machine => <option key={machine.id} value={machine.id}>{machine.name}</option>)}
             </select>
           </Field> : <Field label="Xét nghiệm liên quan (nếu có)" htmlFor="nceTest">
@@ -191,15 +194,13 @@ export function CreateNceModal({ prefill, eqaPrefill: originalEvidence, onClose,
             </select>
           </Field>}
         </div>}
-        {source === 'instrument' && instrumentId && <div className="nce-dispersion-source" role="group" aria-label="Xét nghiệm bị ảnh hưởng">
-          <strong>Xét nghiệm bị ảnh hưởng · {affected.length}</strong>
-          <div className="nce-form-grid">
-            {tests.filter(test => test.instrument_id === instrumentId).map(test =>
-              <label key={test.id} className="nce-check"><input type="checkbox" checked={affected.includes(test.id)}
-                onChange={event => setAffected(event.target.checked ? [...affected, test.id] : affected.filter(id => id !== test.id))} />{test.name}</label>)}
-          </div>
-          {!affected.length && <p className="nce-note">Chỉ để trống nếu sự cố không ảnh hưởng phép đo.</p>}
-        </div>}
+        {scoped && instrumentId && <AffectedTests tests={tests.filter(test => test.instrument_id === instrumentId)} selected={affected}
+          onChange={ids => { formError.clear(); setAffected(ids); }}>
+          {!affected.length && !scopeRequired && <p className="nce-note">Chỉ để trống nếu sự cố không ảnh hưởng phép đo.</p>}
+        </AffectedTests>}
+        {scoped && source !== 'instrument' && <Field label={source === 'reagent' ? 'Lô hoá chất' : 'Lô chất hiệu chuẩn'} htmlFor="nceLot">
+          <input id="nceLot" maxLength={120} value={lotNo} onChange={e => setLotNo(e.target.value)} />
+        </Field>}
         <Field label="Mô tả sự cố" htmlFor="nceDescription" required>
           <textarea id="nceDescription" aria-required="true" rows={2} value={description} onChange={(e) => { formError.clear(); setDescription(e.target.value); }}
             placeholder="Mô tả sự kiện và yêu cầu chưa được đáp ứng…" />

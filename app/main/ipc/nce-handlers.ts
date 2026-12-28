@@ -6,8 +6,9 @@
 //
 // Mọi lệnh sửa một hồ sơ gửi `expectedVersion`; lệch `row_version` thì trả
 // `stale` thay vì ghi đè thay đổi của người khác (sửa R-09).
-import type { Db } from '../db/sqlite-like';
-import { createCapaReader } from '../db/nce-capa';
+import { dataVersion, type Db } from '../db/sqlite-like';
+import { observationAt } from '../domain/nce/observation';
+import { createCapaReader, loadObservation } from '../db/nce-capa';
 import { remindStaleReview } from '../db/nce-repository';
 import { createEqaHandlers } from './eqa-handlers';
 import { eqaNceSourceKey } from './eqa-corrective-reader';
@@ -27,10 +28,11 @@ import { changedReleaseFindings } from '../domain/nce/checklist';
 import {
   canApproveNce, canCancelNce, canReleaseNce, canReturnNce, canSubmitNce, canWriteNce, parseNceCapabilities, type NceActorLike,
 } from '../domain/nce/permissions';
-import { iqcContainmentMissing, nceApproveMissing, nceEffectivenessMissing, nceNextStep, nceReleaseMissing, nceSubmitMissing, validateNceCreate, validateNceReleaseInput } from '../domain/nce/gates';
+import { iqcContainmentMissing, nceApproveMissing, nceClassificationMissing, nceEffectivenessMissing, nceNextStep, nceReleaseMissing, nceSubmitMissing, validateNceCreate, validateNceReleaseInput } from '../domain/nce/gates';
 import { checkNceRerun, nceRejectedRunMembers, nceRerunChanges, nceRunMembers, nceSignedLevels, nceTriggerMissing, type NceRerunResult } from '../domain/nce/rerun';
 import { canReviewNewLot, newLotContext, verificationGroup } from '../domain/nce/technical-prefill';
-import { checkInstrument, instrumentScope } from '../db/nce-instrument';
+import { localMinute, verifyRepairLog } from '../domain/nce/repair-log';
+import { checkInstrument, instrumentScope, needsTestScope, parseScope } from '../db/nce-instrument';
 import { ncePatientImpactCoverage, ncePatientImpactCoverageMissing, nceSuspectWindow, validateNcePatientImpact, type NceSuspectWindow } from '../domain/nce/patient-impact';
 import { validateNceTechnicalAssessment, validateTechnicalDraft } from '../domain/nce/technical-assessment';
 import { nceCapaTriggers, nceErrorClass, validateImpactCorrection } from '../domain/nce/tier';
@@ -45,12 +47,13 @@ import {
   columnsOfPatch, editableOf, extendNceTrigger, insertNceDecision, insertNceRecord, insertNceRevision, insertNceRun, listNceRows, loadNce,
   nceOwnerName, readNceConfig, recordOfRun, updateNceRecord, type NceLoaded,
 } from '../db/nce-repository';
-import { nceCutEffects, nceFailureSnapshot, nceLatestRun, nceOperationalLevels, nceOtherFailures, nceQueueRows, nceRunOutcomes, nceRunSnapshot, nceSuspectChain, nceTechnicalPrefill, nceChecklistHintsOf, nceRunVoids, nceTestScope, nceTriggerAdditions, releasedNceContaining } from '../db/nce-evaluation';
+import { nceCutEffects, nceFailureSnapshot, nceLatestRun, nceOperationalLevels, nceOtherFailures, nceQueueRows, nceRunOutcomes, nceRunSnapshot, nceSuspectChain, nceTechnicalPrefill, nceChecklistHintsOf, nceRunVoids, nceTestScope, nceTriggerAdditions, activeNceContaining } from '../db/nce-evaluation';
+import { canAssignTests } from '../domain/nce/presentation';
 import { nceTimeline, type NceTimelineEntry } from '../domain/nce/timeline';
 import { nceRepeatEntryError } from '../db/nce-evaluation';
 import { nceContainmentDraft } from '../domain/nce/containment-draft';
 import { type Actor, type IpcResult, nowIso } from './shared';
-import { writeCommand, type WriteSteps, type WriteTx } from './write-command';
+import { checkEditVersion, writeCommand, type WriteSteps, type WriteTx } from './write-command';
 
 const fail = <T>(code: string, message: string): IpcResult<T> => ({ ok: false, error: { code, message } });
 const objectInput = (value: unknown): Record<string, unknown> => value && typeof value === 'object' ? value as Record<string, unknown> : {};
@@ -117,8 +120,16 @@ export function createNceHandlers(db: Db) {
       dossier.acceptedBeforeTrigger = outcomes.filter(run => run.complete && !run.rejected
         && compareRun(run, trigger) < 0 && (!window?.lastAccepted || compareRun(run, window.lastAccepted) > 0))
         .map(({ date, runId }) => ({ date, runId }));
+      // Hồ sơ cũ có thể đã bị tách, hoặc lần hỏng sớm hơn được nhập hồi cứu.
+      // Lần hỏng nằm trong cùng khoảng vẫn là căn cứ CAPA dù đã có hồ sơ riêng.
+      dossier.linkedRepeat = outcomes.some(run => {
+        if (!run.rejected || compareRun(run, trigger) <= 0 || (window?.rerun && compareRun(run, window.rerun) >= 0)) return false;
+        const owner = recordOfRun(db, trigger.testId, run.date, run.runId, run.rejectedPointIds);
+        return !!owner && owner.id !== loaded.row.id;
+      });
       dossier.capaFindings = createCapaReader(db)(dossier, outcomes);
     }
+    dossier.observation = loadObservation(db, dossier, loaded.row);
     remindStaleReview(loaded.row, dossier, isoLocalDate());
     // Kiểm ở máy chính cả khi nộp và duyệt. Thay đổi điểm QC không tăng
     // phiên bản của hồ sơ NCE nên không thể chỉ so row_version.
@@ -145,11 +156,40 @@ export function createNceHandlers(db: Db) {
     return nceSuspectWindow(outcomesOf(dossier, trigger), trigger, rerun, nceSuspectChain(db, dossier.testId, trigger));
   }
 
+  function impactScopeKey(dossier: NceDossier, window: NceSuspectWindow | null) {
+    const trigger = failureSnapshots(dossier).trigger;
+    if (!window || !trigger || !dossier.testId || dossier.source !== 'iqc') return undefined;
+    const outcomes = outcomesOf(dossier, trigger).filter(run =>
+      (!window.lastAccepted || compareRun(run, window.lastAccepted) >= 0) && (!window.rerun || compareRun(run, window.rerun) <= 0));
+    return evidenceFingerprint({ window, outcomes, latest: window.rerun ?? nceLatestRun(db, dossier.testId),
+      technical: dossier.technicalAssessments.at(-1)?.decisionId });
+  }
+
+  // Hồ sơ cũ chỉ có phạm vi đã ký ở quyết định ảnh hưởng. Không tính lại
+  // từ điểm QC hiện tại vì có thể đã nhập hồi cứu sau ngày đóng.
+  function archivedWindow({ decisions, dossier }: NceLoaded): NceSuspectWindow | null {
+    const decision = decisions.find(d => d.type === 'approve' || d.type === 'cancel');
+    if (decision) {
+      try {
+        const saved = JSON.parse(decision.payload_json) as { suspectWindow?: NceSuspectWindow | null };
+        if (saved.suspectWindow !== undefined) return saved.suspectWindow;
+      } catch { /* Dùng phạm vi của quyết định ảnh hưởng nếu còn. */ }
+    }
+    const coverage = dossier.patientImpacts.at(-1)?.coverage;
+    const trigger = failureSnapshots(dossier).trigger;
+    if (!trigger || !coverage?.reviewedRuns) return null;
+    const rerun = dossier.release?.rerun ?? null;
+    return { lastAccepted: coverage.lastAccepted, onset: coverage.onset, onsetRules: [],
+      trigger: { date: trigger.date, runId: trigger.runId }, rerun,
+      runs: coverage.reviewedRuns.filter(run => !rerun || compareRun(run, rerun) < 0) };
+  }
+
   // Đọc dữ liệu
 
   function view(loaded: NceLoaded, actor: Actor): NceDossierView {
     const { row, dossier, rerunConfirmation } = loaded, who = actorLike(actor);
-    const suspect = suspectOf(dossier);
+    const archived = row.status === 'closed' || row.status === 'cancelled';
+    const suspect = archived ? archivedWindow(loaded) : suspectOf(dossier);
     const approval = row.status === 'pending_approval' ? canApproveNce(who, dossier, config().separationException) : null;
     const cancellation = row.status === 'open' ? canCancelNce(who, dossier) : null;
     const editable = row.status === 'open' || row.status === 'released';
@@ -168,10 +208,12 @@ export function createNceHandlers(db: Db) {
     }
     return {
       record: row, runs: loaded.runs, actions: loaded.actions, decisions: loaded.decisions, revisions: loaded.revisions,
+      classification_missing: row.status === 'open' ? nceClassificationMissing(dossier) : undefined,
+      impact_scope_key: editable ? impactScopeKey(dossier, suspect) : undefined,
       accepted_before_trigger: dossier.acceptedBeforeTrigger?.length,
       repeat_reviews: loaded.repeatReviews,
       suspended_after: row.suspended ? dossier.suspendedAfter ?? dossier.release?.rerun ?? undefined : undefined,
-      capa_findings: dossier.capaFindings,
+      observation: dossier.observation, capa_findings: dossier.capaFindings,
       nearby_incidents: loaded.nearbyIncidents,
       instrument_review: equipment?.view,
       missing: [...next, ...(row.status === 'open' && additions.length ? [additionsProblem(additions)] : []), ...eqaClosureMissing(loaded), ...(equipment?.missing ?? [])], capa_triggers: nceCapaTriggers(dossier), recurrence: dossier.recurrence,
@@ -225,7 +267,7 @@ export function createNceHandlers(db: Db) {
       repeats: dossier.runs.filter((run) => run.role === 'repeat_reject').map((run) => ({ date: run.snapshot.date, runId: run.snapshot.runId })),
       voids: trigger && dossier.testId ? nceRunVoids(db, dossier.testId, trigger) : [],
       rerun: rerun && { date: rerun.date, runId: rerun.runId },
-      decisions: loaded.decisions.map((d) => ({ type: d.type, at: d.decided_at, actor: d.actor_name })),
+      decisions: loaded.decisions.map((d) => ({ id: d.id, type: d.type, at: d.decided_at, actor: d.actor_name })),
       actionsDone: loaded.actions.filter((a) => a.status === 'done').map((a) => ({ description: a.description, at: a.done_at, by: a.done_by_name })),
     });
   }
@@ -340,7 +382,7 @@ export function createNceHandlers(db: Db) {
         : [{ code: 'effectiveness-eqa-stale', message: 'Bằng chứng ngoại kiểm/nội kiểm, ngày phát hành báo cáo hoặc điều tra đã thay đổi. Cần đánh giá lại hiệu lực.' }])];
   }
 
-  function listNce(): NceRecordRow[] { return listNceRows(db, isoLocalDate(), createCapaReader(db)); }
+  function listNce(): NceRecordRow[] { return listNceRows(db, isoLocalDate(), createCapaReader(db), loadObservation); }
 
   function listNceQueue(): NceQueueRowView[] {
     const names = new Map((db.prepare('SELECT id, name FROM tests').all() as { id: string; name: string }[]).map((t) => [t.id, t.name]));
@@ -407,8 +449,13 @@ export function createNceHandlers(db: Db) {
       requiredLevels: dossier.source === 'iqc' ? undefined : reference ? nceSignedLevels(reference) : nceOperationalLevels(db, testId),
       notBeforeDate: dossier.detectedAt, unattachedFailures, alreadyCut,
     });
+    if (!alreadyCut && dossier.source === 'iqc' && trigger && !trigger.supplementalPointIds?.length) {
+      const taken = db.prepare(`SELECT n.nce_id FROM nce_cuts c JOIN nce_records n ON n.id=c.nce_record_id
+        WHERE c.test_id=? AND c.date=? AND c.run_id=? AND n.source='iqc' AND n.status<>'cancelled'`).get(testId, run.date, run.runId) as { nce_id: string } | undefined;
+      if (taken) result.problems.push({ code: 'rerun-in-use', message: `Lần QC đã dùng để cho hoạt động trở lại ở ${taken.nce_id}. Đối chiếu hồ sơ và chọn lần xác minh khác.` });
+    }
     const groupEnd = dossier.technicalAssessments.at(-1)?.verificationEnd;
-    if (!alreadyCut && groupEnd && compareRun(run, groupEnd) < 0) result.problems.push({ code: 'rerun-before-verification',
+    if (groupEnd && compareRun(run, groupEnd) < 0) result.problems.push({ code: 'rerun-before-verification',
       message: 'Lần chạy lại không được trước điểm cuối của nhóm xác minh kỹ thuật.' });
     if (!alreadyCut && dossier.status === 'open' && dossier.release?.rerun) {
       const last = dossier.suspendedAfter ?? dossier.release.rerun;
@@ -436,7 +483,8 @@ export function createNceHandlers(db: Db) {
       else warnings.push({ code: `rerun-linked-failure-${effect.pointId}`, message: `${change} Đã ghi nhận trong hồ sơ ${effect.nceId}.` });
     }
     result.ok = !result.problems.length;
-    return { snapshot, result, warnings, additions, changes, effects, cutFingerprint, reference };
+    const evidenceKey = evidenceFingerprint({ snapshot, warnings, cutFingerprint });
+    return { snapshot, result, warnings, additions, changes, effects, cutFingerprint, reference, evidenceKey };
   }
 
   function previewNceRelease(input: unknown): IpcResult<NceReleasePreview> {
@@ -446,7 +494,7 @@ export function createNceHandlers(db: Db) {
     if (!loaded.dossier.testId) return fail('no-test', 'Hồ sơ không gắn xét nghiệm nên không có lần chạy QC để xác minh.');
     const run = runKeyInput(data.rerun);
     if (!run) return fail('invalid-rerun', 'Chọn lần chạy QC để đánh giá.');
-    const { snapshot, result, warnings, cutFingerprint } = checkCandidate(loaded.dossier, run, String(data.lotChangeNote ?? ''));
+    const { snapshot, result, warnings, cutFingerprint, evidenceKey } = checkCandidate(loaded.dossier, run, String(data.lotChangeNote ?? ''));
     if (result.ok && cutChangesLockedPoint(db, loaded.dossier.testId, run)) {
       result.ok = false;
       result.problems.push({ code: 'period-locked', message: 'Mốc khôi phục sẽ đổi kết luận của lần QC thuộc kỳ đã khoá.' });
@@ -454,34 +502,40 @@ export function createNceHandlers(db: Db) {
     const impactProblems = ncePatientImpactCoverageMissing(loaded.dossier.patientImpacts.at(-1), suspectOf(loaded.dossier, run));
     return { ok: true, data: {
       ok: result.ok, problems: result.problems, lot_changed_levels: result.lotChangedLevels, warnings, impact_problems: impactProblems,
-      points: previewPoints(nceRunMembers(snapshot)), cut_fingerprint: cutFingerprint,
+      points: previewPoints(nceRunMembers(snapshot)), cut_fingerprint: cutFingerprint, evidence_key: evidenceKey,
     } };
   }
 
   // Khung ghi dùng chung
 
+  // row_version không tăng khi kết nối khác sửa QC. Chặn cả khoảng ngắn
+  // từ lúc đọc dữ liệu để kiểm tra đến lúc bắt đầu ghi SQLite.
+  type EditableRecord = NceLoaded & { readVersion: number };
   /** Nạp hồ sơ, kiểm phiên bản và (nếu có) thao tác được phép ở trạng thái hiện tại. */
-  function open(data: Record<string, unknown>, operation: NceEditOperation | null): { loaded: NceLoaded; version: number } | IpcResult<never> {
+  function open(data: Record<string, unknown>, operation: NceEditOperation | null): { loaded: EditableRecord; version: number } | IpcResult<never> {
     const id = cleanId(data.id);
     if (!id) return fail('missing-id', 'Thiếu mã hồ sơ.');
+    const readVersion = dataVersion(db);
     const loaded = load(id);
     if (!loaded) return fail('not-found', 'Không tìm thấy hồ sơ.');
     const version = Number(data.expectedVersion);
     if (!Number.isInteger(version) || version !== loaded.row.row_version) return fail('stale', 'Hồ sơ vừa được người khác cập nhật; hãy tải lại trước khi sửa.');
     if (operation && !canDoNceOperation(loaded.row.status, operation)) return fail('status', 'Trạng thái hiện tại của hồ sơ không cho phép thao tác này.');
-    return { loaded, version };
+    return { loaded: { ...loaded, readVersion }, version };
   }
   const isFailure = (value: unknown): value is IpcResult<never> => !!value && typeof value === 'object' && 'ok' in value;
 
   /** Ghi phần chung của mọi lệnh sửa: cập nhật bản ghi + tăng phiên bản, nhật
    * ký và lời báo đổi. `extra` ghi các bảng con trong cùng transaction. */
-  function commitEdit(w: WriteSteps, loaded: NceLoaded, version: number, audit: [string, string], columns: Record<string, string | number | null>, extra?: (tx: WriteTx, now: string) => void, tables: string[] = ['nce_records']): IpcResult<NceDossierView> {
+  function commitEdit(w: WriteSteps, loaded: EditableRecord, version: number, audit: [string, string], columns: Record<string, string | number | null>, extra?: (tx: WriteTx, now: string) => void, tables: string[] = ['nce_records']): IpcResult<NceDossierView> {
     const now = nowIso();
     w.commit((tx) => {
+      checkEditVersion(String(loaded.readVersion), String(dataVersion(db)));
       if (!updateNceRecord(db, loaded.row.id, version, now, columns)) throw new Error('Hồ sơ vừa được người khác cập nhật.');
       extra?.(tx, now);
       tx.audit(audit[0], `${loaded.row.nce_id}: ${audit[1]}`, loaded.row.test_id || '');
-      tx.changed(tables, loaded.row.test_id ? [loaded.row.test_id] : []);
+      const testId = typeof columns.test_id === 'string' ? columns.test_id : loaded.row.test_id;
+      tx.changed(tables, testId ? [testId] : []);
     });
     return { ok: true, data: view(load(loaded.row.id)!, w.actor) };
   }
@@ -489,6 +543,7 @@ export function createNceHandlers(db: Db) {
   // Tạo hồ sơ
 
   const createNce = writeCommand(db, 'createNce', 'write', (w, input: unknown): IpcResult<NceDossierView> => {
+    const readVersion = dataVersion(db);
     const today = isoLocalDate();
     const raw = objectInput(objectInput(input).data);
     let eqaEvidence: ReturnType<typeof eqa.getEqaCorrectiveEvidence> | null = null;
@@ -506,10 +561,15 @@ export function createNceHandlers(db: Db) {
     const checked = validateNceCreate({ ...raw, ...(eqaEvidence ? { testId: eqaEvidence.result.test_id, phase: 'exam' } : {}) }, today);
     if (!checked.ok) return fail(checked.code, checked.message);
     const draft = checked.data;
-    const scope = draft.source === 'instrument' ? instrumentScope(db, draft.testId, raw.instrumentId, raw.testIds) : null;
-    if (draft.source === 'instrument') {
+    const scoped = ['instrument', 'reagent', 'calibration'].includes(draft.source);
+    const scope = scoped ? instrumentScope(db, draft.testId, raw.instrumentId, raw.testIds) : null;
+    if (scoped) {
       if (!scope) return fail('instrument-scope', 'Chọn đúng máy và các xét nghiệm thuộc cùng máy.');
       draft.testId = scope.tests[0]?.id ?? null;
+      if (needsTestScope(draft.source, draft.holdResults) && !draft.testId) {
+        return fail('missing-scope', 'Đã dừng/giữ kết quả thì chọn máy và ít nhất một xét nghiệm bị ảnh hưởng.');
+      }
+      if (draft.source !== 'instrument' && typeof raw.lotNo === 'string' && raw.lotNo.trim()) scope.lot_no = raw.lotNo.trim().slice(0, 120);
     }
     if (!activeWriter(draft.ownerUserId)) return fail('invalid-owner', 'Người phụ trách phải là tài khoản đang hoạt động có quyền ghi.');
     if (draft.testId && !db.prepare('SELECT 1 FROM tests WHERE id=?').get(draft.testId)) return fail('test-not-found', 'Không tìm thấy xét nghiệm.');
@@ -527,12 +587,13 @@ export function createNceHandlers(db: Db) {
         snapshot.supplementalPointIds = nceRejectedRunMembers(snapshot).map(({ point }) => point.pointId)
           .filter(id => !recordOfRun(db, testId, date, runId, [id]));
       }
-      const prior = releasedNceContaining(db, draft.testId, draft.trigger);
+      const prior = activeNceContaining(db, draft.testId, draft.trigger);
       if (prior && !supplementOf) return fail('attach-prior-failure', `Lần QC này thuộc khoảng sự cố của ${prior.nce_id}. ${prior.status === 'pending_approval' ? 'Trả hồ sơ về bước xử lý rồi gắn lần QC từ hàng chờ.' : 'Gắn lần QC từ hàng chờ và đánh giá lại.'}`);
     }
     const id = uid(), now = nowIso(), nceId = nextNceId(db, today);
     const errorClass = snapshot ? nceErrorClass([{ role: 'trigger', snapshot }]) : '';
     w.commit((tx) => {
+      checkEditVersion(String(readVersion), String(dataVersion(db)));
       insertNceRecord(db, {
         id, nceId, source: draft.source, phase: draft.phase, testId: draft.testId, detectedAt: draft.detectedAt,
         description: draft.description, correction: draft.correction, holdResults: draft.holdResults,
@@ -542,6 +603,7 @@ export function createNceHandlers(db: Db) {
       if (eqaEvidence) db.prepare("UPDATE nce_records SET eqa_result_id=?,eqa_source_key=?,eqa_snapshot_json=?,tier='capa',due_date=? WHERE id=?")
         .run(eqaEvidence.result.id, eqaNceSourceKey(eqaEvidence), JSON.stringify(eqaEvidence), draft.dueDate || defaultNceDueDate(draft.detectedAt, 'capa', config()), id);
       if (scope) db.prepare('UPDATE nce_records SET instrument_scope_json=? WHERE id=?').run(JSON.stringify(scope), id);
+      if (draft.dueDate) insertNceRevision(db, id, { dueDateSource: [null, 'manual'] }, w.actor, now);
       if (snapshot) insertNceRun(db, id, 'trigger', snapshot, w.actor, now);
       if (supplementOf) insertNceRevision(db, id, { supplements: supplementOf }, w.actor, now);
       tx.audit('Tạo hồ sơ NCE', `Mở hồ sơ ${nceId}${snapshot ? ` · lần chạy ${runLabel(snapshot)}` : ''}`, draft.testId || '');
@@ -580,7 +642,7 @@ export function createNceHandlers(db: Db) {
     }
     if (trigger && compareRun(run, trigger) <= 0) return fail('run-before-trigger', 'Chỉ gắn lần chạy bị loại SAU lần chạy khởi đầu.');
     const snapshot = nceFailureSnapshot(db, dossier.testId, run);
-    if (late) snapshot.lateEvidence = true;
+    if (late || dossier.technicalAssessments.length || dossier.patientImpacts.length) snapshot.lateEvidence = true;
     const missing = nceTriggerMissing(snapshot);
     if (missing.length) return fail(missing[0].code, missing[0].message);
     const owner = recordOfRun(db, dossier.testId, run.date, run.runId, nceRejectedRunMembers(snapshot).map(({ point }) => point.pointId));
@@ -620,6 +682,21 @@ export function createNceHandlers(db: Db) {
     }
     const opened = open(data, 'update'); if (isFailure(opened)) return opened;
     const { loaded, version } = opened;
+    if (data.assignTestIds !== undefined) {
+      const { row } = loaded;
+      if (!canAssignTests(row) || Object.keys(objectInput(data.patch)).length) {
+        return fail('assign-scope', 'Chỉ gắn bổ sung cho hồ sơ ngoại kiểm lập tay, thiết bị, hoá chất hoặc hiệu chuẩn chưa có xét nghiệm.');
+      }
+      // Giữ máy và số lô đã ghi lúc lập, chỉ thêm xét nghiệm thuộc máy đó.
+      const prior = parseScope(row.instrument_scope_json);
+      const scope = instrumentScope(db, null, prior?.instrument_id || undefined, data.assignTestIds);
+      if (!scope?.tests.length || (row.source === 'eqa' && scope.tests.length > 1)) return fail('test-not-found', 'Chọn xét nghiệm cần xác minh thuộc cùng một máy.');
+      if (prior?.lot_no) scope.lot_no = prior.lot_no;
+      const eqaManual = row.source === 'eqa';
+      return commitEdit(w, loaded, version, [eqaManual ? 'Gắn xét nghiệm cho ngoại kiểm' : 'Gắn xét nghiệm bị ảnh hưởng', scope.tests.map(t => t.name).join(', ')],
+        { test_id: scope.tests[0].id, ...(eqaManual ? {} : { instrument_scope_json: JSON.stringify(scope) }) },
+        (_tx, now) => insertNceRevision(db, row.id, eqaManual ? { eqaTest: [null, scope.tests[0]] } : { scopeTests: [null, scope.tests] }, w.actor, now));
+    }
     const patch = prepareNcePatch(data.patch, loaded.dossier);
     if (!patch.ok) return fail(patch.code, patch.message);
     if (patch.data.ownerUserId !== undefined && !activeWriter(patch.data.ownerUserId)) return fail('invalid-owner', 'Người phụ trách phải là tài khoản đang hoạt động có quyền ghi.');
@@ -635,7 +712,8 @@ export function createNceHandlers(db: Db) {
         return fail('tier-capa-required', 'Điểm nguy cơ tối đa 5 × 5 không được xử lý nhanh. Chọn tầng CAPA.');
       }
     }
-    if (patch.data.tier === 'capa' && current.tier !== 'capa' && patch.data.dueDate === undefined
+    const explicitDue = patch.data.dueDate !== undefined;
+    if (patch.data.tier === 'capa' && current.tier !== 'capa' && !explicitDue && !loaded.manualDueDate
       && current.dueDate === defaultNceDueDate(current.detectedAt, current.tier || '', config())) {
       const capaDue = defaultNceDueDate(current.detectedAt, 'capa', config());
       if (capaDue > current.dueDate) patch.data.dueDate = capaDue;
@@ -665,7 +743,7 @@ export function createNceHandlers(db: Db) {
     }
     const reconfirm = current.source === 'iqc' && current.status === 'released' && !!(changes.holdResults || changes.containmentNote || changes.correction);
     const reviewFindings = current.status === 'released' && !!changes.checklist
-      && changedReleaseFindings(current.source, current.checklist, patch.data.checklist).length > 0;
+      && changedReleaseFindings(current.source, current.checklist, patch.data.checklist, current.eqaLinked).length > 0;
     if (reconfirm || reviewFindings) {
       const allowed = canReleaseNce(actorLike(w.actor));
       if (!allowed.ok) return fail(allowed.code, allowed.message);
@@ -676,6 +754,7 @@ export function createNceHandlers(db: Db) {
       if (data.confirmContainment !== true) return fail('confirm-containment', 'Xác nhận lại căn cứ dừng, giữ kết quả và xử lý tức thời đã thay đổi.');
     }
     const changedPatch = Object.fromEntries(Object.keys(changes).map((key) => [key, patch.data[key as keyof typeof patch.data]]));
+    if (changes.dueDate) changes.dueDateSource = [loaded.manualDueDate ? 'manual' : 'auto', explicitDue ? 'manual' : 'auto'];
     if (reconfirm) changes.confirmContainment = [null, true];
     if (correctCapa) changes.confirmCapaCorrection = [null, patch.data.tierReason ?? current.tierReason];
     if (reviewFindings) {
@@ -807,6 +886,9 @@ export function createNceHandlers(db: Db) {
     const reviewAgain = assessment.data.metricMode === 'new_lot' || loaded.dossier.technicalAssessments.at(-1)?.metricMode === 'new_lot';
     const suspend = assessment.data.controlStatus !== 'controlled' || reviewAgain ? transitionTo(loaded, 'suspend') : null;
     const prior = loaded.dossier.release?.rerun;
+    if (!suspend && loaded.row.status === 'released' && prior && assessment.data.verificationEnd && compareRun(assessment.data.verificationEnd, prior) > 0) {
+      return fail('technical-verification', 'Nhóm xác minh kết thúc sau lần QC đã cho hoạt động trở lại. Chọn lại nhóm dùng làm căn cứ tại thời điểm quyết định.');
+    }
     const latest = suspend && loaded.dossier.testId ? nceLatestRun(db, loaded.dossier.testId) : null;
     const after = latest && (!prior || compareRun(latest, prior) > 0) ? latest : prior;
     const lateEvidenceCount = (loaded.dossier.lateEvidenceCount ?? 0) + (suspend ? 1 : 0);
@@ -833,6 +915,9 @@ export function createNceHandlers(db: Db) {
     if (!correction.ok) return fail(correction.code, correction.message);
     // Main tự chụp phạm vi đã rà soát; không nhận khoảng do client gửi.
     const suspect = suspectOf(loaded.dossier);
+    if (data.impactScopeKey !== impactScopeKey(loaded.dossier, suspect)) {
+      return fail('impact-scope-changed', 'Phạm vi hoặc bằng chứng QC đã thay đổi. Rà soát lại trước khi ghi quyết định ảnh hưởng bệnh nhân.');
+    }
     const coverage = suspect && loaded.dossier.testId ? ncePatientImpactCoverage(suspect, nceLatestRun(db, loaded.dossier.testId)) : null;
     return commitEdit(w, loaded, version, ['Đánh giá ảnh hưởng bệnh nhân NCE', coverage ? `${impact.data.outcome} · tới ${runLabel(coverage.through)}` : impact.data.outcome], {},
       (_tx, now) => insertNceDecision(db, loaded.row.id, 'patient_impact', { ...impact.data, ...correction.data, coverage, lateEvidenceCount: loaded.dossier.lateEvidenceCount }, w.actor, now));
@@ -845,6 +930,8 @@ export function createNceHandlers(db: Db) {
     const review = validateNceEffectivenessReview(data.review, loaded.dossier, isoLocalDate());
     if (!review.ok) return fail(review.code, review.message);
     if (review.data.result === 'effective' && loaded.dossier.source === 'iqc') {
+      const verified = loaded.dossier.release?.rerun;
+      if (verified && review.data.reviewedAt < verified.date) return fail('effectiveness-before-verification', 'Ngày kết luận hiệu quả phải từ ngày QC xác minh cho hoạt động trở lại.');
       const findings = (loaded.dossier.capaFindings ?? []).filter(run => run.date <= review.data.reviewedAt);
       const input = objectInput(data.review);
       const reason = typeof input.qcReason === 'string' ? input.qcReason.trim().slice(0, 2000) : '';
@@ -868,6 +955,17 @@ export function createNceHandlers(db: Db) {
       }
       if (eqaReviewTooEarly(review.data.reviewedAt, followup)) return fail('effectiveness-eqa-date', 'Ngày đánh giá không được trước ngày chạy mẫu hoặc ngày phát hành báo cáo của bất kỳ mẫu nào ở đợt ngoại kiểm kế tiếp.');
     }
+    if (review.data.result === 'effective') {
+      const input = objectInput(data.review);
+      const observed = observationAt(loaded.dossier.observation, review.data.reviewedAt, loaded.row.effectiveness_review_due);
+      if (input.observationKey !== undefined && input.observationKey !== observed.key) return fail('observation-stale', 'Dữ liệu theo dõi đã đổi. Tải lại hồ sơ để đối chiếu.');
+      const reason = typeof input.observationReason === 'string' ? input.observationReason.trim().slice(0, 2000) : '';
+      if (observed.needsReason && textLength(reason) < 10) return fail('observation-reason', 'Ghi căn cứ theo SOP khi chưa đủ dữ liệu QC, có lần bị loại hoặc đánh giá trước hẹn.');
+      review.data.observationKey = observed.key;
+      review.data.observationGaps = observed.gaps;
+      review.data.observationSummary = observed.summary;
+      if (observed.needsReason) review.data.observationReason = reason;
+    }
     return commitEdit(w, loaded, version, ['Đánh giá hiệu lực NCE', `${review.data.result} · ${review.data.reviewedAt}`], {},
       (_tx, now) => insertNceDecision(db, loaded.row.id, 'effectiveness', { ...review.data, basis: nceEffectivenessBasis(loaded.dossier),
         ...(eqaDateBasis && { eqaDateBasis }),
@@ -885,7 +983,13 @@ export function createNceHandlers(db: Db) {
     const opened = open(data, null); if (isFailure(opened)) return opened;
     const { loaded, version } = opened, { dossier } = loaded;
     const request = objectInput(data.release);
-    if (request.confirmInstrument !== undefined && dossier.status === 'released' && dossier.source === 'instrument') {
+    const repairProblem = 'Ghi mốc sửa xong và giờ QC cùng ngày theo nhật ký. QC phải sau khi sửa và không ở tương lai.';
+    function evidence(view: NonNullable<ReturnType<typeof checkInstrument>>['view']) {
+      if (dossier.source !== 'instrument' || !view.checks.length) return {};
+      const repairLog = verifyRepairLog(request.repairLog, view.checks, loaded.row.detected_at, localMinute());
+      return repairLog ? { repairLog } : null;
+    }
+    if (request.confirmInstrument !== undefined && dossier.status === 'released') {
       const allowed = canReleaseNce(actorLike(w.actor)); if (!allowed.ok) return fail(allowed.code, allowed.message);
       const reason = typeof request.reason === 'string' ? request.reason.trim().slice(0, 2000) : '';
       if (textLength(reason) < 10) return fail('missing-reason', 'Ghi căn cứ xác minh lại thiết bị.');
@@ -893,8 +997,10 @@ export function createNceHandlers(db: Db) {
       if (!check?.view.fingerprint || check.view.confirmed || request.confirmInstrument !== check.view.fingerprint) {
         return fail('stale', 'Phạm vi hoặc bằng chứng QC đã đổi. Tải lại hồ sơ để đối chiếu.');
       }
-      return commitEdit(w, loaded, version, ['Xác nhận lại QC thiết bị', reason], {},
-        (_tx, now) => insertNceRevision(db, loaded.row.id, { instrumentEvidence: [null, { snapshots: check.snapshots, reason }] }, w.actor, now));
+      const extra = evidence(check.view);
+      if (!extra) return fail('repair-time', repairProblem);
+      return commitEdit(w, loaded, version, ['Xác nhận lại phạm vi QC', reason], {},
+        (_tx, now) => insertNceRevision(db, loaded.row.id, { instrumentEvidence: [null, { snapshots: check.snapshots, reason, ...extra }] }, w.actor, now));
     }
     if (request.confirmEvidence !== undefined) {
       const allowed = canReleaseNce(actorLike(w.actor)); if (!allowed.ok) return fail(allowed.code, allowed.message);
@@ -922,7 +1028,13 @@ export function createNceHandlers(db: Db) {
       missing.push({ code: 'new-lot-confirm', message: 'Đối chiếu và xác nhận đã đạt tiêu chí thay thế theo SOP của lô QC mới.' });
     }
     const equipment = checkInstrument(db, loaded);
+    const extra = equipment && evidence(equipment.view);
+    const exempt = (equipment && !equipment.view.checks.length) || (!equipment && dossier.source === 'eqa' && !release.data.rerun);
+    const exemptionBasis = exempt && typeof request.exemptionBasis === 'string' ? request.exemptionBasis.trim().slice(0, 2000) : '';
+    if (exempt && textLength(exemptionBasis) < 10) missing.push({ code: 'qc-exemption', message: 'Ghi căn cứ miễn xác minh QC và mã SOP.' });
     if (equipment) {
+      if (!extra) missing.push({ code: 'repair-time', message: repairProblem });
+      if (equipment.view.checks.length && release.data.notApplicable && dossier.holdResults) missing.push({ code: 'hold', message: 'Đã dừng hoặc giữ kết quả, không thể xác nhận không phải dừng dịch vụ.' });
       missing.push(...equipment.missing);
       if (!equipment.view.fingerprint || request.confirmInstrument !== equipment.view.fingerprint) {
         missing.push({ code: 'instrument-confirm', message: equipment.view.scope.tests.length
@@ -950,13 +1062,14 @@ export function createNceHandlers(db: Db) {
     const reviewCut = dossier.source === 'iqc' && !!candidate?.effects.length;
     const cutReason = reviewCut && typeof request.cutReason === 'string' ? request.cutReason.trim().slice(0, 2000) : '';
     if (reviewCut && cutReason.length < 10) return fail('cut-reason', 'Ghi căn cứ xử lý các lần QC thay đổi kết luận (ít nhất 10 ký tự).');
+    if (candidate && request.evidenceKey !== candidate.evidenceKey) return fail('rerun-preview-changed', 'Bằng chứng QC khác bản xem trước. Kiểm tra lại lần xác minh rồi xác nhận.');
     const cutEffects = candidate?.effects.map(p => p.recordId ? p : { ...p, recordId: loaded.row.id, nceId: loaded.row.nce_id }) ?? [];
     return commitEdit(w, loaded, version,
       ['Cho phép hoạt động trở lại NCE', rerun ? `Chạy lại QC ${runLabel(rerun)} · ${release.data.reason}` : release.data.reason],
       { status: target },
       (_tx, now) => {
         if (candidate) insertNceRun(db, loaded.row.id, 'rerun', candidate.snapshot, w.actor, now);
-        insertNceDecision(db, loaded.row.id, 'release', { ...release.data, ...(equipment && { instrumentEvidence: equipment.snapshots }),
+        insertNceDecision(db, loaded.row.id, 'release', { ...release.data, ...(equipment && { instrumentEvidence: equipment.snapshots, ...extra }), ...(exemptionBasis && { exemptionBasis }),
           ...(newLot && { confirmNewLotId: newLot.decisionId, newLotSop: newLot.newLotSop }),
           lotChangedLevels: candidate?.result.lotChangedLevels ?? [], verificationWarnings: candidate?.warnings ?? [], cutEffects, cutReason,
           ...(missingLevelReason && { missingLevelReason }) }, w.actor, now);
@@ -1005,7 +1118,7 @@ export function createNceHandlers(db: Db) {
     const note = String(data.note ?? '').trim().slice(0, 2000);
     return commitEdit(w, loaded, version, ['Duyệt đóng hồ sơ NCE', allowed.usedException ? `ngoại lệ phân tách theo ${exception.sopRef}` : 'người duyệt độc lập'],
       { status: target, qc_resolved: 1 },
-      (_tx, now) => insertNceDecision(db, loaded.row.id, 'approve', { note, usedException: allowed.usedException, conflicts: allowed.conflicts, sopRef: allowed.usedException ? exception.sopRef : '' }, w.actor, now));
+      (_tx, now) => insertNceDecision(db, loaded.row.id, 'approve', { suspectWindow: suspectOf(loaded.dossier), note, usedException: allowed.usedException, conflicts: allowed.conflicts, sopRef: allowed.usedException ? exception.sopRef : '' }, w.actor, now));
   });
 
   const returnNce = writeCommand(db, 'returnNce', 'write', (w, input: unknown): IpcResult<NceDossierView> => {
@@ -1037,7 +1150,7 @@ export function createNceHandlers(db: Db) {
         db.prepare("UPDATE nce_actions SET status='cancelled', cancel_reason=? WHERE nce_record_id=? AND status='open'").run(note, loaded.row.id);
         insertNceRevision(db, loaded.row.id, Object.fromEntries(openActions.map(a => [`action:${a.id}:cancel`, [null, note]])), w.actor, now);
       }
-      insertNceDecision(db, loaded.row.id, 'cancel', { reason }, w.actor, now);
+      insertNceDecision(db, loaded.row.id, 'cancel', { reason, suspectWindow: suspectOf(loaded.dossier) }, w.actor, now);
     }, ['nce_records', 'nce_actions']);
   });
 

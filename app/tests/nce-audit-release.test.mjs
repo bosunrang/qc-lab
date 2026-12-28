@@ -1,7 +1,7 @@
 // Hồi quy hồ sơ NCE phạm vi bệnh nhân và QC xác minh trên SQLite trong bộ nhớ.
 import { createRequire } from 'node:module';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
-import { ensureUser, must, createIqcNce, validTechnicalAssessment, recordTechnicalAssessment } from './helpers/nce-flow.mjs';
+import { ensureUser, must, createIqcNce, validTechnicalAssessment, recordTechnicalAssessment, reviewedInput } from './helpers/nce-flow.mjs';
 const req = createRequire(import.meta.url);
 const from = path => req('../../app-dist/main/' + path + '.js');
 const { openDatabase } = from('db/open-database');
@@ -30,13 +30,13 @@ function setup(t) {
   for (const level of [1, 2]) must(c.saveTestLevel({ testId, data: { level, qcLotId: op.lotIds[level - 1], mean: 100, sd: 2 } }, actor));
   const put = (day, val, level = 1, lotNo, runId = '1') => must(e.addPoint({ data: { testId, level, ...run(day, runId), val, lotNo, retroReason: 'Đối chiếu nhật ký vận hành' } }, actor));
   const create = day => createIqcNce(n, actor, testId, run(day));
-  const attempt = (key, d, data = {}, who = actor) => n[key]({ data: { ...ref(d), ...data } }, who);
+  const attempt = (key, d, data = {}, who = actor) => n[key]({ data: reviewedInput(n, d, data) }, who);
   const write = (key, d, data, who) => must(attempt(key, d, data, who), key);
   const ready = d => {
     const checklist = Object.fromEntries(checklistKeys(d.record.source).map(key => [key, { status: 'ok', note: '' }]));
     d = write('updateNce', d, { patch: { checklist, containmentNote: 'Đã giữ kết quả liên quan và báo người phụ trách.' } });
     d = recordTechnicalAssessment(n, actor, d);
-    return write('recordNcePatientImpact', d, { impact: { outcome: 'not_reported', description: 'Đã giữ kết quả trong khoảng nghi ngờ', resultCount: 0 } });
+    return write('recordNcePatientImpact', d, { impact: { outcome: 'not_reported', description: 'Đã giữ kết quả trong khoảng nghi ngờ', resultCount: 0, heldCount: 0 } });
   };
   const release = (d, day, extra = {}) => attempt('releaseNce', d, { release: { reason: 'Đã khắc phục và đối chiếu nhật ký', rerun: run(day), missingLevelReason: 'SOP thử cho phép xác minh riêng mức bị loại', ...extra } });
   const preview = (d, day) => must(n.previewNceRelease({ data: { ...ref(d), rerun: run(day) } }), 'Xem trước');
@@ -102,8 +102,8 @@ for (const controlStatus of ['uncontrolled', 'insufficient']) test('A05: tạm d
   assert.equal(release(recovered, 10).ok, false);
   put(12, 100);
   assert.match(release(recovered, 12).error.message, /ảnh hưởng bệnh nhân/);
-  const rechecked = write('recordNcePatientImpact', recovered, { impact: {
-    outcome: 'not_reported', description: 'Đã kiểm tra lại kết quả đến hết lần ngày 12', resultCount: 0,
+  const rechecked = write('recordNcePatientImpact', n.getNce(recovered.record.id, actor), { impact: {
+    outcome: 'not_reported', description: 'Đã kiểm tra lại kết quả đến hết lần ngày 12', resultCount: 0, heldCount: 0,
   } });
   const latest = must(release(rechecked, 12));
   assert.deepEqual(cuts(), [run(10).date, run(12).date]);

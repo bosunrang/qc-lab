@@ -55,9 +55,8 @@ test('NCE: nhận diện lần bị loại, đi tới đúng mục, đếm bằn
     assert.equal(await page.locator('#idContainment').inputValue(), note);
     assert.equal(await active.locator('.nce-editor-warning').count(), 0);
     await stage(/Điều tra & CAPA/);
-    await button('Sửa').click();
-    await page.locator('#tierSel').selectOption('capa');
-    await button('Lưu').click();
+    await page.getByRole('radio', { name: /Điều tra & CAPA/ }).check();
+    await button('Lưu phân tầng').click();
     await page.locator('.nce-dossier-meta dd', { hasText: 'CAPA' }).waitFor();
     const newDue = await page.evaluate(async id => (await window.qcApi.getNce(id)).record.due_date, id);
     await stage(/Ghi nhận sự cố/);
@@ -125,6 +124,7 @@ test('NCE: hướng dẫn nguồn khác, chặn quyết định khi còn nháp �
     await button('Sửa').click();
     await stage(/Phê duyệt & lịch sử/);
     await button('Nộp duyệt').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận', exact: true }).click();
     await page.locator('.nce-dossier-summary .tag', { hasText: 'Chờ duyệt' }).waitFor();
     assert.equal(await page.locator('#idDesc').count(), 0);
     assert.equal(await page.locator('.nce-dossier-description').innerText(), text);

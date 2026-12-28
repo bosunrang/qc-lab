@@ -15,7 +15,7 @@ import { useFormError } from '../../lib/useFormError';
 import type { NceActionRow } from '../../../shared/qc-api';
 import { NCE_ACTION_KIND_LABEL } from '../../../main/domain/nce/labels';
 import { actionCompletionCorrections } from '../../../main/domain/nce/presentation';
-import type { SectionProps } from './DossierContent';
+import type { SectionProps } from './useDossierEditor';
 import { dateText, Field, OptionSelect, Section, UserSelect } from './shared';
 
 interface ActionDraft { kind: string; description: string; ownerUserId: string; dueDate: string }

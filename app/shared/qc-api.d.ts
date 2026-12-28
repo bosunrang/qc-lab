@@ -563,11 +563,21 @@ export type NceStatus = 'open' | 'released' | 'pending_approval' | 'closed' | 'c
 export type NceSource = 'iqc' | 'eqa' | 'instrument' | 'reagent' | 'calibration' | 'other';
 export type NceNextStepName = 'release' | 'submit' | 'approve' | null;
 
+export interface NceObservation {
+  from: string;
+  tests: { id: string; name: string; runs: { date: string; run_id: string; rejected: boolean; complete: boolean; point_ids: string[] }[] }[];
+}
 export interface NceInstrumentScope {
+  lot_no?: string;
   instrument_id: string; instrument_name: string;
   tests: { id: string; name: string }[];
 }
+export interface NceRepairLog {
+  completed_at: string;
+  runs: { test_id: string; time: string }[];
+}
 export interface NceInstrumentReview {
+  repair_log?: NceRepairLog;
   scope: NceInstrumentScope;
   checks: { test_id: string; test_name: string; run: NceRunKeyView | null; levels: number[]; issue: string }[];
   fingerprint: string;
@@ -578,6 +588,7 @@ export interface NceInstrumentReview {
   reason?: string;
 }
 export interface NceRecordRow {
+  open_action_owner_ids?: string[];
   instrument_scope_json?: string;
   /** Tạm dừng sau khi đã có quyết định cho phép hoạt động trở lại. */
   suspended?: boolean;
@@ -647,10 +658,13 @@ export interface NceDossierView {
   recurrence: boolean;
   nearby_incidents?: { nce_id: string; detected_at: string; error_class: string }[];
   accepted_before_trigger?: number;
+  observation?: NceObservation;
   capa_findings?: NceCapaFinding[];
   /** Khoảng nghi ngờ ảnh hưởng kết quả bệnh nhân (chỉ hồ sơ có lần chạy khởi đầu). */
   /** `onset`: lần chạy đầu tiên của chuỗi vi phạm (khác `trigger` khi luật
    * đếm nhiều lần chạy làm khoảng lùi về trước); `onset_rules`: các luật đó. */
+  impact_scope_key?: string;
+  classification_missing?: NceMissingItem[];
   suspect_window: { last_accepted: NceRunKeyView | null; onset: NceRunKeyView; onset_rules: string[]; trigger: NceRunKeyView; rerun: NceRunKeyView | null; runs: NceRunKeyView[] } | null;
   /** Thao tác người đang xem được phép làm, để giao diện ẩn/hiện nút; main vẫn chặn thật. */
   can: { edit: boolean; release: boolean; patient_impact: boolean; submit: boolean; approve: boolean; return: boolean; cancel: boolean; correct_action?: boolean; review_effectiveness: boolean };
@@ -674,6 +688,7 @@ export interface NceDossierView {
 }
 
 export interface NceTimelineEntryView {
+  decisionId?: string;
   /** `YYYY-MM-DD` khi `dateOnly`, ngược lại là ISO đầy đủ. */
   at: string; dateOnly: boolean; label: string; detail: string;
   /** Lần chạy QC gắn với mốc (bị loại, chạy lại); `null` nếu không có. */
@@ -712,6 +727,7 @@ export interface NceQueueRowView {
 }
 
 export interface NceReleasePreview {
+  evidence_key: string;
   cut_fingerprint?: string;
   ok: boolean; problems: NceMissingItem[]; lot_changed_levels: number[];
   warnings: NceMissingItem[];
@@ -1412,18 +1428,18 @@ export interface QcApi {
   importEqaRound(input: { data: EqaImportInput }): Promise<IpcResult<EqaRoundView>>;
   cancelEqaRound(input: { data: { id: string; expectedVersion: number; reason: string } }): Promise<IpcResult<EqaRoundView>>;
   /** IQC chỉ gửi khoá lần chạy; main tự đọc xét nghiệm, mức, lô, luật, verdict. */
-  createNce(input: { data: { source: NceSource; phase?: 'pre' | 'exam' | 'post'; testId?: string; instrumentId?: string; testIds?: string[]; trigger?: NceRunKeyView; eqaResultId?: string; expectedEqaFingerprint?: string; eqaRunDate?: string; description: string; correction: string; holdResults: boolean; detectedAt: string; ownerUserId: string; dueDate?: string } }): Promise<IpcResult<NceDossierView>>;
+  createNce(input: { data: { source: NceSource; phase?: 'pre' | 'exam' | 'post'; testId?: string; instrumentId?: string; testIds?: string[]; lotNo?: string; trigger?: NceRunKeyView; eqaResultId?: string; expectedEqaFingerprint?: string; eqaRunDate?: string; description: string; correction: string; holdResults: boolean; detectedAt: string; ownerUserId: string; dueDate?: string } }): Promise<IpcResult<NceDossierView>>;
   attachNceRun(input: { data: NceWriteBase & { run: NceRunKeyView; confirmTrigger?: string; entryCorrection?: { fingerprint: string; reason: string } } }): Promise<IpcResult<NceDossierView>>;
   /** Đính chính ngày lưu riêng, cần nce.release, chỉ khi open; giữ lịch sử và lý do. */
-  updateNce(input: { data: NceWriteBase & { patch: Record<string, unknown>; confirmContainment?: boolean; confirmChecklist?: string; confirmCapaCorrection?: boolean; detectedAtCorrection?: { detectedAt: string; reason: string } } }): Promise<IpcResult<NceDossierView>>;
+  updateNce(input: { data: NceWriteBase & { assignTestIds?: string[]; patch: Record<string, unknown>; confirmContainment?: boolean; confirmChecklist?: string; confirmCapaCorrection?: boolean; detectedAtCorrection?: { detectedAt: string; reason: string } } }): Promise<IpcResult<NceDossierView>>;
   addNceAction(input: { data: NceWriteBase & { action: { kind: string; description: string; ownerUserId: string; dueDate: string } } }): Promise<IpcResult<NceDossierView>>;
   updateNceAction(input: { data: NceWriteBase & { actionId: string; action: { kind: string; description: string; ownerUserId: string; dueDate: string } } }): Promise<IpcResult<NceDossierView>>;
   completeNceAction(input: { data: NceWriteBase & { actionId: string; doneAt: string; evidence: string; correction?: { mode: 'correct' | 'reopen'; reason: string } } }): Promise<IpcResult<NceDossierView>>;
   cancelNceAction(input: { data: NceWriteBase & { actionId: string; reason: string } }): Promise<IpcResult<NceDossierView>>;
   recordNceTechnicalAssessment(input: { data: NceWriteBase & { assessment: NceTechnicalAssessmentInput; draft?: boolean } }): Promise<IpcResult<NceDossierView>>;
-  recordNcePatientImpact(input: { data: NceWriteBase & { impact: { outcome: string; description: string; resultCount?: number | null; reference?: string; notified?: string; correctsDecisionId?: string; correctionReason?: string; reviewBasis?: string; heldHandling?: string; reviewedCount?: number | null } } }): Promise<IpcResult<NceDossierView>>;
-  releaseNce(input: { data: NceWriteBase & { release: { reason: string; rerun?: NceRunKeyView | null; lotChangeNote?: string; notApplicable?: boolean; confirmEvidence?: string; confirmCut?: string; cutReason?: string; missingLevelReason?: string; confirmInstrument?: string; confirmNewLotId?: string } } }): Promise<IpcResult<NceDossierView>>;
-  reviewNceEffectiveness(input: { data: NceWriteBase & { review: { result: string; reviewedAt: string; evidence: string; residualSeverity?: number; residualProbability?: number; residualLevel?: string; residualBasis?: string; eqaDateBasis?: string; qcReason?: string; qcFindings?: NceCapaFinding[] } } }): Promise<IpcResult<NceDossierView>>;
+  recordNcePatientImpact(input: { data: NceWriteBase & { impactScopeKey?: string; impact: { outcome: string; description: string; resultCount?: number | null; reference?: string; notified?: string; correctsDecisionId?: string; correctionReason?: string; reviewBasis?: string; heldCount?: number | null; heldHandling?: string; reviewedCount?: number | null } } }): Promise<IpcResult<NceDossierView>>;
+  releaseNce(input: { data: NceWriteBase & { release: { reason: string; rerun?: NceRunKeyView | null; lotChangeNote?: string; notApplicable?: boolean; confirmEvidence?: string; evidenceKey?: string; confirmCut?: string; cutReason?: string; missingLevelReason?: string; repairLog?: NceRepairLog; exemptionBasis?: string; confirmInstrument?: string; confirmNewLotId?: string } } }): Promise<IpcResult<NceDossierView>>;
+  reviewNceEffectiveness(input: { data: NceWriteBase & { review: { result: string; reviewedAt: string; evidence: string; residualSeverity?: number; residualProbability?: number; residualLevel?: string; residualBasis?: string; eqaDateBasis?: string; observationReason?: string; observationKey?: string; qcReason?: string; qcFindings?: NceCapaFinding[] } } }): Promise<IpcResult<NceDossierView>>;
   submitNce(input: { data: NceWriteBase }): Promise<IpcResult<NceDossierView>>;
   approveNce(input: { data: NceWriteBase & { note?: string } }): Promise<IpcResult<NceDossierView>>;
   returnNce(input: { data: NceWriteBase & { note: string } }): Promise<IpcResult<NceDossierView>>;

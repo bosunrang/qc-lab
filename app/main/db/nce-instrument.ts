@@ -2,7 +2,7 @@
 // từng xét nghiệm không tự tạo mốc cắt chuỗi Westgard cho các xét nghiệm khác.
 import type { Db } from './sqlite-like';
 import type { NceLoaded } from './nce-repository';
-import type { NceInstrumentReview, NceInstrumentScope } from '../../shared/qc-api';
+import type { NceInstrumentReview, NceInstrumentScope, NceRepairLog } from '../../shared/qc-api';
 import type { NceMissing, NceRunSnapshot } from '../domain/nce/types';
 import { checkNceRerun, nceRunMembers, nceSignedLevels } from '../domain/nce/rerun';
 import { compareRun } from '../domain/nce/format';
@@ -27,7 +27,17 @@ export function instrumentScope(db: Db, primary: string | null, instrument: unkn
   return { instrument_id: machine, instrument_name: name || '', tests: selected };
 }
 
-interface SignedEvidence { snapshots: NceRunSnapshot[]; reason: string; actor: string; at: string }
+/** Đã dừng/giữ kết quả vì hoá chất hoặc hiệu chuẩn thì phải biết xét nghiệm
+ * nào cần QC xác minh, không dùng căn cứ miễn thay cho phạm vi còn thiếu. */
+export function needsTestScope(source: string, held: unknown): boolean {
+  return (source === 'reagent' || source === 'calibration') && !!held;
+}
+
+export function parseScope(json: string | null | undefined): NceInstrumentScope | null {
+  try { return json ? JSON.parse(json) as NceInstrumentScope : null; } catch { return null; }
+}
+
+interface SignedEvidence { repairLog?: NceRepairLog; snapshots: NceRunSnapshot[]; reason: string; actor: string; at: string }
 
 function previousEvidence(loaded: NceLoaded): SignedEvidence | undefined {
   for (const revision of [...loaded.revisions].reverse()) {
@@ -37,8 +47,8 @@ function previousEvidence(loaded: NceLoaded): SignedEvidence | undefined {
   }
   const release = loaded.decisions.filter(d => d.type === 'release').at(-1);
   if (!release) return;
-  const data = JSON.parse(release.payload_json) as { instrumentEvidence?: NceRunSnapshot[]; reason: string };
-  if (data?.instrumentEvidence) return { snapshots: data.instrumentEvidence, reason: data.reason, actor: release.actor_name, at: release.decided_at };
+  const data = JSON.parse(release.payload_json) as { instrumentEvidence?: NceRunSnapshot[]; repairLog?: NceRepairLog; reason: string };
+  if (data?.instrumentEvidence) return { snapshots: data.instrumentEvidence, repairLog: data.repairLog, reason: data.reason, actor: release.actor_name, at: release.decided_at };
 }
 
 function pointBasis(snapshot: NceRunSnapshot) {
@@ -53,7 +63,9 @@ export interface InstrumentCheck {
 
 export function checkInstrument(db: Db, loaded: NceLoaded): InstrumentCheck | undefined {
   const { row } = loaded;
-  if (row.source !== 'instrument') return;
+  const eqaQc = row.source === 'eqa' && (row.hold_results || row.cause_status === 'undetermined'
+    || row.cause_category === 'eqa_technical');
+  if (!['instrument', 'reagent', 'calibration'].includes(row.source) && !eqaQc) return;
   const done = row.status === 'closed' || row.status === 'cancelled';
   let scope: NceInstrumentScope | null = null;
   let signed: SignedEvidence | undefined;
@@ -68,9 +80,15 @@ export function checkInstrument(db: Db, loaded: NceLoaded): InstrumentCheck | un
     signed = undefined;
     scope = { instrument_id: '', instrument_name: '', tests: [] };
   }
+  if (eqaQc && !scope.tests.length && (row.cause_status === 'undetermined' || row.cause_category === 'eqa_technical')) {
+    missing.push({ code: 'instrument-scope', message: 'Ngoại kiểm kỹ thuật cần gắn xét nghiệm để xác minh QC.' });
+  }
+  if (needsTestScope(row.source, row.hold_results) && !scope.tests.length && !missing.length) {
+    missing.push({ code: 'instrument-scope', message: 'Đã dừng/giữ kết quả. Gắn xét nghiệm bị ảnh hưởng để xác minh QC.' });
+  }
   const snapshots: NceRunSnapshot[] = [];
   const checks: NceInstrumentReview['checks'] = [];
-  let confirmed = !!signed;
+  let confirmed = !!signed && (row.source !== 'instrument' || !scope.tests.length || !!signed.repairLog);
   for (const test of scope.tests) {
     const prior = signed?.snapshots.find(s => s.testId === test.id);
     let snapshot: NceRunSnapshot | undefined;
@@ -103,7 +121,7 @@ export function checkInstrument(db: Db, loaded: NceLoaded): InstrumentCheck | un
   }
   const fingerprint = missing.length || done ? '' : sha256Hex(JSON.stringify([scope, row.detected_at, snapshots.map(s => [s.testId, s.date, s.runId, pointBasis(s)])]));
   if (!confirmed && !done && row.status !== 'open') missing.push({ code: 'instrument-recheck',
-    message: 'Cần xác nhận lại phạm vi và bằng chứng thiết bị. Nếu đang chờ duyệt, trả hồ sơ về xử lý trước.' });
+    message: 'Cần xác nhận lại phạm vi và bằng chứng QC. Nếu đang chờ duyệt, trả hồ sơ về xử lý trước.' });
   return { snapshots, missing: done ? [] : missing, view: { scope, checks, fingerprint, confirmed, can_confirm: false,
-    ...(signed && { confirmed_by: signed.actor, confirmed_at: signed.at, reason: signed.reason }) } };
+    ...(signed && { repair_log: signed.repairLog, confirmed_by: signed.actor, confirmed_at: signed.at, reason: signed.reason }) } };
 }

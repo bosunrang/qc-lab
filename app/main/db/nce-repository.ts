@@ -46,13 +46,15 @@ function testNames(db: Db): Map<string, string> {
 }
 
 /** Danh sách hồ sơ kèm trường tính; mới nhất lên trước. */
-export function listNceRows(db: Db, today: string, readFindings?: (dossier: NceDossier) => NceDossier['capaFindings']): NceRecordRow[] {
+export function listNceRows(db: Db, today: string, readFindings?: (dossier: NceDossier) => NceDossier['capaFindings'],
+  readObservation?: (db: Db, dossier: NceDossier, row: NceRecordRow) => NceDossier['observation']): NceRecordRow[] {
   const users = nceUserNames(db), tests = testNames(db);
-  const actions = db.prepare("SELECT nce_record_id, status, due_date FROM nce_actions WHERE status='open'").all() as { nce_record_id: string; status: 'open'; due_date: string }[];
-  const openByRecord = new Map<string, { open: number; overdue: number; days: number }>();
+  const actions = db.prepare("SELECT nce_record_id, owner_user_id, status, due_date FROM nce_actions WHERE status='open'").all() as { nce_record_id: string; owner_user_id: string; status: 'open'; due_date: string }[];
+  const openByRecord = new Map<string, { open: number; overdue: number; days: number; owners: string[] }>();
   for (const action of actions) {
-    const count = openByRecord.get(action.nce_record_id) ?? { open: 0, overdue: 0, days: 0 };
+    const count = openByRecord.get(action.nce_record_id) ?? { open: 0, overdue: 0, days: 0, owners: [] };
     count.open++;
+    if (!count.owners.includes(action.owner_user_id)) count.owners.push(action.owner_user_id);
     const days = nceActionOverdueDays({ status: action.status, dueDate: action.due_date }, today);
     if (days > 0) count.overdue++;
     count.days = Math.max(count.days, days);
@@ -90,17 +92,18 @@ export function listNceRows(db: Db, today: string, readFindings?: (dossier: NceD
       dossier.lateEvidenceCount = dossier.runs.filter(r => r.snapshot.lateEvidence).length;
       for (const rev of revisions.get(row.id) ?? []) countReviewChanges(dossier, parseJson(rev.changes_json, {}));
       dossier.capaFindings = readFindings(dossier);
+      dossier.observation = readObservation?.(db, dossier, row);
       remindStaleReview(row, dossier, today);
     }
   }
   return result;
 }
 
-function countReviewChanges(dossier: NceDossier, changes: { triggerEvidence?: unknown; serviceSuspension?: unknown }) {
+function countReviewChanges(dossier: NceDossier, changes: { eqaTest?: unknown; scopeTests?: unknown; triggerEvidence?: unknown; serviceSuspension?: unknown }) {
   if (Object.keys(changes).some(key => key.startsWith('action:') && key.endsWith(':amend'))) {
     dossier.actionCorrectionCount = (dossier.actionCorrectionCount ?? 0) + 1;
   }
-  if (changes.triggerEvidence || changes.serviceSuspension) dossier.lateEvidenceCount = (dossier.lateEvidenceCount ?? 0) + 1;
+  if (changes.triggerEvidence || changes.serviceSuspension || changes.eqaTest || changes.scopeTests) dossier.lateEvidenceCount = (dossier.lateEvidenceCount ?? 0) + 1;
 }
 
 /** Đã kết luận hiệu quả nhưng căn cứ không còn khớp thì phải đánh giá lại. */
@@ -143,7 +146,7 @@ function serviceSuspended(status: NceRecordRow['status'], decisions: readonly Nc
   return released && (stopped || status === 'open');
 }
 
-function decorate(row: RecordColumns, users: Map<string, string>, tests: Map<string, string>, counts: { open: number; overdue: number; days: number } | undefined, today: string, lastReview?: string): NceRecordRow {
+function decorate(row: RecordColumns, users: Map<string, string>, tests: Map<string, string>, counts: { owners?: string[]; open: number; overdue: number; days: number } | undefined, today: string, lastReview?: string): NceRecordRow {
   // Không dùng hạn đánh giá để thay đổi hạn xử lý chung của hồ sơ.
   const pending = row.status !== 'closed' && row.status !== 'cancelled'
     && !!row.effectiveness_review_due && parseJson<{ result?: string }>(lastReview || '{}', {}).result !== 'effective';
@@ -153,6 +156,7 @@ function decorate(row: RecordColumns, users: Map<string, string>, tests: Map<str
     owner_name: assignedName(row, users),
     overdue_days: nceRecordOverdueDays({ status: row.status, dueDate: row.due_date }, today),
     next_step: NEXT_STEP[row.status] ?? null,
+    open_action_owner_ids: counts?.owners ?? [],
     open_actions: row.status === 'cancelled' ? 0 : counts?.open ?? 0,
     overdue_actions: row.status === 'cancelled' ? 0 : counts?.overdue ?? 0,
     overdue_action_days: row.status === 'cancelled' ? 0 : counts?.days ?? 0,
@@ -162,6 +166,7 @@ function decorate(row: RecordColumns, users: Map<string, string>, tests: Map<str
 }
 
 export interface NceLoaded {
+  manualDueDate: boolean;
   reviewedEntries?: Set<string>;
   repeatReviews?: NceDossierView['repeat_reviews'];
   nearbyIncidents?: NceDossierView['nearby_incidents'];
@@ -180,13 +185,14 @@ export function loadNce(db: Db, id: string, today: string, recurrenceWindowDays:
     .map((action) => ({ ...action, owner_name: assignedName(action, users), overdue_days: base.status === 'cancelled' ? 0 : nceActionOverdueDays({ status: action.status, dueDate: action.due_date }, today) }));
   const decisions = db.prepare('SELECT * FROM nce_decisions WHERE nce_record_id=? ORDER BY decided_at, rowid').all(id) as unknown as NceDecisionRow[];
   const revisions = db.prepare('SELECT * FROM nce_revisions WHERE nce_record_id=? ORDER BY at, rowid').all(id) as unknown as NceRevisionRow[];
-  const counts = { open: actions.filter((a) => a.status === 'open').length, overdue: actions.filter((a) => a.overdue_days > 0).length,
+  const counts = { owners: [...new Set(actions.filter(a => a.status === 'open').map(a => a.owner_user_id))], open: actions.filter((a) => a.status === 'open').length, overdue: actions.filter((a) => a.overdue_days > 0).length,
     days: actions.reduce((days, action) => Math.max(days, action.overdue_days), 0) };
   const suspended = base.source === 'iqc' && serviceSuspended(base.status, decisions);
   const row = decorate(suspended ? { ...base, status: 'open', suspended: true } : base, users, tests, counts, today, decisions.filter(d => d.type === 'effectiveness').at(-1)?.payload_json);
   const { recurrence, nearby } = recurrenceOf(db, row, runs, recurrenceWindowDays);
   const dossier = toDossier(row, runs, actions, decisions, recurrence);
   dossier.lateEvidenceCount = dossier.runs.filter(r => r.snapshot.lateEvidence).length;
+  let manualDueDate = false;
   let technicalDraft: NceLoaded['technicalDraft'] = null;
   let rerunConfirmation: NceLoaded['rerunConfirmation'];
   const confirmers: string[] = [];
@@ -199,13 +205,15 @@ export function loadNce(db: Db, id: string, today: string, recurrenceWindowDays:
   const previousOwners = new Set<string>();
   const contentAuthors = new Set<string>();
   for (const r of revisions) {
-    const changes = parseJson<{ confirmContainment?: unknown; confirmChecklist?: unknown; technicalDraft?: [unknown, NceTechnicalAssessmentInput | null];
+    const changes = parseJson<{ dueDateSource?: [unknown, string]; dueDate?: unknown; confirmContainment?: unknown; confirmChecklist?: unknown; technicalDraft?: [unknown, NceTechnicalAssessmentInput | null];
       confirmCapaCorrection?: [null, string]; tier?: [string, string];
       ownerUserId?: [string, string];
       serviceSuspension?: [unknown, { after?: { date: string; runId: string } }];
       instrumentEvidence?: unknown;
       repeatCorrection?: [null, { fingerprint: string; date: string; runId: string }];
       triggerEvidence?: unknown; rerunEvidence?: [NceRunSnapshot, NceRunSnapshot]; rerunReason?: [null, string] }>(r.changes_json, {});
+    // Với hồ sơ cũ, ưu tiên giữ hạn có lịch sử thay đổi mà chưa lưu nguồn.
+    if (changes.dueDateSource || changes.dueDate) manualDueDate = changes.dueDateSource?.[1] !== 'auto';
     if (changes.instrumentEvidence) evidenceConfirmers.push(r.actor_user_id);
     const correction = changes.repeatCorrection?.[1];
     if (correction?.fingerprint) {
@@ -246,16 +254,52 @@ export function loadNce(db: Db, id: string, today: string, recurrenceWindowDays:
   dossier.previousOwners = [...previousOwners];
   dossier.contentAuthors = [...contentAuthors];
   dossier.technicalDraftPending = !!technicalDraft;
-  return { row, runs, actions, decisions, revisions, dossier, technicalDraft, rerunConfirmation, nearbyIncidents: nearby, reviewedEntries };
+  return { row, runs, actions, decisions, revisions, dossier, manualDueDate, technicalDraft, rerunConfirmation, nearbyIncidents: nearby, reviewedEntries };
+}
+
+// Chỉ tự phân tầng khi trùng phạm vi và có căn cứ nhận diện cụ thể.
+// Cùng máy hoặc xét nghiệm nhưng chưa đủ căn cứ chỉ là gợi ý đối chiếu.
+function relatedIncidents(db: Db, row: RecordColumns, days: number) {
+  // "Khác" không chỉ ra nguyên nhân nên không dùng để nhận hoặc loại tái diễn.
+  const causeOf = (r: RecordColumns) => r.cause_category === 'other' ? '' : r.cause_category;
+  const normalize = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+  const scopeOf = (r: RecordColumns) => {
+    const scope = parseJson<Partial<import('../../shared/qc-api').NceInstrumentScope>>(r.instrument_scope_json ?? '', {});
+    const tests = new Set([r.test_id, ...(Array.isArray(scope.tests) ? scope.tests.map(t => t?.id) : [])].filter(Boolean));
+    return { tests, machine: scope.instrument_id, lot: normalize(String(scope.lot_no ?? '')) };
+  };
+  const current = scopeOf(row);
+  const nearby: { nce_id: string; detected_at: string; error_class: string }[] = [];
+  let recurrence = false;
+  const records = db.prepare(`SELECT nce_id, detected_at, test_id, instrument_scope_json, description, cause_category
+    FROM nce_records WHERE source=? AND id<>? AND status<>'cancelled'
+      AND detected_at BETWEEN date(?, ?) AND ? ORDER BY detected_at DESC, nce_id DESC`)
+    .all(row.source, row.id, row.detected_at, '-' + days + ' days', row.detected_at) as unknown as RecordColumns[];
+  for (const other of records) {
+    const prior = scopeOf(other);
+    const common = [...current.tests].some(id => prior.tests.has(id));
+    const sameMachine = current.machine && current.machine === prior.machine;
+    const sameLot = current.lot && current.lot === prior.lot;
+    const sameText = normalize(row.description) === normalize(other.description);
+    const cause = causeOf(row), priorCause = causeOf(other);
+    const sameCause = cause && cause === priorCause;
+    if (!common && !sameMachine && !sameLot && !(sameText && !current.tests.size && !prior.tests.size && !current.machine && !prior.machine)) continue;
+    const conflicting = (current.lot && prior.lot && !sameLot) || (cause && priorCause && !sameCause);
+    const match = !conflicting && (common || sameLot || (sameMachine && row.source === 'instrument')) && (sameText || sameCause);
+    if (match) recurrence = true;
+    nearby.push({ nce_id: other.nce_id, detected_at: other.detected_at, error_class: match ? 'recurrence' : 'related' });
+  }
+  return { recurrence, nearby };
 }
 
 function recurrenceOf(db: Db, row: RecordColumns, runs: readonly NceRunRow[], windowDays: number) {
+  if (row.source !== 'iqc') return relatedIncidents(db, row, windowDays);
   if (!row.test_id) return { recurrence: false, nearby: [] };
   // Hai hồ sơ cùng lần khởi đầu là bằng chứng bổ sung cho một sự cố.
   // Các lần chạy khác vẫn được đối chiếu, kể cả khi cùng ngày phát hiện.
   const trigger = runs.find(run => run.role === 'trigger');
   const others = db.prepare(`SELECT id, nce_id, test_id, source, error_class, detected_at, status FROM nce_records n
-    WHERE n.test_id=? AND n.id<>? AND NOT EXISTS (
+    WHERE n.source='iqc' AND n.test_id=? AND n.id<>? AND NOT EXISTS (
       SELECT 1 FROM nce_runs r WHERE r.nce_record_id=n.id AND r.role='trigger'
         AND r.test_id=n.test_id AND r.date=? AND r.run_id=?
     ) ORDER BY detected_at DESC, nce_id DESC`).all(row.test_id, row.id, trigger?.date ?? null, trigger?.run_id ?? null) as

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { createServer } from 'vite';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
-import { createIqcNce, ensureUser, must, releaseWith, validTechnicalAssessment } from './helpers/nce-flow.mjs';
+import { createIqcNce, ensureUser, must, releaseWith, validTechnicalAssessment, reviewedInput } from './helpers/nce-flow.mjs';
 
 const require = createRequire(import.meta.url);
 const from = path => require('../../app-dist/main/' + path + '.js');
@@ -21,7 +21,7 @@ const reviewer = { ...user, userId: 'b', name: 'Người duyệt độc lập', 
 const today = new Date(), day = k => isoLocalDateAfter(k, today), run = k => ({ date: day(k), runId: '1' });
 const low = { tier: 'low', tierReason: 'Đã đối chiếu hồ sơ thiết bị, sai sót riêng lẻ',
   riskSeverity: 1, riskProbability: 1, riskLevel: 'low', riskBasis: 'Ma trận SOP 01' };
-const review = { result: 'effective', reviewedAt: day(-2), evidence: 'Đã đối chiếu hồ sơ vận hành',
+const review = { result: 'effective', observationReason: 'SOP thử nghiệm cho phép đối chiếu thêm nhật ký giám sát', reviewedAt: day(-2), evidence: 'Đã đối chiếu hồ sơ vận hành',
   residualSeverity: 1, residualProbability: 1, residualLevel: 'low', residualBasis: 'SOP 01' };
 
 function setup(t) {
@@ -38,7 +38,7 @@ function setup(t) {
   }, user), 'nhập QC'));
   const create = k => createIqcNce(n, user, testId, run(k));
   const read = d => n.getNce(d.record.id, user);
-  const attempt = (method, d, fields = {}, who = user) => n[method]({ data: { id: d.record.id, expectedVersion: d.record.row_version, ...fields } }, who);
+  const attempt = (method, d, fields = {}, who = user) => n[method]({ data: reviewedInput(n, d, fields) }, who);
   const write = (method, ...args) => must(attempt(method, ...args), method);
   const patch = (d, patch) => write('updateNce', d, { patch });
   const close = d => write('approveNce', write('submitNce', d), {}, reviewer);
@@ -61,7 +61,7 @@ test('02a · chuỗi 10x chưa trả kết quả cần đối chiếu nguồn, v
   const d = create(-2);
   assert.equal(d.suspect_window.runs.length, 11);
   assert.equal(d.accepted_before_trigger, 9);
-  const impact = { outcome: 'not_reported', description: 'Đã giữ', resultCount: 0 };
+  const impact = { outcome: 'not_reported', description: 'Đã giữ', resultCount: 0, heldCount: 0 };
   assert.equal(attempt('recordNcePatientImpact', d, { impact }).error.code, 'missing-impact-review');
   const reviewBasis = 'Đối chiếu nhật ký LIS và sổ nhận mẫu, không có báo cáo đã phát hành.';
   const signed = write('recordNcePatientImpact', d, { impact: { ...impact, reviewBasis } });
@@ -107,7 +107,7 @@ test('02c · chưa tính ngưỡng vẫn cần căn cứ khi kết luận không
   d = write('recordNceTechnicalAssessment', d, { assessment: { ...validTechnicalAssessment, technicalConclusion: 'Bổ sung kết luận sau khi xem lại nhật ký' } });
   assert.ok(d.missing.some(item => item.code === 'patient-impact-review'));
   // Kết quả chưa trả không phải giải trình về ngưỡng.
-  assert.equal(attempt('recordNcePatientImpact', d, { impact: { ...impact, outcome: 'not_reported', resultCount: 0 } }).ok, true);
+  assert.equal(attempt('recordNcePatientImpact', d, { impact: { ...impact, outcome: 'not_reported', resultCount: 0, heldCount: 0 } }).ok, true);
 });
 
 test('02d · ghi hướng xử lý mẫu đang giữ và tổng số đã rà soát, quyết định cũ không phải ghi lại', t => {
@@ -115,9 +115,9 @@ test('02d · ghi hướng xử lý mẫu đang giữ và tổng số đã rà so
   put(-7, 100); put(-6, 107);
   let d = write('recordNceTechnicalAssessment', create(-6), { assessment: validTechnicalAssessment });
   const key = 'recordNcePatientImpact', error = impact => attempt(key, d, { impact }).error?.code;
-  const held = { outcome: 'not_reported', description: 'Đã giữ kết quả', resultCount: 12 };
+  const held = { outcome: 'not_reported', description: 'Đã giữ kết quả', resultCount: 12, heldCount: 12 };
   assert.equal(error(held), 'missing-held-handling');
-  assert.equal(error({ ...held, resultCount: 0 }), undefined);
+  assert.equal(error({ ...held, resultCount: 0, heldCount: 0 }), undefined);
   d = read(d);
   const heldHandling = 'Chạy lại 12 mẫu sau khi QC đạt, KTV ca sáng thực hiện.';
   d = write(key, d, { impact: { ...held, heldHandling } });

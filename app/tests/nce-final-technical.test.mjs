@@ -5,7 +5,7 @@ import test from 'node:test';
 import { createRequire } from 'node:module';
 import { teaVersion } from './helpers/tea-config.mjs';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
-import { createIqcNce, ensureUser, must, releaseWith, validTechnicalAssessment } from './helpers/nce-flow.mjs';
+import { createIqcNce, ensureUser, must, releaseWith, validTechnicalAssessment, reviewedInput } from './helpers/nce-flow.mjs';
 
 const require = createRequire(import.meta.url);
 const { createSigmaHandlers } = require('../../app-dist/main/ipc/sigma-handlers.js');
@@ -41,12 +41,12 @@ function setup(t) {
   const create = day => createIqcNce(n, author, testId, run(day));
   const get = d => n.getNce(d.record.id, author);
   const cancel = p => must(e.voidPoint({ data: { pointId: p.id, kind: 'data-entry', reason: 'Nhập nhầm điểm QC' } }, other));
-  const attempt = (method, d, args = {}, who = author) => n[method]({ data: { id: d.record.id, expectedVersion: d.record.row_version, ...args } }, who);
+  const attempt = (method, d, args = {}, who = author) => n[method]({ data: reviewedInput(n, d, args) }, who);
   const write = (...args) => must(attempt(...args), args[0]);
   const prep = d => write('updateNce', d, { patch: { ...low, containmentNote: 'Đã giữ kết quả và báo phụ trách ca',
     checklist: Object.fromEntries(checklistKeys('iqc').map(k => [k, { status: 'ok', note: '' }])) } });
   const impact = d => write('recordNcePatientImpact', d, { impact: { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả trong khoảng',
-    reviewBasis: 'Đã đối chiếu nhật ký LIS, không có kết quả được phát hành trong khoảng rà soát.', resultCount: 0 } });
+    reviewBasis: 'Đã đối chiếu nhật ký LIS, không có kết quả được phát hành trong khoảng rà soát.', heldCount: 0, resultCount: 0 } });
   return { c, instrumentId, testId, db, put, both, create, cancel, attempt, write, prep, impact, get, n };
 }
 
@@ -168,7 +168,7 @@ test('Lô mới · thiếu Bias và độ phân tán, giữ nháp và ghi theo S
 });
 
 test('Lô mới · khi đổi đánh giá phải đối chiếu lại và không tái sử dụng xác nhận của bản cũ', t => {
-  const { both, create, prep, write, attempt, impact } = setup(t);
+  const { both, create, prep, write, attempt, impact, get } = setup(t);
   both(1, 101); both(2, 105); both(3, 105); both(5, 100);
   let d = prep(create(3));
   const a = newLotData(d);
@@ -185,7 +185,7 @@ test('Lô mới · khi đổi đánh giá phải đối chiếu lại và không
   both(6, 100);
   const confirmAgain = { release: { ...confirmLot(d).release, rerun: run(6) } };
   assert.equal(attempt('releaseNce', d, confirmAgain).error.code, 'gate');
-  d = impact(d);
+  d = impact(get(d));
   assert.equal(attempt('releaseNce', d, confirmLot(d)).error.code, 'gate');
   assert.equal(write('releaseNce', d, confirmAgain).record.status, 'released');
 });
@@ -439,7 +439,9 @@ function equipment(t) {
   const prepare = data => f.impact(write('updateNce', must(open(data)), { patch: { ...low,
     checklist: Object.fromEntries(checklistKeys('instrument').map(k => [k, { status: 'ok', note: '' }])) } }));
   const reason = 'Đã đối chiếu QC và nhật ký thiết bị sau can thiệp';
-  const confirm = d => ({ release: { reason, confirmInstrument: d.instrument_review.fingerprint } });
+  const confirm = d => ({ release: { reason, confirmInstrument: d.instrument_review.fingerprint,
+    exemptionBasis: 'Theo SOP máy in, không ảnh hưởng phép đo',
+    repairLog: { completed_at: run(2).date + 'T07:00', runs: [{ test_id: testId, time: '08:00' }] } } });
   const second = must(c.saveTest({ data: { name: 'Bilirubin', instrumentId } }, author)).id;
   const op = makeOperationalQc(db, { testId: second, instrumentId, assignments: [{ level: 1, lotNo: 'B1' }] });
   must(c.saveTestLevel({ testId: second, data: { level: 1, qcLotId: op.lotIds[0], mean: 100, sd: 2 } }, author));

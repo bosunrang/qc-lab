@@ -26,13 +26,14 @@ test('hàm thuần: sắp mốc theo thời gian, mốc chỉ có ngày đứng 
     trigger: { date: '2026-11-10', runId: '2026-11-10-1' },
     voids: [{ level: 1, at: at(7, 17), by: 'An' }],
     rerun: { date: '2026-11-10', runId: '2026-11-10-2' },
-    decisions: [{ type: 'release', at: at(9, 0), actor: 'Bình' }, { type: 'khong-ro', at: at(8, 0), actor: 'X' }],
+    decisions: [{ id: 'd1', type: 'release', at: at(9, 0), actor: 'Bình' }, { id: 'd2', type: 'khong-ro', at: at(8, 0), actor: 'X' }],
     actionsDone: [],
   });
   assert.deepEqual(entries.map((e) => e.label), [
     'Bắt đầu chuỗi vi phạm', 'Lần chạy QC bị loại', 'Phát hiện sự cố', 'Chạy lại QC', 'Huỷ điểm QC mức 1', 'Lập hồ sơ', 'Cho phép hoạt động trở lại',
   ]);
   assert.equal(entries[0].detail, 'lần 2026-11-09-2 · luật 2-2s', 'cột thời gian đã có ngày, chi tiết không lặp');
+  assert.equal(entries.at(-1).decisionId, 'd1');
   assert.deepEqual(entries[1].run, { date: '2026-11-10', runId: '2026-11-10-1' }, 'mốc bị loại gắn lần chạy để mở bảng điểm');
 });
 

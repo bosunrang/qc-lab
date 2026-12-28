@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
-import { ensureUser, must, recordTechnicalAssessment, releaseWith } from './helpers/nce-flow.mjs';
+import { ensureUser, must, recordTechnicalAssessment, releaseWith, reviewedInput } from './helpers/nce-flow.mjs';
 import { dossier } from './helpers/nce-fixture.mjs';
 const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
@@ -130,8 +130,8 @@ test('NCE-R05: rerun đạt và ảnh hưởng đã ghi nhưng checklist chưa �
     occurredNote: '08:00 phát hiện, 08:15 dừng trả kết quả, 09:00 xử lý xong',
   } } }, admin), 'ghi kiểm soát ban đầu');
   view = recordTechnicalAssessment(nce, admin, view);
-  view = must(nce.recordNcePatientImpact({ data: { ...ref(view), impact: { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } } }, admin), 'ảnh hưởng');
-  const release = () => nce.releaseNce({ data: { ...ref(view), release: { rerun, reason: 'QC xác minh sau xử lý đạt' } } }, admin);
+  view = must(nce.recordNcePatientImpact({ data: reviewedInput(nce, view, { impact: { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 12, heldCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } }) }, admin), 'ảnh hưởng');
+  const release = () => nce.releaseNce({ data: reviewedInput(nce, view, { release: { rerun, reason: 'QC xác minh sau xử lý đạt' } }) }, admin);
   assert.equal(release().error.code, 'gate');
   assert.match(release().error.message, /checklist/);
   const checklist = Object.fromEntries(checklistKeys('iqc').map((key) => [key, { status: 'ok', note: '' }]));
@@ -190,10 +190,10 @@ test('NCE-H04: kỳ khoá tại hoặc sau rerun chặn ghi mốc cắt, không 
       occurredNote: '08:00 phát hiện, 08:15 dừng trả kết quả, 09:00 xử lý xong',
     } } }, admin), 'kiểm tra nhanh');
     view = recordTechnicalAssessment(nce, admin, view);
-    view = must(nce.recordNcePatientImpact({ data: { ...ref(view), impact: { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } } }, admin), 'ảnh hưởng');
+    view = must(nce.recordNcePatientImpact({ data: reviewedInput(nce, view, { impact: { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 12, heldCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } }) }, admin), 'ảnh hưởng');
     db.prepare('INSERT INTO period_locks(id,ym) VALUES (?,?)').run(month, month);
     const auditBefore = db.prepare('SELECT COUNT(*) n FROM activity').get().n;
-    const result = nce.releaseNce({ data: { ...ref(view), release: { rerun, reason: 'QC xác minh sau xử lý đạt' } } }, admin);
+    const result = nce.releaseNce({ data: reviewedInput(nce, view, { release: { rerun, reason: 'QC xác minh sau xử lý đạt' } }) }, admin);
     assert.equal(result.error.code, 'period-locked');
     assert.equal(db.prepare('SELECT COUNT(*) n FROM nce_cuts').get().n, 0);
     assert.equal(db.prepare('SELECT COUNT(*) n FROM activity').get().n, auditBefore);
@@ -277,8 +277,8 @@ test('NCE-H10b: chạy lại thiếu mức đang vận hành phải ghi căn c�
       containmentNote: 'Đã giữ kết quả trong khoảng nghi ngờ và báo phụ trách ca',
     } } }, admin), 'kiểm tra nhanh');
     view = recordTechnicalAssessment(nce, admin, view);
-    view = must(nce.recordNcePatientImpact({ data: { ...ref(view), impact: { outcome: 'not_reported', description: 'Chưa có kết quả nào', resultCount: 0 } } }, admin), 'ảnh hưởng');
-    return (extra) => nce.releaseNce({ data: { ...ref(view), release: { rerun, reason: 'QC xác minh sau xử lý đạt', ...extra } } }, admin);
+    view = must(nce.recordNcePatientImpact({ data: reviewedInput(nce, view, { impact: { outcome: 'not_reported', description: 'Chưa có kết quả nào', resultCount: 0, heldCount: 0 } }) }, admin), 'ảnh hưởng');
+    return (extra) => nce.releaseNce({ data: reviewedInput(nce, view, { release: { rerun, reason: 'QC xác minh sau xử lý đạt', ...extra } }) }, admin);
   };
   const partial = run(true);
   assert.equal(partial({}).error.code, 'missing-level-reason');
@@ -299,16 +299,17 @@ test('NCE-H11: quyết định ảnh hưởng ghi trước lần rerun muộn h�
     occurredNote: '08:00 phát hiện, 08:15 dừng trả kết quả, 09:00 xử lý xong',
   } } }, admin), 'kiểm tra nhanh');
   view = recordTechnicalAssessment(nce, admin, view);
-  const impact = { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' };
-  view = must(nce.recordNcePatientImpact({ data: { ...ref(view), impact } }, admin), 'ảnh hưởng tới lần 09-03');
+  const impact = { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 12, heldCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' };
+  view = must(nce.recordNcePatientImpact({ data: reviewedInput(nce, view, { impact }) }, admin), 'ảnh hưởng tới lần 09-03');
   addRun('2026-09-04', 0, 0);
   const later = { date: '2026-09-04', runId: '1' };
   const preview = must(nce.previewNceRelease({ data: { id: view.record.id, rerun: later } }), 'xem trước');
   assert.equal(preview.ok, true, 'QC của lần chạy vẫn đạt');
   assert.deepEqual(preview.impact_problems.map((p) => p.code), ['patient-impact-end']);
-  const release = () => nce.releaseNce({ data: { ...ref(view), release: { rerun: later, reason: 'QC xác minh sau xử lý đạt' } } }, admin);
+  const release = () => nce.releaseNce({ data: reviewedInput(nce, view, { release: { rerun: later, reason: 'QC xác minh sau xử lý đạt' } }) }, admin);
   assert.match(release().error.message, /chưa tới lần chạy lại QC/);
-  view = must(nce.recordNcePatientImpact({ data: { ...ref(view), impact } }, admin), 'ghi lại tới lần 09-04');
+  view = nce.getNce(view.record.id, admin);
+  view = must(nce.recordNcePatientImpact({ data: reviewedInput(nce, view, { impact }) }, admin), 'ghi lại tới lần 09-04');
   assert.equal(must(release(), 'cho chạy lại').record.status, 'released');
 });
 

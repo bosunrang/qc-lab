@@ -8,7 +8,8 @@ import { useNceStore } from '../../store/nce-store';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
 import { useFormError } from '../../lib/useFormError';
 import { confirmDialog } from '../../state/dialog-store';
-import type { SectionProps } from './DossierContent';
+import { textLength } from '../../../main/domain/nce/format';
+import type { SectionProps } from './useDossierEditor';
 import { DossierHistorySection } from './DossierTimeline';
 import { gateLabel } from './workflow';
 import { decisionPayload } from './decision-data';
@@ -34,11 +35,11 @@ export function ReviewSection(props: ReviewProps) {
   const otherDrafts = props.dirtySteps.some(stage => stage !== 'review');
   const pending = record.status === 'pending_approval';
   const terminal = record.status === 'closed' || record.status === 'cancelled';
-  const title = record.status === 'closed' ? 'Đã duyệt đóng hồ sơ'
-    : record.status === 'cancelled' ? 'Hồ sơ đã huỷ'
-      : pending ? 'Đang chờ phê duyệt'
-        : record.status === 'released' ? missing.length ? 'Chưa đủ điều kiện nộp duyệt' : 'Sẵn sàng nộp duyệt'
-          : 'Hoàn tất xử lý trước khi nộp duyệt';
+  const ready = record.status === 'released' && !missing.length && !props.dirtySteps.length;
+  const title = record.status === 'closed' ? 'Đã đóng'
+    : record.status === 'cancelled' ? 'Đã huỷ'
+      : pending ? missing.length ? 'Cần rà soát lại' : 'Chờ phê duyệt'
+        : ready ? 'Sẵn sàng nộp duyệt' : lastReturn && record.status === 'released' ? 'Đã trả lại' : 'Chưa đủ điều kiện';
   const actor = record.status === 'closed' ? approval : record.status === 'cancelled' ? cancelled : pending ? submitted : undefined;
   const savedNote = approval ? decisionPayload<{ note: string }>(approval).note : cancelled ? decisionPayload<{ reason: string }>(cancelled).reason : '';
 
@@ -53,6 +54,22 @@ export function ReviewSection(props: ReviewProps) {
     await decide((base) => cancel({ ...base, expectedVersion, reason: note }), cancelError.handle);
   }
 
+  async function confirmReview(action: 'submit' | 'return' | 'approve') {
+    if (action === 'return' && textLength(note) < 10) {
+      reviewError.handle({ code: 'missing-note', message: 'Trả lại phải ghi lý do (ít nhất 10 ký tự).' });
+      return;
+    }
+    // Giữ phiên bản đã xem trước khi hỏi xác nhận, kể cả khi trạm khác vừa ghi.
+    const expectedVersion = props.versionFor(noteVersion ?? record.row_version);
+    const label = { submit: 'Nộp duyệt', return: 'Trả lại', approve: 'Duyệt đóng hồ sơ' }[action];
+    const question = { submit: 'Nộp duyệt hồ sơ', return: 'Trả lại hồ sơ', approve: 'Duyệt đóng hồ sơ' }[action];
+    if (!await confirmDialog(`${question} ${record.nce_id}?${note.trim() ? '\n\n' + note.trim() : ''}`,
+      { title: label, confirmLabel: 'Xác nhận', cancelAsBack: true, danger: false })) return;
+    if (action === 'submit') await decide(base => submit({ ...base, expectedVersion }));
+    else if (action === 'return') await decide(base => returnForRevision({ ...base, expectedVersion, note }), reviewError.handle);
+    else await decide(base => approve({ ...base, expectedVersion, note }));
+  }
+
   function editNote(value: string) {
     reviewError.clear();
     cancelError.clear();
@@ -60,17 +77,19 @@ export function ReviewSection(props: ReviewProps) {
     setNote(value);
   }
 
-  return <Section title="Phê duyệt & lịch sử" actions={props.onViewEvidence && <button type="button" className="btn ghost sm" onClick={props.onViewEvidence}>Xem toàn bộ bằng chứng</button>}>
+  return <Section title="Phê duyệt & lịch sử" actions={<span role="status" className={`tag ${record.status === 'closed' || ready ? 'ok' : record.status === 'cancelled' ? 'none' : 'warn'}`}>{title}</span>}>
     <section className="nce-review-decision" aria-label="Nộp duyệt và phê duyệt">
-      <div className="nce-review-overview">
+      <div className="nce-review-meta">
         <div className="nce-review-status">
-          <h3>{title}</h3>
-          <p>{actor ? `${actor.actor_name} · ${timeText(actor.decided_at)}` : `Người phụ trách: ${record.owner_name || 'Chưa phân công'}`}</p>
-          {savedNote && <p className="nce-review-saved-note">{savedNote}</p>}
-          {record.status === 'released' && !can.submit && <p>Người phụ trách hoặc người báo cáo thực hiện nộp duyệt.</p>}
+          {actor ? <>
+            <strong>{actor.actor_name} {pending ? 'đã nộp' : record.status === 'closed' ? 'đã duyệt đóng' : 'đã huỷ hồ sơ'}</strong>
+            <time dateTime={actor.decided_at}>{timeText(actor.decided_at)}</time>
+          </> : <strong>Phụ trách · {record.owner_name || 'Chưa phân công'}</strong>}
         </div>
-        {record.status === 'released' && can.submit && <button type="button" className="btn" disabled={props.busy || missing.length > 0 || props.dirtySteps.length > 0} onClick={() => void props.run((base) => submit(base))}>Nộp duyệt</button>}
+        {props.onViewEvidence && <button type="button" className="nce-review-link" onClick={props.onViewEvidence}>Xem toàn bộ bằng chứng</button>}
       </div>
+      {savedNote && <p className="nce-review-saved-note">{savedNote}</p>}
+      {record.status === 'released' && !can.submit && <p className="nce-note">Người phụ trách hoặc người báo cáo thực hiện nộp duyệt.</p>}
 
       {otherDrafts && !terminal && <p className="nce-draft-note">Lưu hoặc bỏ thay đổi ở các bước có bản nháp trước khi quyết định.</p>}
       {!terminal && missing.length > 0 && <details className="nce-review-missing" open={pending || record.status === 'released'}>
@@ -83,15 +102,18 @@ export function ReviewSection(props: ReviewProps) {
         <p>{decisionPayload<{ note: string }>(lastReturn).note}</p>
       </div>}
 
+      {record.status === 'released' && can.submit && <div className="nce-form-actions">
+        <button type="button" className="btn" disabled={props.busy || !ready} onClick={() => void confirmReview('submit')}>Nộp duyệt</button>
+      </div>}
       {pending && <>
         {approveBlock && <div className="alert info">{approveBlock}</div>}
         {(can.approve || can.return) ? <div className="nce-form-grid" ref={reviewError.rootRef}>
           <FormErrorMessage rootRef={reviewError.rootRef} error={reviewError.error} id={reviewError.errorId} />
-          <Field label="Ghi chú duyệt / lý do trả lại" htmlFor="revNote" wide><textarea id="revNote" rows={2} value={note} onChange={(e) => editNote(e.target.value)} /></Field>
+          <Field label="Ghi chú duyệt / Lý do trả lại" htmlFor="revNote" wide><textarea id="revNote" rows={2} maxLength={2000} placeholder="Nếu trả lại, ghi lý do ít nhất 10 ký tự" value={note} onChange={(e) => editNote(e.target.value)} /></Field>
           {noteVersion !== null && props.versionFor(noteVersion) !== record.row_version && <p className="nce-editor-warning nce-field-wide">Hồ sơ đã được cập nhật ở nơi khác</p>}
           <div className="nce-form-actions nce-field-wide">
-            {can.return && <button type="button" className="btn ghost" disabled={props.busy} onClick={() => void decide((base) => returnForRevision({ ...base, expectedVersion: props.versionFor(noteVersion ?? record.row_version), note }), reviewError.handle)}>Trả lại</button>}
-            {can.approve && <button type="button" className="btn" disabled={props.busy || missing.length > 0 || otherDrafts} onClick={() => void decide((base) => approve({ ...base, expectedVersion: props.versionFor(noteVersion ?? record.row_version), note }))}>Duyệt đóng hồ sơ</button>}
+            {can.return && <button type="button" className="btn ghost" disabled={props.busy} onClick={() => void confirmReview('return')}>Trả lại</button>}
+            {can.approve && <button type="button" className="btn" disabled={props.busy || missing.length > 0 || otherDrafts} onClick={() => void confirmReview('approve')}>Duyệt đóng hồ sơ</button>}
           </div>
         </div> : !approveBlock && <p className="nce-note">Hồ sơ đang chờ người có quyền duyệt.</p>}
       </>}

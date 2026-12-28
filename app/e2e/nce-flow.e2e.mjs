@@ -383,6 +383,7 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     assert.equal(await impact.locator('#impCount').inputValue(), '');
     await impact.locator('#impDesc').fill('Đã giữ toàn bộ kết quả trong khoảng nghi ngờ.');
     await impact.locator('#impCount').fill('0');
+    await impact.locator('#impHeldCount').fill('0');
     await workflow.getByRole('button', { name: /Xác minh kỹ thuật/ }).click();
     await workflow.getByRole('button', { name: /Ảnh hưởng bệnh nhân/ }).click();
     assert.equal(await impact.locator('#impDesc').inputValue(), 'Đã giữ toàn bộ kết quả trong khoảng nghi ngờ.');
@@ -395,6 +396,9 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await impact.locator('#impCount').fill('0');
     assert.equal(await impact.locator('#impHeld').count(), 0, 'Không giữ kết quả nào thì không hỏi cách xử lý');
     await impact.locator('#impCount').fill('12');
+    assert.equal(await impact.locator('#impHeldCount').getAttribute('aria-required'), 'true');
+    await expectImpactFieldError('impHeldCount', /số mẫu hoặc kết quả đang giữ/);
+    await impact.locator('#impHeldCount').fill('12');
     await expectImpactFieldError('impHeld', /hướng xử lý mẫu/);
     await impact.locator('#impHeld').fill('Chạy lại 12 mẫu sau khi QC đạt.');
     await assertImpactLayout('Đang ghi hướng xử lý mẫu đang giữ');
@@ -455,9 +459,18 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await workflow.getByRole('button', { name: /Phê duyệt & lịch sử/ }).click();
     const reviewWorkspace = section(page, 'Phê duyệt & lịch sử');
     assert.equal(await reviewWorkspace.locator('.panel').count(), 0, 'duyệt và lịch sử trong một khung, không lồng thêm panel');
-    await reviewWorkspace.getByRole('heading', { name: 'Chưa đủ điều kiện nộp duyệt', exact: true }).waitFor();
+    const reviewStatus = reviewWorkspace.locator('.panel-head [role=status]');
+    await reviewStatus.filter({ hasText: 'Chưa đủ điều kiện' }).waitFor();
     assert.equal(await reviewWorkspace.getByRole('button', { name: 'Nộp duyệt', exact: true }).isDisabled(), true);
     const dossierTimeline = section(page, 'Lịch sử hồ sơ').getByRole('region', { name: 'Dòng thời gian hồ sơ' });
+    const events = dossierTimeline.locator('.nce-event-day > ol > li');
+    assert.equal(await events.count(), 5);
+    assert.match(await events.first().innerText(), /Cho phép hoạt động trở lại/);
+    await events.first().locator('summary').click();
+    await events.first().locator('.nce-event-detail', { hasText: 'Chạy lại QC' }).waitFor();
+    await events.first().locator('summary').click();
+    await dossierTimeline.getByRole('button', { name: /Xem thêm .* mốc/ }).click();
+    assert.ok(await events.count() > 5);
     for (const label of ['Lập hồ sơ', 'Phát hiện sự cố', 'Ghi xác minh kỹ thuật', 'Ghi quyết định ảnh hưởng bệnh nhân', 'Cho phép hoạt động trở lại']) {
       await dossierTimeline.getByText(label, { exact: true }).first().waitFor();
     }
@@ -481,6 +494,8 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     }
     await page.setViewportSize({ width: 1366, height: 900 });
     // Điều kiện ngay dưới trạng thái dẫn tới phần cần bổ sung.
+    await dossierTimeline.getByRole('button', { name: 'Thu gọn lịch sử' }).click();
+    assert.equal(await events.count(), 5);
     assert.equal(await reviewWorkspace.locator('.nce-review-missing').evaluate(el => el.open), true);
     await reviewWorkspace.locator('.nce-review-missing button', { hasText: 'Chưa đánh giá nguy cơ ban đầu' }).click();
     assert.equal(await workflow.getByRole('button', { name: /Điều tra & CAPA/ }).getAttribute('aria-pressed'), 'true');
@@ -488,30 +503,32 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     // 5–6. Phân tầng, nguy cơ và CAPA.
     const tier = section(page, 'Phân tầng và đánh giá nguy cơ');
     await tier.locator('#riskS:focus').waitFor();
-    await tier.locator('#tierSel').selectOption('low');
+    await tier.getByRole('radio', { name: /Xử lý nhanh/ }).check();
     await tier.locator('#tierReason').fill('Lỗi đơn lẻ do lọ QC, đã khôi phục ngay.');
-    await tier.locator('#riskS').selectOption('1');
-    await tier.locator('#riskP').selectOption('1');
+    await tier.locator('#riskS').check();
+    await tier.locator('#riskP').check();
     await tier.locator('#riskL').selectOption('low');
     await tier.locator('#riskB').fill('SOP-QC-07 bảng 3');
     await tier.getByRole('button', { name: 'Lưu' }).click();
     await tier.locator('.nce-capa-overview').getByText('1 × 1', { exact: true }).waitFor();
-    assert.equal(await page.locator('.nce-capa-steps').isVisible(), false, 'xử lý nhanh không bày các biểu mẫu CAPA');
+    assert.equal(await page.locator('.nce-capa-steps .nce-section-body:visible').count(), 0, 'xử lý nhanh thu gọn các biểu mẫu CAPA');
     await page.locator('.nce-capa-shell').screenshot({ path: path.join(userDataDir, 'nce-low-tier-compact.png') });
     await workflow.getByRole('button', { name: /Phê duyệt & lịch sử/ }).locator('.nce-stage-status', { hasText: 'Sẵn sàng' }).waitFor();
 
     // 7. Nộp duyệt; người báo cáo không được duyệt.
     await page.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' }).getByRole('button', { name: /Phê duyệt & lịch sử/ }).click();
-    await reviewWorkspace.getByRole('heading', { name: 'Sẵn sàng nộp duyệt', exact: true }).waitFor();
+    await reviewStatus.filter({ hasText: 'Sẵn sàng nộp duyệt' }).waitFor();
     assert.equal(await reviewWorkspace.locator('.nce-review-missing').count(), 0);
     await reviewWorkspace.getByRole('button', { name: 'Xem toàn bộ bằng chứng', exact: true }).click();
     assert.equal(await identity.isVisible(), true);
     await workflow.getByRole('button', { name: 'Quay về từng bước', exact: true }).click();
     await reviewWorkspace.screenshot({ path: path.join(userDataDir, 'nce-review-ready.png') });
     await page.getByRole('button', { name: 'Nộp duyệt', exact: true }).click();
+    const confirmReview = page.getByRole('dialog').getByRole('button', { name: 'Xác nhận', exact: true });
+    await confirmReview.click();
     await page.locator('.tag', { hasText: 'Chờ duyệt' }).first().waitFor();
     await section(page, 'Nộp duyệt và phê duyệt').locator('.alert.info', { hasText: 'người báo cáo' }).waitFor();
-    await reviewWorkspace.getByRole('heading', { name: 'Đang chờ phê duyệt', exact: true }).waitFor();
+    await reviewStatus.filter({ hasText: 'Chờ phê duyệt' }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Duyệt đóng hồ sơ' }).count(), 0);
 
     // KTV có quyền duyệt và không tham gia hồ sơ có thể trả lại rồi duyệt
@@ -552,6 +569,13 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     // Huỷ bằng chứng ở trạm khác trong lúc người duyệt đang mở hồ sơ.
     const approveButton = review.getByRole('button', { name: 'Duyệt đóng hồ sơ', exact: true });
     await approveButton.waitFor();
+    await workflow.getByRole('button', { name: /Phê duyệt & lịch sử/ }).click();
+    await reviewWorkspace.getByRole('button', { name: 'Xem toàn bộ bằng chứng' }).waitFor();
+    await reviewWorkspace.screenshot({ path: path.join(userDataDir, 'nce-review-timeline.png') });
+    await events.first().locator('summary').click();
+    await events.first().locator('.nce-event-detail', { hasText: 'Lần nộp duyệt thứ 1' }).waitFor();
+    await events.first().locator('summary').click();
+    await reviewWorkspace.getByRole('button', { name: 'Xem toàn bộ bằng chứng' }).click();
     await ownerStation.evaluate(async id => {
       const dossier = await window.qcApi.getNce(id);
       const saved = JSON.parse(dossier.runs.find(run => run.role === 'rerun').snapshot_json);
@@ -573,9 +597,13 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await review.locator('.nce-review-missing button', { hasText: 'Bằng chứng đã ký thay đổi' }).waitFor();
     assert.equal(await approveButton.isDisabled(), true, 'điểm thay thế phải được xác nhận trước khi duyệt');
     const returnNote = 'Đề nghị chủ hồ sơ rà soát lại bằng chứng trước khi nộp.';
+    await review.getByRole('button', { name: 'Trả lại', exact: true }).click();
+    await review.getByText(/Trả lại phải ghi lý do/).first().waitFor();
+    assert.equal(await confirmReview.count(), 0);
     await review.locator('#revNote').fill(returnNote);
     await section(page, 'Phê duyệt & lịch sử').screenshot({ path: path.join(userDataDir, 'nce-review-pending.png') });
     await review.getByRole('button', { name: 'Trả lại', exact: true }).click();
+    await confirmReview.click();
     await page.locator('.nce-dossier-summary .tag', { hasText: 'Đã cho chạy lại' }).waitFor();
     // Khi còn thay đổi bằng chứng, hồ sơ vừa trả lại mở ở bước 5.
     await workflow.getByRole('button', { name: /Phê duyệt & lịch sử/ }).click();
@@ -602,11 +630,18 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     const approveNote = 'Đã đối chiếu lần nộp lại và chấp thuận đóng hồ sơ.';
     await review.locator('#revNote').fill(approveNote);
     await review.getByRole('button', { name: 'Duyệt đóng hồ sơ' }).click();
+    await page.getByRole('dialog').press('Escape');
+    assert.equal(await review.locator('#revNote').inputValue(), approveNote);
+    await review.getByRole('button', { name: 'Duyệt đóng hồ sơ' }).click();
+    await confirmReview.click();
     await page.locator('.tag', { hasText: 'Đã đóng' }).first().waitFor();
     assert.equal(await page.locator('.nce-dossier-error').count(), 0, 'ghi chú lần duyệt mới phải dùng phiên bản mới, không bị stale từ lần trả lại');
     assert.equal(await page.locator('.nce-step.is-done').count(), 7);
     await section(page, 'Lịch sử hồ sơ').getByRole('region', { name: 'Dòng thời gian hồ sơ' }).getByText('Duyệt đóng hồ sơ', { exact: true }).waitFor();
-    await section(page, 'Phê duyệt & lịch sử').getByRole('heading', { name: 'Đã duyệt đóng hồ sơ', exact: true }).waitFor();
+    await reviewStatus.filter({ hasText: 'Đã đóng' }).waitFor();
+    await events.first().locator('summary').click();
+    await events.first().locator('.nce-event-detail', { hasText: approveNote }).waitFor();
+    await events.first().locator('summary').click();
     await section(page, 'Phê duyệt & lịch sử').locator('.nce-review-saved-note', { hasText: approveNote }).waitFor();
     await section(page, 'Phê duyệt & lịch sử').screenshot({ path: path.join(userDataDir, 'nce-review-closed.png') });
     const closed = await ownerStation.evaluate((id) => window.qcApi.getNce(id), current.id);

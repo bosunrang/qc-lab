@@ -4,10 +4,24 @@ import test from 'node:test';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const {
-  filterNceRecords, nceFilterCounts, nceHistory, nceRerunOptions, nceRerunChoices, nceRiskText, nceRunLabel, nceSteps,
+  filterNceRecords, nceFilterCounts, nceHistory, nceReviewTimeline, nceRerunOptions, nceRerunChoices, nceRiskText, nceRunLabel, nceSteps,
 } = require('../../app-dist/main/domain/nce/presentation.js');
 
 const rec = (over) => ({ id: over.id, status: 'open', owner_user_id: 'u-o', reported_by_user_id: 'u-r', overdue_days: 0, overdue_actions: 0, ...over });
+
+test('lịch sử bước 7 theo ngày địa phương, mốc mới trước và không lặp lần QC', () => {
+  const at = new Date(2026, 11, 28, 0, 5).toISOString();
+  const runs = [{ date: '2026-12-28', run_id: 'M' }, { date: '2026-12-29', run_id: 'N' }];
+  const timeline = [
+    { at: '2026-12-28', dateOnly: true, run: { date: '2026-12-28', runId: 'M' } },
+    { at, decisionId: 'd1' }, { at, decisionId: 'd2' },
+  ];
+  const rows = nceReviewTimeline({ timeline, runs });
+  assert.deepEqual(rows.map(row => row.entry.decisionId || row.run.run_id), ['N', 'd2', 'd1', 'M']);
+  assert.equal(rows[1].day, '2026-12-28');
+  assert.equal(rows[0].entry.dateOnly, true);
+  assert.equal(timeline[0].run.runId, 'M');
+});
 
 test('thẻ lọc danh sách hồ sơ', () => {
   const records = [

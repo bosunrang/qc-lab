@@ -72,12 +72,13 @@ export function releaseWith(nce, actor, dossier, rerun, extra = {}) {
     } : {}),
   } } }, actor), 'kiểm tra nhanh trước release');
   if (dossier.record.source === 'iqc') dossier = recordTechnicalAssessment(nce, actor, dossier);
-  const impact = must(nce.recordNcePatientImpact({ data: { id: dossier.record.id, expectedVersion: dossier.record.row_version, impact: {
-    outcome: 'not_reported', description: 'Đã giữ kết quả trong khoảng nghi ngờ', resultCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt',
+  const impact = must(nce.recordNcePatientImpact({ data: { id: dossier.record.id, expectedVersion: dossier.record.row_version, impactScopeKey: dossier.impact_scope_key, impact: {
+    outcome: 'not_reported', description: 'Đã giữ kết quả trong khoảng nghi ngờ', resultCount: 12, heldCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt',
   } } }, actor), 'ảnh hưởng bệnh nhân');
+  const preview = rerun && must(nce.previewNceRelease({ data: { id: impact.record.id, rerun, lotChangeNote: extra.lotChangeNote } }), 'xem QC xác minh');
   return must(nce.releaseNce({ data: { id: impact.record.id, expectedVersion: impact.record.row_version, release: {
     // Nhiều ca chỉ dựng một mức. Main bỏ qua căn cứ này khi đã đủ mức.
-    reason: 'QC chạy lại đạt, cho hoạt động trở lại', rerun, missingLevelReason: 'SOP thử cho phép xác minh riêng mức bị loại', ...extra,
+    confirmInstrument: impact.instrument_review?.fingerprint, evidenceKey: preview?.evidence_key, reason: 'QC chạy lại đạt, cho hoạt động trở lại', rerun, missingLevelReason: 'SOP thử cho phép xác minh riêng mức bị loại', ...extra,
   } } }, actor), 'cho chạy lại');
 }
 
@@ -88,4 +89,15 @@ export function releaseByVerificationRun(nce, actor, testId, run) {
     holdResults: true, detectedAt: run.date, ownerUserId: actor.userId,
   } }, actor), 'tạo NCE hiệu chuẩn');
   return releaseWith(nce, actor, created, run);
+}
+
+/** Chuẩn bị yêu cầu như giao diện sau khi mở hồ sơ và xem lần QC đã chọn.
+ * Giữ nguyên khoá do ca thử cung cấp, kể cả khi thử gửi bản đã cũ. */
+export function reviewedInput(nce, dossier, fields) {
+  const data = { id: dossier.record.id, expectedVersion: dossier.record.row_version, ...fields };
+  if (fields.impact) return { impactScopeKey: dossier.impact_scope_key, ...data };
+  if (!fields.release?.rerun || fields.release.confirmEvidence) return data;
+  const { rerun, lotChangeNote } = fields.release;
+  const preview = nce.previewNceRelease({ data: { id: data.id, rerun, lotChangeNote } });
+  return { ...data, release: { evidenceKey: preview.data?.evidence_key, ...fields.release } };
 }

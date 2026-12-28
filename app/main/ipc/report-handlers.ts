@@ -448,7 +448,7 @@ export function createReportHandlers(db: Db) {
     const records = db.prepare(`SELECT n.id,n.test_id,n.instrument_scope_json,n.nce_id,n.detected_at,n.source,n.description,n.error_class,n.tier,n.due_date,n.status,
         r.date,r.run_id,${matches ? 'r.snapshot_json' : "'' AS snapshot_json"}
       FROM nce_records n LEFT JOIN nce_runs r ON r.nce_record_id=n.id AND r.role<>'rerun'
-      WHERE n.test_id=? OR (n.source='instrument' AND n.instrument_scope_json<>'') ORDER BY n.detected_at,n.nce_id`).all(testId) as
+      WHERE n.test_id=? OR n.instrument_scope_json<>'' ORDER BY n.detected_at,n.nce_id`).all(testId) as
       (ReportNceRow & { id: string; test_id: string; instrument_scope_json: string; date: string | null; run_id: string; snapshot_json: string })[];
     const nce = new Map<string, ReportNceRow>();
     for (const { id, test_id, instrument_scope_json, date, run_id, snapshot_json, ...record } of records) {

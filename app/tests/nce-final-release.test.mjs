@@ -1,7 +1,7 @@
 // Hồi quy hồ sơ NCE phạm vi bệnh nhân và QC xác minh trên SQLite trong bộ nhớ.
 import { createRequire } from 'node:module';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
-import { ensureUser, must, releaseWith, createIqcNce, releaseByVerificationRun, recordTechnicalAssessment } from './helpers/nce-flow.mjs';
+import { ensureUser, must, releaseWith, createIqcNce, releaseByVerificationRun, recordTechnicalAssessment, reviewedInput } from './helpers/nce-flow.mjs';
 const req = createRequire(import.meta.url);
 const from = path => req('../../app-dist/main/' + path + '.js');
 const { openDatabase } = from('db/open-database');
@@ -29,14 +29,14 @@ function setup(t) {
   const put = (day, val, level = 1, lotNo, runId = '1') => must(e.addPoint({ data: { testId, level, ...run(day, runId), val, lotNo, retroReason: 'Đối chiếu nhật ký vận hành' } }, actor));
   const create = day => createIqcNce(n, actor, testId, run(day));
   const release = (d, day) => releaseWith(n, actor, d, run(day));
-  const attempt = (key, d, data = {}, who = actor) => n[key]({ data: { ...ref(d), ...data } }, who);
+  const attempt = (key, d, data = {}, who = actor) => n[key]({ data: reviewedInput(n, d, data) }, who);
   const write = (key, d, data, who) => must(attempt(key, d, data, who), key);
   const patch = (d, changes) => write('updateNce', d, { patch: changes });
   const close = d => write('approveNce', write('submitNce', d), {}, reviewer);
   return { db, c, e, n, testId, op, put, create, release, write, attempt, patch, close };
 }
 
-const impact = { outcome: 'not_reported', description: 'Đã đối chiếu phạm vi giữ kết quả mới', resultCount: 0 };
+const impact = { outcome: 'not_reported', description: 'Đã đối chiếu phạm vi giữ kết quả mới', resultCount: 0, heldCount: 0 };
 const confirmation = d => ({ release: { reason: 'Đã kiểm tra đủ mức và giá trị QC theo SOP', confirmEvidence: d.rerun_review.fingerprint } });
 
 test('10 · Không có lần đạt trước đó, nhập lùi một lần thiếu mức vẫn phải rà soát lại', t => {
@@ -50,7 +50,7 @@ test('10 · Không có lần đạt trước đó, nhập lùi một lần thi�
   const current = n.getNce(d.record.id, actor);
   assert.ok(current.missing.some(m => m.code === 'patient-impact-start'));
   assert.equal(attempt('submitNce', d).error.code, 'gate');
-  const amended = write('recordNcePatientImpact', d, { impact });
+  const amended = write('recordNcePatientImpact', current, { impact });
   assert.deepEqual(JSON.parse(amended.decisions.at(-1).payload_json).coverage.reviewedRuns, [run(2), run(3)]);
   assert.equal(close(amended).record.status, 'closed');
 });
@@ -146,11 +146,11 @@ test('14 · Thêm mức M3 không làm mất hiệu lực bằng chứng hiệu 
   assert.deepEqual(problems(), []);
 });
 
-test('15 · Mốc hiệu chuẩn chỉ cắt chuỗi sau khi vi phạm IQC đã liên kết và được xác nhận', t => {
+for (const source of ['calibration', 'other']) test('15 · Không dùng cắt chuỗi thay QC đạt, giữ bằng chứng khi xác nhận mốc cho nguồn ' + source, t => {
   const { n, put, create, testId, attempt } = setup(t);
   for (const day of [1, 2]) { put(day, 105); put(day, 100, 2); }
   const d = must(n.createNce({ data: {
-    source: 'calibration', testId, description: 'Lệch hiệu chuẩn, đã hiệu chuẩn lại', correction: 'Hiệu chuẩn lại',
+    source, testId, description: 'Lệch hiệu chuẩn, đã hiệu chuẩn lại', correction: 'Hiệu chuẩn lại',
     holdResults: true, detectedAt: run(2).date, ownerUserId: actor.userId,
   } }, actor));
   const preview = () => must(n.previewNceRelease({ data: { ...ref(d), rerun: run(2) } }));
@@ -162,6 +162,15 @@ test('15 · Mốc hiệu chuẩn chỉ cắt chuỗi sau khi vi phạm IQC đã 
   const checked = preview();
   assert.ok(checked.ok);
   assert.ok(checked.warnings.some(w => w.message.includes(linked.record.nce_id)));
+  if (source === 'calibration') {
+    assert.throws(() => releaseWith(n, actor, d, run(2), { confirmCut: checked.cut_fingerprint }), /vẫn bị loại/);
+    assert.equal(n.getNce(d.record.id, actor).record.status, 'open');
+    put(3, 100); put(3, 100, 2);
+    const ready = n.getNce(d.record.id, actor);
+    assert.equal(releaseWith(n, actor, ready, run(3)).record.status, 'released');
+    assert.ok(n.listNceQueue().some(row => row.record?.id === linked.record.id));
+    return;
+  }
   const signed = releaseWith(n, actor, d, run(2), { confirmCut: checked.cut_fingerprint });
   const effects = JSON.parse(signed.decisions.at(-1).payload_json).cutEffects;
   assert.equal(effects.length, 2);

@@ -107,7 +107,7 @@ test('NCE · lô mới chưa có Bias nền, giữ nháp SOP, đối chiếu ở
 });
 
 test('NCE · bảng cho phép hoạt động trở lại giữ nháp, phân biệt thiếu mức và bị loại', { timeout: 90000 }, async t => {
-  const { page, errors } = await setup(t, [[5, 17.1], [5], [5, 17.3]]);
+  const { page, errors, testId } = await setup(t, [[5, 17.1], [5], [5, 17.3]]);
   await page.getByRole('button', { name: /Lần chạy QC/ }).click();
   await page.locator('.nce-queue-item[aria-label$=" 1"]').getByRole('button', { name: 'Lập hồ sơ' }).click();
   const modal = page.getByRole('dialog', { name: 'Lập hồ sơ NCE', exact: true });
@@ -139,11 +139,24 @@ test('NCE · bảng cho phép hoạt động trở lại giữ nháp, phân bi�
   assert.equal(await panel.locator('#relReason').inputValue(), 'Đang bổ sung căn cứ theo SOP');
   await panel.getByRole('button', { name: /Bước 4 · Ảnh hưởng bệnh nhân/ }).click();
   await page.locator('#impOutcome').waitFor();
+  const draft = 'Căn cứ rà soát cần được giữ khi có thêm lần chạy';
+  await page.locator('#impDesc').fill(draft);
+  await page.evaluate(async ({ testId, date }) => {
+    const result = await window.qcApi.addPoint({ data: { testId, date, runId: '4', level: 1, val: 5 } });
+    if (!result.ok) throw Error(result.error.message);
+  }, { testId, date: await todayIn(page) });
+  const impact = page.getByRole('region', { name: 'Ảnh hưởng kết quả bệnh nhân' });
+  await impact.getByText(/Thêm lần QC/).waitFor();
+  const save = impact.getByRole('button', { name: 'Ghi quyết định', exact: true });
+  assert.ok(await save.isDisabled());
+  await impact.getByRole('button', { name: 'Đã rà soát lại' }).click();
+  assert.equal(await page.locator('#impDesc').inputValue(), draft);
+  assert.ok(await save.isEnabled());
   assert.deepEqual(errors, []);
 });
 
 test('NCE · chạy lại thiếu mức đang vận hành phải ghi căn cứ theo SOP mới cho phép', { timeout: 90000 }, async t => {
-  const { page, errors, testId } = await setup(t, [[6], [5]]);
+  const { page, errors, testId } = await setup(t, [[6], [5], [5]]);
   await page.evaluate(async ({ testId, date }) => {
     const api = window.qcApi, user = await api.currentUser();
     const must = result => { if (!result.ok) throw Error(result.error.message); return result.data; };
@@ -156,7 +169,7 @@ test('NCE · chạy lại thiếu mức đang vận hành phải ghi căn cứ t
     view = must(await api.recordNceTechnicalAssessment({ data: { ...base(), assessment: { errorNature: 'random', controlStatus: 'controlled',
       classificationReason: 'Đã đối chiếu nhật ký thao tác', verificationMethod: 'Đối chiếu nhật ký máy và thao tác', correctiveEvidence: 'Đã vệ sinh kim hút và chạy lại',
       technicalConclusion: 'QC sau xử lý ổn định', metricMode: 'not_applicable', metricReason: 'Chưa đủ dữ liệu để tính ngưỡng', meanResetDecision: 'not_applicable' } } }));
-    must(await api.recordNcePatientImpact({ data: { ...base(), impact: { outcome: 'not_reported', description: 'Chưa có mẫu trong khoảng', resultCount: 0 } } }));
+    must(await api.recordNcePatientImpact({ data: { ...base(), impactScopeKey: view.impact_scope_key, impact: { outcome: 'not_reported', description: 'Chưa có mẫu trong khoảng', resultCount: 0, heldCount: 0 } } }));
   }, { testId, date: await todayIn(page) });
   await openPage(page, 'Tổng quan');
   await openPage(page, 'Khắc phục sự cố');
@@ -173,6 +186,12 @@ test('NCE · chạy lại thiếu mức đang vận hành phải ghi căn cứ t
   assert.ok(await submit.isDisabled(), 'thiếu căn cứ thì chưa cho phép');
   const basis = 'SOP 12 mục 4: xác minh riêng mức bị loại';
   await panel.locator('#relLevels').fill(basis);
+  const selector = panel.locator('#relRun');
+  await selector.selectOption(await selector.locator('option[title="3"]').getAttribute('value'));
+  assert.equal(await panel.locator('#relLevels').inputValue(), '', 'căn cứ của lần 2 không được áp dụng cho lần 3');
+  assert.ok(await submit.isDisabled());
+  await selector.selectOption(await option.getAttribute('value'));
+  assert.equal(await panel.locator('#relLevels').inputValue(), basis, 'quay lại lần 2 vẫn còn bản nháp');
   await submit.click();
   await page.getByRole('dialog').getByRole('button', { name: 'Cho phép', exact: true }).click();
   await page.locator('.nce-dossier-summary .tag', { hasText: 'Đã cho chạy lại' }).waitFor();
@@ -196,6 +215,64 @@ test('NCE · chọn máy, xét nghiệm và đối chiếu lần QC ở bước 
   const panel = page.locator('.nce-release-verification', { hasText: 'Phạm vi xác minh' });
   assert.match(await panel.innerText(), /Máy E2E/);
   assert.ok((await panel.innerText()).includes(testName));
+  assert.ok(await panel.locator('#relEquipment').isDisabled());
+  await panel.locator('#repairAt').fill((await todayIn(page)) + 'T00:01');
+  await panel.locator('#repairRun0').fill('00:01');
+  assert.ok(await panel.locator('#relEquipment').isDisabled());
+  await panel.locator('#repairRun0').fill('00:02');
   await panel.locator('#relEquipment').check();
+  assert.deepEqual(errors, []);
+});
+
+for (const source of ['reagent', 'instrument']) test('NCE · hồ sơ chưa chọn xét nghiệm gắn bổ sung được, hoá chất đã giữ kết quả phải chọn · ' + source, { timeout: 90000 }, async t => {
+  const { page, errors, instrumentId, testName, testId } = await setup(t, [[5, 15]]);
+  await page.getByRole('button', { name: '+ Lập hồ sơ từ nguồn khác', exact: true }).click();
+  const modal = page.getByRole('dialog', { name: 'Lập hồ sơ NCE từ nguồn khác' });
+  const save = modal.getByRole('button', { name: 'Lập hồ sơ', exact: true });
+  await modal.locator('#nceSource').selectOption(source);
+  await modal.locator('#nceDescription').fill('Hoá chất bị đông đá khi vận chuyển.');
+  await modal.locator('#nceCorrection').fill('Đã cách ly hộp hoá chất.');
+  if (source === 'reagent') {
+    await modal.getByLabel('Đã dừng/giữ kết quả').check();
+    await save.click();
+    await modal.getByText('chọn máy và ít nhất một xét nghiệm').waitFor();
+  }
+  assert.equal((await page.evaluate(() => window.qcApi.listNce())).length, 0);
+  await modal.getByLabel('Không cần', { exact: true }).check();
+  await save.click();
+  await page.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' }).getByRole('button', { name: /Cho hoạt động trở lại/ }).click();
+  const panel = page.locator('.nce-release-verification', { hasText: 'Phạm vi xác minh' });
+  const assign = panel.getByRole('button', { name: 'Gắn xét nghiệm', exact: true });
+  await panel.locator('#relScopeMachine').selectOption(instrumentId);
+  assert.ok(await assign.isDisabled());
+  await panel.getByRole('checkbox', { name: testName }).check();
+  await assign.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Gắn xét nghiệm', exact: true }).click();
+  await assign.waitFor({ state: 'detached' });
+  assert.ok((await panel.innerText()).includes(testName));
+  assert.equal((await page.evaluate(() => window.qcApi.listNce()))[0].test_id, testId);
+  assert.deepEqual(errors, []);
+});
+
+test('NCE · ngoại kiểm lập tay có phân loại nguyên nhân, tách số lượng giữ khỏi số đã rà soát', { timeout: 90000 }, async t => {
+  const { page, errors, testId } = await setup(t, [[5, 15]]);
+  await page.getByRole('button', { name: '+ Lập hồ sơ từ nguồn khác', exact: true }).click();
+  const modal = page.getByRole('dialog', { name: 'Lập hồ sơ NCE từ nguồn khác' });
+  await modal.locator('#nceSource').selectOption('eqa');
+  await modal.locator('#nceTest').selectOption(testId);
+  await modal.locator('#nceDescription').fill('Sự cố ngoại kiểm lập tay');
+  await modal.locator('#nceCorrection').fill('Đã dừng trả và rà soát kết quả.');
+  await modal.getByLabel('Đã dừng/giữ kết quả').check();
+  await modal.getByRole('button', { name: 'Lập hồ sơ', exact: true }).click();
+  const nav = page.getByRole('navigation', { name: 'Các bước xử lý hồ sơ' });
+  await nav.getByRole('button', { name: /Rà soát & phân loại/ }).click();
+  await page.getByText('Phân loại nguyên nhân ngoại kiểm', { exact: true }).first().waitFor();
+  await nav.getByRole('button', { name: /Ảnh hưởng bệnh nhân/ }).click();
+  if (!(await page.locator('#impCount').isVisible())) await page.getByRole('button', { name: 'Ghi quyết định', exact: true }).click();
+  assert.equal(await page.locator('input[name="impactOutcome"][value="not_applicable"]').count(), 0);
+  await page.locator('input[name="impactOutcome"][value="not_reported"]').check();
+  await page.locator('#impCount').fill('0');
+  await page.locator('#impHeldCount').fill('2');
+  await page.locator('#impHeld').waitFor();
   assert.deepEqual(errors, []);
 });

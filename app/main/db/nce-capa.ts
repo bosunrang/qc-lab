@@ -1,12 +1,31 @@
 // Những lần QC bị loại trong thời gian theo dõi của cùng xét nghiệm.
 // Đối chiếu cả chuỗi gốc, lô đang sử dụng và bằng chứng đã lưu ở hồ sơ khác.
-import type { NceCapaFinding } from '../../shared/qc-api';
+import { latestActionDoneDate } from '../domain/nce/actions';
+import type { NceInstrumentScope, NceRecordRow, NceCapaFinding, NceObservation } from '../../shared/qc-api';
 import { compareRun, localDateOf, runKeyOf } from '../domain/nce/format';
 import type { NceRunOutcome } from '../domain/nce/patient-impact';
 import { nceRunMembers } from '../domain/nce/rerun';
 import type { NceDossier, NceRunKey, NceRunSnapshot } from '../domain/nce/types';
 import { nceRunOutcomes } from './nce-evaluation';
 import type { Db } from './sqlite-like';
+
+export function loadObservation(db: Db, dossier: NceDossier, row: NceRecordRow): NceObservation | undefined {
+  const from = latestActionDoneDate(dossier.actions);
+  if (!from) return;
+  const tests = new Map<string, string>();
+  if (row.test_id) tests.set(row.test_id, row.test_name);
+  if (row.instrument_scope_json) {
+    try {
+      const scope = JSON.parse(row.instrument_scope_json) as NceInstrumentScope;
+      for (const test of scope.tests) tests.set(test.id, test.name);
+    } catch { /* Phạm vi hỏng đã bị chặn khi kiểm tra bằng chứng xác minh. */ }
+  }
+  return { from, tests: [...tests].map(([id, name]) => ({
+    id, name, runs: nceRunOutcomes(db, id).filter(run => run.date > from)
+      .map(run => ({ date: run.date, run_id: run.runId, rejected: run.rejected, complete: run.complete,
+        point_ids: (run.marks ?? []).map(m => m.pointId ?? '').sort() })),
+  })) };
+}
 
 /** Khi đọc danh sách chỉ đánh giá một lần mỗi xét nghiệm và thiết kế lô.
  * Không dùng lại kết quả giữa các lượt đọc vì có thể nhập hoặc huỷ điểm. */
@@ -30,7 +49,10 @@ export function createCapaReader(db: Db) {
     // Ngày hoàn thành không có giờ. Giữ cả các lần cùng ngày để đối chiếu
     // thứ tự thực tế, bỏ chính mốc đã cho hoạt động.
     const rerun = release.rerun;
-    return findings.filter(run => run.date >= from && compareRun({ date: run.date, runId: run.run_id }, rerun) > 0);
+    return findings.filter(run => {
+      const key = { date: run.date, runId: run.run_id };
+      return run.date >= from && compareRun(key, trigger) > 0 && compareRun(key, rerun) !== 0;
+    });
   };
 }
 

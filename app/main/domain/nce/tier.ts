@@ -42,13 +42,13 @@ export function validateImpactCorrection(
 }
 
 /** Lý do bắt buộc tầng `capa`. Rỗng thì được chọn `low` (kèm lý do). */
-type NceTierEvidence = Pick<NceDossier, 'riskLevel' | 'patientImpacts' | 'runs' | 'causeStatus' | 'source' | 'recurrence' | 'effectivenessReviews'>;
+type NceTierEvidence = Pick<NceDossier, 'linkedRepeat' | 'riskLevel' | 'patientImpacts' | 'runs' | 'causeStatus' | 'source' | 'recurrence' | 'effectivenessReviews'>;
 
 export function nceCapaTriggers(dossier: NceTierEvidence): NceMissing[] {
   const triggers: NceMissing[] = [];
   if (dossier.riskLevel && dossier.riskLevel !== 'low') triggers.push({ code: 'risk', message: 'mức nguy cơ ban đầu từ trung bình trở lên' });
   if (uncorrectedPatientImpacts(dossier.patientImpacts).length) triggers.push({ code: 'patient', message: 'kết quả bệnh nhân đã trả bị ảnh hưởng' });
-  if (dossier.runs.some((run) => run.role === 'repeat_reject' && !run.snapshot?.correctedEntry)) triggers.push({ code: 'repeat', message: 'QC tiếp tục bị loại sau xử lý tức thời' });
+  if (dossier.linkedRepeat || dossier.runs.some((run) => run.role === 'repeat_reject' && !run.snapshot?.correctedEntry)) triggers.push({ code: 'repeat', message: 'QC tiếp tục bị loại sau xử lý tức thời' });
   if (dossier.causeStatus === 'undetermined') triggers.push({ code: 'cause', message: 'chưa xác định được nguyên nhân' });
   if (dossier.source === 'eqa') triggers.push({ code: 'eqa', message: 'ngoại kiểm không đạt' });
   if (dossier.recurrence) triggers.push({ code: 'recurrence', message: 'sự cố tái diễn trong cửa sổ theo dõi' });

@@ -107,6 +107,7 @@ export interface NcePatientImpactCoverage {
 
 export interface NcePatientImpact {
   /** Hướng xử lý mẫu và kết quả đang giữ khi chưa trả kết quả. */
+  heldCount?: number;
   heldHandling?: string;
   /** Tổng số kết quả đã rà soát khi có sửa báo cáo; `resultCount` là số bị ảnh hưởng. */
   reviewedCount?: number;
@@ -184,6 +185,11 @@ export interface NceRelease {
 }
 
 export interface NceEffectivenessReview {
+  observationReason?: string;
+  observationKey?: string;
+  /** Xét nghiệm chưa có lần QC đủ mức tại thời điểm ký đánh giá. */
+  observationGaps?: string[];
+  observationSummary?: string;
   qcReason?: string;
   qcFindings?: import('../../../shared/qc-api').NceCapaFinding[];
   decidedAt?: string;
@@ -199,7 +205,9 @@ export interface NceDossier {
   /** Lần gần nhất đã có khi phải tạm dừng lại, không dùng nó làm xác minh mới. */
   suspendedAfter?: NceRunKey;
   acceptedBeforeTrigger?: readonly NceRunKey[];
+  observation?: import('../../../shared/qc-api').NceObservation;
   capaFindings?: import('../../../shared/qc-api').NceCapaFinding[];
+  linkedRepeat?: boolean;
   lateEvidenceCount?: number;
   containmentConfirmers?: readonly string[];
   evidenceConfirmers?: readonly string[];

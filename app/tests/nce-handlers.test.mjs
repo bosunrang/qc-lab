@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
-import { ensureUser, must, recordTechnicalAssessment } from './helpers/nce-flow.mjs';
+import { ensureUser, must, recordTechnicalAssessment, reviewedInput } from './helpers/nce-flow.mjs';
 const require = createRequire(import.meta.url);
 
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
@@ -131,12 +131,13 @@ test('ca 13, 14: khoá lạc quan và lịch sử sửa đổi', () => {
 test('ca 3, 5, 8, 9: cho chạy lại cần quyền, quyết định ảnh hưởng bệnh nhân và lần rerun hợp lệ; không cần CAPA xong', () => {
   const { db, nce, testId } = fixture();
   let dossier = must(nce.attachNceRun({ data: { ...ref(createFromB(nce, testId)), run: C } }, admin), 'gắn C');
-  const release = (actor, rerun) => nce.releaseNce({ data: { ...ref(dossier), release: { reason: 'QC chạy lại đạt', rerun } } }, actor);
+  dossier = recordTechnicalAssessment(nce, admin, dossier);
+  const release = (actor, rerun) => nce.releaseNce({ data: reviewedInput(nce, dossier, { release: { reason: 'QC chạy lại đạt', rerun } }) }, actor);
   assert.equal(release(tech, D).error.code, 'forbidden-release', 'KTV chưa được cấp nce.release');
   assert.match(release(releaser, D).error.message, /ảnh hưởng kết quả bệnh nhân/);
-  const impact = { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả từ lần đạt trước', resultCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' };
-  assert.equal(nce.recordNcePatientImpact({ data: { ...ref(dossier), impact } }, owner).error.code, 'forbidden-patient-impact', 'quyết định lâm sàng cần thẩm quyền nce.release');
-  dossier = must(nce.recordNcePatientImpact({ data: { ...ref(dossier), impact } }, releaser), 'ảnh hưởng');
+  const impact = { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả từ lần đạt trước', resultCount: 12, heldCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' };
+  assert.equal(nce.recordNcePatientImpact({ data: reviewedInput(nce, dossier, { impact }) }, owner).error.code, 'forbidden-patient-impact', 'quyết định lâm sàng cần thẩm quyền nce.release');
+  dossier = must(nce.recordNcePatientImpact({ data: reviewedInput(nce, dossier, { impact }) }, releaser), 'ảnh hưởng');
   // Main chụp phạm vi đã rà soát: sau lần đạt A tới lần QC mới nhất lúc ghi (D).
   assert.deepEqual(JSON.parse(dossier.decisions.at(-1).payload_json).coverage, {
     lastAccepted: { date: '2026-09-01', runId: '2026-09-01-1' }, onset: B, through: D, runCount: 4,
@@ -159,8 +160,9 @@ test('ca 3, 5, 8, 9: cho chạy lại cần quyền, quyết định ảnh hư�
 test('ca 10, 11, 19: nộp duyệt, phân tách nhiệm vụ, đóng hồ sơ và Sigma coi điểm đã xử lý', () => {
   const { db, nce, testId, ids } = fixture();
   let dossier = must(nce.attachNceRun({ data: { ...ref(createFromB(nce, testId)), run: C } }, admin), 'gắn C');
-  dossier = must(nce.recordNcePatientImpact({ data: { ...ref(dossier), impact: { outcome: 'not_reported', description: 'Đã giữ kết quả', resultCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } } }, releaser), 'ảnh hưởng');
-  dossier = must(nce.releaseNce({ data: { ...ref(dossier), release: { reason: 'QC chạy lại đạt', rerun: D } } }, releaser), 'cho chạy lại');
+  dossier = recordTechnicalAssessment(nce, admin, dossier);
+  dossier = must(nce.recordNcePatientImpact({ data: reviewedInput(nce, dossier, { impact: { outcome: 'not_reported', description: 'Đã giữ kết quả', resultCount: 12, heldCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } }) }, releaser), 'ảnh hưởng');
+  dossier = must(nce.releaseNce({ data: reviewedInput(nce, dossier, { release: { reason: 'QC chạy lại đạt', rerun: D } }) }, releaser), 'cho chạy lại');
   assert.match(nce.submitNce({ data: ref(dossier) }, owner).error.message, /chưa đủ điều kiện nộp duyệt/);
   assert.equal(nce.submitNce({ data: ref(dossier) }, tech).error.code, 'forbidden-submit');
 
@@ -173,7 +175,7 @@ test('ca 10, 11, 19: nộp duyệt, phân tách nhiệm vụ, đóng hồ sơ v�
   const actionId = dossier.actions[0].id;
   assert.equal(nce.completeNceAction({ data: { ...ref(dossier), actionId, doneAt: '2026-09-05', evidence: '' } }, tech).error.code, 'missing-evidence');
   dossier = must(nce.completeNceAction({ data: { ...ref(dossier), actionId, doneAt: '2026-09-05', evidence: 'Phiếu HC-12' } }, tech), 'hoàn thành');
-  const review = { result: 'effective', reviewedAt: '2026-09-25', evidence: '20 lần chạy liên tiếp đạt', residualSeverity: 3, residualProbability: 1, residualLevel: 'low', residualBasis: 'SOP-QC-07' };
+  const review = { result: 'effective', observationReason: 'SOP thử nghiệm cho phép đối chiếu thêm nhật ký giám sát', reviewedAt: '2026-09-25', evidence: '20 lần chạy liên tiếp đạt', residualSeverity: 3, residualProbability: 1, residualLevel: 'low', residualBasis: 'SOP-QC-07' };
   dossier = must(nce.reviewNceEffectiveness({ data: { ...ref(dossier), review } }, reviewer), 'hiệu lực');
   assert.deepEqual(nceResolvedPointIds(db, testId), [], 'chưa đóng thì chưa xử lý xong');
   dossier = must(nce.submitNce({ data: ref(dossier) }, owner), 'nộp duyệt');
@@ -200,11 +202,11 @@ test('duyệt kiểm lại bằng chứng rerun: điểm rerun bị huỷ sau kh
   dossier = must(nce.updateNce({ data: { ...ref(dossier), patch: {
     tier: 'low', tierReason: 'Lỗi đơn lẻ, khôi phục ngay sau hiệu chuẩn', riskSeverity: 2, riskProbability: 1, riskLevel: 'low', riskBasis: 'SOP-QC-07', checklist: CHECKLIST_OK,
   } } }, owner), 'điền hồ sơ');
-  dossier = must(nce.recordNcePatientImpact({ data: { ...ref(dossier), impact: { outcome: 'not_reported', description: 'Đã giữ kết quả', resultCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } } }, releaser), 'ảnh hưởng');
+  dossier = must(nce.recordNcePatientImpact({ data: reviewedInput(nce, dossier, { impact: { outcome: 'not_reported', description: 'Đã giữ kết quả', resultCount: 12, heldCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } }) }, releaser), 'ảnh hưởng');
   // Lần hỏng C nằm giữa B và rerun D phải thuộc hồ sơ (rà soát 17/11/2026);
   // ca này giữ tầng xử lý nhanh nên coi C là nhập sai và huỷ điểm đó.
   must(entry.voidPoint({ data: { pointId: ids['2026-09-02-3:1'], kind: 'data-entry', reason: 'Nhập sai giá trị lần chạy C' } }, admin), 'huỷ điểm C');
-  dossier = must(nce.releaseNce({ data: { ...ref(dossier), release: { reason: 'QC chạy lại đạt', rerun: D } } }, releaser), 'cho chạy lại');
+  dossier = must(nce.releaseNce({ data: reviewedInput(nce, dossier, { release: { reason: 'QC chạy lại đạt', rerun: D } }) }, releaser), 'cho chạy lại');
   dossier = must(nce.submitNce({ data: ref(dossier) }, owner), 'nộp duyệt');
   must(entry.voidPoint({ data: { pointId: ids['2026-09-03-1:2'], kind: 'data-entry', reason: 'Nhập nhầm giá trị mức 2' } }, admin), 'huỷ điểm rerun');
   assert.match(nce.approveNce({ data: ref(dossier) }, approver).error.message, /Bằng chứng chạy lại QC không còn hợp lệ/);
@@ -222,11 +224,13 @@ test('ca 12: chỉ huỷ hồ sơ chưa cho chạy lại, có lý do; trả lạ
   assert.ok(nce.listNce().some((r) => r.id === open.record.id), 'hồ sơ huỷ vẫn tìm thấy');
   // Lần chạy B được giải phóng: lập hồ sơ mới cho nó được.
   let again = createFromB(nce, testId);
-  again = must(nce.recordNcePatientImpact({ data: { ...ref(again), impact: { outcome: 'not_reported', description: 'Đã giữ kết quả', resultCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } } }, releaser), 'ảnh hưởng');
+  again = must(nce.recordNcePatientImpact({ data: reviewedInput(nce, again, { impact: { outcome: 'not_reported', description: 'Đã giữ kết quả', resultCount: 12, heldCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } }) }, releaser), 'ảnh hưởng');
   // Lần hỏng C cùng sự kiện phải gắn vào hồ sơ trước khi cho chạy lại (D-01).
   again = must(nce.attachNceRun({ data: { ...ref(again), run: C } }, owner), 'gắn lần hỏng C');
+  again = recordTechnicalAssessment(nce, admin, again);
+  again = must(nce.recordNcePatientImpact({ data: reviewedInput(nce, again, { impact: { outcome: 'not_reported', description: 'Đã giữ kết quả', resultCount: 12, heldCount: 12, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } }) }, releaser), 'ảnh hưởng');
   // W đứng trước lần hỏng C nên không còn là bằng chứng khôi phục hiện hành.
-  again = must(nce.releaseNce({ data: { ...ref(again), release: { reason: 'QC chạy lại đạt', rerun: D } } }, releaser), 'cho chạy lại bằng D sau lần hỏng cuối');
+  again = must(nce.releaseNce({ data: reviewedInput(nce, again, { release: { reason: 'QC chạy lại đạt', rerun: D } }) }, releaser), 'cho chạy lại bằng D sau lần hỏng cuối');
   assert.equal(nce.cancelNce({ data: { ...ref(again), reason: 'Muốn huỷ sau khi đã cho chạy lại' } }, owner).error.code, 'status');
 });
 

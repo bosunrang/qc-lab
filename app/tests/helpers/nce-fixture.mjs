@@ -44,7 +44,7 @@ export function dossier(over = {}) {
     effectivenessReviewDue: '2026-10-25',
     runs: [{ role: 'trigger', snapshot: triggerRun() }, { role: 'rerun', snapshot: goodRerun() }],
     actions: [{ id: 'a1', kind: 'corrective', description: 'Đưa lịch hiệu chuẩn vào nhắc việc', ownerUserId: 'u-owner', dueDate: '2026-10-10', status: 'done', doneAt: '2026-10-05', doneByUserId: 'u-tech', evidence: 'Phiếu HC-12', cancelReason: '' }],
-    patientImpacts: [{ outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả từ lần đạt trước', resultCount: 12, reference: '', notified: '', decidedAt: '2026-10-01T09:00:00Z', actorUserId: 'u-owner' }],
+    patientImpacts: [{ outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả từ lần đạt trước', resultCount: 12, heldCount: 12, heldHandling: 'Chạy lại sau khi QC đạt', reference: '', notified: '', decidedAt: '2026-10-01T09:00:00Z', actorUserId: 'u-owner' }],
     technicalAssessments: [{
       errorNature: 'random', verificationMethod: 'Đối chiếu vật liệu, máy và nhật ký thao tác',
       correctiveEvidence: 'Đã vệ sinh kim hút và chạy lại đủ hai mức QC',

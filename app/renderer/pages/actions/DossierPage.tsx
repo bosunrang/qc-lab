@@ -9,8 +9,11 @@ import { BackButton } from '../../components/BackButton';
 import { EmptyState } from '../../components/EmptyState';
 import { nceStatusBadge } from '../../lib/nce-labels';
 import { NCE_SOURCE_LABEL, NCE_TIER_LABEL } from '../../../main/domain/nce/labels';
-import { IdentitySection, InvestigationSection, QuickCheckSection } from './DossierContent';
-import { PatientImpactSection, ReleaseSection, TechnicalAssessmentSection } from './DossierDecisions';
+import { IdentitySection, QuickCheckSection } from './DossierContent';
+import { InvestigationSection } from './DossierInvestigation';
+import { TechnicalAssessmentSection } from './DossierTechnical';
+import { PatientImpactSection } from './DossierImpact';
+import { ReleaseSection } from './DossierRelease';
 import { CapaWorkflow } from './CapaWorkflow';
 import { EqaDossierEvidence } from './EqaDossierEvidence';
 import { ReviewSection } from './DossierReview';
@@ -135,11 +138,11 @@ export function DossierPage({ id, onBack }: { id: string; onBack: () => void }) 
   const levels = trigger ? runPoints(trigger).filter(p => !p.voided && p.verdict === 'rej').map(point =>
     ['Mức ' + point.level, point.lot && 'Lô ' + point.lot, (point.rejectRules ?? point.rules).join(', ')].filter(Boolean).join(' · ')) : [];
   const scope = dossier.instrument_review?.scope;
-  const context = [scope?.instrument_name || instrument || eqaReportOf(record)?.instrument, scope?.tests.map(t => t.name).join(', '), ...levels].filter(Boolean).join(' · ');
+  const context = [scope?.instrument_name || instrument || eqaReportOf(record)?.instrument, scope?.tests.map(t => t.name).join(', '), scope?.lot_no && `Lô ${scope.lot_no}`, ...levels].filter(Boolean).join(' · ');
   const badge = nceStatusBadge(record);
   const props = { jump, dossier, users, versionFor, dirtySteps, busy, pending, run, error, onIdentity: () => openStage('identity') };
   const terminal = record.status === 'closed' || record.status === 'cancelled';
-  const eqaLinked = !!record.eqa_result_id;
+  const eqaLinked = record.source === 'eqa';
 
   const stages = stageProgress(dossier, releaseReady, draftChecks);
   const position = stages.findIndex(stage => stage.id === activeStage);
@@ -257,7 +260,7 @@ export function DossierPage({ id, onBack }: { id: string; onBack: () => void }) 
           {!eqaLinked && <div className="nce-stage" hidden={!showAll && activeStage !== 'technical'}><TechnicalAssessmentSection {...props} onContinue={onContinue} /></div>}
           <div className="nce-stage" hidden={!showAll && activeStage !== 'impact'}><PatientImpactSection {...props} onContinue={onContinue} /></div>
           <div className="nce-stage" hidden={!showAll && activeStage !== 'release'}><ReleaseSection onReady={setReady} onMissing={openIssue} {...props} /></div>
-          <div className="nce-stage" hidden={!showAll && activeStage !== 'capa'}><CapaWorkflow {...props} showAll={showAll} /></div>
+          <div className="nce-stage" hidden={!showAll && activeStage !== 'capa'}><CapaWorkflow {...props} showAll={showAll} activeStage={activeStage === 'capa'} /></div>
           <div className="nce-stage" hidden={!showAll && activeStage !== 'review'}>
             <ReviewSection {...props} dossier={{ ...dossier, missing }} onViewEvidence={!showAll ? () => setShowAll(true) : undefined} onMissing={openIssue} />
             {record.protocol_version < 4 && <LegacySection json={record.legacy_json} />}

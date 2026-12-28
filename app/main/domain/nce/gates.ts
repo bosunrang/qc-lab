@@ -1,3 +1,4 @@
+import { observationAt } from './observation';
 // Cổng của từng bước hồ sơ NCE (kế hoạch mục 5). Mỗi hàm trả danh sách còn
 // thiếu bằng tiếng Việt; rỗng là qua cổng. Quyền và tính độc lập của người
 // thao tác nằm ở `permissions.ts`, không lặp lại ở đây.
@@ -111,7 +112,7 @@ export function nceReleaseMissing(
   if (dossier.holdResults === null && dossier.source !== 'iqc') missing.push({ code: 'hold', message: 'Chưa ghi có dừng/giữ kết quả liên quan hay không.' });
   missing.push(...checklistMissing(dossier.source, dossier.checklist, dossier.eqaLinked));
   // Ngoại kiểm: phân loại nguyên nhân là căn cứ của phạm vi rà soát bệnh nhân (N-12).
-  if (dossier.eqaLinked) missing.push(...nceEqaCauseMissing(dossier));
+  if (dossier.source === 'eqa') missing.push(...nceEqaCauseMissing(dossier));
   if (dossier.source === 'iqc') {
     missing.push(...iqcContainmentMissing(dossier));
     // Diễn biến/mốc thời gian: app tự dựng từ dữ liệu đã lưu (domain/nce/timeline.ts,
@@ -139,6 +140,16 @@ function lateEvidenceMissing(dossier: Pick<NceDossier, 'technicalAssessments' | 
   return missing;
 }
 
+export function nceClassificationMissing(dossier: NceDossier): NceMissing[] {
+  const missing: NceMissing[] = [];
+  const add = (code: string, message: string) => missing.push({ code, message });
+  if (!nceRiskScore(dossier.riskSeverity, dossier.riskProbability) || !dossier.riskLevel) add('risk', 'Chưa đánh giá nguy cơ ban đầu (mức độ, khả năng xảy ra, phân loại).');
+  else if (textLength(dossier.riskBasis) < 5) add('risk-basis', 'Ghi căn cứ phân loại nguy cơ theo SOP.');
+  const riskMismatch = riskClassificationProblem(dossier.riskMatrix, dossier.riskSeverity, dossier.riskProbability, dossier.riskLevel);
+  if (riskMismatch) add('risk-matrix', riskMismatch);
+  return [...missing, ...nceTierMissing(dossier)];
+}
+
 /** Nội dung hồ sơ có đủ để nộp duyệt không — dùng cho cả nộp (5.4) lẫn kiểm
  * lại khi duyệt (5.5). Không kiểm trạng thái. `suspect`: khoảng nghi ngờ tính
  * trên dữ liệu QC hiện tại tới lần rerun đã chốt; dữ liệu đổi sau khi cho
@@ -153,16 +164,12 @@ export function nceContentMissing(dossier: NceDossier, suspect?: NceSuspectWindo
   if (technical?.metricMode === 'new_lot' && (!technical.decisionId || dossier.release?.confirmNewLotId !== technical.decisionId)) {
     add('technical-new-lot-confirm', 'Cần xác nhận lại tiêu chí SOP cho đúng bản đánh giá lô QC mới.');
   }
-  if (!nceRiskScore(dossier.riskSeverity, dossier.riskProbability) || !dossier.riskLevel) add('risk', 'Chưa đánh giá nguy cơ ban đầu (mức độ, khả năng xảy ra, phân loại).');
-  else if (textLength(dossier.riskBasis) < 5) add('risk-basis', 'Ghi căn cứ phân loại nguy cơ theo SOP.');
-  const riskMismatch = riskClassificationProblem(dossier.riskMatrix, dossier.riskSeverity, dossier.riskProbability, dossier.riskLevel);
-  if (riskMismatch) add('risk-matrix', riskMismatch);
+  missing.push(...nceClassificationMissing(dossier));
   missing.push(...checklistMissing(dossier.source, dossier.checklist, dossier.eqaLinked));
-  if (dossier.eqaLinked) missing.push(...nceEqaCauseMissing(dossier, false));
+  if (dossier.source === 'eqa') missing.push(...nceEqaCauseMissing(dossier, dossier.tier !== 'capa'));
   if (dossier.source === 'iqc') missing.push(...iqcContainmentMissing(dossier));
   missing.push(...ncePatientImpactMissing(dossier.patientImpacts, dossier.source, dossier));
   missing.push(...nceTechnicalAssessmentMissing(dossier));
-  missing.push(...nceTierMissing(dossier));
   missing.push(...lateEvidenceMissing(dossier));
   missing.push(...ncePatientImpactCoverageMissing(dossier.patientImpacts.at(-1), suspect ?? null));
 
@@ -199,6 +206,18 @@ export function nceEffectivenessMissing(dossier: NceDossier): NceMissing[] {
       ? 'Lần đánh giá gần nhất kết luận không hiệu quả: bổ sung hành động và đánh giá lại.'
       : 'Lần đánh giá gần nhất cần theo dõi thêm: đánh giá lại khi đủ dữ liệu.');
   } else {
+    if (dossier.source === 'iqc' && dossier.release?.rerun && last.reviewedAt < dossier.release.rerun.date) {
+      add('effectiveness-before-verification', 'Cần đánh giá hiệu lực từ ngày QC xác minh cho hoạt động trở lại.');
+    }
+    if (dossier.observation) {
+      const observed = observationAt(dossier.observation, last.reviewedAt, dossier.effectivenessReviewDue);
+      const signedGaps = last.observationGaps;
+      const lostData = !!signedGaps && observed.gaps.some(id => !signedGaps.includes(id));
+      if ((last.observationKey && last.observationKey !== observed.key) || lostData || (observed.needsReason && textLength(last.observationReason) < 10)) {
+        add('effectiveness-observation', 'Đánh giá lại hiệu lực theo số liệu QC và lịch theo dõi hiện tại. Bổ sung căn cứ nếu đánh giá sớm hoặc thiếu dữ liệu.');
+      }
+      if (observed.later && dossier.source !== 'iqc') add('effectiveness-qc-later', 'Có QC bị loại sau ngày đánh giá hiệu lực. Đánh giá lại trước khi đóng.');
+    }
     const followup = effectivenessFollowupProblem(dossier.actions, dossier.effectivenessReviews.slice(0, -1), last.reviewedAt);
     if (dossier.source === 'iqc' && dossier.capaFindings) {
       const findings = dossier.capaFindings.filter(run => run.date <= last.reviewedAt);
@@ -226,7 +245,7 @@ export function nceEffectivenessMissing(dossier: NceDossier): NceMissing[] {
  * huỷ sau khi cho chạy lại). Báo ngay từ lúc nộp, không đợi tới bước duyệt. */
 function nceRecheckMissing(releaseRecheck: NceRerunResult | null | undefined): NceMissing[] {
   if (!releaseRecheck || releaseRecheck.ok) return [];
-  return releaseRecheck.problems.map((p) => ({ code: `recheck-${p.code}`, message: ['rerun-unattached-failure', 'rerun-trigger-additions', 'rerun-evidence-changed'].includes(p.code)
+  return releaseRecheck.problems.map((p) => ({ code: `recheck-${p.code}`, message: ['rerun-unattached-failure', 'rerun-trigger-additions', 'rerun-evidence-changed', 'rerun-before-verification'].includes(p.code)
     ? p.message
     : `Bằng chứng chạy lại QC không còn hợp lệ. ${p.message.replace(/\.$/, '')}. Nhập lại điểm QC của đúng lần chạy lại đó` }));
 }

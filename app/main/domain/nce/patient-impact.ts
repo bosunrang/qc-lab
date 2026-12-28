@@ -147,9 +147,9 @@ export const NCE_PATIENT_OUTCOME_LABEL: Readonly<Record<string, string>> = {
   not_applicable: 'Không liên quan kết quả bệnh nhân',
 };
 
-type ImpactContext = Partial<Pick<NceDossier, 'eqaLinked' | 'causeCategory' | 'causeStatus' | 'acceptedBeforeTrigger' | 'technicalAssessments'>>;
+type ImpactContext = Partial<Pick<NceDossier, 'holdResults' | 'eqaLinked' | 'causeCategory' | 'causeStatus' | 'acceptedBeforeTrigger' | 'technicalAssessments'>>;
 export type NcePatientImpactInput = Pick<NcePatientImpact, 'outcome' | 'description' | 'resultCount' | 'reference' | 'notified'
-  | 'heldHandling' | 'reviewedCount' | 'reviewBasis' | 'reviewedSignal' | 'acceptedBeforeTrigger'>;
+  | 'heldCount' | 'heldHandling' | 'reviewedCount' | 'reviewBasis' | 'reviewedSignal' | 'acceptedBeforeTrigger'>;
 
 /** Dấu hiệu cần đối chiếu không cho biết đã trả bao nhiêu kết quả hay có thiệt hại lâm sàng. */
 export function patientReviewPrompt(outcome: NcePatientOutcome | '', accepted: number,
@@ -181,10 +181,10 @@ export function validateNcePatientImpact(raw: unknown, source: NceSource, contex
   if (!isOneOf(NCE_PATIENT_OUTCOMES, input.outcome)) return { ok: false, code: 'invalid-outcome', message: 'Chọn kết luận ảnh hưởng kết quả bệnh nhân.' };
   // Sự cố IQC luôn có thể chạm tới kết quả bệnh nhân của khoảng nghi ngờ.
   if (input.outcome === 'not_applicable' && source === 'iqc') return { ok: false, code: 'outcome-not-applicable', message: 'Sự cố nội kiểm không được kết luận "không liên quan kết quả bệnh nhân".' };
-  if (input.outcome === 'not_applicable' && context?.eqaLinked && context.causeCategory === 'eqa_technical') return { ok: false, code: 'outcome-not-applicable', message: 'Lỗi kỹ thuật phải rà soát kết quả bệnh nhân; không được chọn Không liên quan.' };
+  if (input.outcome === 'not_applicable' && source === 'eqa' && context?.causeCategory === 'eqa_technical') return { ok: false, code: 'outcome-not-applicable', message: 'Lỗi kỹ thuật phải rà soát kết quả bệnh nhân; không được chọn Không liên quan.' };
   // N-12: chỉ lỗi hành chính ở khâu ngoại kiểm hoặc vấn đề chương trình/mẫu mới được
   // kết luận không ảnh hưởng; chưa phân loại hoặc chưa xác định nguyên nhân thì phải rà soát.
-  if (input.outcome === 'not_applicable' && context?.eqaLinked && (context.causeStatus === 'undetermined' || !['eqa_administrative', 'eqa_program'].includes(context.causeCategory ?? ''))) return { ok: false, code: 'outcome-not-applicable', message: 'Chỉ lỗi hành chính ở khâu ngoại kiểm hoặc vấn đề chương trình/mẫu mới được chọn Không liên quan. Phân loại nguyên nhân ở bước Rà soát trước.' };
+  if (input.outcome === 'not_applicable' && source === 'eqa' && (!context?.causeStatus || context.causeStatus === 'undetermined' || !['eqa_administrative', 'eqa_program'].includes(context.causeCategory ?? ''))) return { ok: false, code: 'outcome-not-applicable', message: 'Chỉ lỗi hành chính ở khâu ngoại kiểm hoặc vấn đề chương trình/mẫu mới được chọn Không liên quan. Phân loại nguyên nhân ở bước Rà soát trước.' };
   const description = String(input.description ?? '').trim().slice(0, 4000);
   if (description.length < 5) return { ok: false, code: 'missing-description', message: 'Ghi căn cứ/cách rà soát kết quả (ít nhất 5 ký tự).' };
   let resultCount: number | null = null;
@@ -194,12 +194,25 @@ export function validateNcePatientImpact(raw: unknown, source: NceSource, contex
     resultCount = n;
   }
   if (source === 'iqc' && resultCount === null) return { ok: false, code: 'missing-count', message: 'Ghi số kết quả bệnh nhân đã rà soát trong khoảng nghi ngờ.' };
-  if (context?.eqaLinked && input.outcome !== 'not_applicable' && resultCount === null) return { ok: false, code: 'missing-count', message: 'Ghi số kết quả bệnh nhân đã rà soát đối với sự cố ngoại kiểm.' };
+  if (source === 'eqa' && input.outcome !== 'not_applicable' && resultCount === null) return { ok: false, code: 'missing-count', message: 'Ghi số kết quả bệnh nhân đã rà soát đối với sự cố ngoại kiểm.' };
   const reference = String(input.reference ?? '').trim().slice(0, 200);
   const notified = String(input.notified ?? '').trim().slice(0, 1000);
   if (input.outcome === 'reported_no_impact' && !resultCount) return { ok: false, code: 'invalid-count', message: 'Khi đã trả kết quả, số kết quả đã rà soát phải lớn hơn 0. Nếu chưa trả kết quả nào, chọn kết luận tương ứng.' };
-  const heldHandling = input.outcome === 'not_reported' && resultCount && typeof input.heldHandling === 'string' ? input.heldHandling.trim().slice(0, 2000) : '';
-  if (recording && input.outcome === 'not_reported' && resultCount && heldHandling.length < 10) {
+  const pending = input.outcome === 'not_reported';
+  if (pending && resultCount === null && (recording || context?.holdResults)) {
+    return { ok: false, code: 'missing-count', message: 'Ghi số kết quả đã rà soát. Ghi 0 nếu chưa có kết quả.' };
+  }
+  // Dừng dịch vụ có thể xảy ra trước khi nhận mẫu. Không suy số mẫu đang giữ từ số kết quả đã rà soát.
+  const heldCount = pending ? input.heldCount : undefined;
+  // Quyết định nội kiểm đã lưu trước khi có ô này vẫn giữ nguyên giá trị.
+  const heldRequired = pending && (source === 'iqc' ? recording : !!context?.holdResults);
+  if ((heldCount != null || heldRequired)
+      && (typeof heldCount !== 'number' || !Number.isSafeInteger(heldCount) || heldCount < 0)) {
+    return { ok: false, code: 'missing-held-count', message: 'Ghi số mẫu hoặc kết quả đang giữ. Ghi 0 nếu không có.' };
+  }
+  const handlingRequired = pending && (!!resultCount || !!heldCount);
+  const heldHandling = handlingRequired && typeof input.heldHandling === 'string' ? input.heldHandling.trim().slice(0, 2000) : '';
+  if ((recording || (source !== 'iqc' && context?.holdResults)) && handlingRequired && heldHandling.length < 10) {
     return { ok: false, code: 'missing-held-handling', message: 'Ghi hướng xử lý mẫu và kết quả đang giữ: chạy lại, lấy lại mẫu hoặc huỷ (ít nhất 10 ký tự).' };
   }
   let reviewedCount: number | undefined;
@@ -215,7 +228,7 @@ export function validateNcePatientImpact(raw: unknown, source: NceSource, contex
   const reviewBasis = typeof input.reviewBasis === 'string' ? input.reviewBasis.trim().slice(0, 2000) : '';
   if (check && reviewBasis.length < 10) return { ok: false, code: 'missing-impact-review', message: check.prompt + ' Ít nhất 10 ký tự.' };
   return { ok: true, data: { outcome: input.outcome, description, resultCount, reference, notified,
-    ...(heldHandling ? { heldHandling } : {}), ...(reviewedCount !== undefined ? { reviewedCount } : {}),
+    ...(typeof heldCount === 'number' ? { heldCount } : {}), ...(heldHandling ? { heldHandling } : {}), ...(reviewedCount !== undefined ? { reviewedCount } : {}),
     ...(check ? { reviewBasis, reviewedSignal: check.signal, acceptedBeforeTrigger: check.runs } : {}) } };
 }
 

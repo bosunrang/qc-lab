@@ -1,7 +1,7 @@
 // IPC handler cho module Entry (nhập/huỷ điểm QC). Lô đang vận hành được đánh
 // giá đa mức; lô mới trong chuyển tiếp được đánh giá riêng từng mức và không
 // làm thay đổi verdict chính cho tới khi hồ sơ được chấp nhận.
-import type { Db } from '../db/sqlite-like';
+import { dataVersion, type Db } from '../db/sqlite-like';
 import { listOperationalLevels, OPERATIONAL_LOT_GROUP_SQL } from '../db/operational-levels';
 import { contextForEntry, watchRunChanges } from '../db/run-context';
 // Các kiểu dữ liệu trả về lấy từ HỢP ĐỒNG dùng chung thay vì khai lại: bản khai
@@ -28,8 +28,8 @@ import { isoLocalDate, validLocalDate, viDate } from '../domain/local-date';
 import { observedStats } from '../domain/observed-stats';
 import { initialsFromName } from '../domain/name-initials';
 import { nextNceId } from '../db/nce-ids';
-import { insertNceRecord, insertNceRun, openRecordOfRun, readNceConfig } from '../db/nce-repository';
-import { nceRunSnapshot } from '../db/nce-evaluation';
+import { insertNceRecord, insertNceRun, openRecordOfRun, readNceConfig, updateNceRecord } from '../db/nce-repository';
+import { activeNceContaining, nceRunSnapshot } from '../db/nce-evaluation';
 import { nceErrorClass } from '../domain/nce/tier';
 import { WG_RULE_BY_ID } from '../domain/westgard-rules';
 import { qcCuts, testRuleActionOf } from '../db/westgard-evaluation';
@@ -625,6 +625,7 @@ export function createEntryHandlers(db: Db, options: {
     const result = validateVoidInput(input.data);
     if (!result.ok) return { ok: false, error: { code: result.code, message: result.message } };
     const { pointId, reason, kind, openNce } = result.data;
+    const readVersion = openNce ? dataVersion(db) : null;
     const point = db.prepare('SELECT id, test_id, level, date, run_id, lot, val, qc_mean, qc_sd, voided, run_context, run_level_count FROM qc_points WHERE id=?').get(pointId) as
       { id: string; test_id: string; level: number; date: string; run_id: string; lot: string; val: number; qc_mean: number | null; qc_sd: number | null; voided: number; run_context: string; run_level_count: number } | undefined;
     if (!point) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy điểm QC.' } };
@@ -681,6 +682,11 @@ export function createEntryHandlers(db: Db, options: {
     // khởi đầu. Điểm ngoài tập đang vận hành (lô song song/lịch sử) lấy kết
     // luận đã tính ở trên.
     const existingNce = openNce ? openRecordOfRun(db, point.test_id, point.date, point.run_id) : undefined;
+    // Huỷ do sự cố phân tích cũng phải giữ lần hỏng lặp trong cùng hồ sơ.
+    const prior = openNce && runRejected && !existingNce
+      ? activeNceContaining(db, point.test_id, { date: point.date, runId: point.run_id }) : undefined;
+    if (prior?.status === 'pending_approval') return { ok: false, error: { code: 'attach-prior-failure',
+      message: `Lần QC thuộc hồ sơ ${prior.nce_id} đang chờ duyệt. Trả hồ sơ về xử lý trước khi bổ sung bằng chứng.` } };
     let snapshot: NceRunSnapshot | null = null;
     if (openNce && !existingNce) {
       const taken = snapshotBeforeVoid(point);
@@ -690,6 +696,7 @@ export function createEntryHandlers(db: Db, options: {
     let mutation: { nceId: string | null; reusedAction: boolean; retroChanges: QcRunConclusionChange[] };
     try {
       mutation = w.commit((tx) => {
+        if (readVersion !== null) checkEditVersion(String(readVersion), String(dataVersion(db)));
         const readChanges = watchRunChanges(db, point.test_id, point.date, point.run_id);
         db.prepare('UPDATE qc_points SET voided=1, void_reason=?, void_kind=?, void_requires_rerun=?, voided_at=?, voided_by=?, void_rejection_json=? WHERE id=?')
           .run(composedReason, kind, openNce ? 1 : 0, nowIso(), actor.username, rejectionJson, pointId);
@@ -713,6 +720,14 @@ export function createEntryHandlers(db: Db, options: {
         tx.audit('Huỷ điểm QC', `Điểm QC mức ${point.level}, ngày ${point.date}, giá trị ${point.val} · Lý do: ${composedReason}${rejectionNote}${retroNote}`, test ? test.name : '');
         let nceId: string | null = null, reusedAction = false, createdAction = false;
         if (openNce && existingNce) { nceId = existingNce.nce_id; reusedAction = true; }
+        else if (prior && snapshot) {
+          const now = nowIso();
+          if (!updateNceRecord(db, prior.id, prior.row_version, now)) throw new RetroChangeBlocked({ code: 'stale', message: 'Hồ sơ NCE đã thay đổi. Kiểm tra lại trước khi huỷ điểm.' });
+          insertNceRun(db, prior.id, 'repeat_reject', { ...snapshot, lateEvidence: true }, actor, now);
+          nceId = prior.nce_id;
+          reusedAction = true;
+          tx.audit('Gắn lần chạy vào NCE', `Gắn lần QC ${point.run_id} ngày ${point.date} trước khi huỷ điểm vào ${nceId}`, test ? test.name : '');
+        }
         else if (openNce && snapshot) {
           const id = uid(), now = nowIso(), today = isoLocalDate();
           nceId = nextNceId(db, today);
@@ -738,7 +753,7 @@ export function createEntryHandlers(db: Db, options: {
           tx.audit('Tạo hồ sơ NCE', `Mở hồ sơ ${nceId} từ huỷ điểm QC`, test ? test.name : '');
           createdAction = true;
         }
-        tx.changed(createdAction ? ['qc_points', 'nce_records'] : ['qc_points'], [point.test_id]);
+        tx.changed(createdAction || prior ? ['qc_points', 'nce_records'] : ['qc_points'], [point.test_id]);
         return { nceId, reusedAction, retroChanges };
       });
     } catch (error) {

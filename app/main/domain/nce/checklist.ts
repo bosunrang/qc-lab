@@ -77,13 +77,13 @@ export function prepareChecklist(source: NceSource, raw: unknown, eqaLinked = fa
 }
 
 /** Thêm, sửa bằng chứng hoặc rút một bất thường đều có thể đổi căn cứ cho hoạt động lại. */
-export function changedReleaseFindings(source: NceSource, before: unknown, after: unknown): string[] {
-  if (source !== 'iqc' && source !== 'instrument') return [];
-  const previous = prepareChecklist(source, before);
-  const next = prepareChecklist(source, after);
-  return checklistKeys(source).filter(key => {
+export function changedReleaseFindings(source: NceSource, before: unknown, after: unknown, linked = false): string[] {
+  if (!['iqc', 'instrument', 'calibration', 'reagent', 'eqa'].includes(source)) return [];
+  const previous = prepareChecklist(source, before, linked);
+  const next = prepareChecklist(source, after, linked);
+  return checklistKeys(source, linked).filter(key => {
     const a = previous[key], b = next[key];
-    return (a.status === 'abnormal' || b.status === 'abnormal') && (a.status !== b.status || a.note !== b.note);
+    return (a.status === 'abnormal' || b.status === 'abnormal' || a.status === 'root' || b.status === 'root') && (a.status !== b.status || a.note !== b.note);
   });
 }
 

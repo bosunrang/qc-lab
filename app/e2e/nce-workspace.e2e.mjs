@@ -6,7 +6,7 @@ import path from 'node:path';
 import { bootstrapAndLogin, launchApp, openPage, resizeAndWaitForLayout, seedOperationalTest, todayIn } from './helpers.mjs';
 
 test('NCE 02: bản nháp bước 1 giữ hạn CAPA tự gia hạn ở bước 6 khi chỉ sửa mô tả', { timeout: 90_000 }, async t => {
-  const { app, page, errors } = await launchApp();
+  const { app, page, errors, userDataDir } = await launchApp();
   t.after(() => app.close());
   await bootstrapAndLogin(page);
   const { testId } = await seedOperationalTest(page);
@@ -33,9 +33,31 @@ test('NCE 02: bản nháp bước 1 giữ hạn CAPA tự gia hạn ở bước 
   await identity.locator('#idDesc').fill(description);
   await nav.getByRole('button', { name: /Điều tra & CAPA/ }).click();
   const tier = page.getByRole('region', { name: 'Phân tầng và đánh giá nguy cơ' });
-  await tier.getByRole('button', { name: 'Sửa', exact: true }).click();
-  await tier.locator('#tierSel').selectOption('capa');
-  await tier.getByRole('button', { name: 'Lưu', exact: true }).click();
+  await tier.locator('#riskS').check();
+  await tier.locator('#riskP').check();
+  await tier.locator('#riskL').selectOption('low');
+  await tier.getByRole('radio', { name: /Xử lý nhanh/ }).check();
+  await tier.getByRole('button', { name: 'Lưu phân tầng' }).click();
+  const capa = page.locator('.nce-capa-shell');
+  await capa.locator(':scope > .panel-head .tag', { hasText: 'Cần bổ sung' }).waitFor();
+  await nav.getByRole('button', { name: /Điều tra & CAPA/ }).locator('.nce-stage-status', { hasText: 'Cần bổ sung' }).waitFor();
+  assert.equal(await tier.locator('.nce-tier-notes dd').getByText('Chưa ghi nhận', { exact: true }).count(), 2);
+  assert.equal(await tier.locator('.nce-capa-overview dd').last().textContent(), '1 × 1 = 1');
+  await capa.screenshot({ path: path.join(userDataDir, 'nce-tier-missing.png') });
+  console.log(`Ảnh phân tầng thiếu căn cứ: ${userDataDir}`);
+  await capa.locator(':scope > .panel-head').getByRole('button', { name: 'Sửa', exact: true }).click();
+  await tier.locator('#riskB').fill('SOP thử nghiệm');
+  await tier.locator('#tierReason').fill('Đã kiểm tra theo hồ sơ');
+  await tier.locator('#riskL').selectOption('high');
+  await tier.getByRole('button', { name: 'Lưu phân tầng', exact: true }).click();
+  await tier.locator('#tierSel').waitFor({ state: 'detached' });
+  await tier.getByText(/Phải xử lý theo CAPA đầy đủ/).waitFor();
+  await capa.locator(':scope > .panel-head .tag', { hasText: 'Cần bổ sung' }).waitFor();
+  await nav.getByRole('button', { name: /Điều tra & CAPA/ }).locator('.nce-stage-status', { hasText: 'Cần bổ sung' }).waitFor();
+  await capa.locator(':scope > .panel-head').getByRole('button', { name: 'Sửa', exact: true }).click();
+  await tier.locator('#riskL').selectOption('low');
+  await tier.getByRole('radio', { name: /Điều tra & CAPA/ }).check();
+  await tier.getByRole('button', { name: 'Lưu phân tầng', exact: true }).click();
   await tier.locator('#tierSel').waitFor({ state: 'detached' });
   const extended = (await read()).record.due_date;
   assert.ok(extended > created.due_date, 'bước 6 tự dời hạn mặc định khi đổi sang CAPA');
@@ -394,7 +416,6 @@ test('NCE: tìm không dấu, chuyển bước giữ bản nháp và chặn ghi 
 
     // Modal sửa hành động cũng phải giữ phiên bản tại lúc mở bản nháp.
     await stage(/Điều tra & CAPA/);
-    await page.getByRole('button', { name: 'Ghi thêm điều tra / hành động', exact: true }).click();
     const actions = page.getByRole('region', { name: 'Hành động khắc phục và phòng ngừa' });
     if (await actions.locator('.nce-capa-toggle').getAttribute('aria-expanded') !== 'true') await actions.locator('.nce-capa-toggle').click();
     await actions.getByRole('button', { name: 'Thêm hành động' }).click();

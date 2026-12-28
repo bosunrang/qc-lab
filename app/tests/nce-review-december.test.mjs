@@ -1,7 +1,7 @@
 // Hồi quy hồ sơ NCE ngày 24/12/2026 trên SQLite trong bộ nhớ.
 import { createRequire } from 'node:module';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
-import { ensureUser, must, releaseWith, createIqcNce, validTechnicalAssessment } from './helpers/nce-flow.mjs';
+import { ensureUser, must, releaseWith, createIqcNce, validTechnicalAssessment, reviewedInput } from './helpers/nce-flow.mjs';
 import { confirmLock } from './helpers/confirm-lock.mjs';
 const req = createRequire(import.meta.url);
 const from = path => req('../../app-dist/main/' + path + '.js');
@@ -33,7 +33,7 @@ function setup(t) {
   const put = (day, val, level = 1, lotNo, runId = '1') => must(e.addPoint({ data: { testId, level, ...run(day, runId), val, lotNo, retroReason: 'Đối chiếu nhật ký vận hành' } }, actor));
   const create = day => createIqcNce(n, actor, testId, run(day));
   const release = (d, day) => releaseWith(n, actor, d, run(day));
-  const attempt = (key, d, data = {}, who = actor) => n[key]({ data: { ...ref(d), ...data } }, who);
+  const attempt = (key, d, data = {}, who = actor) => n[key]({ data: reviewedInput(n, d, data) }, who);
   const write = (key, d, data, who) => must(attempt(key, d, data, who), key);
   const patch = (d, changes) => write('updateNce', d, { patch: changes });
   const close = d => write('approveNce', write('submitNce', d), {}, reviewer);
@@ -117,7 +117,7 @@ test('N03: chỉ gắn lần hỏng bổ sung trước mốc khôi phục và bu
   d = write('attachNceRun', d, { run: run(3) });
   for (const code of ['tier-capa-required', 'technical-late', 'patient-late']) assert.ok(d.missing.some(m => m.code === code));
   d = write('recordNceTechnicalAssessment', d, { assessment: validTechnicalAssessment });
-  d = write('recordNcePatientImpact', d, { impact: { outcome: 'not_reported', description: 'Kiểm lại toàn bộ kết quả đã giữ', resultCount: 1, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } });
+  d = write('recordNcePatientImpact', d, { impact: { outcome: 'not_reported', description: 'Kiểm lại toàn bộ kết quả đã giữ', resultCount: 1, heldCount: 1, heldHandling: 'Chạy lại các mẫu đang giữ sau khi QC đạt' } });
   assert.ok(!d.missing.some(m => m.code.startsWith('recheck-') || m.code.endsWith('-late')));
   assert.deepEqual(db.prepare('SELECT date FROM nce_cuts').all().map(r => r.date), [run(4).date]);
 });
@@ -133,7 +133,7 @@ test('N04, N09: không lùi ngày, hạ tầng hay bỏ qua hành động bổ s
     return write('completeNceAction', updated, { actionId: updated.actions.find(a => a.status === 'open').id, doneAt: run(day).date, evidence: 'Đã xác nhận kết quả' });
   };
   d = write('reviewNceEffectiveness', complete(d, 5), { review });
-  const effective = { ...review, result: 'effective', reviewedAt: run(11).date };
+  const effective = { ...review, result: 'effective', observationReason: 'SOP thử nghiệm cho phép đối chiếu thêm nhật ký giám sát', reviewedAt: run(11).date };
   assert.equal(attempt('reviewNceEffectiveness', d, { review: { ...effective, reviewedAt: run(7).date } }).error.code, 'review-before-previous');
   assert.equal(attempt('reviewNceEffectiveness', d, { review: effective }).error.code, 'review-new-action');
   assert.equal(attempt('updateNce', d, { patch: low }).error.code, 'tier-capa-required');

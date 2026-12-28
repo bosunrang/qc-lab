@@ -803,6 +803,34 @@ tới khi đánh giá lại; CAPA, hoàn thành hành động và duyệt độc
 cổng NCE hiện có. Hồ sơ EQA cũ chưa liên kết không bị tự đoán nguồn hay đổi
 checklist đã lưu.
 
+Ngoại kiểm lập tay dùng cùng phân loại nguyên nhân và điều kiện kết luận
+ảnh hưởng bệnh nhân với hồ sơ liên kết. Nếu thiếu xét nghiệm, có thể gắn
+bổ sung một lần và phải rà soát lại ảnh hưởng. Chỉ hồ sơ có liên kết mới
+đối chiếu tự động được đợt ngoại kiểm tiếp theo. Khi chưa trả kết quả,
+ghi số kết quả đã rà soát. Với hồ sơ ngoài IQC có dừng/giữ, ghi riêng số
+mẫu hoặc kết quả đang giữ, kể cả khi bằng 0. Nội kiểm chưa trả kết quả
+cũng phải khai số này khi ghi quyết định mới, bản đã lưu không phải ghi lại.
+
+Thiết bị, hoá chất và hiệu chuẩn dùng phạm vi xét nghiệm trên cùng máy. Phạm
+vi đã chọn yêu cầu xác nhận QC gần nhất của từng xét nghiệm trước khi cho phép
+hoạt động trở lại. Ngoại kiểm kỹ thuật, chưa xác định hoặc có dừng/giữ cũng
+kiểm tra QC. Khi không liên quan phép đo và không dùng QC, ghi căn cứ miễn
+theo SOP. Hoá chất, hiệu chuẩn đã dừng/giữ kết quả phải chọn xét nghiệm khi
+lập. Thiết bị không bắt buộc vì có loại không gắn xét nghiệm nào. Hồ sơ còn
+thiếu được gắn bổ sung một lần ở bước cho hoạt động trở lại, sau đó rà soát
+lại ảnh hưởng. Thiết bị dùng ngày giờ hoàn thành sửa chữa và giờ đo cùng ngày
+từ nhật ký. Lần xác minh theo phạm vi không tự đặt mốc cắt chuỗi cho các xét
+nghiệm phụ.
+
+Ngoài IQC, rà soát tái diễn trong cửa sổ đã cấu hình theo nguồn, phạm vi, lô,
+mô tả và nhóm nguyên nhân. Nhóm "Khác" không dùng để so. Theo dõi hiệu lực từ
+ngày kế tiếp ngày hoàn thành hành động cuối cùng đến hết ngày đánh giá. Kết
+luận hiệu quả trước hẹn, không có lần đủ mức cho một xét nghiệm hoặc có lần bị
+loại yêu cầu căn cứ riêng. Máy chính kiểm lại khi nộp và khi duyệt. Lần QC đạt
+nhập thêm không làm mất đánh giá đã ghi. Lần bị loại thay đổi hoặc một xét
+nghiệm mất hết dữ liệu thì phải đánh giá lại. Bộ lọc Của tôi bao gồm cả người
+có hành động đang mở.
+
 Khắc phục sự cố dùng chung một vùng bảng cho hai tác vụ. Khung bảng kéo dài
 đến cuối vùng làm việc, giữ thanh phân trang ở đáy kể cả khi lọc không có
 kết quả. Khi thiếu chỗ, chỉ các dòng dữ liệu cuộn dưới tiêu đề cột. Mặc định mở
@@ -928,6 +956,18 @@ bắt đầu sự cố. Nếu nguồn dữ liệu liên quan thay đổi, đối
 ghi, cho hoạt động trở lại, nộp và duyệt. Đánh giá hoàn toàn độc lập cần
 nguồn riêng cho TEa, Bias, SD và nhóm xác minh. Hồ sơ cũ còn xử lý thiếu
 trạng thái hoặc căn cứ phải bổ sung đánh giá, giữ nguyên bản đã ký.
+
+Một sự kiện IQC đang mở nhận các lần hỏng lặp của cùng xét nghiệm.
+Khi huỷ điểm bị loại do sự cố phân tích, gắn bằng chứng trước huỷ vào hồ sơ
+đang xử lý. Nếu đã ghi xác minh hoặc đánh giá ảnh hưởng, phải đánh giá lại.
+Hạn do người dùng chọn không tự dời khi chuyển CAPA, kể cả khi trùng ngày
+mặc định.
+
+Máy chính đối chiếu phạm vi đã xem ở bước 4 và bằng chứng QC đã xem ở bước 5
+trước khi ghi. Khi dữ liệu đổi, giữ nội dung đang nhập để rà soát lại.
+Phạm vi hồ sơ đóng lấy từ quyết định đã ký. Đánh giá hiệu quả CAPA IQC phải
+từ ngày QC xác minh trở đi và đối chiếu cả lần hỏng sau hành động nhưng trước
+mốc xác minh. Xem [kết quả rà soát và đề xuất SOP](<Lịch sử/2026-12-28-ra-soat-nce/sau-khi-sua.md>).
 
 Phạm vi ảnh hưởng lưu cả lần chạy đầu và các lần đã rà soát. Điểm bị
 loại bổ sung cùng lần khởi đầu cần đối chiếu, bổ sung vào hồ sơ đang xử lý

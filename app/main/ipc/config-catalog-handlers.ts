@@ -37,14 +37,16 @@ export function createCatalogConfigHandlers(db: Db) {
     return !!db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM qc_points WHERE test_id=?)
       OR EXISTS (SELECT 1 FROM eqa_results WHERE test_id=?)
       OR EXISTS (SELECT 1 FROM sigma_data WHERE test_id=?)
-      OR EXISTS (SELECT 1 FROM nce_records WHERE test_id=?)
+      OR EXISTS (SELECT 1 FROM nce_records WHERE test_id=? OR EXISTS (
+        SELECT 1 FROM json_each(CASE WHEN json_valid(instrument_scope_json) THEN instrument_scope_json END, '$.tests') t
+        WHERE t.type='object' AND json_extract(t.value,'$.id')=?))
       OR EXISTS (SELECT 1 FROM test_levels WHERE test_id=? AND (mean IS NOT NULL OR sd IS NOT NULL
         OR low IS NOT NULL OR high IS NOT NULL OR mfg_mean IS NOT NULL OR mfg_sd IS NOT NULL OR mean_sd_history_json<>'[]'))
       OR EXISTS (SELECT 1 FROM planned_targets WHERE test_id=?)
       OR EXISTS (SELECT 1 FROM lot_transitions tr
         JOIN json_each(CASE WHEN json_valid(tr.criteria_json) THEN tr.criteria_json END) criterion
         WHERE criterion.type='object' AND json_extract(criterion.value,'$.testId')=?)
-      `).get(id, id, id, id, id, id, id);
+      `).get(id, id, id, id, id, id, id, id);
   }
   const historyError = { ok: false, error: { code: 'test-history',
     message: 'Xét nghiệm đã có hồ sơ hoặc thông số QC. Giữ nguyên máy và đơn vị của dữ liệu cũ. Hãy tạo cấu hình mới nếu thay đổi máy hoặc đơn vị đo.' } } as const;
@@ -636,8 +638,10 @@ export function createCatalogConfigHandlers(db: Db) {
     const sigmaCount = Number((db.prepare(`SELECT COUNT(*) AS n FROM sigma_data WHERE test_id IN (${existingPlaceholders})`)
       .get(...existingIds) as { n: number }).n);
     // Hồ sơ NCE (bảng mới và bảng `actions` cũ còn giữ hồ sơ đổi dải) là lịch sử phải giữ.
-    const actionCount = Number((db.prepare(`SELECT (SELECT COUNT(*) FROM actions WHERE test_id IN (${existingPlaceholders})) + (SELECT COUNT(*) FROM nce_records WHERE test_id IN (${existingPlaceholders})) AS n`)
-      .get(...existingIds, ...existingIds) as { n: number }).n);
+    const actionCount = Number((db.prepare(`SELECT (SELECT COUNT(*) FROM actions WHERE test_id IN (${existingPlaceholders})) + (SELECT COUNT(*) FROM nce_records WHERE test_id IN (${existingPlaceholders})
+      OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(instrument_scope_json) THEN instrument_scope_json END, '$.tests') t
+        WHERE t.type='object' AND json_extract(t.value,'$.id') IN (${existingPlaceholders}))) AS n`)
+      .get(...existingIds, ...existingIds, ...existingIds) as { n: number }).n);
     if (points.length || configuredLevels || sigmaCount || actionCount) {
       return {
         ok: false,

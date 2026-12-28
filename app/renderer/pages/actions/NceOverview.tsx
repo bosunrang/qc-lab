@@ -88,7 +88,7 @@ function RecordList({ view, onChange, onOpen, records }: OverviewProps & { recor
           try { scope = JSON.parse(record.instrument_scope_json); } catch { /* Vẫn tìm được hồ sơ theo mã. */ }
         }
         const machine = scope?.instrument_name || (record.source === 'iqc' && record.test_id ? machineByTest.get(record.test_id) : report?.instrument);
-        const text = nceSearchText([record.nce_id, record.description, record.test_name, machine, record.owner_name,
+        const text = nceSearchText([record.nce_id, record.description, record.test_name, machine, scope?.lot_no, record.owner_name,
           ...(Array.isArray(scope?.tests) ? scope.tests.map(t => t?.name) : []),
           NCE_SOURCE_LABEL[record.source], report?.round, report?.program].join(' '));
         return { record, report, machine, text };
@@ -223,7 +223,7 @@ function QueueList({ queue, view, onChange, onOpen, writable, busy, onAttach, on
                       <path d="M21 11 11 21a6 6 0 0 1-8-8L14 2a4 4 0 0 1 6 6L9 19a2 2 0 0 1-3-3L16 6" />
                     </svg>Gắn hồ sơ
                   </button>}
-                  <button type="button" className="btn ghost sm" disabled={busy} onClick={() => onCreate(row)}>Lập hồ sơ</button>
+                  {!attachTo && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => onCreate(row)}>Lập hồ sơ</button>}
                 </>}
                 {!record && !writable && '—'}
               </div></td>

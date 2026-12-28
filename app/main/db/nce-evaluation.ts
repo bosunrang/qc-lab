@@ -346,14 +346,15 @@ export function nceQueueRows(db: Db): NceQueueRow[] {
 }
 
 /** Không tách hồ sơ mới để bỏ qua cổng bổ sung lần hỏng xen giữa. */
-export function releasedNceContaining(db: Db, testId: string, run: NceRunKey) {
-  const rows = db.prepare(`SELECT n.nce_id, n.status, t.date AS start_date, t.run_id AS start_run, r.date AS end_date, r.run_id AS end_run
+export function activeNceContaining(db: Db, testId: string, run: NceRunKey) {
+  const rows = db.prepare(`SELECT n.id, n.nce_id, n.row_version, n.status, t.date AS start_date, t.run_id AS start_run, r.date AS end_date, r.run_id AS end_run
     FROM nce_records n JOIN nce_runs t ON n.id=t.nce_record_id AND t.role='trigger'
-    JOIN nce_runs r ON r.nce_record_id=n.id AND r.role='rerun'
-    WHERE n.test_id=? AND n.status IN ('released','pending_approval')`).all(testId) as
-    { nce_id: string; status: NceStatus; start_date: string; start_run: string; end_date: string; end_run: string }[];
+    LEFT JOIN nce_runs r ON r.nce_record_id=n.id AND r.role='rerun'
+    WHERE n.test_id=? AND n.source='iqc' AND n.status IN ('open','released','pending_approval') ORDER BY t.date DESC, n.created_at DESC`).all(testId) as
+    { id: string; nce_id: string; row_version: number; status: NceStatus; start_date: string; start_run: string; end_date: string; end_run: string }[];
+  const suspended = rows.some(row => row.status === 'released') ? suspendedNceIds(db) : null;
   return rows.find(row => compareQcRunKey(qcRunKey({ date: row.start_date, runId: row.start_run }), qcRunKey(run)) < 0
-    && compareQcRunKey(qcRunKey(run), qcRunKey({ date: row.end_date, runId: row.end_run })) < 0);
+    && (row.status === 'open' || suspended?.has(row.id) || compareQcRunKey(qcRunKey(run), qcRunKey({ date: row.end_date, runId: row.end_run })) < 0));
 }
 
 /** Lần chạy bị loại CHƯA thuộc hồ sơ NCE nào — việc chưa được tiếp nhận —

@@ -96,11 +96,15 @@ test('mọi cổng ghi chỉ lưu mã SE/RE/rỗng', t => {
 
   // 3. Lập hồ sơ IQC: loại sai số do main đọc từ luật của lần chạy (2-2s → SE),
   // client gửi kèm nhãn dài hay mã khác cũng bị bỏ qua.
+  // Dùng xét nghiệm riêng vì lần hỏng lặp của Glucose phải gắn vào hồ sơ đang mở.
+  const second = config.saveTest({ data: { name: 'Sodium', instrumentId: instrument.id } }, actor).data;
+  assert.ok(config.saveTestLevel({ testId: second.id, data: { level: 1, mean: 100, sd: 2 } }, actor).ok);
+  makeOperationalQc(db, { testId: second.id, instrumentId: instrument.id, assignments: [{ level: 1 }] });
   ensureUser(db, actor);
   for (const day of ['2026-09-03', '2026-09-04']) {
-    assert.equal(entry.addPoint({ data: { testId: assay.id, level: 1, date: day, runId: `${day}-1`, val: 105 } }, actor).ok, true);
+    assert.equal(entry.addPoint({ data: { testId: second.id, level: 1, date: day, runId: `${day}-1`, val: 105 } }, actor).ok, true);
   }
-  const created = createIqcNce(nce, actor, assay.id, { date: '2026-09-04', runId: '2026-09-04-1' }, { errorType: 'RE — Sai số ngẫu nhiên' });
+  const created = createIqcNce(nce, actor, second.id, { date: '2026-09-04', runId: '2026-09-04-1' }, { errorType: 'RE — Sai số ngẫu nhiên' });
   assert.equal(created.record.error_class, 'SE');
 
   const stored = db.prepare('SELECT DISTINCT error_class FROM nce_records').all().map(r => r.error_class);

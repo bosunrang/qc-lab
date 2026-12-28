@@ -8,7 +8,7 @@ import { useNceStore } from '../../store/nce-store';
 import { useFormError } from '../../lib/useFormError';
 import { confirmDialog } from '../../state/dialog-store';
 import { dateText, Field } from './shared';
-import type { SectionProps } from './DossierContent';
+import type { SectionProps } from './useDossierEditor';
 
 export function useDetectedAtCorrection(props: SectionProps): { button: ReactNode; form: ReactNode } {
   const { record, can } = props.dossier;

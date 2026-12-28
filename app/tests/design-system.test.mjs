@@ -1105,7 +1105,7 @@ test('Lập hồ sơ NCE dùng token trường, nền tóm tắt trung tính và
 });
 
 test('Khoảng cách nhóm thao tác và nội dung từng bước NCE dùng token theo vai trò', () => {
-  for (const selector of ['.nce-section-actions', '.nce-row-actions', '.nce-form-actions', '.nce-create-line', '.nce-capa-extra-toggle']) {
+  for (const selector of ['.nce-section-actions', '.nce-row-actions', '.nce-form-actions', '.nce-create-line', '.nce-risk-heading']) {
     assert.equal(styleOf(selector).gap, 'var(--toolbar-gap)', selector);
   }
   assert.equal(styleOf('.nce-section-body').gap, 'var(--panel-content-gap)');
@@ -1153,11 +1153,26 @@ test('Ảnh hưởng bệnh nhân dùng hướng dẫn không khung và các th�
 
 test('Viền trạng thái của từng bước hồ sơ dùng chung độ rộng, kể cả khi chưa chọn trạng thái', () => {
   for (const name of ['identity-heading', 'checklist-row', 'technical-record-head',
-    'release-intro', 'release-record-main', 'capa-overview', 'capa-guidance',
-    'effectiveness-item', 'review-overview']) {
+    'release-intro', 'release-record-main', 'capa-guidance',
+    'effectiveness-item']) {
     const color = name === 'checklist-row' ? 'transparent' : name === 'identity-heading' ? 'var(--warning-accent)' : 'var(--info-accent)';
     assert.equal(styleOf('.nce-' + name)['border-left'], 'var(--status-stripe-width) solid ' + color, name);
   }
+});
+
+test('tóm tắt phân tầng dùng cùng cột và đường ngăn với phần căn cứ', () => {
+  assert.equal(styleOf('.nce-capa-overview')['grid-template-columns'], styleOf('.nce-tier-notes')['grid-template-columns']);
+  assert.equal(styleOf('.nce-tier-notes')['border-top'], '1px solid var(--surface-divider)');
+  assert.equal(styleOf('.nce-capa-overview strong').color, 'var(--text-accent)');
+});
+
+test('lịch sử hồ sơ phân nhóm ngày bằng đường kẻ mảnh, không tô nền tiêu đề', () => {
+  const day = styleOf('.nce-event-day h4');
+  assert.equal(day.background, undefined);
+  assert.equal(day['background-color'], undefined);
+  assert.equal(day.color, 'var(--text-secondary)');
+  assert.equal(styleOf('.nce-event-day h4::after')['border-top'], '1px solid var(--surface-divider)');
+  assert.equal(styleOf('.nce-event-day:first-child li:first-child::after').background, 'var(--accent)');
 });
 
 test('thẻ khắc phục ngoại kiểm dùng đúng nền rê chuột, nền chọn và dấu chọn', () => {

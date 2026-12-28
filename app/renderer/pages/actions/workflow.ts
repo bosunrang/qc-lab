@@ -43,7 +43,7 @@ export function stageForMissing(item: NceMissingItem, eqaLinked = false): NceSta
   if (eqaLinked && item.code.startsWith('cause')) return 'check';
   if (['hold', 'hold-iqc', 'containment', 'containment-blank', 'owner', 'due-date'].includes(item.code)) return 'identity';
   if (item.code.startsWith('check-')) return 'check';
-  if (item.code.startsWith('technical-')) return 'technical';
+  if (item.code === 'recheck-rerun-before-verification' || item.code.startsWith('technical-')) return 'technical';
   if (item.code.startsWith('patient-')) return 'impact';
   if (item.code.startsWith('instrument-') || item.code.includes('rerun') || ['release', 'no-trigger'].includes(item.code)) return 'release';
   return 'capa';
@@ -62,7 +62,7 @@ export interface MissingTarget {
 /** Dùng mã điều kiện của main để mở đúng biểu mẫu, kể cả khi cùng bước có nhiều nhóm. */
 export function missingTarget(item: NceMissingItem, record: NceRecordRow): MissingTarget {
   const { code } = item;
-  const stage = stageForMissing(item, !!record.eqa_result_id);
+  const stage = stageForMissing(item, (record.source === 'eqa' || !!record.eqa_result_id));
   if (stage === 'identity') {
     const field = code.startsWith('hold') ? 'idHold' : code === 'owner' ? 'idOwner' : code === 'due-date' ? 'idDue' : 'idContainment';
     return { stage, editor: 'identity', field };
@@ -92,7 +92,7 @@ export function missingTarget(item: NceMissingItem, record: NceRecordRow): Missi
 }
 
 export function nextStage(record: NceRecordRow, missing: readonly NceMissingItem[]): NceStage {
-  const eqaLinked = !!record.eqa_result_id;
+  const eqaLinked = (record.source === 'eqa' || !!record.eqa_result_id);
   if (record.next_step === 'approve' || !record.next_step) return 'review';
   // Danh sách cổng từ main không có thứ tự thao tác; ưu tiên bước còn thiếu
   // sớm nhất trên thanh điều hướng để không bỏ qua ảnh hưởng bệnh nhân.
@@ -112,23 +112,35 @@ export function gateLabel(record: NceRecordRow, count: number) {
   return `Còn ${count} điều kiện trước khi ${gateAction(record)}`;
 }
 
-// Các điều kiện của main chỉ xét quyết định kế tiếp. Những bước còn lại
-// mô tả bằng chứng đã lưu, không suy ra hoàn tất từ việc không có lỗi.
-export function checkCounts(record: NceRecordRow, raw: unknown) {
+export function savedChecklist(source: NceRecordRow['source'], json: string, eqa: boolean) {
+  let raw: unknown;
+  try { raw = JSON.parse(json); } catch { raw = {}; }
+  return prepareChecklist(source, raw, eqa);
+}
+
+export function checkCounts(record: NceRecordRow, checks: ReturnType<typeof prepareChecklist>) {
   const eqa = Boolean(record.eqa_result_id);
-  const checks = prepareChecklist(record.source, raw, eqa);
   const items = Object.values(checks);
   const notes = checklistMissing(record.source, checks, eqa).filter(item => item.code.startsWith('check-note-')).length;
   return { assessed: items.filter(item => item.status).length, notes, abnormal: items.filter(item => item.status === 'abnormal').length };
 }
 
-export function stageProgress({ record, missing, decisions, technical_draft }: NceDossierView, ready = false, draftChecks?: ReturnType<typeof checkCounts> | null) {
-  const eqa = Boolean(record.eqa_result_id);
+export function tierIncomplete(record: NceRecordRow, missing: readonly NceMissingItem[], classification?: readonly NceMissingItem[]) {
+  if (classification) return classification.length > 0;
+  // Dự phòng cho bản đọc cũ chưa có danh sách phân tầng riêng.
+  return missing.some(item => item.code.startsWith('tier') || item.code.startsWith('risk')) || (record.status === 'open' && (
+    !record.risk_severity || !record.risk_probability || !record.risk_level ||
+    (record.risk_basis?.trim().length ?? 0) < 5 || (record.tier === 'low' && (record.risk_level !== 'low' || (record.tier_reason?.trim().length ?? 0) < 10))
+  ));
+}
+
+// Các điều kiện của main chỉ xét quyết định kế tiếp. Những bước còn lại
+// mô tả bằng chứng đã lưu, không suy ra hoàn tất từ việc không có lỗi.
+export function stageProgress({ record, missing, decisions, technical_draft, classification_missing }: NceDossierView, ready = false, draftChecks?: ReturnType<typeof checkCounts> | null) {
+  const eqa = (record.source === 'eqa' || !!record.eqa_result_id);
   const has = (type: string) => decisions.some(d => d.type === type);
-  const keys = checklistKeys(record.source, eqa);
-  let raw: unknown;
-  try { raw = JSON.parse(record.checklist_json); } catch { raw = {}; }
-  const { assessed, notes } = draftChecks ?? checkCounts(record, raw);
+  const keys = checklistKeys(record.source, !!record.eqa_result_id);
+  const { assessed, notes } = draftChecks ?? checkCounts(record, savedChecklist(record.source, record.checklist_json, !!record.eqa_result_id));
   const neutral = (hint: string) => ({ hint, tone: 'neutral' });
   const warning = (hint: string) => ({ hint, tone: 'warning' });
   const confirmed = (hint: string) => ({ hint, tone: 'confirmed' });
@@ -175,7 +187,8 @@ export function stageProgress({ record, missing, decisions, technical_draft }: N
       holdResults: record.hold_results === 1, containmentNote: record.containment_note || '',
     }).length);
   return nceStages(eqa).map(stage => {
-    const blocked = missing.some(item => stageForMissing(item, eqa) === stage.id);
+    const blocked = missing.some(item => stageForMissing(item, eqa) === stage.id)
+      || (stage.id === 'capa' && tierIncomplete(record, missing, classification_missing));
     const progress = status(stage.id, blocked);
     // Chỉ đánh dấu từ dữ liệu đã ghi. Không suy ra hoàn thành khi cổng
     // hiện tại chưa kiểm tra bước đó, hoặc khi QC chỉ mới được xem trước.

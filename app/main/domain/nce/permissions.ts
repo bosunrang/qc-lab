@@ -75,7 +75,7 @@ export function canCancelNce(actor: NceActorLike, dossier: NceDossier): NceDecis
 
 /** Bàn giao cho người khác và đổi hạn thuần tuý không phải quyết định chuyên môn. */
 const PROFESSIONAL_FIELDS = new Set([
-  'description', 'correction', 'holdResults', 'phase', 'containmentNote', 'occurredNote', 'detectedAt', 'checklist', 'technicalDraft',
+  'eqaTest', 'scopeTests', 'description', 'correction', 'holdResults', 'phase', 'containmentNote', 'occurredNote', 'detectedAt', 'checklist', 'technicalDraft',
   'tier', 'tierReason', 'riskSeverity', 'riskProbability', 'riskLevel', 'riskBasis', 'causeStatus', 'causeCategory',
   'causeText', 'causeCheckPlan', 'effectivenessCriteria',
 ]);

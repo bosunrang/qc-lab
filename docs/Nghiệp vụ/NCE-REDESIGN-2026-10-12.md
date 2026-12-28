@@ -76,7 +76,7 @@ Các quyết định dưới đây chọn theo chuẩn. Chỉ đổi khi SOP ph�
 | D-12 | Đổi dải QC không phải NCE: thôi ghi vào bảng NCE (lịch sử đã có ở `test_levels.mean_sd_history_json` và audit). Cổng an toàn đổi dải chỉ bật khi có NCE sai số hệ thống **chưa đóng** hoặc gắn **lô đang dùng** của mức đó | Kiểm soát thay đổi khác với sự không phù hợp (ISO 15189:2022 8.5 so với 7.5) |
 | D-13 | Mọi ngày "hôm nay" ở main lấy theo giờ địa phương của máy chính (`isoLocalDate()`); thời điểm lưu ISO đầy đủ | Thống nhất với quy tắc quá hạn hiện có |
 | D-14 | Hàng chờ NCE chỉ gồm lần chạy bị **loại**; cảnh báo (1-2s và mọi luật đặt hành động "Cảnh báo") không vào hàng chờ, vẫn hiện ở Nhập QC và Tổng quan. Người dùng vẫn có thể tự mở NCE từ nguồn khác khi cần. Người dùng xác nhận ngày 2026-10-12 | Westgard: 1-2s là quy tắc cảnh báo, không loại lần chạy |
-| D-15 | Hồ sơ không phải IQC có xét nghiệm được kèm một lần chạy QC xác minh khi cho chạy lại (từ ngày phát hiện, đủ mức đang vận hành, không bị loại trong giai đoạn mới) và lần chạy đó cũng là mốc cắt. Thêm ngày 2026-10-12 khi làm giai đoạn 2 | Westgard bài 18 như D-03; tín hiệu CUSUM không loại lần chạy nào nên cần đường này để bắt đầu lại chuỗi |
+| D-15 | Hồ sơ thiết bị, hoá chất, hiệu chuẩn có xét nghiệm, và ngoại kiểm có dừng/giữ, do lỗi kỹ thuật hoặc chưa xác định nguyên nhân, **bắt buộc** đối chiếu QC gần nhất đạt đủ mức của từng xét nghiệm trong phạm vi trước khi cho hoạt động trở lại. Hoá chất, hiệu chuẩn đã dừng/giữ kết quả phải có xét nghiệm. Ghi căn cứ miễn theo SOP chỉ khi không thuộc các trường hợp trên. Đặt mốc cắt từ một lần QC vẫn là tuỳ chọn. Thêm ngày 2026-10-12, đổi từ "được kèm" sang bắt buộc ngày 2026-12-28 | Westgard bài 18 như D-03 cho mốc cắt; người dùng yêu cầu ngày 28/12/2026 sau rà soát; [CMS](https://www.cms.gov/files/document/clia-brochure-calibration-and-calibration-verification-0) nêu thay hoá chất và bảo trì lớn là lúc phải kiểm tra lại hiệu chuẩn. Chưa đối chiếu nguyên văn CLSI C24 và ISO 15189 |
 | D-16 | Ngày phát hiện thực tế khác ngày lập hồ sơ. Khi ghi sai, chỉ đính chính ở `open` với quyền `nce.release`, lý do có căn cứ và lịch sử trước–sau. Không đổi ngày QC, mã NCE, thời điểm lập/quyết định; không đính chính sau release | Người dùng yêu cầu ưu tiên xử lý hồi cứu ngày 15/10/2026; toàn vẹn hồ sơ, không tự lùi ngày để nhận bằng chứng cũ |
 | D-17 | Tại thời điểm 15/10/2026 chỉ dùng checklist hiện hành, chưa thêm ngưỡng khi thiếu SOP. Phần “không thêm” được **D-18 thay thế** sau khi người dùng cung cấp hướng dẫn ngày 27/10/2026; nguyên tắc không đòi CAPA xong trước release vẫn giữ nguyên | Lịch sử quyết định trước khi có tài liệu nguồn; D-18 ghi phạm vi bổ sung |
 | D-18 | IQC ngoài kiểm soát có bước xác minh kỹ thuật riêng, bổ sung môi trường, TEa/Bias/SD và nhánh xem xét Mean/SD; mọi phép tính chỉ là tín hiệu kỹ thuật, quyết định lâm sàng vẫn do người có thẩm quyền ghi riêng | Hướng dẫn người dùng cung cấp ngày 27/10/2026; chi tiết và công thức ở phụ lục D-18 phía dưới |
@@ -794,12 +794,29 @@ giai đoạn mới (coi lần rerun là mốc cắt); "hôm nay" truyền vào m
 
 Bổ sung so với kế hoạch ban đầu:
 
-- **D-15.** Hồ sơ không phải IQC nhưng có xét nghiệm (hiệu chuẩn, thiết bị,
+- **D-15 (bản 2026-10-12, phần "được kèm" đã thay ngày 2026-12-28, xem
+  dưới).** Hồ sơ không phải IQC nhưng có xét nghiệm (hiệu chuẩn, thiết bị,
   hóa chất, tín hiệu CUSUM…) được kèm một lần chạy QC xác minh khi cho chạy
   lại; lần chạy đó phải từ ngày phát hiện trở đi, đủ mọi mức đang vận hành,
   không mức nào bị loại khi đánh giá trong giai đoạn mới, và cũng ghi mốc cắt.
   Lý do: tín hiệu CUSUM không loại lần chạy nào nên không có lần chạy khởi
   đầu để lập hồ sơ IQC, nhưng sau khắc phục vẫn phải bắt đầu lại chuỗi.
+- **D-15 sửa ngày 2026-12-28.** Rà soát cho thấy hồ sơ hiệu chuẩn, hoá chất,
+  ngoại kiểm đang giữ kết quả vẫn cho hoạt động trở lại được khi QC gần nhất
+  bị loại. Quy tắc hiện hành:
+  - Thiết bị, hoá chất, hiệu chuẩn: từng xét nghiệm trong phạm vi phải có QC
+    gần nhất từ ngày phát hiện, đủ mức và không bị loại. Thiết bị ghi thêm
+    giờ sửa xong và giờ QC cùng ngày theo nhật ký.
+  - Hoá chất, hiệu chuẩn đã dừng/giữ kết quả phải chọn ít nhất một xét
+    nghiệm. Hồ sơ còn thiếu thì gắn bổ sung một lần, giữ máy và số lô đã ghi,
+    rồi rà soát lại ảnh hưởng bệnh nhân.
+  - Thiết bị không gắn xét nghiệm (tủ lạnh, máy ly tâm) vẫn được ghi căn cứ
+    miễn. Nếu quên chọn thì gắn bổ sung một lần như trên.
+  - Ngoại kiểm có dừng/giữ, do lỗi kỹ thuật hoặc chưa xác định nguyên nhân
+    cũng đối chiếu QC. Lỗi kỹ thuật hoặc chưa xác định phải gắn xét nghiệm.
+  - Trường hợp còn lại không có xét nghiệm thì ghi căn cứ miễn và mã SOP.
+  - Lần QC xác minh không tự thành mốc cắt. Chỉ đặt mốc cho xét nghiệm chính
+    khi người quyết định chọn lần chạy đó.
 - `hold_results` có thể là "chưa xác định" (hồ sơ tự mở khi hủy điểm); phải
   ghi trước khi cho chạy lại.
 

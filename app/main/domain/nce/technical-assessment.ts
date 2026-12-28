@@ -37,7 +37,7 @@ function newLotFields(v: Record<string, unknown>) {
   };
 }
 // Không lưu các ô tính ngưỡng bị ẩn khi chuyển sang xác minh lô mới.
-const noMetrics = {
+export const noMetrics = {
   unit: '', tea: null, teaSource: '', stableBias: null, incidentBias: null, postCorrectionBias: null,
   sd: null, sdSource: '', sampleCount: null, observedDispersion: null,
 };
@@ -230,7 +230,8 @@ export function validateNceTechnicalAssessment(
       verificationKey: group.verificationKey, verificationEnd: group.verificationEnd } : {}),
     metricMode: input.metricMode, metricReason, unit,
     tea, teaSource, stableBias, incidentBias, postCorrectionBias, sd, sdSource, observedDispersion, sampleCount,
-    ...(newLot ? { ...noMetrics, ...alternative, ...(current?.prefill ? {
+    ...(!calculated ? noMetrics : {}),
+    ...(newLot ? { ...alternative, ...(current?.prefill ? {
       newLotContext: newLotContext(current.prefill), evidenceKey: current.prefill.evidenceKey,
       evidencePointIds: current.prefill.evidencePointIds,
       prefillTea: { tea: current.prefill.tea, teaSource: current.prefill.teaSource },

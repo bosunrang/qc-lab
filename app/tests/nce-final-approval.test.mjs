@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
-import { createIqcNce, ensureUser, must, releaseWith, validTechnicalAssessment } from './helpers/nce-flow.mjs';
+import { createIqcNce, ensureUser, must, releaseWith, validTechnicalAssessment, reviewedInput } from './helpers/nce-flow.mjs';
 
 const require = createRequire(import.meta.url);
 const from = path => require('../../app-dist/main/' + path + '.js');
@@ -24,7 +24,7 @@ const reviewer = { ...author, userId: 'c', username: 'c', name: 'Người duyệ
 const day = n => '2026-09-' + String(n).padStart(2, '0');
 const run = n => ({ date: day(n), runId: '1' });
 const low = { tier: 'low', tierReason: 'Đã đối chiếu số liệu toàn bộ', riskSeverity: 1, riskProbability: 1, riskLevel: 'low', riskBasis: 'Căn cứ SOP mẫu' };
-const review = { result: 'effective', reviewedAt: day(4), evidence: 'Đã đối chiếu sau khắc phục', residualSeverity: 1, residualProbability: 1, residualLevel: 'low', residualBasis: 'Ma trận SOP mẫu' };
+const review = { result: 'effective', observationReason: 'SOP thử nghiệm cho phép đối chiếu thêm nhật ký giám sát', reviewedAt: day(4), evidence: 'Đã đối chiếu sau khắc phục', residualSeverity: 1, residualProbability: 1, residualLevel: 'low', residualBasis: 'Ma trận SOP mẫu' };
 
 function setup(t) {
   const db = openDatabase(':memory:');
@@ -36,7 +36,7 @@ function setup(t) {
   const op = makeOperationalQc(db, { testId, instrumentId, assignments: [{ level: 1, lotNo: 'A1' }] });
   must(c.saveTestLevel({ testId, data: { level: 1, qcLotId: op.lotIds[0], mean: 100, sd: 2 } }, author));
   const put = (date, val) => must(entry.addPoint({ data: { testId, level: 1, ...run(date), val } }, author));
-  const attempt = (key, d, data = {}, who = author) => n[key]({ data: { id: d.record.id, expectedVersion: d.record.row_version, ...data } }, who);
+  const attempt = (key, d, data = {}, who = author) => n[key]({ data: reviewedInput(n, d, data) }, who);
   const write = (key, d, data, who) => must(attempt(key, d, data, who), key);
   const patch = (d, changes) => write('updateNce', d, { patch: changes });
   const close = d => write('approveNce', write('submitNce', d), {}, reviewer);
@@ -60,7 +60,7 @@ test('11 · Ghi quyết định mới không làm mất yêu cầu CAPA, chỉ �
   const { basic, write, attempt, close } = setup(t);
   const key = 'recordNcePatientImpact';
   const affected = { outcome: 'reported_corrected', description: 'Đã đối chiếu và sửa báo cáo', resultCount: 3, reviewedCount: 12, reference: 'BC-1', notified: 'Đã báo cho khoa lúc 10 giờ' };
-  const held = { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 0 };
+  const held = { outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả', resultCount: 0, heldCount: 0 };
   let d = write(key, basic(), { impact: affected });
   const original = d.decisions.at(-1);
   d = write(key, d, { impact: held });
@@ -154,7 +154,7 @@ function eqaCase(t) {
     checklist: Object.fromEntries(checklistKeys('eqa', true).map(k => [k, { status: 'ok', note: 'Đã đối chiếu chứng từ' }])),
     causeText: 'Đã xác định lỗi khi gửi kết quả', effectivenessCriteria: 'Đợt kế tiếp đạt, nội kiểm cùng ngày đạt' });
   d = write('recordNcePatientImpact', d, { impact: { outcome: 'not_applicable', description: 'Lỗi hành chính khi gửi ngoại kiểm', resultCount: null } });
-  d = write('releaseNce', d, { release: { notApplicable: true, reason: 'Lỗi hành chính khi gửi ngoại kiểm' } });
+  d = write('releaseNce', d, { release: { notApplicable: true, exemptionBasis: 'SOP-EQA-02 miễn cho lỗi hành chính', reason: 'Lỗi hành chính khi gửi ngoại kiểm' } });
   d = complete(d, 2);
   const publish = (secondDate, fromFile = false, replace = false) => {
     const sourceFiles = [day(4), secondDate].map((reportDate, i) => ({

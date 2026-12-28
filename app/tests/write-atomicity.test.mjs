@@ -117,12 +117,15 @@ test('NCE: tạo, sửa, hành động, quyết định, cho chạy lại, huỷ
   const base = () => ({ id: first.record.id, expectedVersion: nce.getNce(first.record.id, admin).record.row_version });
   assertAtomic(db, TABLES, 'nce.update', () => nce.updateNce({ data: { ...base(), patch: { riskSeverity: 2 } } }, admin));
   assertAtomic(db, TABLES, 'nce.addAction', () => nce.addNceAction({ data: { ...base(), action: { kind: 'corrective', description: 'Đưa lịch hiệu chuẩn vào nhắc việc', ownerUserId: admin.userId, dueDate: '2026-09-10' } } }, admin));
-  const impact = { outcome: 'not_reported', description: 'Đã giữ kết quả' };
+  const impact = { outcome: 'not_reported', description: 'Đã giữ kết quả', resultCount: 1, heldCount: 1, heldHandling: 'Chạy lại sau khi QC đạt' };
   assertAtomic(db, TABLES, 'nce.recordPatientImpact', () => nce.recordNcePatientImpact({ data: { ...base(), impact } }, admin));
   nce.recordNcePatientImpact({ data: { ...base(), impact } }, admin);
   must(nce.updateNce({ data: { ...base(), patch: { checklist: Object.fromEntries(['calibrator', 'calibration', 'iqcHistory'].map((key) => [key, { status: 'ok', note: '' }])) } } }, admin), 'kiểm tra nhanh trước release');
   // Cho chạy lại ghi bản ghi, lần chạy rerun, quyết định VÀ mốc cắt trong cùng một transaction.
-  assertAtomic(db, TABLES, 'nce.release', () => nce.releaseNce({ data: { ...base(), release: { reason: 'QC xác minh đạt sau hiệu chuẩn', rerun: { date: '2026-09-03', runId: '2026-09-03-1' } } } }, admin));
+  const rerun = { date: '2026-09-05', runId: '2026-09-05-1' };
+  must(entry.addPoint({ data: { testId: assay.id, level: 1, ...rerun, val: 100 } }, admin), 'QC đạt sau lần bị loại');
+  const preview = must(nce.previewNceRelease({ data: { id: first.record.id, rerun } }), 'xem trước bằng chứng');
+  assertAtomic(db, TABLES, 'nce.release', () => nce.releaseNce({ data: { ...base(), release: { reason: 'QC xác minh đạt sau hiệu chuẩn', confirmInstrument: nce.getNce(first.record.id, admin).instrument_review.fingerprint, rerun, evidenceKey: preview.evidence_key } } }, admin));
   const second = nce.createNce(input, admin).data;
   assertAtomic(db, TABLES, 'nce.cancel', () => nce.cancelNce({ data: { id: second.record.id, expectedVersion: second.record.row_version, reason: 'Tạo trùng với hồ sơ khác' } }, admin));
 

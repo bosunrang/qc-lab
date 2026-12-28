@@ -20,7 +20,7 @@ test('NCE phê duyệt: điều kiện dẫn về đúng bước, huỷ có xác
     const openReview = () => navigation.getByRole('button', { name: /Phê duyệt & lịch sử/ }).click();
     await openReview();
     const review = page.getByRole('region', { name: 'Phê duyệt & lịch sử', exact: true });
-    await review.getByRole('heading', { name: 'Hoàn tất xử lý trước khi nộp duyệt', exact: true }).waitFor();
+    await review.locator('.panel-head [role=status]', { hasText: 'Chưa đủ điều kiện' }).waitFor();
     assert.equal(await review.getByRole('button', { name: 'Nộp duyệt', exact: true }).count(), 0);
     assert.equal(await review.locator('.panel').count(), 0);
     await review.locator('.nce-review-missing > summary').click();
@@ -43,7 +43,7 @@ test('NCE phê duyệt: điều kiện dẫn về đúng bước, huỷ có xác
     assert.equal(await cancelGroup.locator('#cancelReason').inputValue(), reason);
     await cancelGroup.getByRole('button', { name: 'Huỷ hồ sơ', exact: true }).click();
     await confirmation.getByRole('button', { name: 'Huỷ hồ sơ', exact: true }).click();
-    await review.getByRole('heading', { name: 'Hồ sơ đã huỷ', exact: true }).waitFor();
+    await review.locator('.panel-head [role=status]', { hasText: 'Đã huỷ' }).waitFor();
     await review.locator('.nce-review-saved-note', { hasText: reason }).waitFor();
     assert.equal(await review.locator('.nce-review-cancel').count(), 0);
     await review.getByRole('region', { name: 'Dòng thời gian hồ sơ' }).getByText('Huỷ hồ sơ', { exact: true }).waitFor();

@@ -108,6 +108,8 @@ export function createDossierSession(
           return true;
         }
         if (result.error.code === 'internal-error') throw new Error(result.error.message);
+        // Chỉ bằng chứng QC thay đổi: đọc lại tại chỗ để giữ bản nháp.
+        if (result.error.code === 'impact-scope-changed' || result.error.code === 'rerun-preview-changed') pendingReload = true;
         // Lệnh đã bị từ chối rõ ràng: cho biểu mẫu đặt lỗi ngay cạnh ô nhập.
         // Xung đột phiên bản luôn giữ ở mức hồ sơ để người dùng đối chiếu.
         let handled = false;

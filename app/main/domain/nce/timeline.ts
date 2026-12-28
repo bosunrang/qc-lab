@@ -12,6 +12,8 @@ export interface NceTimelineEntry {
   dateOnly: boolean;
   label: string;
   detail: string;
+  /** Liên kết đúng bản quyết định ngay cả khi nhiều lần ghi trùng giờ. */
+  decisionId?: string;
   /** Lần chạy QC của mốc (bị loại, chạy lại) để giao diện mở bảng điểm ngay
    * trên dòng này; `null` với mốc không gắn lần chạy. */
   run: NceRunKey | null;
@@ -25,7 +27,7 @@ export interface NceTimelineInput {
   repeats?: readonly NceRunKey[];
   voids: readonly { level: number; at: string; by: string }[];
   rerun: NceRunKey | null;
-  decisions: readonly { type: string; at: string; actor: string }[];
+  decisions: readonly { id: string; type: string; at: string; actor: string }[];
   actionsDone: readonly { description: string; at: string; by: string }[];
 }
 
@@ -71,7 +73,7 @@ export function nceTimeline(input: NceTimelineInput): NceTimelineEntry[] {
   if (input.rerun) runDay(input.rerun, 'Chạy lại QC');
   for (const decision of input.decisions) {
     const label = DECISION_LABEL[decision.type];
-    if (label) time(decision.at, label, decision.actor);
+    if (label && decision.at) entries.push({ at: decision.at, dateOnly: false, label, detail: decision.actor, decisionId: decision.id, run: null });
   }
   for (const action of input.actionsDone) time(action.at, 'Hoàn thành hành động', [action.description, action.by].filter(Boolean).join(' · '));
   return entries

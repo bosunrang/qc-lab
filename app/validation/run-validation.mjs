@@ -111,13 +111,14 @@ function releaseNceAt(nce, testId, date, runId) {
     holdResults: true, detectedAt: date, ownerUserId: ADMIN.userId,
   } }, ADMIN), 'NCE tạo');
   const impact = must(nce.recordNcePatientImpact({ data: { id: record.record.id, expectedVersion: record.record.row_version, impact: {
-    outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả trong khoảng nghi ngờ',
+    outcome: 'not_reported', description: 'Đã giữ toàn bộ kết quả trong khoảng nghi ngờ', resultCount: 1, heldCount: 1, heldHandling: 'Chạy lại sau khi QC đạt',
   } } }, ADMIN), 'NCE ảnh hưởng bệnh nhân');
   const checked = must(nce.updateNce({ data: { id: record.record.id, expectedVersion: impact.record.row_version, patch: {
     checklist: Object.fromEntries(['calibrator', 'calibration', 'iqcHistory'].map((key) => [key, { status: 'ok', note: '' }])),
   } } }, ADMIN), 'NCE kiểm tra nhanh');
+  const preview = must(nce.previewNceRelease({ data: { id: record.record.id, rerun: { date, runId } } }), 'NCE xem trước QC');
   must(nce.releaseNce({ data: { id: record.record.id, expectedVersion: checked.record.row_version, release: {
-    reason: 'Hiệu chuẩn lại, QC xác minh đạt', rerun: { date, runId },
+    confirmInstrument: checked.instrument_review.fingerprint, evidenceKey: preview.evidence_key, reason: 'Hiệu chuẩn lại, QC xác minh đạt', rerun: { date, runId },
   } } }, ADMIN), 'NCE cho chạy lại');
 }
 
