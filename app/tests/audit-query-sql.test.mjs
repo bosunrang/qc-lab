@@ -36,6 +36,27 @@ function seed(count) {
   return db;
 }
 
+test('tìm nhiều từ trên cùng bộ lọc chỉ đọc nhật ký một lần, cập nhật khi có thay đổi', t => {
+  const db = seed(50);
+  t.after(() => db.close());
+  let reads = 0;
+  const audit = createAuditHandlers({
+    prepare(sql) {
+      if (sql.includes('user_id AS userId')) reads++;
+      return db.prepare(sql);
+    },
+  });
+  const count = query => audit.query({ query }, admin).data.filteredCount;
+  assert.equal(count('glucose'), 50);
+  assert.equal(count('cholesterol'), 25);
+  assert.equal(count('#23'), 1);
+  assert.equal(count('#023'), 0);
+  assert.equal(reads, 1);
+  db.exec("UPDATE activity SET detail='Mẫu mới' WHERE seq=1");
+  assert.equal(count('mau moi'), 1);
+  assert.equal(reads, 2);
+});
+
 function oracle(db, input) {
   const all = db.prepare('SELECT * FROM activity ORDER BY seq ASC').all().map(rowToAuditEntry);
   const filtered = filterActivity(all, String(input.query || ''), String(input.from || ''), String(input.to || ''));
@@ -133,6 +154,70 @@ test('tìm theo nhãn kho và số phiếu khi thiếu dữ liệu kho, giữ ng
     assert.deepEqual(rows[0], rowToAuditEntry(db.prepare('SELECT * FROM activity WHERE seq=1').get()));
     assert.deepEqual(audit.query({ query: 'inventory.out' }, admin).data.targetLabels, { a2: 'XK-000123' });
     assert.deepEqual(audit.query({ query: 'XK-000123' }, admin).data.rows.map(r => r.seq), [2]);
+  } finally { db.close(); }
+});
+
+test('NCE, dải QC và LIS hiện đúng tên xét nghiệm, tìm theo tên hoặc mã trước phân trang mà không đổi nhật ký', () => {
+  const db = seed(8);
+  try {
+    db.exec(`INSERT INTO instruments(id,name) VALUES ('m1','EasyLyte');
+      INSERT INTO tests(id,name,instrument_id) VALUES ('n11es0s','Sodium (Na)','m1');
+      INSERT INTO qc_points(id,test_id,level,date,val) VALUES ('point-1','n11es0s',1,'2026-12-25',140);
+      UPDATE activity SET target='n11es0s', detail='NCE-20261225-01: xác minh' WHERE seq<=6;
+      UPDATE activity SET type='Cho phép hoạt động trở lại NCE' WHERE seq=1;
+      UPDATE activity SET type='Tạo hồ sơ NCE', detail='Mở hồ sơ NCE-20261225-01' WHERE seq=2;
+      UPDATE activity SET type='Xác minh kỹ thuật IQC' WHERE seq=3;
+      UPDATE activity SET type='Thiết lập dải QC mới' WHERE seq=4;
+      UPDATE activity SET type='Hoàn dải QC' WHERE seq=5;
+      UPDATE activity SET type='Gắn lần chạy vào NCE' WHERE seq=6;
+      UPDATE activity SET type='Nhận QC từ LIS', target='point-1' WHERE seq=7;
+      UPDATE activity SET type='Xác nhận nhận QC với LIS', target='point-1' WHERE seq=8;`);
+    const audit = createAuditHandlers(db);
+    const csv = audit.exportCsv({}, admin).data;
+    const page = audit.query({}, admin).data;
+    assert.equal(page.rows.length, 8);
+    for (const row of page.rows) {
+      assert.equal(page.targetLabels[row.id], 'Sodium (Na)');
+      assert.equal(row.target, row.seq <= 6 ? 'n11es0s' : 'point-1');
+    }
+    const filtered = audit.query({ query: 'sodium', pageSize: 3, page: 2 }, admin).data;
+    assert.equal(filtered.filteredCount, 8);
+    assert.deepEqual(filtered.rows.map(r => r.seq), [5, 4, 3]);
+    assert.deepEqual(filtered.targetLabels, { a5: 'Sodium (Na)', a4: 'Sodium (Na)', a3: 'Sodium (Na)' });
+    assert.equal(audit.query({ query: 'n11es0s' }, admin).data.filteredCount, 6);
+    assert.equal(audit.query({ query: 'point-1' }, admin).data.filteredCount, 2);
+    assert.equal(audit.exportCsv({}, admin).data, csv);
+    assert.match(csv, /Cho phép hoạt động trở lại NCE,n11es0s,/);
+  } finally { db.close(); }
+});
+
+test('giữ nguyên tên đã ghi, mã bản tin LIS và mã không tra được dù có giá trị trùng mã xét nghiệm', () => {
+  const db = seed(6);
+  try {
+    db.exec(`INSERT INTO instruments(id,name) VALUES ('m1','EasyLyte');
+      INSERT INTO tests(id,name,instrument_id) VALUES ('na','Sodium (Na)','m1');
+      UPDATE activity SET target='na';
+      UPDATE activity SET type='Tạo hồ sơ NCE', detail='Mở hồ sơ NCE-20261225-01 từ huỷ điểm QC' WHERE seq=1;
+      UPDATE activity SET type='Gắn lần chạy vào NCE', detail='Gắn lần QC A ngày 2026-12-25 trước khi huỷ điểm vào NCE-20261225-01' WHERE seq=2;
+      UPDATE activity SET type='Bỏ kết quả QC từ LIS' WHERE seq=3;
+      UPDATE activity SET type='Đăng nhập' WHERE seq=4;
+      UPDATE activity SET type='Huỷ hồ sơ NCE', target='missing' WHERE seq=5;
+      UPDATE activity SET type='Nhận QC từ LIS' WHERE seq=6;`);
+    const audit = createAuditHandlers(db);
+    assert.equal(audit.query({}, admin).data.targetLabels, undefined);
+    assert.equal(audit.query({ query: 'sodium' }, admin).data.filteredCount, 0);
+    assert.equal(audit.query({ query: 'missing' }, admin).data.rows[0].target, 'missing');
+  } finally { db.close(); }
+});
+
+test('sửa hạn dùng và huỷ nháp kiểm kê hiện mặt hàng, lô và ngày kiểm kê thay cho mã nội bộ', () => {
+  const db = seed(2);
+  try {
+    db.exec(`UPDATE activity SET type='inventory.correctExpiry', target='lot-id', detail='Sửa hạn dùng · Điện cực · lô A01 · 2026-02-03 → 2026-03-04 · sửa nhầm' WHERE seq=1;
+      UPDATE activity SET type='inventory.cancelCountDraft', target='count-id', detail='Huỷ nháp kiểm kê · 2026-12-25 · nhập nhầm' WHERE seq=2;`);
+    const audit = createAuditHandlers(db);
+    assert.deepEqual(audit.query({}, admin).data.targetLabels, { a1: 'Điện cực · lô A01', a2: 'Kiểm kê 25/12/2026' });
+    assert.equal(audit.query({ query: 'kiem ke 25/12/2026' }, admin).data.filteredCount, 1);
   } finally { db.close(); }
 });
 

@@ -21,7 +21,7 @@
 .audit-table{width:100%;min-width:740px;table-layout:fixed;border:0;border-radius:0;overflow:visible;}
 .audit-table th{position:sticky;top:0;z-index:var(--z-sticky);height:var(--table-header-h);padding-block:0;background:var(--table-head-bg);}
 .audit-table :is(th,td){text-align:center;overflow-wrap:anywhere;}
-.audit-table th:first-child{width:max(150px,13cqi);}
+.audit-table th:first-child{width:144px;}
 .audit-table th:nth-child(2){width:18%;}
 .audit-table th:nth-child(3){width:max(160px,16cqi);}
 .audit-table th:nth-child(4){width:19%;}

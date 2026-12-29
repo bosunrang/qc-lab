@@ -77,10 +77,18 @@ export function auditInventoryTarget(type: string, detail: string, reference: st
   }
   if (reference) return reference;
   if (type === 'inventory.import') return 'Sổ kho Excel';
-  if (type === 'inventory.editMovement' || type === 'inventory.deleteMovement') {
+  if (type === 'inventory.correctExpiry') {
+    const match = /^Sửa hạn dùng · (.+? · lô .+?) · [^·]* → /.exec(detail);
+    return match?.[1] || '';
+  }
+  if (type === 'inventory.cancelCountDraft') {
+    const day = detail.split(' · ')[1];
+    return validLocalDate(day) ? 'Kiểm kê ' + day.split('-').reverse().join('/') : '';
+  }
+  if (['inventory.editMovement', 'inventory.deleteMovement', 'inventory.resolveRequest', 'inventory.cancelDispose', 'inventory.cancelCount'].includes(type)) {
     return detail.split(' · ')[1] || '';
   }
-  if (['inventory.in', 'inventory.out', 'inventory.dispose', 'inventory.opening', 'inventory.count', 'inventory.countDraft', 'inventory.closeCount', 'inventory.cancelCount'].includes(type)) {
+  if (['inventory.in', 'inventory.out', 'inventory.dispose', 'inventory.opening', 'inventory.count', 'inventory.countDraft', 'inventory.closeCount'].includes(type)) {
     return detail.replace(/^[^·]+ · /, '').trim();
   }
   return '';

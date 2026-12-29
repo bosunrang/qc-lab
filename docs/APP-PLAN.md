@@ -500,6 +500,8 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   Sau xác thực, người thao tác chọn lại CSV vừa lưu để đối chiếu từng byte. Mọi
   khác biệt hoặc huỷ chọn đều giữ nhật ký. Khi ghi phải khớp đúng người, mã
   xem trước dùng một lần, số tháng và nội dung đoạn đã xuất trong giao dịch.
+- Nhật ký hiển thị và tìm kiếm theo tên đối tượng khi tra được tên từ mã.
+  Dòng gốc và CSV vẫn giữ giá trị đã ghi tại thời điểm thao tác.
 - Sửa người dùng, máy xét nghiệm và phép so sánh hoá chất gửi phiên bản đã đọc.
   Khi dữ liệu gốc thay đổi, đối chiếu bản mới trước khi lưu. Khoá tài khoản
   chỉ cập nhật trạng thái. Các cặp đo đang xung đột được giữ trên biểu mẫu.
