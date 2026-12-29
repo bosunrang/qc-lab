@@ -59,7 +59,7 @@ export function MuModal({ level, onClose, onSubmit }: {
   }
 
   return (
-    <Modal title="Ngân sách độ không đảm bảo đo (MU)" onClose={onClose} size="lg"
+    <Modal title="Ngân sách độ không đảm bảo đo (MU)" onClose={onClose} size="lg" placement="right" className="sg-data-drawer"
       footer={<><button className="btn ghost" onClick={onClose}>Huỷ</button><AsyncButton className="btn teal" onClick={submit}>Áp dụng ngân sách MU</AsyncButton></>}>
       <div className="sg-mu-budget">
         <table className="sg-mu-detail-table" aria-label="Thành phần ngân sách MU">

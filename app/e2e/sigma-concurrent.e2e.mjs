@@ -185,6 +185,14 @@ test('S03–S04: lưu nối tiếp CV rồi Bias, thấy trước mức nạp v�
     await page.getByRole('button', { name: 'Nạp lô', exact: true }).first().click();
     const modal = page.getByRole('dialog', { name: /Chọn dữ liệu CV IQC theo lô/ });
     assert.equal(await modal.locator('input[name="cohort-1"]').isDisabled(), true);
+    const offsets = await modal.getByRole('radio').evaluateAll(radios => {
+      const centerY = element => {
+        const box = element.getBoundingClientRect();
+        return box.top + box.height / 2;
+      };
+      return radios.map(radio => Math.abs(centerY(radio) - centerY(radio.closest('label'))));
+    });
+    assert.ok(offsets.length >= 2 && offsets.every(offset => offset <= 0.5), `Nút chọn lệch tâm nhãn lô (px): ${offsets}`);
     assert.match(await modal.innerText(), /ít nhất 2 điểm/);
     assert.match(await modal.innerText(), /Nạp CV cho Mức 2.*Giữ nguyên Mức 1/);
     await modal.getByRole('button', { name: 'Dùng dữ liệu đã chọn' }).click();

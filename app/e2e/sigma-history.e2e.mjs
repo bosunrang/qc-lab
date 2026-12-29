@@ -88,6 +88,24 @@ test('Sigma: lọc rỗng không thao tác nhầm kỳ và thêm kỳ mở đún
     await budget.getByRole('button', { name: 'Hướng dẫn nhập liệu' }).press('Enter');
     assert.ok(await budget.locator('#mu-help').isVisible());
     assert.equal(await budget.locator('#mu-help > li').count(), 4);
+    const drawer = page.getByRole('dialog', { name: 'Ngân sách độ không đảm bảo đo (MU)' });
+    for (const width of [1366, 600]) {
+      await page.setViewportSize({ width, height: 580 });
+      const layout = await drawer.evaluate(async box => {
+        await Promise.allSettled(box.getAnimations().map(animation => animation.finished));
+        const body = box.querySelector('.modal-b');
+        body.scrollTop = body.scrollHeight;
+        return {
+          right: box.getBoundingClientRect().right === innerWidth,
+          header: box.querySelector('.modal-h').getBoundingClientRect().top === 0,
+          footer: box.querySelector('.modal-f').getBoundingClientRect().bottom === innerHeight,
+          scrolled: body.scrollTop > 0,
+          fits: body.scrollWidth <= body.clientWidth + 1,
+        };
+      });
+      assert.deepEqual(layout, { right: true, header: true, footer: true, scrolled: true, fits: true }, `Khung MU ở chiều rộng ${width}px`);
+    }
+    if (viewport) await page.setViewportSize(viewport);
     await apply.click();
     await budget.waitFor({ state: 'hidden' });
     await editMu.click();

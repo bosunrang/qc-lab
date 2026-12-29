@@ -2202,6 +2202,15 @@ test('vòng lấy nét trong bảng QC và cảnh báo lỗi theo đúng token k
   assert.equal(TOKEN['--invalid-ring-offset'], 'var(--focus-ring-offset)');
 });
 
+test('Nạp lô CV IQC, Bias và ngân sách MU dùng cùng khung trượt bên phải, chỉ cuộn phần thân', () => {
+  for (const file of ['CohortModal.tsx', 'BiasModal.tsx', 'MuModal.tsx']) {
+    const modal = readFileSync(join(ROOT, 'renderer/pages/sigma', file), 'utf8');
+    assert.match(modal, /<Modal\b[^>]*size="lg"[^>]*placement="right"[^>]*className="sg-data-drawer"/, file);
+  }
+  assert.equal(styleOf('.sg-data-drawer>.modal-b').flex, '1');
+  assert.equal(styleOf('.sg-data-drawer>.modal-f').flex, 'none');
+});
+
 test('Bias từng vòng dùng chữ trung tính, cảnh báo nghiệp vụ vẫn có vùng riêng', () => {
   const modal = readFileSync(join(ROOT, 'renderer/pages/sigma/BiasModal.tsx'), 'utf8');
   assert.equal(styleOf('.sg-eqa-bias').color, 'var(--text-primary)');

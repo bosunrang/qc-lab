@@ -110,7 +110,9 @@
 .sg-design-table th:first-child,.sg-design-table td:first-child{text-align:left;}
 /* Cohort là bảng dữ liệu chọn nguồn CV: dùng nguyên nhịp bảng chuẩn để phần
    header, số liệu và trạng thái đồng nhất với các bảng cấu hình khác. */
-.sg-cohort-table{width:100%;min-width:760px;table-layout:fixed;}
+.sg-data-drawer>.modal-b{flex:1;min-height:0;}
+.sg-data-drawer>.modal-f{flex:none;flex-wrap:wrap;}
+.sg-cohort-table{width:100%;min-width:740px;table-layout:fixed;}
 .sg-cohort-table th{font-size:var(--table-head-size-sm);letter-spacing:var(--table-head-tracking-sm);height:var(--table-header-h);text-align:center;background:var(--table-head-bg);color:var(--table-head-ink);border-bottom-color:var(--table-head-border);}.sg-cohort-table td{height:var(--table-row-h);vertical-align:middle;}
 .sg-cohort-excluded{display:block;font-size:var(--table-note-size);font-weight:var(--table-note-weight);}
 /* Nội dung là một câu có `<b>` ở giữa; không dùng flex của `.alert`, nếu
@@ -141,9 +143,17 @@
 .sg-no-level-alert{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);margin:var(--space-4);}
 .sg-no-level-alert .btn{flex:none;}
 .sg-historical-level-note{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);margin:var(--panel-content-gap) var(--panel-padding) 0;}.sg-historical-level-note .btn{flex:none;}
-.sg-cohort-table th:nth-child(1),.sg-cohort-table td:nth-child(1){width:12%;}.sg-cohort-table th:nth-child(2),.sg-cohort-table td:nth-child(2){width:18%;}.sg-cohort-table th:nth-child(3),.sg-cohort-table td:nth-child(3){width:26%;white-space:nowrap;}.sg-cohort-table th:nth-child(4),.sg-cohort-table td:nth-child(4){width:7%;}.sg-cohort-table th:nth-child(5),.sg-cohort-table td:nth-child(5){width:10%;}.sg-cohort-table th:nth-child(6),.sg-cohort-table td:nth-child(6){width:27%;}
+.sg-cohort-table-wrap+p{margin:var(--space-3) 0 0;overflow-wrap:anywhere;}
+.sg-cohort-table th:nth-child(1){width:9%;}
+.sg-cohort-table th:nth-child(2){width:22%;}
+.sg-cohort-table th:nth-child(3){width:25%;}
+.sg-cohort-table td:nth-child(3){white-space:nowrap;}
+.sg-cohort-table th:nth-child(4){width:7%;}
+.sg-cohort-table th:nth-child(5){width:10%;}
+.sg-cohort-table th:nth-child(6){width:27%;}
 .sg-cohort-level{text-align:center;white-space:nowrap;}td.sg-cohort-level{color:var(--text-secondary);font-weight:var(--table-emphasis-weight);}.sg-cohort-table td:not(:first-child){text-align:center;}
-.sg-cohort-table label{display:inline-flex;align-items:center;gap:var(--space-1);margin:0;font-weight:var(--table-emphasis-weight);}
+.sg-cohort-table label{display:flex;align-items:center;justify-content:center;gap:var(--space-1-5);max-width:100%;overflow-wrap:anywhere;margin:0;font-weight:var(--table-emphasis-weight);font-variant-numeric:tabular-nums;}
+.sg-cohort-table input[type="radio"]{flex:none;margin:0;}
 .sg-cohort-issue{margin-top:var(--space-0-5);color:var(--warning-text);font-size:var(--table-note-size);font-weight:var(--table-note-weight);line-height:var(--leading-heading);}
 
 
@@ -156,8 +166,8 @@
 .sg-eqa-table th{position:static;height:var(--table-header-h);padding:0 var(--table-cell-px);background:var(--table-head-bg);color:var(--table-head-ink);border-bottom:1px solid var(--table-head-border);font-size:var(--table-head-size);font-weight:var(--table-head-weight);letter-spacing:var(--table-head-tracking);text-align:center;text-transform:none;white-space:nowrap;}
 .sg-eqa-table th:first-child{width:44px;}
 .sg-eqa-table th:nth-child(3),.sg-eqa-table th:nth-child(4){width:130px;}
-.sg-eqa-table th:nth-last-child(2){width:72px;}
-.sg-eqa-table th:last-child{width:72px;}
+.sg-eqa-table th:nth-last-child(2){width:100px;}
+.sg-eqa-table th:last-child{width:88px;}
 .sg-eqa-table tbody tr:last-child td{border-bottom:0;}
 .sg-eqa-table td{padding-inline:var(--table-cell-px);border-bottom:1px solid var(--surface-divider);color:var(--text-primary);text-align:center;vertical-align:middle;}
 /* Ô nhập dùng chiều cao control chung; hàng bảng dùng token dành cho ô nhập.

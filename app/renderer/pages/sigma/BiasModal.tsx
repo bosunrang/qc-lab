@@ -83,7 +83,7 @@ export function BiasModal({ initialRounds, initialWindowMonths, source, onClose,
   }
 
   return (
-    <Modal title="Bias% cho Six Sigma" onClose={onClose} size="lg"
+    <Modal title="Bias% cho Six Sigma" onClose={onClose} size="lg" placement="right" className="sg-data-drawer"
       footer={<><button className="btn ghost" onClick={onClose}>Huỷ</button><AsyncButton className="btn teal" disabled={!validMonths || sourceOutdated || loadingSource} onClick={submit}>Áp dụng Bias%</AsyncButton></>}>
       <div className="sg-eqa-source">
         <div className="field sg-eqa-window"><label htmlFor="sgEqaWindowMonths">Số tháng</label><input id="sgEqaWindowMonths" type="number" min="1" step="1" value={monthsDraft} aria-invalid={!validMonths || undefined}
