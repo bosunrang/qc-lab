@@ -31,17 +31,33 @@ test('Người dùng: tạo tài khoản qua hộp thoại và sửa thẻ truy 
     assert.equal(await permissions.locator('input[value="method"]').count(), 0);
     const all = create.getByRole('checkbox', { name: 'Chọn tất cả' });
     const role = create.getByLabel('Vai trò', { exact: true });
-    assert.equal(await create.locator('.user-perm-count').innerText(), '(9/9)');
+    assert.equal(await create.getByLabel('Mã viết tắt').count(), 0);
+    assert.equal(await create.locator('.user-perm-count').innerText(), 'Đã chọn 9/9 thẻ');
+    assert.deepEqual(await permissions.locator('h5').allTextContents(), ['Nội kiểm', 'Quản lý chất lượng', 'Quản lý & báo cáo']);
+    assert.deepEqual(await permissions.locator('.user-access-card').evaluateAll(cards => cards.map(card => card.querySelectorAll('input').length)), [3, 3, 3]);
+    for (const selector of ['.user-account-fields > .field', '.user-password-fields > .field', '.user-perm-grid > .user-access-card']) {
+      assert.equal(await create.locator(selector).evaluateAll(items => new Set(items.map(item => item.getBoundingClientRect().top)).size), 1, selector);
+    }
+    await role.selectOption('admin');
+    assert.equal(await permissions.getByRole('checkbox').count(), 13);
+    assert.equal(await create.locator('.user-perm-count').innerText(), 'Đã chọn 9/13 thẻ');
+    assert.equal(await permissions.getByText('Hệ thống', { exact: true }).count(), 1);
     await role.selectOption('viewer');
     assert.equal(await permissions.getByRole('checkbox').count(), 8);
     assert.equal(await create.getByRole('group', { name: 'Quyền nghiệp vụ' }).count(), 0);
     await role.selectOption('technician');
-    assert.equal(await create.locator('.user-perm-count').innerText(), '(8/9)');
+    const capabilities = create.getByRole('group', { name: 'Quyền nghiệp vụ' });
+    assert.deepEqual(await capabilities.locator('label').allTextContents(), [
+      'Cấu hình tiêu chí QC (lập dải Mean/SD, TEa)',
+      'Cho phép hoạt động trở lại sau sự cố',
+      'Duyệt đóng hồ sơ NCE',
+    ]);
+    assert.equal(await create.locator('.user-perm-count').innerText(), 'Đã chọn 8/9 thẻ');
     assert.equal(await all.evaluate(input => input.indeterminate), true);
     await all.check();
     assert.equal(await permissions.getByRole('checkbox', { checked: true }).count(), 9);
     await all.uncheck();
-    assert.equal(await create.locator('.user-perm-count').innerText(), '(0/9)');
+    assert.equal(await create.locator('.user-perm-count').innerText(), 'Đã chọn 0/9 thẻ');
     await create.getByRole('button', { name: 'Hiện mật khẩu tạm' }).click();
     assert.equal(await create.getByLabel('Mật khẩu tạm', { exact: true }).getAttribute('type'), 'text');
     assert.equal(await create.getByLabel('Xác nhận mật khẩu', { exact: true }).getAttribute('type'), 'password');
@@ -66,6 +82,18 @@ test('Người dùng: tạo tài khoản qua hộp thoại và sửa thẻ truy 
     await row.getByRole('cell', { name: /^1\/13 thẻ\s+Cấu hình tiêu chí QC.*ký xem xét nội kiểm tháng/ }).waitFor();
     for (const width of [670, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
+      const centered = await table.evaluate(element => {
+        const header = element.querySelector('th:last-child');
+        const bounds = header.getBoundingClientRect();
+        const center = bounds.left + bounds.width / 2;
+        return getComputedStyle(header).textAlign === 'center' && [...element.querySelectorAll('.user-row-actions')].every(group => {
+          const buttons = group.querySelectorAll('button');
+          const left = buttons[0].getBoundingClientRect().left;
+          const right = buttons[buttons.length - 1].getBoundingClientRect().right;
+          return Math.abs((left + right) / 2 - center) < 1;
+        });
+      });
+      assert.ok(centered, `Tiêu đề và nhóm nút Thao tác phải cùng căn giữa ở chiều rộng ${width}px`);
       const actions = await row.locator('.user-row-actions').evaluate(group => {
         const buttons = Array.from(group.querySelectorAll('button'), button => button.getBoundingClientRect());
         const bounds = group.getBoundingClientRect();
@@ -79,6 +107,7 @@ test('Người dùng: tạo tài khoản qua hộp thoại và sửa thẻ truy 
     }
     const newUser = await page.evaluate(async () => (await window.qcApi.listUsers()).data.find(user => user.username === 'ktv-layout'));
     assert.deepEqual(newUser.pagePerms, ['entry']);
+    assert.equal(newUser.initials, 'KTVKT');
     assert.deepEqual(newUser.capabilities, ['qc.config']);
     await row.getByRole('button', { name: 'Chỉnh sửa người dùng Kỹ thuật viên kiểm thử' }).click();
     const edit = page.getByRole('dialog', { name: 'Chỉnh sửa người dùng' });
@@ -93,7 +122,7 @@ test('Người dùng: tạo tài khoản qua hộp thoại và sửa thẻ truy 
     await edit.getByText('Nhập họ tên.').waitFor();
     assert.equal(await fullName.getAttribute('aria-invalid'), 'true');
     await fullName.fill('  Nguyễn Thị Lan  ');
-    assert.equal(await edit.getByLabel('Mã viết tắt', { exact: true }).inputValue(), 'NTL');
+    assert.equal(await edit.getByLabel('Mã viết tắt').count(), 0);
     await edit.screenshot({ path: path.join(userDataDir, 'users-edit.png') });
     assert.equal(await edit.getByRole('checkbox', { name: 'Cài đặt & Kết nối' }).count(), 0);
     assert.equal(await edit.getByRole('checkbox', { name: /Cấu hình tiêu chí QC/ }).isChecked(), true);

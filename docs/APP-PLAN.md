@@ -502,6 +502,8 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   xem trước dùng một lần, số tháng và nội dung đoạn đã xuất trong giao dịch.
 - Nhật ký hiển thị và tìm kiếm theo tên đối tượng khi tra được tên từ mã.
   Dòng gốc và CSV vẫn giữ giá trị đã ghi tại thời điểm thao tác.
+- Khi tạo hoặc sửa người dùng, chữ viết tắt được lấy từ họ tên. Biểu mẫu
+  nhóm các thẻ theo chức năng trong phạm vi cho phép của vai trò đã chọn.
 - Sửa người dùng, máy xét nghiệm và phép so sánh hoá chất gửi phiên bản đã đọc.
   Khi dữ liệu gốc thay đổi, đối chiếu bản mới trước khi lưu. Khoá tài khoản
   chỉ cập nhật trạng thái. Các cặp đo đang xung đột được giữ trên biểu mẫu.

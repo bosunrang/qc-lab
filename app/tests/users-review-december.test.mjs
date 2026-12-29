@@ -108,7 +108,17 @@ test('ND02, ND03: cảnh báo ngay trên ô giao việc và mô tả trách nhi�
     users: [{ id: staff.userId, name: staff.name, username: staff.username, can_access_actions: canAccess }], onChange() {} }));
   assert.match(field(false), /aria-describedby="owner-warning".*bố trí người ghi thay/);
   assert.doesNotMatch(field(true), /owner-warning|ghi thay/);
-  const { userAccessSummary } = await server.ssrLoadModule('/pages/users/user-access.ts');
+  const { userAccessSummary, userPageAccess } = await server.ssrLoadModule('/pages/users/user-access.ts');
+  const { ROLE_LIST, rolePageIds } = await server.ssrLoadModule('/lib/permissions.ts');
+  await t.test('Mỗi thẻ được cấp xuất hiện đúng một lần theo vai trò', () => {
+    for (const role of ROLE_LIST) {
+      const { groups, allowed } = userPageAccess(role);
+      const visible = groups.flatMap(group => group.pages.map(page => page.id));
+      assert.deepEqual(visible.sort(), rolePageIds(role).sort(), role);
+      assert.deepEqual(allowed.slice().sort(), visible, role);
+      assert.equal(groups.some(group => group.system), role === 'admin');
+    }
+  });
   for (const [id, expected] of [['qc.config', /ký xem xét nội kiểm tháng.*máy chính/], ['nce.approve', /ký xem xét ngoại kiểm/], ['nce.release', /ảnh hưởng bệnh nhân/]]) {
     assert.match(userAccessSummary({ ...staff, capabilities: [id] }).capabilities, expected);
   }
