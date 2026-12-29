@@ -44,8 +44,8 @@
     "@types/sql.js": "^1.4.11",
     "@typescript/native": "npm:typescript@^7.0.2",
     "color-name": "^1.1.4",
-    "electron": "^43.2.0",
-    "electron-builder": "^26.15.3",
+    "electron": "^43.10.1",
+    "electron-builder": "^26.18.1",
     "eslint": "^10.11.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "playwright-core": "^1.63.0",
@@ -53,11 +53,11 @@
     "postcss-selector-parser": "^7.2.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "react-router-dom": "^7.18.3",
+    "react-router-dom": "^7.18.8",
     "sql.js": "^1.14.2",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.70.1",
-    "vite": "^8.2.1",
+    "vite": "^8.4.6",
     "zustand": "^5.0.15"
   },
   "build": {
@@ -107,9 +107,18 @@
     }
   },
   "dependencies": {
-    "electron-updater": "^6.8.11",
+    "electron-updater": "^6.8.12",
     "exceljs": "^4.4.0",
     "jszip": "^3.10.1",
     "pdfjs-dist": "6.4.299"
+  },
+  "overrides": {
+    "exceljs": {
+      "uuid": "11.1.1"
+    },
+    "semver@7": "^7.8.6",
+    "minimatch@>=7": "^11.0.30",
+    "tar": "^8.2.3",
+    "unzipper": "0.12.5"
   }
 }
