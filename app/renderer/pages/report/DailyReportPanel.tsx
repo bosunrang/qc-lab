@@ -68,7 +68,8 @@ export function DailyReportPanel({ today, summaries, admin }: DailyReportProps) 
   }, [machineTests, panel]);
   const allTests = !selectedId;
   const scopeKey = panel ? 'panel:' + panel.id : machineId;
-  const lotGroup = useIqcLotGroup(machineId, selectedId, scopeKey, dailyTests);
+  const ready = catalogStatus.state === 'ready';
+  const lotGroup = useIqcLotGroup(machineId, ready ? selectedId : '', ready ? scopeKey : '', dailyTests);
   const { selected: group, exportTests } = lotGroup;
   const selected = allTests ? undefined : exportTests[0];
   // Chặn khoảng ngày đảo ngược để tránh xuất nhầm một báo cáo trống.

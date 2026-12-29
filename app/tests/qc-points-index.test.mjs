@@ -15,6 +15,7 @@ const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { createEntryHandlers } = require('../../app-dist/main/ipc/entry-handlers.js');
 const { createWestgardHandlers } = require('../../app-dist/main/ipc/westgard-handlers.js');
+const { createReportHandlers } = require('../../app-dist/main/ipc/report-handlers.js');
 
 /** Bọc `prepare()` để ghi lại câu SQL, không đổi hành vi. */
 function recordingDb(db) {
@@ -25,6 +26,24 @@ function recordingDb(db) {
   };
   return { proxy, seen };
 }
+
+test('Westgard và báo cáo chỉ tập hợp lô một lần, kể cả điểm đã huỷ', t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  seedRealisticDataset(db, { tests: 4, days: 400 });
+  const { proxy, seen } = recordingDb(db);
+  createWestgardHandlers(proxy).getWestgardLotScope('test-0', '');
+  const sql = [...seen].find(s => s.includes('WITH seen AS MATERIALIZED'));
+  assert.ok(sql);
+  const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all('test-0', 'test-0', 'test-0', 'test-0', '[]').map(r => r.detail).join(' | ');
+  assert.match(plan, /MATERIALIZE seen/);
+  assert.match(plan, /idx_qc_points_lot_active/);
+  assert.match(plan, /idx_qc_points_voided/);
+  const report = createReportHandlers(db);
+  const ids = ['test-1', 'test-0'];
+  assert.deepEqual(report.listIqcReportLotGroupsBatch(ids), ids.map(id => report.listIqcReportLotGroups(id)));
+  assert.throws(() => report.listIqcReportLotGroupsBatch(['test-0', 'test-0']), /không hợp lệ/);
+});
 
 test('câu đọc điểm theo lô dùng chỉ mục có cột lot', () => {
   const db = openDatabase(':memory:');

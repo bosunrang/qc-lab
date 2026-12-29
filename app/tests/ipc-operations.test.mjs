@@ -116,7 +116,7 @@ test('mỗi kênh chỉ đăng ký một lần, và handler IPC chạy bằng ph
   addTech(db);
   const handlers = new Map();
   registerIpcOperations({ handle: (channel, fn) => handlers.set(channel, fn) }, tables, sessionContext(() => session.get()));
-  assert.equal(handlers.size, 197);
+  assert.equal(handlers.size, 198);
   assert.ok(handlers.has('reagent:listOperators'));
   for (const channel of ['clock:businessDay', 'westgard:getLotScope', 'westgard:printForm', 'reagent:printForm', 'report:queryIqcReport', 'config:saveTargetMatrix']) assert.ok(handlers.has(channel), channel);
   assert.ok(![...handlers.keys()].some(channel => channel.startsWith('method:')));
@@ -150,7 +150,7 @@ test('máy trạm LAN chỉ nhập liệu: danh sách mở là tường minh', (
     // Máy trạm được lấy từng mẫu khi có quyền vào đúng trang nghiệp vụ.
     'getReagentPrintForm', 'getReportTemplateSettings', 'getSigmaEqaBias', 'getSoftwareUpdateStatus', 'getStorageInfo', 'getVoidPointAssessment', 'getWestgardLotScope', 'getWestgardPrintForm', 'hasAnyUsers', 'importEqaRound', 'importLisResult',
     'listArchivedBlocks', 'listArchivedGroupTests', 'listEntryHistoryPoints', 'listEqaAssignees', 'listEqaAttention', 'listEqaCorrective', 'listEqaPrograms', 'listEqaRounds', 'listEqaSchedule', 'listInstruments',
-    'listIqcReportLotGroups', 'listLotGroups', 'listLotTransitions', 'listLots', 'listNce', 'listNceQueue', 'listNceUsers',
+    'listIqcReportLotGroups', 'listIqcReportLotGroupsBatch', 'listLotGroups', 'listLotTransitions', 'listLots', 'listNce', 'listNceQueue', 'listNceUsers',
     'listPanels', 'listParallelEntryColumns', 'listPeriodLocks', 'listPlannedTargets',
     'listPreviousEntryLotSeries', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listReagentComparisons',
     // Máy trạm chỉ đọc tên hiển thị để chọn người thực hiện so sánh.

@@ -281,6 +281,9 @@ for (const width of [1680, 1366, 1050]) {
           }
           await tabs.first().click();
         } else {
+          if (label === 'Báo cáo & Biểu mẫu') {
+            await page.getByRole('button', { name: 'Xem số liệu', exact: true }).click();
+          }
           // Tiêu đề trang có thể xuất hiện trước khi dữ liệu và bộ lọc được tải xong.
           for (const selector of panelContentSurfaces[label] ?? []) {
             await page.locator(selector).first().waitFor();

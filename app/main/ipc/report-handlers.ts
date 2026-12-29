@@ -19,6 +19,7 @@ import { REPORT_FORM_KINDS, REPORT_FORM_LABELS, validateReportTemplate, type Rep
 import { readReportTemplateSettings, REPORT_TEMPLATE_META_KEY } from '../db/report-templates';
 import { type IpcResult, nowIso, requireQcConfig } from './shared';
 import { writeCommand } from './write-command';
+import { latestRead } from './latest-read';
 // Kiểu hàng báo cáo lấy từ HỢP ĐỒNG dùng chung thay vì khai lại ở đây — bản
 // trước có hai khai báo song song cùng tên và bản ở đây thiếu cột `lot`.
 import type { PeriodLockRow, QcApi, ReportNceRow, QcMonthlyReview, QcMonthlyReviewData, QcMonthlyReviewNce, QcMonthlyReviewPrintIdentity, QcMonthlyReviewRow, QcMonthlyReviewSignature, QcMonthlyReviewSignedCopy, ReportPointRow, ReportTemplateSettings } from '../../shared/qc-api';
@@ -288,12 +289,16 @@ export function createReportHandlers(db: Db) {
   const signaturesOf = (ym: string) => db.prepare(`SELECT id, ym, conclusion, note, reviewer_name, reviewer_username, reviewed_at
     FROM qc_month_reviews WHERE ym=? ORDER BY reviewed_at, rowid`).all(ym) as unknown as QcMonthlyReviewSignature[];
 
+  // Chỉ dùng khi xem. Ký và khoá kỳ luôn tính trực tiếp trong giao dịch.
+  const reviewRead = latestRead<QcMonthlyReview>(db);
   function getQcMonthlyReview(rawYm: unknown): QcMonthlyReview {
     if (!isValidYm(rawYm)) throw new Error('Kỳ biên bản không hợp lệ.');
     const ym = rawYm;
-    const { data, open, name } = monthlyReviewData(ym);
-    const unreviewed_runs = periodOpenItemsText({ ...open, openNceIds: [] }, name);
-    return { ...data, unreviewed_runs, signatures: signaturesOf(ym), signature_stale: reviewState(ym, data) === 'stale' };
+    return structuredClone(reviewRead(ym, () => {
+      const { data, open, name } = monthlyReviewData(ym);
+      const unreviewed_runs = periodOpenItemsText({ ...open, openNceIds: [] }, name);
+      return { ...data, unreviewed_runs, signatures: signaturesOf(ym), signature_stale: reviewState(ym, data) === 'stale' };
+    }));
   }
 
   function getQcMonthlyReviewSignedCopy(ym: unknown, signatureId: unknown): IpcResult<QcMonthlyReviewSignedCopy> {
@@ -434,6 +439,13 @@ export function createReportHandlers(db: Db) {
     return options;
   }
 
+  /** Một lượt IPC cho cả Panel, giữ thứ tự và phạm vi riêng của từng xét nghiệm. */
+  function listIqcReportLotGroupsBatch(testIds: string[]) {
+    if (!Array.isArray(testIds) || testIds.some(id => typeof id !== 'string' || !id)
+      || new Set(testIds).size !== testIds.length) throw new Error('Danh sách xét nghiệm không hợp lệ.');
+    return testIds.map(listIqcReportLotGroups);
+  }
+
   /** Lấy điểm và đúng các cột phụ lục trong cùng một lượt đọc. */
   function queryIqcReport(input: Parameters<QcApi['queryIqcReport']>[0]) {
     const { testId, from, to, withNce, lotGroupId = 'all' } = input;
@@ -460,7 +472,7 @@ export function createReportHandlers(db: Db) {
     return { points, nce: [...nce.values()] };
   }
 
-  return { listIqcReportLotGroups, queryIqcReport, getReportTemplateSettings, saveReportTemplateSettings, listPeriodLocks, isPeriodLocked, lockPeriod, unlockPeriod, queryReport, getQcMonthlyReview, getQcMonthlyReviewSignedCopy, signQcMonthlyReview };
+  return { listIqcReportLotGroups, listIqcReportLotGroupsBatch, queryIqcReport, getReportTemplateSettings, saveReportTemplateSettings, listPeriodLocks, isPeriodLocked, lockPeriod, unlockPeriod, queryReport, getQcMonthlyReview, getQcMonthlyReviewSignedCopy, signQcMonthlyReview };
 }
 
 export type ReportHandlers = ReturnType<typeof createReportHandlers>;

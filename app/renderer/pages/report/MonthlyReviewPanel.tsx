@@ -47,7 +47,7 @@ function MonthlyReviewFollowup({ review }: { review: QcMonthlyReview }) {
           {runs.map(run => <li key={JSON.stringify([run.test_id, run.date, run.run_id])}>
             <time dateTime={run.date}>{viDate(run.date)}</time>
             <span>{run.test_name}</span>
-            <span>{run.instrument_name || 'Chưa xác định máy'}</span>
+            <span>{machineLabel(run.instrument_name)}</span>
             <span>Mã lần chạy <b>{run.run_id}</b></span>
           </li>)}
         </ul>
@@ -71,6 +71,7 @@ export function MonthlyReviewPanel({ thisMonth, ym, onChange, busy, setBusy }: {
     loadReview: s.loadReview, signReview: s.signReview,
   })));
   const user = useAuthStore((s) => s.user);
+  const [opened, setOpened] = useState(false);
   const canSign = hasUserCapability(user, 'qc.config') && !isLanStation();
   const validation = useFormError({ 'note-required': 'review-note' });
   // Giữ riêng nhận xét chưa ký của từng kỳ khi chuyển tháng để đối chiếu.
@@ -91,14 +92,16 @@ export function MonthlyReviewPanel({ thisMonth, ym, onChange, busy, setBusy }: {
   }
 
   // Store giữ lỗi đúng lượt, cả nút thử lại và thông báo thay đổi dùng chung đường tải.
-  const reload = useCallback(() => { void loadReview(ym).catch(() => undefined); }, [ym, loadReview]);
+  const reload = useCallback(() => {
+    if (opened) void loadReview(ym).catch(() => undefined);
+  }, [opened, ym, loadReview]);
   useEffect(reload, [reload]);
   // Tổng hợp một tháng tốn khoảng 1–2 giây ở dữ liệu nhiều năm, nên không tự
   // tính lại sau mỗi điểm nhập; chỉ nạp lại khi có lần ký mới, còn lại dùng nút
   // "Tải lại số liệu". Lúc ký, main luôn tính lại từ dữ liệu hiện tại.
   useStoreInvalidation(['qc_month_reviews'], undefined, reload);
 
-  const shown = review?.ym === ym ? review : null;
+  const shown = opened && review?.ym === ym ? review : null;
   // Bộ lọc áp dụng cho bảng và tệp xuất. Ký xem xét vẫn dùng toàn bộ số liệu tháng.
   const [selectedMachine, setSelectedMachine] = useState<string | null>(null);
   const groups = useMemo(() => groupReviewRows(shown?.rows ?? []), [shown?.rows]);
@@ -206,6 +209,15 @@ export function MonthlyReviewPanel({ thisMonth, ym, onChange, busy, setBusy }: {
       await errorDialog(error instanceof Error ? error.message : 'Không xuất được biên bản xem xét QC.');
     } finally { setBusy(false); }
   }
+
+  if (!opened) return (
+    <div className="panel">
+      <div className="panel-head table-title">
+        <h2>Biên bản xem xét QC tháng</h2>
+        <button className="btn ghost sm" type="button" onClick={() => setOpened(true)}>Xem số liệu</button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="panel">

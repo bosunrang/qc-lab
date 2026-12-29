@@ -169,6 +169,20 @@ test('danh sách thiếu hồ sơ NCE giữ đủ các lần chạy, tách riên
   } finally { db.close(); }
 });
 
+test('đọc lại biên bản không giữ sửa đổi từ nơi gọi hoặc dữ liệu đã hoàn tác', t => {
+  const { db, report } = scenario();
+  t.after(() => db.close());
+  const read = () => report.getQcMonthlyReview('2026-10');
+  read().rows[0].test_name = 'Sửa bản trả về';
+  assert.equal(read().rows[0].test_name, 'Glucose');
+  db.exec("BEGIN; UPDATE tests SET name='Bản tạm'");
+  assert.equal(read().rows[0].test_name, 'Bản tạm');
+  db.exec('ROLLBACK');
+  assert.equal(read().rows[0].test_name, 'Glucose');
+  db.exec("UPDATE tests SET name='Tên mới'");
+  assert.equal(read().rows[0].test_name, 'Tên mới');
+});
+
 test('số liệu tháng theo xét nghiệm × mức × lô, kèm điểm huỷ và NCE', () => {
   const { report, lot } = scenario();
   const review = report.getQcMonthlyReview('2026-10');

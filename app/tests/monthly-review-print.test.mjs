@@ -12,6 +12,7 @@ const { REVIEW_HEADERS, reviewForMachine } = await import('../renderer/lib/month
 const { buildMonthlyReviewPrintHtml, reviewRowCells } = await import('../renderer/lib/monthly-review-print.ts');
 const { groupReviewRows } = await import('../renderer/lib/monthly-review-groups.ts');
 const { buildMonthlyReviewWorkbook } = await import('../renderer/lib/monthly-review-workbook.ts');
+const { REPORT_STATUS_COLOR } = await import('../main/domain/report-palette.ts');
 const identity = { labName: 'Phòng xét nghiệm', labDept: '', labAddress: '', logoData: '', form: { formCode: 'BM-XX-01', version: '1.0', effectiveDate: '' } };
 const row = (over = {}) => ({ test_id: 'cl', test_name: 'Chloride (Cl)', instrument_name: 'Máy A', unit: '', decimal_places: 2, level: 1, lot: '1102', n: 10, accepted: 10, rejected: 0, unevaluated: 0, mean: 102, sd: 2, cv: 1.96, target_mean: 102, target_sd: 2, target_cv: 1.96, target_changed: false, shift_sd: 0, bias_pct: 0, voided: 0, voided_rejected: 0, ...over });
 const table = (rows) => buildMonthlyReviewPrintHtml({ identity, data: { ym: '2026-11', rows, nce: [], totals: { points: 0, accepted: 0, rejected: 0, rejected_runs: 0, voided: 0, voided_rejected: 0, nce: 0, nce_open: 0 }, open_items: '' } }).match(/<table>([\s\S]*?)<\/table>/)[1];
@@ -57,17 +58,43 @@ test('bản in tháng: không gộp trùng tên khác định danh, khác máy h
   assert.match(html, /<td rowspan="2">Máy A<\/td>/);
 });
 
-test('bản in tháng chỉ nhấn màu ô bị loại và huỷ có số lượng dương', () => {
-  const html = table([row({ rejected: 1, voided: 2, voided_rejected: 0 }), row({ rejected: 0, voided: 0 })]);
-  assert.deepEqual([...html.matchAll(/<td class="attention">(.*?)<\/td>/g)].map(match => match[1]), ['1', '2']);
+test('PDF và Excel tháng ghép đúng các cặp thực tế và đích, phân biệt điểm bị loại và huỷ', async () => {
+  const rows = [
+    row({ n: 12, accepted: 11, mean: 101.234, target_mean: 102, target_changed: true, sd: 1.6543,
+      cv: 1.634, target_cv: 1.96, shift_sd: -0.383, bias_pct: -0.751, rejected: 1, voided: 2, voided_rejected: 1 }),
+    row({ level: 2, lot: '1103', mean: null, sd: null, cv: null, target_cv: null, shift_sd: null, bias_pct: null }),
+  ];
+  const headers = ['Máy', 'Xét nghiệm', 'Mức', 'Lô', 'Điểm QC', 'Điểm TK', 'Mean', 'Mean đích',
+    'SD', 'CV %', 'CV đích %', 'Dịch (SD)', 'Bias %', 'Bị loại', 'Huỷ'];
+  const html = table(rows);
+  assert.deepEqual([...html.matchAll(/<th>(.*?)<\/th>/g)].map(match => match[1]), headers);
+  assert.deepEqual(reviewRowCells(rows[0]).slice(4), ['12', '11', '101.23', '102.00 *', '1.654', '1.63', '1.96', '-0.38', '-0.75', '1', '2 (1 lần chạy loại)']);
+  assert.deepEqual([...html.matchAll(/<td class="(rejected|voided)">(.*?)<\/td>/g)].map(match => match.slice(1)),
+    [['rejected', '1'], ['voided', '2 (1 lần chạy loại)']]);
+  const data = { ym: '2026-11', rows, nce: [], open_items: '',
+    totals: { points: 22, accepted: 21, rejected: 1, rejected_runs: 1, voided: 2, voided_rejected: 1, nce: 0, nce_open: 0 } };
+  const sheet = (await buildMonthlyReviewWorkbook({ identity, data })).worksheets[0];
+  const first = sheet.getSheetValues().findIndex(values => values?.[3] === 'M1');
+  assert.deepEqual(sheet.getRow(first - 1).values.slice(1), headers);
+  assert.deepEqual(sheet.getRow(first).values.slice(5), [12, 11, 101.234, 102, 1.6543, 1.634, 1.96, -0.383, -0.751, 1, 2]);
+  assert.deepEqual(sheet.getRow(first + 1).values.slice(7), ['—', 102, '—', '—', '—', '—', '—', 0, 0]);
+  assert.deepEqual([7, 8, 9, 10, 11, 12, 13, 15].map(col => sheet.getCell(first, col).numFmt),
+    ['0.00', '0.00" *"', '0.000', '0.00', '0.00', '0.00', '0.00', '0" (1)"']);
+  const argb = key => 'FF' + REPORT_STATUS_COLOR[key].slice(1).toUpperCase();
+  for (const [col, role] of [[14, 'rej'], [15, 'warn']]) {
+    const cell = sheet.getCell(first, col);
+    assert.equal(cell.fill.fgColor.argb, argb(role + '-surface'));
+    assert.equal(cell.font.color.argb, argb(role + '-text'));
+    assert.notEqual(sheet.getCell(first + 1, col).fill?.pattern, 'solid');
+  }
 });
 
 test('bản in tháng: giữ số liệu khác lô, escape ô gộp và xử lý tháng rỗng', () => {
   const html = table([row({ test_name: 'Cl <1>', instrument_name: 'Máy & A', lot: 'A' }), row({ test_name: 'Cl <1>', instrument_name: 'Máy & A', lot: 'B', level: 2 })]);
   assert.match(html, /<td rowspan="2">Cl &lt;1&gt;<\/td>/);
   assert.match(html, /<td rowspan="2">Máy &amp; A<\/td>/);
-  assert.match(html, /<td>A<\/td>/);
-  assert.match(html, /<td>B<\/td>/);
+  assert.match(html, /<td class="lot">A<\/td>/);
+  assert.match(html, /<td class="lot">B<\/td>/);
   assert.match(table([]), /<td colspan="15">Không có kết quả QC trong tháng\.<\/td>/);
 });
 

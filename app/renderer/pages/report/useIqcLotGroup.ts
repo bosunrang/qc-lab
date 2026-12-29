@@ -15,12 +15,12 @@ type MachineGroup = {
   scopes: Map<string, IqcReportLotGroup>;
 };
 
-async function loadMachineGroups(tests: TestSummary[]) {
-  const lists = await Promise.all(tests.map(test => window.qcApi.listIqcReportLotGroups(test.testId)));
+async function loadMachineGroups(testIds: string[]) {
+  const lists = await window.qcApi.listIqcReportLotGroupsBatch(testIds);
   const groups = new Map<string, MachineGroup>();
   const defaults = new Map<string, IqcReportLotGroup>();
   for (const [index, options] of lists.entries()) {
-    const { testId } = tests[index];
+    const testId = testIds[index];
     const preferred = defaultIqcLotGroup(options);
     if (preferred) defaults.set(testId, preferred);
     for (const option of options) {
@@ -38,10 +38,12 @@ async function loadMachineGroups(tests: TestSummary[]) {
 }
 
 export function useIqcLotGroup(machineId: string, testId: string, scopeKey: string, tests: TestSummary[]) {
-  const machineTests = !testId && scopeKey ? tests : undefined;
+  // Danh mục có thể nạp lại nhiều lần khi mở trang. Chỉ đổi yêu cầu khi mã
+  // hoặc thứ tự xét nghiệm thay đổi, hoặc khi có thông báo dữ liệu lô mới.
+  const machineTests = !testId && scopeKey && tests.length ? JSON.stringify(tests.map(t => t.testId)) : undefined;
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{
-    testId: string; machineTests?: TestSummary[]; revision: number;
+    testId: string; machineTests?: string; revision: number;
     options: IqcReportLotGroup[]; batch?: Awaited<ReturnType<typeof loadMachineGroups>>; error: boolean;
   }>();
   const retry = () => setRevision(value => value + 1);
@@ -53,7 +55,7 @@ export function useIqcLotGroup(machineId: string, testId: string, scopeKey: stri
       const source = { testId, machineTests, revision };
       try {
         const options = testId ? await window.qcApi.listIqcReportLotGroups(testId) : [];
-        const batch = machineTests ? await loadMachineGroups(machineTests) : undefined;
+        const batch = machineTests ? await loadMachineGroups(JSON.parse(machineTests)) : undefined;
         if (live) setResult({ ...source, options, batch, error: false });
       } catch {
         if (live) setResult({ ...source, options: [], error: true });

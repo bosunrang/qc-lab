@@ -1487,6 +1487,7 @@ export interface QcApi {
   lockPeriod(input: { data: { ym: string; note?: string; acknowledge?: boolean; reviewKey?: string } }): Promise<IpcResult<PeriodLockRow>>;
   unlockPeriod(input: { data: { ym: string; note: string } }): Promise<IpcResult<{ ym: string }>>;
   listIqcReportLotGroups(testId: string): Promise<IqcReportLotGroup[]>;
+  listIqcReportLotGroupsBatch(testIds: string[]): Promise<IqcReportLotGroup[][]>;
   queryIqcReport(input: { testId: string; from: string; to: string; withNce: boolean; lotGroupId?: string }): Promise<{ points: ReportPointRow[]; nce: ReportNceRow[] | null }>;
   queryReport(input: { testId: string; from?: string; to?: string }): Promise<ReportPointRow[]>;
   /** Excel thật qua `exceljs` (main process), trả base64 để

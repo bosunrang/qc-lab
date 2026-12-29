@@ -179,6 +179,7 @@ const api = {
   lockPeriod: (input: unknown) => ipcRenderer.invoke('report:lockPeriod', input),
   unlockPeriod: (input: unknown) => ipcRenderer.invoke('report:unlockPeriod', input),
   listIqcReportLotGroups: (testId: string) => ipcRenderer.invoke('report:listIqcReportLotGroups', testId),
+  listIqcReportLotGroupsBatch: (testIds: string[]) => ipcRenderer.invoke('report:listIqcReportLotGroupsBatch', testIds),
   queryIqcReport: (input: unknown) => ipcRenderer.invoke('report:queryIqcReport', input),
   queryReport: (input: unknown) => ipcRenderer.invoke('report:queryReport', input),
   exportTableXlsx: (input: unknown) => ipcRenderer.invoke('export:tableXlsx', input),

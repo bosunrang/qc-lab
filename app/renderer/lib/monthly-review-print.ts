@@ -7,16 +7,16 @@ import { DOCUMENT_CSS, documentHeader, escapeHtml, signatureBlock } from './prin
 import {
   conclusionTitle, dateTimeText, fixed, reviewSubtitle, nceStatusText, totalsText, type MonthlyReviewDocument,
   MISSING_REVIEW_IDENTITY, MISSING_MACHINE_DETAILS, NO_REVIEW_CONCLUSION, NO_REVIEW_NCE, NO_REVIEW_RESULTS,
-  pendingRunDetails, REVIEW_HEADERS, REVIEW_NOTE, REVIEW_TITLE,
+  pendingRunDetails, reviewDetail, REVIEW_HEADERS, REVIEW_NOTE, REVIEW_TITLE, REVIEW_REJECTED_INDEX, REVIEW_VOIDED_INDEX,
 } from './monthly-review-document';
 
 /** Một dòng số liệu chi tiết trên bản in. */
 export function reviewRowCells(row: QcMonthlyReviewRow): string[] {
-  const d = row.decimal_places;
+  const { prefix, values } = reviewDetail(row);
   return [
-    row.instrument_name, row.unit ? `${row.test_name} (${row.unit})` : row.test_name, `M${row.level}`, (row.lot || '—') + (row.target_changed ? ' · Đã đổi đích' : ''), String(row.n), String(row.accepted), String(row.rejected),
-    fixed(row.mean, d), fixed(row.sd, d + 1), fixed(row.cv, 2), `${fixed(row.target_mean, d)}${row.target_changed ? ' *' : ''}`, fixed(row.target_cv, 2),
-    fixed(row.shift_sd, 2), fixed(row.bias_pct, 2), row.voided ? `${row.voided}${row.voided_rejected ? ` (${row.voided_rejected} lần chạy loại)` : ''}` : '0',
+    ...prefix.map(String),
+    ...values.map(({ value, digits, changed }) => fixed(value, digits) + (changed ? ' *' : '')),
+    String(row.rejected), row.voided_rejected ? `${row.voided} (${row.voided_rejected} lần chạy loại)` : String(row.voided),
   ];
 }
 
@@ -32,9 +32,11 @@ function reviewPrintBody(rows: QcMonthlyReviewRow[]): string {
           if (testIndex === 0) html.push(`<td rowspan="${machine.rowCount}">${escapeHtml(cells[0])}</td>`);
           html.push(`<td rowspan="${test.levels.length}">${escapeHtml(cells[1])}</td>`);
         }
-        for (let i = 2; i < cells.length; i++) {
-          const attention = (i === 6 && row.rejected > 0) || (i === 14 && row.voided > 0);
-          html.push(`<td${attention ? ' class="attention"' : ''}>${escapeHtml(cells[i])}</td>`);
+        html.push(`<td>${escapeHtml(cells[2])}</td><td class="lot">${escapeHtml(cells[3])}</td>`);
+        for (let i = 4; i < cells.length; i++) {
+          const status = i === REVIEW_REJECTED_INDEX && row.rejected > 0 ? 'rejected'
+            : i === REVIEW_VOIDED_INDEX && row.voided > 0 ? 'voided' : '';
+          html.push(`<td${status ? ` class="${status}"` : ''}>${escapeHtml(cells[i])}</td>`);
         }
         html.push('</tr>');
       }
@@ -60,7 +62,10 @@ export function buildMonthlyReviewPrintHtml({ identity, data: review, signature 
     p{margin:4px 0}p.meta{color:var(--report-muted-text);}
     table{width:100%;border-collapse:collapse;} table:has(.review-group){font-size:var(--report-size-dense)} th,td{border:1px solid var(--report-table-border);padding:3px 5px;text-align:center;vertical-align:middle;overflow-wrap:anywhere;}
     th{background:var(--report-table-head);print-color-adjust:exact;-webkit-print-color-adjust:exact;} thead{display:table-header-group} tr{break-inside:avoid}
-    td.attention{background:var(--report-warn-surface);color:var(--report-warn-text);print-color-adjust:exact}
+    td.rejected{background:var(--report-rej-surface);color:var(--report-rej-text);print-color-adjust:exact}
+    td.voided{background:var(--report-warn-surface);color:var(--report-warn-text);print-color-adjust:exact}
+    table:has(.review-group) th,.review-group td{overflow-wrap:break-word}
+    .review-group td[rowspan],.review-group td.lot{overflow-wrap:anywhere}
     .review-group{break-inside:avoid;}
     ${DOCUMENT_CSS}
   </style></head><body>

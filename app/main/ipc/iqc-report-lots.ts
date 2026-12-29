@@ -14,17 +14,21 @@ const pointKey = (p: Pick<ReportPointRow, 'level' | 'lot'>) => lotKey(p.level, p
 export function iqcLotScopes(db: Db, testId: string) {
   const current = new Set(listOperationalLevels(db, testId).map(level => level.qc_lot_id));
   const parallel = new Set(parallelLotTargets(db, testId).map(({ row }) => row.lot_id));
-  const lots = db.prepare(`WITH used AS (
+  // Tách danh sách mức/lô đúng một lần, tránh quét lại điểm cho từng lô trong kho.
+  const lots = db.prepare(`WITH seen AS MATERIALIZED (
+      SELECT level,lot FROM qc_points WHERE test_id=? AND voided=0
+      UNION SELECT level,lot FROM qc_points INDEXED BY idx_qc_points_voided WHERE test_id=? AND voided=1
+    ), used AS (
       SELECT qc_lot_id AS id FROM test_levels WHERE test_id=?
       UNION SELECT json_extract(h.value,'$.qcLotId') FROM test_levels t
         JOIN json_each(CASE WHEN json_valid(t.mean_sd_history_json) THEN t.mean_sd_history_json END) h
         WHERE t.test_id=? AND h.type='object'
-      UNION SELECT l.id FROM (SELECT DISTINCT level,lot FROM qc_points WHERE test_id=?) p
+      UNION SELECT l.id FROM seen p
         JOIN qc_lots l ON l.level=p.level AND l.lot_no=p.lot
     )
     SELECT id,level,lot_no,group_id FROM qc_lots
     WHERE id IN (SELECT id FROM used) OR id IN (SELECT value FROM json_each(?))
-    ORDER BY level,lot_no`).all(testId, testId, testId, JSON.stringify([...parallel])) as Lot[];
+    ORDER BY level,lot_no`).all(testId, testId, testId, testId, JSON.stringify([...parallel])) as Lot[];
   const groups = db.prepare('SELECT id,name,active,status,archived_lot_ids_json FROM lot_groups ORDER BY rowid DESC').all() as
     { id: string; name: string; active: number; status: string; archived_lot_ids_json: string }[];
   const scopes: { option: IqcReportLotGroup; keys: Set<string>; members: Lot[] }[] = [];

@@ -1,5 +1,5 @@
-// Nội dung và phạm vi dùng chung cho bản in PDF và tệp Excel của biên bản tháng.
-import type { QcMonthlyReviewData, QcMonthlyReviewSignedCopy } from '../../shared/qc-api';
+// Số liệu và nội dung dùng chung cho bảng chi tiết, PDF và Excel của biên bản tháng.
+import type { QcMonthlyReviewData, QcMonthlyReviewRow, QcMonthlyReviewSignedCopy } from '../../shared/qc-api';
 import { isReviewNceOpen, reviewPointTotals } from '../../main/domain/monthly-review';
 import { NCE_STATUS_LABEL } from '../../main/domain/nce/labels';
 import type { PrintIdentity } from './print-document';
@@ -14,9 +14,35 @@ export function dateTimeText(iso: string): string {
 
 export const nceStatusText = (status: string) => (NCE_STATUS_LABEL as Record<string, string>)[status] || status;
 
-export const REVIEW_HEADERS = ['Máy', 'Xét nghiệm', 'Mức', 'Lô', 'n', 'Dùng TK', 'Bị loại', 'Mean', 'SD', 'CV%', 'Mean đích', 'CV đích %', 'Dịch (SD)', 'Bias %', 'Huỷ'];
+export const REVIEW_METRICS = [
+  ['mean', 'Mean'], ['target_mean', 'Mean đích'], ['sd', 'SD'], ['cv', 'CV %'],
+  ['target_cv', 'CV đích %'], ['shift_sd', 'Dịch (SD)'], ['bias_pct', 'Bias %'],
+] as const;
+export const REVIEW_SHIFT_FORMULA = 'Dịch (SD) = (Mean − Mean đích) / SD đích.';
+
+export function reviewMetrics(row: QcMonthlyReviewRow) {
+  return REVIEW_METRICS.map(([key, label]) => ({
+    key, label, value: row[key],
+    digits: key === 'sd' ? row.decimal_places + 1 : key === 'mean' || key === 'target_mean' ? row.decimal_places : 2,
+    changed: key === 'target_mean' && row.target_changed,
+  }));
+}
+
+const leadingHeaders = ['Máy', 'Xét nghiệm', 'Mức', 'Lô', 'Điểm QC', 'Điểm TK'];
+export const REVIEW_HEADERS = [...leadingHeaders, ...REVIEW_METRICS.map(([, label]) => label), 'Bị loại', 'Huỷ'];
+export const REVIEW_REJECTED_INDEX = leadingHeaders.length + REVIEW_METRICS.length;
+export const REVIEW_VOIDED_INDEX = REVIEW_REJECTED_INDEX + 1;
+
+export function reviewDetail(row: QcMonthlyReviewRow) {
+  const prefix = [
+    row.instrument_name, row.unit ? `${row.test_name} (${row.unit})` : row.test_name,
+    `M${row.level}`, (row.lot || '—') + (row.target_changed ? ' · Đã đổi đích' : ''), row.n, row.accepted,
+  ];
+  return { prefix, values: reviewMetrics(row) };
+}
+
 export const REVIEW_TITLE = 'Biên bản xem xét dữ liệu nội kiểm';
-export const REVIEW_NOTE = 'Mean, SD, CV tính trên kết quả dùng thống kê (không thuộc lần chạy bị loại). Dịch (SD) = (Mean − Mean đích) / SD đích. * Đã đổi đích trong tháng. Dịch và Bias so với đích cuối của nhóm.';
+export const REVIEW_NOTE = `Điểm QC không gồm điểm đã huỷ. Điểm TK là số điểm dùng để tính Mean, SD và CV. ${REVIEW_SHIFT_FORMULA} * Đã đổi đích trong tháng. Dịch và Bias so với đích cuối của nhóm.`;
 export const NO_REVIEW_NCE = 'Không có hồ sơ NCE nào có lần chạy trong tháng.';
 export const NO_REVIEW_RESULTS = 'Không có kết quả QC trong tháng.';
 export const NO_REVIEW_CONCLUSION = 'Chưa có kết luận xem xét.';

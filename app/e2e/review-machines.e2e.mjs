@@ -54,6 +54,7 @@ test('Biên bản QC nhiều máy: thu mở từng xét nghiệm theo máy và k
     }, today);
     await resizeAndWaitForLayout(page, 1617, 1220);
     await openPage(page, 'Báo cáo & Biểu mẫu');
+    await page.getByRole('button', { name: 'Xem số liệu', exact: true }).click();
     const wrap = page.locator('.monthly-review-table-wrap');
     const panel = page.locator('.panel').filter({ has: wrap });
     const button = name => page.getByRole('button', { name, exact: true });
@@ -134,6 +135,15 @@ test('Biên bản QC nhiều máy: thu mở từng xét nghiệm theo máy và k
       await drawer.waitFor();
       await drawer.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
       assert.ok(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right === innerWidth));
+      assert.ok(await drawer.locator('.monthly-review-levels').evaluate(table =>
+        table.closest('.modal-b').scrollWidth <= table.closest('.modal-b').clientWidth + 1 &&
+        [...table.tBodies[0].rows].every(row => row.cells.length === 11 &&
+          [...row.cells].every(cell => cell.scrollWidth <= cell.clientWidth + 1) &&
+          [...row.querySelectorAll('td.num')].every(cell => {
+            const value = document.createRange();
+            value.selectNodeContents(cell.firstElementChild ?? cell);
+            return value.getClientRects().length === 1;
+          }))));
       assert.equal(await drawer.locator('.monthly-review-levels tbody tr').count(), 3);
       await page.screenshot({ path: path.join(userDataDir, 'chi-tiet-' + width + '.png') });
       await closeDrawer();

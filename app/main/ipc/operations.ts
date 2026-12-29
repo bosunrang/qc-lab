@@ -143,7 +143,7 @@ const DATA_API_NAMES = [
   'listPreviousEntryLotSeries', 'listTestSummaries', 'analyzeLevel', 'listRuleSettings', 'listArchivedBlocks', 'getWestgardLotScope',
   'listArchivedGroupTests', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listSigmaPeriods', 'listSigmaCohorts', 'getSigmaEqaBias', 'listNce', 'listNceQueue', 'getNce', 'listNceUsers', 'getNceConfig',
   'listReagentComparisons', 'listReagentOperators', 'listEqaRounds', 'listEqaSchedule', 'listEqaPrograms', 'listEqaAssignees', 'getEqaRound', 'getEqaReport', 'getEqaSeries', 'getEqaWorkload', 'getEqaInstrumentGrid', 'listEqaAttention', 'listEqaCorrective', 'getEqaCorrectiveEvidence', 'getLabProfile', 'getLoginBrand', 'getStorageInfo', 'getReportTemplateSettings', 'getWestgardPrintForm', 'getReagentPrintForm',
-  'getFirebaseSettings', 'listPeriodLocks', 'listIqcReportLotGroups', 'queryIqcReport', 'queryReport', 'getQcMonthlyReview', 'backupStatus', 'getLisSettings', 'getSessionLock', 'touchSession',
+  'getFirebaseSettings', 'listPeriodLocks', 'listIqcReportLotGroups', 'listIqcReportLotGroupsBatch', 'queryIqcReport', 'queryReport', 'getQcMonthlyReview', 'backupStatus', 'getLisSettings', 'getSessionLock', 'touchSession',
 ] as const satisfies readonly DataApiName[];
 // Trình biên dịch báo tên còn thiếu nếu `QcApi` có thêm hàm trả thẳng dữ liệu
 // mà danh sách trên chưa ghi.
@@ -367,6 +367,7 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     unlockPeriod: { channel: 'report:unlockPeriod', lan: false, run: (ctx, input) => report.unlockPeriod(input, ctx.actor()) },
     // Máy trạm cần danh sách nhóm lô của xét nghiệm để lọc cùng báo cáo nội kiểm.
     listIqcReportLotGroups: { channel: 'report:listIqcReportLotGroups', lan: true, run: (_ctx, testId) => report.listIqcReportLotGroups(testId) },
+    listIqcReportLotGroupsBatch: { channel: 'report:listIqcReportLotGroupsBatch', lan: true, run: (_ctx, testIds) => report.listIqcReportLotGroupsBatch(testIds) },
     queryIqcReport: { channel: 'report:queryIqcReport', lan: true, run: (_ctx, input) => report.queryIqcReport(input) },
     queryReport: { channel: 'report:queryReport', lan: true, run: (_ctx, input) => report.queryReport(input) },
 

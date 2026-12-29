@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 import { downloadReportExcel } from './report-excel-helper.mjs';
-import { ADMIN, bootstrapAndLogin, launchApp, openPage, resizeAndWaitForLayout, seedOperationalTest, todayIn } from './helpers.mjs';
+import { ADMIN, bootstrapAndLogin, countIpcCalls, launchApp, openPage, resizeAndWaitForLayout, seedOperationalTest, todayIn } from './helpers.mjs';
 
 function exportDailyExcel(app, page, file) {
   return downloadReportExcel(app, page.getByRole('button', { name: 'Xuất Excel', exact: true }), file);
@@ -26,6 +26,7 @@ test('Excel chỉ xuất các xét nghiệm trên máy đã chọn, kể cả kh
         must(await api.saveTest({ data: { name, instrumentId: machine.id, unit: 'mmol/L' } }));
       }
     }, seed);
+    const calls = await countIpcCalls(app, ['report:listIqcReportLotGroupsBatch', 'report:listIqcReportLotGroups', 'report:getMonthlyReview']);
     await openPage(page, 'Báo cáo & Biểu mẫu');
     const input = page.locator('#rTest');
     const pdf = page.getByRole('button', { name: 'In PDF', exact: true });
@@ -37,6 +38,7 @@ test('Excel chỉ xuất các xét nghiệm trên máy đã chọn, kể cả kh
     await notice.getByRole('button', { name: 'Đã hiểu', exact: true }).click();
     await notice.waitFor({ state: 'hidden' });
     const all = await exportDailyExcel(app, page, path.join(userDataDir, 'tat-ca.xlsx'));
+    assert.deepEqual(await calls.read(), { 'report:listIqcReportLotGroupsBatch': 1, 'report:listIqcReportLotGroups': 0, 'report:getMonthlyReview': 0 });
     assert.match(all.name, /^Báo cáo nội kiểm - Tất cả xét nghiệm - /);
     assert.deepEqual(all.workbook.worksheets.map(sheet => sheet.name), ['Glucose E2E']);
     const active = all.workbook.getWorksheet('Glucose E2E');
@@ -197,6 +199,7 @@ test('Báo cáo: chọn kỳ, giữ nháp, lọc ngày, xuất Excel và khoá m
       await page.locator(id).fill(text);
       await page.locator(id).blur();
     };
+    await page.getByRole('button', { name: 'Xem số liệu', exact: true }).click();
     await page.locator('.monthly-review-followup summary').click();
     const pending = page.locator('.monthly-review-pending');
     assert.match(await pending.locator('h3').innerText(), /chưa có hồ sơ NCE/);
@@ -297,7 +300,7 @@ test('Báo cáo: chọn kỳ, giữ nháp, lọc ngày, xuất Excel và khoá m
     assert.ok(printed.result.ok);
     assert.match(printed.html, /Bản chưa ký/);
     assert.match(printed.html, /3 kết quả/);
-    assert.match(printed.html, /class="attention"/);
+    assert.match(printed.html, /<td class="rejected">1<\/td>/);
     assert.doesNotMatch(printed.html, /NHAP-THANG|Nháp giữ nguyên/);
     const authenticate = async () => {
       await page.fill('#reauth-password', ADMIN.password);

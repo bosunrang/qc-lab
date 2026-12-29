@@ -27,6 +27,7 @@ test('BC05 · Xuất đúng máy chỉ có hồ sơ NCE trước và sau khi ký
     return ids;
   }, today);
   await openPage(page, 'Báo cáo & Biểu mẫu');
+  await page.getByRole('button', { name: 'Xem số liệu', exact: true }).click();
   const machines = page.locator('#review-machine');
   const panel = page.locator('.panel').filter({ has: machines });
   await machines.selectOption({ label: 'AU2' });

@@ -153,10 +153,10 @@ export const roles = [
     { 'background-color': '--drawer-header-bg' }),
   role([
     '.settings-profile-grid > .panel > h2.panel-title:first-child', '.entry-tree-head', '.lj-toolbar',
-    '.wg-lj-heading', '.report-template-summary', '.monthly-review-followup>summary', '.analysis-guide>summary',
+    '.wg-lj-heading', '.report-template-summary', '.analysis-guide>summary',
     '.assay-card-head', '.assay-advanced summary', '.rc-stat-section h4', '.rc-chart-box h3', '.sg-chart-box>h3', '.lj-mini-h',
   ], { 'background-color': '--surface-section-header' }),
-  role(['.nce-workbar', '.nce-list-tools', '.nce-queue-tools'], { 'background-color': '--surface' }),
+  role(['.nce-workbar', '.nce-list-tools', '.nce-queue-tools', '.monthly-review-followup>summary'], { 'background-color': '--surface' }),
   role(['.qc-sheet-heading', '.rcfg-toolbar', '.sg-data-head', '.audit-log-head',
     '.qc-table-card h4', '.history-detail-heading', '.history-points-toolbar',
     '.lot-panel-head', '.target-selector', '.target-level-toolbar',

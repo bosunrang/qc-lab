@@ -592,8 +592,11 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   Mỗi máy có một bảng, mỗi xét nghiệm một hàng tổng hợp số điểm. Nút Chi tiết
   sau cột Huỷ mở bảng trượt từ phải, kèm tên xét nghiệm, máy, tháng và các
   mức/lô. Danh sách giữ nguyên vị trí, không tự mở xét nghiệm ở bất kỳ bộ lọc nào.
-  Mean, SD, CV, giá trị đích, dịch và Bias giữ riêng theo mức/lô. Nhấn vàng
-  số điểm bị loại hoặc huỷ lớn hơn 0. Thống kê từng máy nằm ở đầu bảng của máy đó.
+  Mean, SD, CV, giá trị đích, dịch và Bias giữ riêng theo mức/lô. Khi số điểm
+  lớn hơn 0, dùng màu đỏ cho điểm bị loại và màu vàng cho điểm huỷ.
+  Thống kê từng máy nằm ở đầu bảng của máy đó. PDF và Excel giữ các cột
+  Máy, Xét nghiệm, Mức, Lô, sau đó là Điểm QC, Điểm TK, Mean, Mean đích,
+  SD, CV %, CV đích %, Dịch (SD), Bias %, Bị loại và Huỷ theo cùng quy ước màu.
   Hồ sơ NCE và việc còn tồn nằm trong mục thu/mở dưới bảng, có nhãn nhắc
   rà soát khi còn việc. Mỗi lần chạy bị loại chưa có hồ sơ được hiển thị
   riêng theo ngày, xét nghiệm, máy và mã lần chạy, trước danh sách hồ sơ đã lập.

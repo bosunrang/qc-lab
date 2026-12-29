@@ -4,28 +4,30 @@ import { REPORT_STATUS_COLOR } from '../../main/domain/report-palette';
 import { groupReviewRows } from './monthly-review-groups';
 import {
   conclusionTitle, dateTimeText, reviewSubtitle, nceStatusText, totalsText, MISSING_REVIEW_IDENTITY, MISSING_MACHINE_DETAILS,
-  pendingRunDetails, REVIEW_HEADERS, REVIEW_NOTE, REVIEW_TITLE, type MonthlyReviewDocument,
+  pendingRunDetails, reviewDetail, REVIEW_HEADERS, REVIEW_NOTE, REVIEW_TITLE, type MonthlyReviewDocument,
+  REVIEW_REJECTED_INDEX, REVIEW_VOIDED_INDEX,
   NO_REVIEW_CONCLUSION, NO_REVIEW_NCE, NO_REVIEW_RESULTS,
 } from './monthly-review-document';
 import { createReportSheet, reportCellColor } from './report-sheet';
 
 const decimal = (digits: number) => digits ? '0.' + '0'.repeat(digits) : '0';
 const numeric = (value: number | null) => value != null && Number.isFinite(value) ? value : '—';
+const countColumns = [
+  { key: 'rejected', index: REVIEW_REJECTED_INDEX, tone: 'rej' },
+  { key: 'voided', index: REVIEW_VOIDED_INDEX, tone: 'warn' },
+] as const;
 
 // Lưu giá trị số gốc, dùng định dạng ô để thể hiện độ chính xác và chú thích.
 function detailRow(row: QcMonthlyReviewRow) {
-  const mean = decimal(row.decimal_places);
+  const { prefix, values } = reviewDetail(row);
+  const formats: Record<number, string> = {};
+  values.forEach(({ digits, changed }, i) => {
+    formats[prefix.length + i + 1] = decimal(digits) + (changed ? '" *"' : '');
+  });
+  formats[REVIEW_VOIDED_INDEX + 1] = row.voided_rejected ? `0" (${row.voided_rejected})"` : '0';
   return {
-    values: [
-      row.instrument_name, row.unit ? `${row.test_name} (${row.unit})` : row.test_name, `M${row.level}`, (row.lot || '—') + (row.target_changed ? ' · Đã đổi đích' : ''), row.n, row.accepted, row.rejected,
-      numeric(row.mean), numeric(row.sd), numeric(row.cv), numeric(row.target_mean), numeric(row.target_cv),
-      numeric(row.shift_sd), numeric(row.bias_pct), row.voided,
-    ],
-    formats: {
-      8: mean, 9: decimal(row.decimal_places + 1), 10: '0.00', 11: row.target_changed ? mean + '" *"' : mean,
-      12: '0.00', 13: '0.00', 14: '0.00',
-      15: row.voided_rejected ? `0" (${row.voided_rejected})"` : '0',
-    },
+    values: [...prefix, ...values.map(({ value }) => numeric(value)), row.rejected, row.voided],
+    formats,
   };
 }
 
@@ -34,7 +36,7 @@ export async function buildMonthlyReviewWorkbook({ data, identity, signature }: 
   const book = new ExcelJS.Workbook();
   book.creator = 'QC Lab';
   const { sheet, header, table, note, emptySection, finish } = createReportSheet(book, 'Biên bản QC tháng', {
-    widths: [18, 29, 7, 16, 9, 12, 9, 11, 11, 10, 12, 11, 11, 10, 13],
+    widths: [18, 29, 7, 16, 10, 10, 11, 12, 11, 10, 11, 11, 10, 9, 13],
     labEnd: 6, controlStart: 11, signatureStarts: [1, 5, 11], dense: true,
   });
   header(identity, REVIEW_TITLE, reviewSubtitle(data, !!signature),
@@ -47,10 +49,7 @@ export async function buildMonthlyReviewWorkbook({ data, identity, signature }: 
     for (const line of pendingRunDetails(data)) note(line);
   }
   const title = 'Số liệu theo xét nghiệm, mức và lô';
-  const headers = [...REVIEW_HEADERS];
-  headers[4] = 'Số điểm QC';
-  headers[5] = 'Dùng thống kê';
-  const headerRow = table(title, headers, data.rows.map(detailRow), 34);
+  const headerRow = table(title, REVIEW_HEADERS, data.rows.map(detailRow), 34);
   if (headerRow) {
     let first = headerRow + 1;
     for (const machine of groupReviewRows(data.rows)) {
@@ -58,11 +57,11 @@ export async function buildMonthlyReviewWorkbook({ data, identity, signature }: 
       for (const test of machine.tests) {
         if (test.levels.length > 1) sheet.mergeCells(first, 2, first + test.levels.length - 1, 2);
         for (const row of test.levels) {
-          for (const column of [7, 15]) {
-            if (!(column === 7 ? row.rejected : row.voided)) continue;
-            const cell = sheet.getCell(first, column);
-            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: reportCellColor(REPORT_STATUS_COLOR['warn-surface']) };
-            cell.font = { ...cell.font, color: reportCellColor(REPORT_STATUS_COLOR['warn-text']) };
+          for (const { key, index, tone } of countColumns) {
+            if (!row[key]) continue;
+            const cell = sheet.getCell(first, index + 1);
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: reportCellColor(REPORT_STATUS_COLOR[`${tone}-surface`]) };
+            cell.font = { ...cell.font, color: reportCellColor(REPORT_STATUS_COLOR[`${tone}-text`]) };
           }
           first++;
         }

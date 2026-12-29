@@ -217,7 +217,7 @@
 .monthly-review-fold>summary>span:first-child{margin-right:auto;}
 .monthly-review-fold>summary:hover{color:var(--accent-text);}
 .monthly-review-followup-meta,.monthly-review-status{margin:0;color:var(--text-tertiary);font-size:var(--text-sm);font-weight:var(--weight-normal);}
-.monthly-review-followup>summary{background:var(--surface-section-header);}
+.monthly-review-followup>summary{background:var(--surface);}
 .monthly-review-followup[open]>summary{border-bottom:1px solid var(--surface-divider);}
 .monthly-review-followup-body{padding:0 var(--space-1) var(--space-3);}
 .monthly-review-pending:not(:last-child){padding-bottom:var(--space-2);border-bottom:1px solid var(--surface-divider);}
@@ -225,7 +225,7 @@
   display:flex;align-items:center;gap:var(--space-2);margin:var(--space-3) 0 var(--space-1);
   font-size:var(--title-sub);font-weight:var(--title-sub-weight);color:var(--text-primary);
 }
-.monthly-review-followup-title .monthly-review-attention{text-align:center;font-size:var(--text-sm);}
+.monthly-review-followup-title .monthly-review-attention{font-size:var(--text-sm);}
 .monthly-review-nce-list,.monthly-review-run-list{margin:0;padding:0;list-style:none;}
 .monthly-review-run-list>li,.monthly-review-nce-list>li{
   display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,2fr) minmax(0,1fr) minmax(180px,1.5fr);
@@ -247,11 +247,10 @@
 .monthly-review-machine-heading strong{font-size:var(--text-base);font-weight:var(--weight-semibold);color:var(--text-primary);}
 .monthly-review-machine-heading svg{color:var(--accent-text);}
 .monthly-review-points{margin-left:auto;}
-.monthly-review-rejected{margin-left:var(--space-1);color:var(--warning-text);font-weight:var(--weight-semibold);}
-.monthly-review-table,.monthly-review-levels{width:100%;table-layout:fixed;}
-.monthly-review-table{border:none;border-radius:0;}
+.monthly-review-rejected{margin-left:var(--space-1);color:var(--danger-text);font-weight:var(--weight-semibold);}
+.monthly-review-table{width:100%;table-layout:fixed;border:none;border-radius:0;}
 :is(.monthly-review-table,.monthly-review-levels) :is(th,td.num){text-align:center;}
-:is(.monthly-review-table,.monthly-review-levels) :is(th,td){overflow-wrap:anywhere;}
+.monthly-review-table :is(th,td),.monthly-review-levels td:first-child{overflow-wrap:anywhere;}
 .monthly-review-table>thead th:first-child{width:36%;text-align:left;}
 .monthly-review-table>thead th:nth-child(2){width:15%;}
 .monthly-review-table>thead th:nth-child(3){width:18%;}
@@ -260,17 +259,18 @@
 .monthly-review-summary.is-selected>td{color:var(--accent-text);}
 .monthly-review-summary .row-action{margin:auto;}
 .monthly-review-attention{
-  display:inline-block;min-width:var(--space-6);padding:var(--space-0-5) var(--space-1);
+  display:inline-block;min-width:var(--space-6);padding:var(--space-0-5) var(--space-1);text-align:center;
   border-radius:var(--radius-sm);color:var(--warning-text);background:var(--warning-surface);
 }
+.monthly-review-attention[data-kind="rejected"]{color:var(--danger-text);background:var(--danger-surface);}
 .monthly-review-detail{container:qc-review-detail / inline-size;}
 .monthly-review-detail-summary{
   display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2) var(--space-4);
   margin-bottom:var(--space-3);color:var(--text-secondary);font-size:var(--text-base);
 }
-.monthly-review-levels th:first-child{width:28%;text-align:left;}
-.monthly-review-levels th:nth-child(2){width:15%;}
-.monthly-review-levels th:nth-child(5){width:12%;}
+.monthly-review-levels{width:100%;table-layout:auto;}
+.monthly-review-levels th:first-child{width:12%;text-align:left;}
+.monthly-review-levels :is(th,td.num){overflow-wrap:break-word;}
 .monthly-review-levels strong{margin-right:var(--space-1);color:var(--text-primary);}
 @container qc-review (max-width:720px){
   .monthly-review-table>thead th:first-child{width:29%;}
@@ -279,15 +279,19 @@
   .monthly-review-table>thead th:nth-child(4){width:74px;}
   .monthly-review-table>thead th:last-child{width:76px;}
 }
-@container qc-review-detail (max-width:700px){
+@container qc-review-detail (max-width:949px){
+  .monthly-review-levels{table-layout:fixed;}
   .monthly-review-levels thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);}
   .monthly-review-levels :is(tbody,tr,td){display:block;}
-  .monthly-review-levels tbody tr{display:grid;min-height:max-content;grid-template-columns:repeat(3,minmax(0,1fr));}
+  .monthly-review-levels tbody tr{display:grid;min-height:max-content;grid-template-columns:repeat(5,minmax(0,1fr));}
   .monthly-review-levels tbody tr+tr>td:first-child{border-top:1px solid var(--surface-divider);}
   .monthly-review-levels td{border:0;}
   .monthly-review-levels td:first-child{grid-column:1/-1;}
   .monthly-review-levels td:first-child .hint{display:inline;margin-left:var(--space-2);}
   .monthly-review-levels td[data-label]::before{display:block;content:attr(data-label);color:var(--text-tertiary);font-weight:var(--weight-normal);}
+}
+@container qc-review-detail (max-width:639px){
+  .monthly-review-levels tbody tr{grid-template-columns:repeat(2,minmax(0,1fr));}
 }
 .monthly-review-sign{border-top:1px solid var(--surface-divider);}
 .monthly-review-sign[open]{display:grid;gap:var(--space-3);}
