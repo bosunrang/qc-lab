@@ -55,10 +55,18 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   của bảng hoặc khoảng ngày của biểu đồ. Main đánh giá trên toàn bộ chuỗi
   và các mức liên quan trước khi lọc điểm gửi về, đồng thời tính thống kê
   tích luỹ từ đầu lô tới ngày kết thúc khoảng biểu đồ.
+  Các bảng điểm ghép hàng theo ngày và mã lần chạy của các mức, lô đang xem.
+  Dùng chung thanh phân trang, 10 lần chạy mỗi trang, mặc định mở trang mới nhất.
+  Mức chưa nhập hiển thị “—”, điểm đã huỷ hiện “Đã huỷ” trừ khi đã nhập lại
+  cùng mức, lô và lần chạy. Chuyển trang không đổi biểu đồ hay thống kê tích luỹ.
 - Lần đầu mở Nhập QC từ menu sau khi đăng nhập, danh mục thu gọn tất cả máy.
   Bảng nhập và biểu đồ chỉ hiện khi chọn xét nghiệm. Quay lại từ menu trong
-  cùng phiên giữ lựa chọn và các nhánh đã mở. Liên kết từ Tổng quan mở đúng
-  máy, nhóm lô và xét nghiệm đích.
+  cùng phiên giữ lựa chọn và các nhánh đã mở. Lựa chọn tại Nhập QC độc lập
+  với Westgard, Six Sigma và báo cáo ngày. Liên kết từ Tổng quan mở đúng máy,
+  nhóm lô và xét nghiệm đích.
+- Khi chọn xét nghiệm ở bảng nhập hoặc bấm “Tới hôm nay”, cuộn trong bảng
+  để thấy hàng hôm nay cùng tên xét nghiệm, số lô và tiêu đề cột. Khi đang
+  xem biểu đồ hoặc phần bên dưới, đổi xét nghiệm giữ vị trí của phần đang xem.
 - Máy ngừng hoạt động vẫn hiện trong danh mục để xem điểm QC và biểu đồ.
   Bảng ẩn ô nhập và nút thêm lần chạy. Khi lưu, ứng dụng kiểm tra trạng thái
   máy của xét nghiệm, chặn cả nhập lùi ngày, lô song song và kết quả từ LIS
@@ -109,8 +117,12 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   cùng đích, cùng giai đoạn, ngắt khi gặp lần chạy bị loại hoặc thiếu Z.
   Tín hiệu, thiếu đích hoặc chuỗi quá ngắn cần xác nhận rà soát theo SOP.
   Bước này giữ nguyên kết luận Westgard và tập điểm tính Mean/SD.
-- Bảng so sánh hiển thị mỗi giá trị Mean và SD trên một dòng, đơn vị ở
-  mép phải tiêu đề. Khi Mean lệch hơn 1 SD hoặc SD
+- Thiết lập và hoàn dải QC dùng khung trượt bên phải, rộng tối đa 800px.
+  Tiêu đề và thanh thao tác cố định, phần nội dung cuộn độc lập.
+  Bảng so sánh hiển thị mỗi giá trị Mean và SD trên một dòng. Đơn vị đi
+  cùng tên xét nghiệm, mức và lô. Chọn dải đề xuất hoặc chỉnh thủ công
+  ngay cạnh tiêu đề bảng. Mở chi tiết thống kê và quay lại trong cùng
+  khung vẫn giữ các giá trị đang nhập. Khi Mean lệch hơn 1 SD hoặc SD
   lớn hơn 1,5 lần mốc đối chiếu, yêu cầu giải trình riêng từ 10 ký tự.
   Đây là ngưỡng nội bộ, đối chiếu cả đề xuất và giá trị chỉnh tay với dải
   hiện hành, đồng thời so chỉnh tay với đề xuất. Main kiểm tra lại phiên
@@ -185,6 +197,10 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
 
 ## 3. Nguyên tắc dữ liệu và nghiệp vụ
 
+- Lần chạy từ LIS xếp theo `measuredAt`. Mã gốc xếp đúng thì giữ nguyên. Nếu
+  sai thứ tự, mã lưu có dạng `<lần trước>~<HHMMSS>~<mã LIS>`, mã gốc vẫn nằm
+  trong dấu vết LIS và nhật ký. Lần nhập tay trong ngày lấy giờ nhập làm mốc,
+  lần nhập bù khác ngày xếp theo thứ tự nhận. Không xếp lại điểm đã lưu.
 - Nhận QC từ LIS dùng lô đã ánh xạ rõ ràng: chỉ lô đang dùng hoặc lô song
   song hợp lệ của đúng xét nghiệm/mức. Đơn vị nguồn phải khớp đơn vị danh mục;
   không tự quy đổi hoặc thay lô. Giá trị thiếu, rỗng, boolean hay sai định dạng
@@ -960,6 +976,8 @@ trạng thái hoặc căn cứ phải bổ sung đánh giá, giữ nguyên bản
 Một sự kiện IQC đang mở nhận các lần hỏng lặp của cùng xét nghiệm.
 Khi huỷ điểm bị loại do sự cố phân tích, gắn bằng chứng trước huỷ vào hồ sơ
 đang xử lý. Nếu đã ghi xác minh hoặc đánh giá ảnh hưởng, phải đánh giá lại.
+Mức nhập sau khi lập hồ sơ dùng lại hồ sơ của cùng lần chạy và nhóm lô, được
+bổ sung vào lần khởi đầu trước khi huỷ. Lô song song trùng mã có hồ sơ riêng.
 Hạn do người dùng chọn không tự dời khi chuyển CAPA, kể cả khi trùng ngày
 mặc định.
 

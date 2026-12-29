@@ -66,7 +66,7 @@ export function VoidPointModal({ point, decimals, onClose, onVoided }: {
   return (
     <Modal title="Huỷ điểm QC" onClose={onClose}
       footer={<><button className="btn ghost" onClick={onClose}>Đóng</button><AsyncButton className="btn danger" onClick={submitVoid}>Huỷ điểm này</AsyncButton></>}>
-      <div className="void-point-summary">Ngày {vnDate(point.date)} · Mức {point.level} · Giá trị {qcMeasurement(point.val, decimals)}</div>
+      <div className="void-point-summary">Ngày {vnDate(point.date)} · Lô {point.lot || '—'} · Lần chạy {point.run_id || '—'} · Mức {point.level} · Giá trị {qcMeasurement(point.val, decimals)}</div>
       <div className="field" role="status" aria-live="polite">
         {assessment ? <>
           <div><strong>Phân loại theo Westgard:</strong> {assessment.error_class ? ERROR_CLASS_LABEL[assessment.error_class] : 'Chưa đủ căn cứ phân loại'}</div>

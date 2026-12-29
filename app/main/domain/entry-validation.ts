@@ -54,7 +54,8 @@ const QC_VALUE_RE = /^[+-]?(\d+(\.\d+)?|\.\d+)([eE][+-]?\d+)?$/;
  * và các lời gọi IPC/LAN trực tiếp. */
 export function parseQcValue(value: unknown): number {
   if (typeof value === 'number') return value;
-  const text = String(value ?? '').trim();
+  if (typeof value !== 'string') return NaN;
+  const text = value.trim();
   return QC_VALUE_RE.test(text) ? Number(text) : NaN;
 }
 
@@ -75,8 +76,8 @@ export const QC_NOTE_LIMIT = 1000;
 export function validateQcPointInput(input: QcPointInput, knownLevels: readonly number[]): ValidationResult<PreparedQcPoint> {
   const testId = cleanId(input.testId);
   if (!testId) return { ok: false, code: 'missing-test', message: 'Thiếu mã xét nghiệm.' };
-  const level = Math.round(finiteNumber(input.level, NaN));
-  if (!knownLevels.includes(level)) return { ok: false, code: 'invalid-level', message: 'Mức QC không tồn tại cho xét nghiệm này.' };
+  const level = typeof input.level === 'number' || typeof input.level === 'string' ? finiteNumber(input.level, NaN) : NaN;
+  if (!Number.isInteger(level) || !knownLevels.includes(level)) return { ok: false, code: 'invalid-level', message: 'Mức QC không tồn tại cho xét nghiệm này.' };
   const date = cleanText(input.date, 20).trim();
   // Kiểm cả tính hợp lệ trên LỊCH, không chỉ định dạng: `2026-02-31` khớp
   // regex nhưng không tồn tại, và một điểm QC như vậy làm mốc thời gian của
@@ -86,7 +87,11 @@ export function validateQcPointInput(input: QcPointInput, knownLevels: readonly 
   if (!Number.isFinite(val)) return { ok: false, code: 'invalid-value', message: 'Giá trị QC không hợp lệ.' };
   const note = String(input.note ?? '').trim();
   if (note.length > QC_NOTE_LIMIT) return { ok: false, code: 'note-too-long', message: 'Ghi chú tối đa 1.000 ký tự.' };
-  const runId = cleanText(input.runId, 120).trim() || `${date}-1`;
+  const runId = cleanText(input.runId, 300).trim() || `${date}-1`;
+  if (typeof input.runId === 'string' && input.runId.trim().length > 120 &&
+      !/^(.{1,120}|.{1,143}~\d{6}~.{1,120})~QC[1-9]\d{0,19}$|^.{1,143}~\d{6}~.{1,120}$/.test(input.runId.trim())) {
+    return { ok: false, code: 'invalid-run-id', message: 'Mã lần chạy quá dài.' };
+  }
   return {
     ok: true,
     data: { testId, level, date, val, runId, lotNo: cleanText(input.lotNo, 80).trim(), note: cleanText(note, QC_NOTE_LIMIT).trim(), operatorName: cleanText(input.operatorName, 120).trim(), retroReason: cleanText(input.retroReason, 1000).trim() },

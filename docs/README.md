@@ -30,6 +30,7 @@ Các hồ sơ dưới đây ghi nhận kết quả tại thời điểm kiểm t
 
 | Thời điểm | Hồ sơ |
 | --- | --- |
+| 29/12/2026 | [Nhập QC & Biểu đồ · 12 phát hiện](<Lịch sử/2026-12-29 - Rà soát Nhập QC và Biểu đồ.md>) · [Kiểm tra chéo sau sửa](<Lịch sử/2026-12-29 - Kiểm tra chéo Nhập QC sau sửa.md>) |
 | 27/12/2026 | [Khắc phục sự cố · Xử lý 12 nhóm và rà soát lại bảy bước](<Lịch sử/2026-12-26-ra-soat-nce/doi-chieu-12-nhom.md>) |
 | 26/12/2026 | [Khắc phục sự cố · Rà soát 21 mục](<Lịch sử/2026-12-26-ra-soat-nce/bao-cao.md>) · [Kết quả sửa và kiểm thử bảy bước](<Lịch sử/2026-12-26-ra-soat-nce/sau-khi-sua.md>) |
 | 24/12/2026 | [Kết quả sau khi sửa 91 mục](<Lịch sử/2026-12-24-kiem-tra/sau-khi-sua.md>) · [Tra cứu từng sửa đổi và kiểm thử](<Lịch sử/2026-12-24-kiem-tra/ket-qua.html>) |

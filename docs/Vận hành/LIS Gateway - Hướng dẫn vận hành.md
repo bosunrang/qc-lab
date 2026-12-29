@@ -130,6 +130,8 @@ Gửi **một** kết quả mỗi yêu cầu. Ví dụ trong
 - `measuredAt` phải có giây và múi giờ `Z` hoặc `±HH:mm`; phần giây lẻ tối đa
   ba chữ số. Gateway lưu theo UTC. QC Lab hiển thị ngày đo theo giờ máy;
   máy QC Lab phải dùng múi giờ vận hành đúng của phòng xét nghiệm.
+- QC Lab xếp các lần chạy trong ngày theo `measuredAt`. Các mức của cùng một
+  lần chạy phải gửi cùng `runId`, các lần khác nhau phải có `runId` khác nhau.
 - Chỉ nhận các trường đã công bố. Không nhận trường dữ liệu bệnh nhân,
   `sourceId` hoặc `resolved` do bên gửi tự gán. Các trường hợp ngoài hợp
   đồng trả 400; bộ chuyển đổi phải lọc đúng kết quả QC trước khi gửi.

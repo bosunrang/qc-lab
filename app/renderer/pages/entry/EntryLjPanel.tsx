@@ -6,7 +6,8 @@ import { observedStats } from '../../../main/domain/observed-stats';
 import { QcChart, QcChartLegend } from '../../components/QcChart';
 import { WestgardDateFilter } from '../westgard/WestgardDateFilter';
 import { invalidWestgardRange, westgardRangeText, type WestgardDateRange, type WestgardDatePreset } from '../../lib/westgard-date-range';
-import { formatQcValue, inLjWindow, type DisplayColumn } from './shared';
+import { formatQcValue } from './shared';
+import type { DisplayColumn } from './columns';
 import type { PreviousLotSeries } from '../../../shared/qc-api';
 
 export const EntryLjPanel = memo(function EntryLjPanel({
@@ -38,7 +39,7 @@ export const EntryLjPanel = memo(function EntryLjPanel({
         <div className="hint lj-range">Khoảng xem: {westgardRangeText(range)} · {levelCount} mức QC</div>
         <div className="lj-stack">
           {displayColumns.map((column) => {
-            const chartPoints = inLjWindow(column.chartPoints, range.from, range.to);
+            const { chartPoints } = column;
             const accepted = chartPoints.filter((p) => p.accepted);
             const acceptedCount = accepted.length;
             const chartPointSummary = acceptedCount === chartPoints.length

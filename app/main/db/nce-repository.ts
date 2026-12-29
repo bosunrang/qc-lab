@@ -448,10 +448,23 @@ export function insertNceRecord(db: Db, record: NceNewRecord, actor: NceActorRef
 }
 
 /** Hồ sơ chưa đóng, chưa huỷ đang chứa một lần chạy (bất kỳ vai trò nào trừ rerun). */
-export function openRecordOfRun(db: Db, testId: string, date: string, runId: string): { id: string; nce_id: string; status: string } | undefined {
-  return db.prepare(`SELECT n.id, n.nce_id, n.status FROM nce_runs r JOIN nce_records n ON n.id=r.nce_record_id
+export function openRecordOfRun(db: Db, point: { id: string; test_id: string; date: string; run_id: string; run_context: string; level: number; lot: string }) {
+  const records = (db.prepare(`SELECT n.nce_id, n.status, n.row_version, r.* FROM nce_runs r JOIN nce_records n ON n.id=r.nce_record_id
     WHERE r.test_id=? AND r.date=? AND r.run_id=? AND r.role<>'rerun' AND n.status NOT IN ('cancelled','closed')
-    ORDER BY n.created_at DESC LIMIT 1`).get(testId, date, runId) as { id: string; nce_id: string; status: string } | undefined;
+    ORDER BY n.created_at DESC`).all(point.test_id, point.date, point.run_id) as unknown as (NceRunRow & { nce_id: string; status: string; row_version: number })[])
+    .map(row => ({ id: row.nce_record_id, nce_id: row.nce_id, status: row.status, row_version: row.row_version, role: row.role,
+      evaluated: evaluatedPointIds(row.snapshot_json), snapshot: runSnapshotOf(row) }));
+  const groupOf = (p: { level: number; lot: string }) => (db.prepare('SELECT group_id FROM qc_lots WHERE level=? AND lot_no=?')
+    .get(p.level, p.lot) as { group_id: string | null } | undefined)?.group_id || '';
+  const group = point.run_context ? '' : groupOf(point);
+  // Mức nhập sau khi lập hồ sơ chưa có trong ảnh chụp nhưng vẫn thuộc
+  // cùng lần chạy nếu trùng nhóm lô. Lô song song trùng mã thì khác nhóm.
+  const sameRun = (p: NceRunSnapshot['points'][number]) => point.run_context ? p.runContext === point.run_context
+    : !p.runContext && !!group && groupOf(p) === group;
+  return records.find(record => record.evaluated?.has(point.id))
+    ?? records.find(record => record.snapshot.points.some(p => record.evaluated?.has(p.pointId) && sameRun(p)))
+    // Hồ sơ đời cũ không lưu danh sách điểm, chỉ đối chiếu được theo lần chạy.
+    ?? records.find(record => !record.evaluated);
 }
 
 /** Chỉ hồ sơ cũ không có danh sách điểm mới đối chiếu theo khoá lần chạy. */

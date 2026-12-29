@@ -1,22 +1,19 @@
-/**
- * Mã lần chạy phải là khoá CHUNG của các mức QC trong cùng đợt chạy.
- * Không lấy `runs.length + 1` riêng cho từng ô: một mức bị nhập thiếu sẽ
- * khiến R4s/2-2s liên mức không còn ghép được với những mức còn lại.
- */
-export function nextSharedRunId(date: string, currentLevelRunIds: readonly string[], allLevelRunIds: readonly string[]): string {
-  const prefix = `${date}-`;
-  const ordinalOf = (runId: string): number | null => {
-    const suffix = String(runId).slice(prefix.length);
-    return String(runId).startsWith(prefix) && /^\d+$/.test(suffix) && Number(suffix) > 0 ? Number(suffix) : null;
-  };
-  const occupied = new Set(currentLevelRunIds);
-  const max = allLevelRunIds.reduce((current, runId) => Math.max(current, ordinalOf(runId) || 0), 0);
-  // Ưu tiên lấp lần chạy đang còn thiếu tại mức này, rồi mới tạo đợt mới.
-  for (let ordinal = 1; ordinal <= max + 1; ordinal++) {
-    const candidate = `${prefix}${ordinal}`;
-    if (!occupied.has(candidate)) return candidate;
-  }
-  return `${prefix}${max + 1}`;
+const collator = new Intl.Collator('vi', { numeric: true });
+
+/** Chỉ bổ sung mức còn thiếu của lần mới nhất. Các lần cũ phải được
+ * chọn rõ ràng, không tự lấp chỗ trống của một lần đã huỷ. */
+export function nextSharedRunId(date: string, currentLevelRunIds: readonly string[], allLevelRunIds: readonly string[],
+  invalidated: readonly string[] = []): string {
+  const latest = [...allLevelRunIds].sort((a, b) => collator.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0)).at(-1);
+  if (!latest) return date + '-1';
+  const ordinal = latest.startsWith(date + '-') ? latest.slice(date.length + 1) : '';
+  const standard = /^[1-9]\d*$/.test(ordinal) && Number.isSafeInteger(Number(ordinal) + 1);
+  const followUp = /^(.*)~QC([1-9]\d*)$/.exec(latest);
+  if ((standard || followUp) && !currentLevelRunIds.includes(latest) && !invalidated.includes(latest)) return latest;
+  if (standard) return date + '-' + (Number(ordinal) + 1);
+  // Giữ nguyên mã LIS và gắn số thứ tự vào lần nhập tay kế tiếp để
+  // mọi nơi dùng compareRunId đều xếp nó ngay sau lần gốc.
+  return followUp ? followUp[1] + '~QC' + (BigInt(followUp[2]) + 1n) : latest + '~QC1';
 }
 
 

@@ -9,7 +9,9 @@ import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { entryDaySummary, treeVerdict } from '../renderer/lib/entry-verdict.ts';
+import { nextSharedRunId } from '../renderer/lib/entry-run-id.ts';
 import { readEntryPageSources } from './helpers/page-source.mjs';
+import { createIqcNce, ensureUser } from './helpers/nce-flow.mjs';
 import { chartDocument } from './helpers/design-tokens.mjs';
 import { CHART_SURFACE } from '../renderer/lib/chart-colors.ts';
 import * as qcMarker from '../renderer/lib/qc-marker.ts';
@@ -20,6 +22,206 @@ const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handler
 const { createEntryHandlers } = require('../../app-dist/main/ipc/entry-handlers.js');
 
 const actor = { userId: 'u1', username: 'admin', name: 'Quan tri', role: 'admin', clientId: 'test-client' };
+
+function entryCase(t) {
+  const { db, entry, test: { id: testId } } = twoOperationalLevels();
+  t.after(() => db.close());
+  const date = '2026-12-20';
+  const write = (level, val, run = 1, extra = {}) => entry.addPoint({ data: {
+    testId, date, level, val, runId: date + '-' + run, ...extra,
+  } }, actor);
+  const add = (...args) => {
+    const r = write(...args);
+    assert.ok(r.ok, JSON.stringify(r.error));
+    return r.data;
+  };
+  const cancel = (p, kind = 'analytical') => {
+    const r = entry.voidPoint({ data: { pointId: p.id, kind, reason: 'Đối chiếu bằng chứng lần đo sau khi kiểm tra' } }, actor);
+    assert.ok(r.ok, JSON.stringify(r.error));
+    return r.data;
+  };
+  const window = () => entry.getEntryWindow(testId, { worksheetFrom: date, worksheetTo: date,
+    chartFrom: date, chartTo: date, previousLots: {} });
+  const day = () => entryDaySummary(Object.values(window().current).map(c => c.points)).verdict;
+  const westgard = require('../../app-dist/main/ipc/westgard-handlers.js').createWestgardHandlers(db);
+  return { db, entry, testId, date, write, add, cancel, window, day, westgard };
+}
+
+test('Không dùng mức đạt cũ để hoàn thành lần mới, kể cả sau vi phạm', t => {
+  const { add, day, westgard } = entryCase(t);
+  add(1, 100);
+  assert.equal(day(), 'incomplete');
+  assert.equal(treeVerdict(westgard.listTestSummaries()), 'incomplete');
+  add(2, 200);
+  assert.equal(day(), 'ok');
+  add(1, 108, 2);
+  assert.equal(day(), 'rej');
+  add(1, 100, 3);
+  assert.equal(day(), 'incomplete');
+  assert.equal(treeVerdict(westgard.listTestSummaries()), 'incomplete');
+  add(2, 200, 3);
+  assert.equal(day(), 'ok');
+});
+
+test('Huỷ phân tích giữ loại cả lần ở Nhập QC, dải, Westgard, Sigma, NCE và biên bản tháng', t => {
+  const { db, entry, testId, date, write, add, cancel, window, day, westgard } = entryCase(t);
+  for (let i = 1; i < 20; i++) {
+    const d = '2026-12-' + String(i).padStart(2, '0');
+    add(1, i % 2 ? 101 : 99, 1, { date: d, runId: d + '-1' });
+  }
+  add(1, 100);
+  const bad = add(2, 216);
+  assert.equal(entry.rangeCandidate(testId, 1).data.eligible, false);
+  const { nceId } = cancel(bad);
+  const c = window().current[1];
+  assert.equal(c.cumulative.n, 19);
+  assert.equal(c.points[0].accepted, false);
+  assert.equal(day(), 'rej');
+  const range = entry.rangeCandidate(testId, 1).data;
+  assert.equal(range.eligible, false);
+  assert.equal(range.evidence.used, 19);
+  assert.equal(range.evidence.excluded, 1);
+  assert.deepEqual(westgard.analyzeLevel(testId, 1).points.at(-1).runRejectedBy, [2]);
+  assert.equal(treeVerdict(westgard.listTestSummaries()), 'rej');
+  const sigma = require('../../app-dist/main/ipc/sigma-handlers.js').createSigmaHandlers(db);
+  assert.equal(sigma.listCohorts(testId, '2026-12', [1, 2])[0].outOfControl.unresolved, 1);
+  const report = require('../../app-dist/main/ipc/report-handlers.js').createReportHandlers(db);
+  const totals = report.getQcMonthlyReview('2026-12').totals;
+  assert.deepEqual([totals.accepted, totals.rejected, totals.rejected_runs, totals.voided, totals.nce], [19, 1, 1, 1, 1]);
+  const saved = db.prepare('SELECT snapshot_json FROM nce_runs JOIN nce_records ON nce_records.id=nce_record_id WHERE nce_id=?').get(nceId);
+  assert.equal(JSON.parse(saved.snapshot_json).points.find(p => p.pointId === bad.id).verdict, 'rej');
+  assert.equal(write(2, 200).error.code, 'rerun-required');
+  assert.equal(nextSharedRunId(date, [], [bad.run_id], [bad.run_id]), date + '-2');
+  add(2, 200, 2);
+  add(1, 101, 2);
+  assert.equal(day(), 'ok');
+  assert.equal(entry.rangeCandidate(testId, 1).data.evidence.used, 20);
+});
+
+test('Mức nhập sau khi lập NCE dùng lại đúng hồ sơ và giữ bằng chứng trước khi huỷ', t => {
+  for (const [value, legacyContext] of [[100, false], [108, false], [108, true]]) {
+    const { db, add, cancel, testId, date } = entryCase(t);
+    ensureUser(db, actor);
+    const run = { date, runId: date + '-1' };
+    add(2, 216);
+    if (legacyContext) db.exec("UPDATE qc_points SET run_context=''");
+    const nce = require('../../app-dist/main/ipc/nce-handlers.js').createNceHandlers(db);
+    const dossier = createIqcNce(nce, actor, testId, run);
+    const late = add(1, value);
+    if (legacyContext) db.exec("UPDATE qc_points SET run_context=''");
+    const result = cancel(late);
+    assert.equal(result.reusedAction, true);
+    const records = db.prepare('SELECT nce_id,row_version FROM nce_records').all();
+    assert.deepEqual(records.map(r => r.nce_id), [result.nceId]);
+    assert.ok(records[0].row_version > dossier.record.row_version);
+    const saved = JSON.parse(db.prepare('SELECT snapshot_json FROM nce_runs').get().snapshot_json);
+    assert.deepEqual(saved.points.map(p => [p.level, p.verdict]), [[1, value === 100 ? 'ok' : 'rej'], [2, 'rej']]);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM activity WHERE type='Bổ sung mức vào lần khởi đầu NCE'").get().n, 1);
+  }
+});
+
+test('Hồ sơ NCE đời cũ không có danh sách điểm vẫn được dùng lại, hồ sơ chờ duyệt không bị sửa', t => {
+  const { db, add, cancel, entry, testId, date } = entryCase(t);
+  ensureUser(db, actor);
+  const nce = require('../../app-dist/main/ipc/nce-handlers.js').createNceHandlers(db);
+  const bad = add(2, 216);
+  createIqcNce(nce, actor, testId, { date, runId: date + '-1' });
+  const late = add(1, 108);
+  db.exec("UPDATE nce_records SET status='pending_approval'");
+  const before = db.prepare('SELECT snapshot_json FROM nce_runs').get().snapshot_json;
+  const blocked = entry.voidPoint({ data: { pointId: late.id, kind: 'analytical', reason: 'Đã kiểm tra và cần chạy lại QC' } }, actor);
+  assert.equal(blocked.error.code, 'attach-prior-failure');
+  assert.equal(db.prepare('SELECT snapshot_json FROM nce_runs').get().snapshot_json, before);
+  db.exec("UPDATE nce_records SET status='open'; UPDATE nce_runs SET snapshot_json='{\"legacy\":true}'");
+  assert.equal(cancel(bad).reusedAction, true);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM nce_records').get().n, 1);
+});
+
+test('Nhập sai được sửa cùng lần, không làm mất lượt chạy lại sau khoảng trống', t => {
+  const { add, cancel, window, day, date } = entryCase(t);
+  const a = add(1, 100);
+  const b = add(2, 216);
+  cancel(b, 'data-entry');
+  add(2, 200);
+  assert.equal(day(), 'ok');
+  cancel(a, 'data-entry');
+  add(1, 108, 2);
+  add(2, 200, 2);
+  const first = date + '-1', second = date + '-2', third = date + '-3';
+  for (const level of [1, 2]) {
+    const used = window().current[level].points.map(p => p.run_id);
+    assert.equal(nextSharedRunId(date, used, [first, second]), third);
+    assert.equal(nextSharedRunId(date, used, [third, first, second]), third);
+  }
+});
+
+test('Huỷ hết các mức của lần mới nhất không làm cây quay về Đạt của lần trước', t => {
+  const { add, cancel, westgard, entry, db, testId, date } = entryCase(t);
+  add(1, 100);
+  add(2, 200);
+  const a = add(1, 100, 2);
+  const b = add(2, 216, 2);
+  const first = cancel(b);
+  assert.deepEqual(entry.getVoidPointAssessment(a.id).data.rejected_levels, [2]);
+  const { nceRunSnapshot } = require('../../app-dist/main/db/nce-evaluation.js');
+  const { checkNceRerun } = require('../../app-dist/main/domain/nce/rerun.js');
+  const candidate = nceRunSnapshot(db, testId, { date, runId: b.run_id });
+  const check = checkNceRerun({ testId, trigger: null, repeatRejects: [], candidate, requiredLevels: [1] });
+  assert.ok(check.problems.some(p => p.code === 'rerun-invalidated'));
+  assert.equal(cancel(a).nceId, first.nceId);
+  assert.equal(treeVerdict(westgard.listTestSummaries()), 'rej');
+  add(2, 201, 3);
+  add(1, 101, 3);
+  assert.equal(treeVerdict(westgard.listTestSummaries()), 'ok');
+});
+
+test('Dữ liệu cũ thiếu dấu luồng vẫn loại mức đi kèm trong cùng nhóm lô', t => {
+  const { add, cancel, db, window } = entryCase(t);
+  add(1, 100);
+  const b = add(2, 216);
+  db.exec("UPDATE qc_points SET run_context=''");
+  cancel(b);
+  assert.equal(window().current[1].cumulative.n, 0);
+});
+
+test('Chạy tay sau LIS giữ nguyên mã nguồn, ghép cả hai mức và xếp cuối trên Westgard', t => {
+  const { add, day, date, westgard, testId } = entryCase(t);
+  const runId = 'LIS-57';
+  add(1, 108, 1, { runId });
+  add(2, 200, 1, { runId });
+  const next = nextSharedRunId(date, [runId], [runId]);
+  add(2, 200, 2, { runId: next });
+  add(1, 100, 2, { runId: nextSharedRunId(date, [runId], [runId, next]) });
+  assert.deepEqual(westgard.analyzeLevel(testId, 1).points.map(p => p.runId), [runId, next]);
+  assert.equal(day(), 'ok');
+  assert.equal(treeVerdict(westgard.listTestSummaries()), 'ok');
+});
+
+test('Chặn sai kiểu dữ liệu và lô đã hết ngay tại cổng ghi', t => {
+  const { db, write } = entryCase(t);
+  for (const level of [1.49, true, [1]]) assert.equal(write(level, 100).error.code, 'invalid-level');
+  for (const value of [[15], true, Infinity]) assert.equal(write(1, value).ok, false);
+  db.prepare("UPDATE qc_lots SET depleted=1 WHERE id='lA1'").run();
+  assert.equal(write(1, 100).error.code, 'depleted-lot');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM qc_points').get().n, 0);
+});
+
+test('Ghi chú chung ngăn xung đột mới, cho phép hợp nhất bản cũ khi đúng tất cả phiên bản', t => {
+  const { db, entry, testId, date, write, add, window } = entryCase(t);
+  add(1, 100, 1, { note: 'A' });
+  assert.equal(write(2, 200, 1, { note: 'B' }).error.code, 'note-conflict');
+  const b = add(2, 200);
+  assert.equal(b.note, 'A');
+  db.prepare("UPDATE qc_points SET note='B' WHERE id=?").run(b.id);
+  const expectedNotes = window().dayNotes[date];
+  assert.deepEqual(expectedNotes, ['A', 'B']);
+  const save = variants => entry.setDayNote({ data: { testId, date, note: 'C', expectedNote: 'A', expectedNotes: variants } }, actor);
+  assert.equal(save().error.code, 'stale');
+  db.prepare("UPDATE qc_points SET note='D' WHERE id=?").run(b.id);
+  assert.equal(save(expectedNotes).error.code, 'stale');
+  assert.equal(save(window().dayNotes[date]).data.updated, 2);
+  assert.deepEqual(window().dayNotes[date], ['C']);
+});
 
 /** 1 xét nghiệm 2 mức; mức 2 gắn lô thuộc nhóm ĐÃ DỪNG (trạng thái có thật:
  * nhóm bị dừng SAU khi đã nhập, hoặc sau khi chuyển lô). Mức 1 vẫn vận hành

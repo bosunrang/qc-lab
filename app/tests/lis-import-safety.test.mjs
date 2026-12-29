@@ -6,6 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
+import { nextSharedRunId } from '../renderer/lib/entry-run-id.ts';
 
 const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
@@ -317,4 +318,77 @@ test('LIS: cùng bản tin gốc dưới mã Gateway mới (sau phục hồi Gat
   otherSource.message.runId = 'other-run';
   must(await f.receive(otherSource));
   assert.equal(f.count('qc_points'), 2);
+});
+
+/** Lần chạy theo thứ tự chung của Westgard, kèm kết luận của lần cuối. */
+function runsOf(f) {
+  const points = createEntryHandlers(f.db).queryPoints(f.assay.id, 1);
+  return { ids: points.map(p => p.run_id), values: points.map(p => p.val), last: points.at(-1).verdict };
+}
+const measured = (record, runId, time) => {
+  record.message.runId = runId; record.message.measuredAt = new Date(`2026-08-05T${time}`).toISOString();
+  return record;
+};
+
+test('LIS: mã tuỳ ý xếp theo giờ đo dù nhận theo thứ tự nào', async (t) => {
+  for (const [first, second] of [['Z1', 'A2'], ['f3a', '0b1'], ['LIS-57', 'LIS-58'], ['10', '9']]) {
+    for (const reverse of [false, true]) {
+      const f = fixture(t);
+      const items = [measured(f.record('m1', 100), first, '08:00:00'), measured(f.record('m2', 108), second, '09:00:00')];
+      for (const item of reverse ? items.reverse() : items) must(await f.receive(item));
+      const runs = runsOf(f);
+      assert.deepEqual(runs.values, [100, 108], `${first} rồi ${second}`);
+      assert.equal(runs.last, 'rej');
+      // Mã gốc xếp đúng sẵn thì giữ nguyên.
+      if (first === 'LIS-57') assert.deepEqual(runs.ids, [first, second]);
+    }
+  }
+});
+
+test('LIS: lần hỏng đo sau lần nhập tay không bị xếp về trước, lần nhập tay kế tiếp vẫn ở cuối', async (t) => {
+  const f = fixture(t), entry = createEntryHandlers(f.db);
+  const add = (runId, val, time) => {
+    const point = must(entry.addPoint({ data: { testId: f.assay.id, level: 1, date: '2026-08-05', runId, val } }, f.actor));
+    if (time) f.db.prepare("UPDATE qc_points SET tea_snapshot_json=json_set(tea_snapshot_json,'$.capturedAt',?) WHERE id=?")
+      .run(new Date(`2026-08-05T${time}`).toISOString(), point.id);
+  };
+  add('2026-08-05-1', 100, '08:00:00');
+  must(await f.receive(measured(f.record('bad', 108), '57', '08:30:00')));
+  assert.deepEqual(runsOf(f).values, [100, 108]);
+  assert.equal(runsOf(f).last, 'rej');
+  // Lần đo trước cả hai, nhận muộn, không được thành kết luận mới nhất.
+  must(await f.receive(measured(f.record('early', 101), 'Z-early', '07:00:00')));
+  assert.deepEqual(runsOf(f).values, [101, 100, 108]);
+  const next = nextSharedRunId('2026-08-05', runsOf(f).ids, runsOf(f).ids);
+  add(next, 99, '08:40:00');
+  assert.equal(runsOf(f).last, 'ok');
+  for (const [i, runId] of ['58', '59', '60'].entries()) must(await f.receive(measured(f.record(runId, 100), runId, `09:0${i}:00`)));
+  assert.deepEqual(runsOf(f).values, [101, 100, 108, 99, 100, 100, 100]);
+  assert.ok(runsOf(f).ids.every(id => id.length < 60), 'mã không nối dài qua từng lần');
+  const audit = f.db.prepare("SELECT detail FROM activity WHERE type='Nhận QC từ LIS' ORDER BY rowid LIMIT 1").get();
+  assert.match(audit.detail, /lần chạy 57 lưu là 2026-08-05-1~083000~57 theo giờ đo/);
+  assert.equal(JSON.parse(f.db.prepare("SELECT record_json FROM lis_imports WHERE message_id='bad'").get().record_json).message.runId, '57');
+});
+
+test('LIS: nhập bù khác ngày không có giờ đo, lần nhận sau đứng sau', async (t) => {
+  const f = fixture(t);
+  must(createEntryHandlers(f.db).addPoint({ data: { testId: f.assay.id, level: 1, date: '2026-08-05', val: 100 } }, f.actor));
+  must(await f.receive(measured(f.record('bad', 108), '57', '08:30:00')));
+  assert.deepEqual(runsOf(f).values, [100, 108]);
+});
+
+test('LIS: các mức của một lần chạy về cùng mã đã xếp, kể cả mã dài 120 ký tự', async (t) => {
+  for (const runId of ['57', '0'.repeat(120)]) {
+    const f = fixture(t);
+    f.db.prepare("INSERT INTO qc_lots(id,group_id,lot_no,level) VALUES ('l2',(SELECT group_id FROM qc_lots WHERE id=?),'CUR-2',2)").run(f.operational.lotIds[0]);
+    must(f.config.saveTestLevel({ testId: f.assay.id, data: { level: 2, mean: 200, sd: 4, qcLotId: 'l2' } }, f.actor));
+    must(await f.receive(measured(f.record('old', 100), 'Z'.repeat(runId.length), '08:00:00')));
+    must(await f.receive(measured(f.record('one', 100), runId, '09:00:00')));
+    const two = measured(f.record('two', 200), runId, '09:00:40'); two.resolved.level = 2; two.resolved.lot = 'CUR-2';
+    must(await f.receive(two));
+    const rows = f.db.prepare("SELECT DISTINCT p.run_id,p.run_context FROM qc_points p JOIN lis_imports i ON i.point_id=p.id WHERE i.message_id IN ('one','two')").all();
+    assert.equal(rows.length, 1, 'M1 và M2 phải cùng lần chạy');
+    assert.notEqual(rows[0].run_id, runId);
+    assert.equal(runsOf(f).ids.at(-1), rows[0].run_id);
+  }
 });

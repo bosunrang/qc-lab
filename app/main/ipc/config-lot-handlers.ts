@@ -462,7 +462,7 @@ export function createLotConfigHandlers(db: Db) {
       // N12: đếm đúng các kết quả của cột song song ở Nhập QC, đánh giá theo
       // Mean/SD ứng viên đang lưu cùng lúc này.
       const parallelStats = rows.map((row) => {
-        const column = existing?.status === 'active' ? listParallelColumns(db, row.t.id, { transitionId: existing.id, criteria })
+        const column = existing?.status === 'active' ? listParallelColumns(db, row.t.id, { transitionId: existing.id, criteria, startDate })
           .find((item) => item.transitionId === existing.id && item.lotId === toLotId && item.level === row.level!.level) : undefined;
         const stats = parallelRunStats(column?.points || []);
         return { stats, text: parallelStatsText(`${row.t.name} M${row.level!.level}`, stats) };

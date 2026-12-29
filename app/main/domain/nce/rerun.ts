@@ -113,7 +113,11 @@ export function checkNceRerun(input: NceRerunInput): NceRerunResult {
   const failurePointIds = new Set(failures.flatMap((run) => run.points.map((point) => point.pointId)));
   if (candidate.points.some((point) => failurePointIds.has(point.pointId))) add('rerun-is-failure', 'Không dùng điểm QC gây sự cố làm bằng chứng chạy lại QC.');
 
-  const active = nceRunMembers(candidate).filter(point => !point.voided);
+  const members = nceRunMembers(candidate);
+  if (members.some(point => point.voided && point.voidRequiresRerun)) {
+    add('rerun-invalidated', 'Lần xác minh có điểm đã huỷ yêu cầu chạy lại. Chọn lần QC mới.');
+  }
+  const active = members.filter(point => !point.voided);
   const triggerPoints = trigger ? nceRunMembers(trigger) : [];
   const contexts = new Set(active.filter(point => point.verdict !== 'none').map(point => point.runContext ?? ''));
   if (contexts.size > 1) add('rerun-mixed-context', 'Các mức QC thuộc những lần chạy độc lập trùng ngày và mã. Chọn một lần chạy có đủ mức trong cùng nhóm lô.');

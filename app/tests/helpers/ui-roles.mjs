@@ -58,7 +58,7 @@ export const panelSpacing = [
 
 // Tiêu đề nằm ngoài khung viền, thẳng mép với bảng hoặc khối tóm tắt.
 export const standaloneTableHeadings = [
-  '.qc-voided-box h4', '.range-workflow-table-section h3', '.eqa-import-block h3',
+  '.qc-voided-box h4', '.range-comparison-head', '.eqa-import-block h3',
   '.modal-b>h4:has(+ table,+ .empty-notice)',
 ];
 
@@ -73,8 +73,8 @@ export const dataMetrics = [
   role(['.target-row', '.rc-pair-row', '.assay-rule-row', '.sg-level-row>div'], cellPadding),
   role(['.qc-sheet input.qc-inline-input'], { height: '--control-h' }),
   role(['.btn.sm'], { height: '--control-h-compact' }, 'tbody .btn.sm'),
-  role(['.row-action', '.qc-row-void'], { width: '--control-h-compact', height: '--control-h-compact' },
-    'tbody .row-action, tbody .qc-row-void'),
+  role(['.row-action'], { width: '--control-h-compact', height: '--control-h-compact' },
+    'tbody .row-action, .row-action.is-danger'),
 ];
 
 // Dùng chung khi kiểm tra khai báo CSS và khi đo trên Electron. Chỉ so sánh

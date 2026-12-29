@@ -71,7 +71,7 @@ assert.equal(forged.ok, false);
 assert.equal(forged.error.code, 'invalid-parallel-lot');
 
 // Cổng N12: lô mới phải chạy song song đủ dữ liệu trước khi chấp nhận.
-seedParallelRun(db, { transitionId: planned.data.id, testId: test.id, level: 1, lotNo: 'NEW-202', mean: 20, sd: 2, start: '2026-08-01' });
+seedParallelRun(db, { transitionId: planned.data.id, testId: test.id, level: 1, lotNo: 'NEW-202', mean: 20, sd: 2, start: '2026-09-03' });
 
 // Chấp nhận chuyển lô: cột song song biến mất và các điểm NEW-202 trở thành
 // tập đang vận hành mà không cần chép/chuyển hàng dữ liệu.

@@ -22,9 +22,13 @@ export const EntryRangePanel = memo(function EntryRangePanel({ rangeCandidate, r
   const p = rangeCandidate?.proposed;
   const cvText = p?.cv == null ? '—' : `${p.cv.toFixed(2)}%`;
   const missing = p?.sd == null ? ' Cần ít nhất 2 kết quả để tính SD và CV.' : p.mean === 0 ? ' Không tính được CV khi Mean bằng 0.' : '';
+  const evidence = rangeCandidate?.evidence;
+  const emptyText = evidence?.total
+    ? `Chưa có điểm đủ điều kiện thống kê · ${evidence.excluded} bị loại · ${evidence.voided} đã huỷ`
+    : 'Chưa có dữ liệu của lô đang vận hành';
   const rangeSummaryText = p
     ? `N=${p.n} · Mean thực=${p.mean.toFixed(decimals)} · SD thực=${p.sd?.toFixed(4) ?? '—'} · CV=${cvText}${missing}`
-    : rangeCandidate ? 'Chưa có dữ liệu của lô đang vận hành' : '';
+    : rangeCandidate ? emptyText : '';
   return (
     <section className="panel entry-secondary-panel range-summary-panel" data-entry-section="range">
       <div className="entry-secondary-summary range-summary-header">
@@ -49,7 +53,7 @@ export const EntryRangePanel = memo(function EntryRangePanel({ rangeCandidate, r
                     ? rangeCandidate.eligible
                       ? ` Đủ dữ liệu thống kê (${rangeCandidate.proposed.n} kết quả / ${rangeCandidate.proposed.days} ngày độc lập${excludedText(rangeCandidate.proposed.rejected)}). Dải đề xuất: Mean=${rangeCandidate.proposed.mean.toFixed(decimals)} SD=${rangeCandidate.proposed.sd?.toFixed(4) ?? '—'} CV=${cvText}.${missing}`
                       : ` Cần ≥20 kết quả trên ≥20 ngày độc lập và SD > 0, không tính lần chạy bị loại. Hiện có ${rangeCandidate.proposed.n} kết quả / ${rangeCandidate.proposed.days} ngày${excludedText(rangeCandidate.proposed.rejected)}.`
-                    : ' Chưa có dữ liệu của lô đang vận hành.'}
+                    : ' ' + emptyText + '.'}
                 </div>
               </div>
               {rangeCandidate.eligible && writable && <button type="button" className="btn teal range-band-action" onClick={() => onOpen('apply')}>Thiết lập dải PXN</button>}

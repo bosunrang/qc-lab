@@ -105,8 +105,8 @@ export function nceRunSnapshot(db: Db, testId: string, run: NceRunKey, extraCuts
     const flag = byPoint.get(point);
     if (flag) flagById.set(point.id, { flag, mean: point.qcMean ?? set.mean, sd: point.qcSd ?? set.sd });
   }
-  const rows = db.prepare('SELECT id,level,lot,val,voided,qc_mean,qc_sd,run_context,run_level_count,tea_snapshot_json FROM qc_points WHERE test_id=? AND date=? AND run_id=? ORDER BY level')
-    .all(testId, run.date, run.runId) as { id: string; level: number; lot: string; val: number; voided: number; qc_mean: number | null; qc_sd: number | null; run_context: string; run_level_count: number; tea_snapshot_json: string }[];
+  const rows = db.prepare('SELECT id,level,lot,val,voided,void_requires_rerun,qc_mean,qc_sd,run_context,run_level_count,tea_snapshot_json FROM qc_points WHERE test_id=? AND date=? AND run_id=? ORDER BY level')
+    .all(testId, run.date, run.runId) as { id: string; level: number; lot: string; val: number; voided: number; void_requires_rerun: number; qc_mean: number | null; qc_sd: number | null; run_context: string; run_level_count: number; tea_snapshot_json: string }[];
   const rules = ruleResolver(db, testId, sets.length);
   const contexts = new Set(reference ? nceRunMembers(reference).map(point => point.runContext).filter(Boolean) : []);
   const snapshot: NceRunSnapshot = {
@@ -116,6 +116,7 @@ export function nceRunSnapshot(db: Db, testId: string, run: NceRunKey, extraCuts
       const found = !inScope || row.voided ? undefined : flagById.get(row.id);
       return {
         pointId: row.id, level: row.level, lot: row.lot, voided: !!row.voided, val: row.val,
+        ...(row.voided && row.void_requires_rerun ? { voidRequiresRerun: true } : {}),
         teaSnapshot: readPointTea(row.tea_snapshot_json),
         runContext: row.run_context, inScope, twoOfThreeRuns: found?.flag.twoOfThreeRuns,
         mean: found?.mean ?? row.qc_mean, sd: found?.sd ?? row.qc_sd,

@@ -10,7 +10,7 @@ import { cusumScan, acceptedRunPoints, rejectedLevelsByRun, pointTarget, type Co
 import { parseRuleActions, parseRuleScopes, serializeRuleActions, isRuleAction, globalRuleList, makeRuleActionLayered, NOT_RETROACTIVE_NOTE, type RuleAction, type RuleActionsMap } from '../domain/rule-config';
 import { GLOBAL_RULE_SCOPE, recordRuleConfigChange } from '../db/rule-config-history';
 import { WG_RULE_REGISTRY, errorTypeDetail, ERROR_CLASS_LABEL } from '../domain/westgard-rules';
-import { qcRunKey } from '../domain/sort-order';
+import { compareQcPointOrder, qcRunKey } from '../domain/sort-order';
 import { isoLocalDate, isoLocalDateAfter } from '../domain/local-date';
 import { observedStats } from '../domain/observed-stats';
 import { TEA_CATALOG } from '../domain/tea-catalog';
@@ -162,6 +162,8 @@ export function createWestgardHandlers(db: Db) {
   function summarizeLevels(t: { test_id: string; cusum_on: number; cusum_k: number; cusum_h: number }, today: string, from: string): TestSummary['levels'] {
     const evaluation = activeEvaluationOf(db, t.test_id);
     const { levels: activeLevels, byPoint } = evaluation;
+    const required = db.prepare(`SELECT level,lot,date,run_id FROM qc_points WHERE test_id=? AND voided=1 AND void_requires_rerun=1`)
+      .all(t.test_id) as { level: number; lot: string; date: string; run_id: string }[];
     // Xét loại cả lần chạy một lần cho tất cả các mức và dùng lại cho CUSUM, CV.
     const accepted = acceptedRunPoints(byPoint);
     const levels = activeLevels.map(lv => {
@@ -220,7 +222,8 @@ export function createWestgardHandlers(db: Db) {
         pointCount: points.length, todayPointCount: points.filter(p => p.date === today).length,
         cv: observed.cv,
         latestRunRejectedBy: last ? byPoint.get(last)?.runRejectedBy ?? [] : [],
-        latest: last ? { id: last.id, date: last.date, runId: last.run_id, val: last.val, valueDecimals: last.value_decimals } : null,
+        latestRequiresRerun: required.some(p => p.level === lv.level && p.lot === lv.lot_no && (!last || compareQcPointOrder(p, last) >= 0)),
+        latest: last ? { id: last.id, date: last.date, runId: last.run_id, runContext: last.run_context, val: last.val, valueDecimals: last.value_decimals } : null,
       };
     });
     finishSummary(db, t.test_id, evaluation);

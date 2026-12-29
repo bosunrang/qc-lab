@@ -38,6 +38,26 @@ test('Q07–Q08 · thống kê một điểm và bảo vệ dải PXN trên bả
 });
 import { checkColors, checkEntrySpacing, checkTableHeadingGap } from './ui-roles.mjs';
 
+async function checkRangeDrawer(dialog, checkScroll = false) {
+  const result = await dialog.evaluate(async (box, scroll) => {
+    await Promise.allSettled(box.getAnimations().map(animation => animation.finished));
+    const body = box.querySelector('.modal-b');
+    const bounds = box.getBoundingClientRect();
+    const before = body.scrollTop;
+    if (scroll) body.scrollTop = body.scrollHeight;
+    const metrics = {
+      right: bounds.right === innerWidth,
+      width: innerWidth >= 832 ? bounds.width === 800 : bounds.width <= innerWidth,
+      header: box.querySelector('.modal-h').getBoundingClientRect().top === 0,
+      footer: box.querySelector('.modal-f').getBoundingClientRect().bottom === innerHeight,
+      scroll: !scroll || body.scrollTop > 0,
+    };
+    body.scrollTop = before;
+    return metrics;
+  }, checkScroll);
+  assert.deepEqual(result, { right: true, width: true, header: true, footer: true, scroll: true });
+}
+
 test('dải QC: đối chiếu, chỉnh tay, xác thực và hoàn dải trên hồ sơ tạm', { timeout: 90_000 }, async () => {
   const { app, page, userDataDir, errors } = await launchApp();
   try {
@@ -62,52 +82,73 @@ test('dải QC: đối chiếu, chỉnh tay, xác thực và hoàn dải trên h
     const table = dialog.getByRole('table', { name: /So sánh dải kiểm soát/ });
     const selected = table.locator('tr.is-selected');
     await toggle.waitFor();
-    assert.match(await dialog.locator('.range-workflow-meta').innerText(), /Glucose E2E · Mức 1 · Lô E2E-1A/);
+    await checkRangeDrawer(dialog);
+    assert.equal(await dialog.locator('.modal-h .range-workflow-meta').count(), 0);
+    const meta = dialog.locator('.modal-b .range-workflow-meta');
+    assert.deepEqual(await meta.locator('b, span').allTextContents(), ['Glucose E2E', 'Mức 1', 'Lô E2E-1A', 'mmol/L']);
+    const metaBox = await meta.boundingBox();
+    assert.ok(metaBox.y + metaBox.height <= (await toggle.boundingBox()).y, 'Tên xét nghiệm nằm trên phần thống kê');
     assert.match(await toggle.innerText(), /21 kết quả · 21 ngày độc lập/);
     assert.match(await toggle.innerText(), /Đủ dữ liệu thống kê/);
-    assert.equal(await dialog.locator('.range-pending').innerText(), 'Cần ghi lý do');
+    assert.equal(await dialog.locator('.modal-f [role=status]').count(), 0);
+    assert.equal(await dialog.locator('.range-reason small').innerText(), 'Tối thiểu 10 ký tự');
     const checkComparison = async () => {
       const section = dialog.locator('.range-workflow-table-section');
-      await checkTableHeadingGap(section.locator('h3'));
+      await checkTableHeadingGap(section.locator('.range-comparison-head'));
+      assert.deepEqual(await selected.evaluate(row => [row, row.cells[0]].map(el => getComputedStyle(el).boxShadow)),
+        ['none', 'none'], 'Hàng đang chọn chỉ dùng nền nhạt, không có vạch màu bên trái');
       assert.doesNotMatch(await section.innerText(), /Δ|so với dải đang dùng/i);
-      assert.equal(await section.locator('h3 span').innerText(), 'mmol/L');
-      // Đo trực tiếp mép chữ để bắt cả lề đến từ phần tử bọc bên trong tiêu đề.
-      const offsets = await section.evaluate(el => {
-        const heading = el.querySelector('h3'), box = el.querySelector('table').getBoundingClientRect();
-        const text = document.createRange();
-        text.selectNodeContents(heading.firstChild);
-        const left = text.getBoundingClientRect().left - box.left;
-        text.selectNodeContents(heading.querySelector('span'));
-        return [left, box.right - text.getBoundingClientRect().right];
-      });
-      for (const offset of offsets) assert.ok(Math.abs(offset) <= 1, 'Tiêu đề hoặc đơn vị lệch mép bảng ' + offset + 'px');
+      const heading = await section.locator('h3').boundingBox();
+      const choice = await section.getByRole('group', { name: 'Chọn cách áp dụng dải' }).boundingBox();
+      const box = await table.boundingBox();
+      assert.ok(Math.abs(heading.x - box.x) <= 1);
+      if (box.width > 500) {
+        assert.ok(Math.abs(choice.x + choice.width - box.x - box.width) <= 1);
+        assert.ok(Math.abs(heading.y + heading.height / 2 - choice.y - choice.height / 2) <= 1);
+      }
+      assert.doesNotMatch(await selected.innerText(), /✓/);
+      assert.match(await selected.locator('.sr-only').innerText(), /đang chọn/);
     };
     await checkComparison();
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     assert.equal(await dialog.locator('.modal-b').evaluate(el => el.scrollHeight <= el.clientHeight), true);
     assert.match(await selected.innerText(), /Đề xuất/);
     assert.equal(await dialog.locator('.btn.teal').isDisabled(), true);
     await checkColors(page, '.range-comparison-table tr.is-selected', { 'background-color': '--table-row-selected-bg' });
     const checkSummary = async () => {
-      await checkColors(page, '.range-conditions', { 'background-color': '--surface' });
-      await checkColors(page, '.range-toggle', { 'background-color': '--success-surface', color: '--success-text' });
+      await checkColors(page, '.range-toggle', { 'background-color': '--surface-section-header', 'border-top-color': '--surface-divider', color: '--text-primary' });
+      assert.equal(await toggle.locator('svg').count(), 1, 'Khi đủ dữ liệu chỉ hiện mũi tên Chi tiết');
+      assert.equal(await toggle.locator('svg:last-child').count(), 1);
     };
     assert.doesNotMatch(await dialog.locator('.modal-f').innerText(), /Cần xác thực lại/);
     await checkSummary();
+    await checkColors(page, '.range-scale', { height: '--space-1-5' });
     assert.ok(await dialog.locator('#range-conditions').isHidden());
     await dialog.screenshot({ path: path.join(userDataDir, 'range-default.png') });
     await toggle.click();
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-    await checkSummary();
-    await checkColors(page, '.range-checks', { 'background-color': '--surface', 'border-top-color': '--surface-divider' });
+    const details = page.getByRole('dialog', { name: 'Chi tiết dữ liệu thống kê' });
+    const back = details.getByRole('button', { name: 'Quay lại so sánh' });
+    await back.waitFor();
+    await checkRangeDrawer(details);
+    assert.ok(await back.evaluate(el => el === document.activeElement));
+    assert.equal(await details.getByRole('button', { name: /Áp dụng dải/ }).count(), 0);
+    assert.equal(await details.getByRole('table', { name: 'So sánh dải kiểm soát' }).count(), 0);
+    const bodySize = await page.locator('body').evaluate(el => getComputedStyle(el).fontSize);
+    const criteria = details.getByRole('table', { name: 'Điều kiện thống kê dải QC' });
+    assert.deepEqual(await criteria.getByRole('columnheader').allTextContents(), ['Tiêu chí', 'Giá trị', 'Điều kiện']);
+    assert.equal(await criteria.getByRole('rowheader').count(), 7);
+    for (const selector of ['.range-criteria [role=rowheader]', '.range-criteria [role=cell]', '.range-checks p']) {
+      assert.equal(await details.locator(selector).first().evaluate(el => getComputedStyle(el).fontSize), bodySize, selector);
+    }
+    await checkColors(page, '.range-checks', { 'background-color': '--surface' });
     await checkColors(page, '.range-checks p', { 'background-color': '--surface' });
-    await checkColors(page, '.range-checks dl+p', { 'border-top-color': '--surface-divider' });
+    await checkColors(page, '.range-criteria-head', { 'background-color': '--table-head-bg' });
     await page.mouse.move(0, 0);
-    await dialog.screenshot({ path: path.join(userDataDir, 'range-expanded.png') });
-    assert.match(await dialog.locator('#range-conditions').innerText(), /Điểm thuộc lần chạy bị loại\s+1\s+Không tính/);
-    assert.match(await dialog.locator('#range-conditions').innerText(), /Tổng số điểm của lô\s+22/);
-    assert.match(await dialog.locator('#range-conditions').innerText(), /Kỳ dữ liệu được tính từ .* đến /);
-    await toggle.click();
+    await details.screenshot({ path: path.join(userDataDir, 'range-expanded.png') });
+    assert.match(await criteria.innerText(), /Điểm thuộc lần chạy bị loại\s+1\s+Không tính/);
+    assert.match(await criteria.innerText(), /Tổng số điểm của lô\s+22/);
+    assert.match(await details.locator('.range-criteria-title').innerText(), /\d{2}\/\d{2}\/\d{4} – \d{2}\/\d{2}\/\d{4}/);
+    await back.press('Enter');
+    assert.ok(await toggle.evaluate(el => el === document.activeElement));
     await checkSummary();
     assert.ok(await dialog.locator('#range-conditions').isHidden());
     const manual = dialog.getByRole('button', { name: 'Chỉnh thủ công' });
@@ -151,16 +192,27 @@ test('dải QC: đối chiếu, chỉnh tay, xác thực và hoàn dải trên h
     await manual.click();
     assert.equal(await sd.inputValue(), '0.1');
     await dialog.locator('textarea').fill(' 123456789 ');
+    assert.equal(await dialog.locator('.modal-f [role=status]').count(), 0);
+    assert.equal(await dialog.locator('.range-reason small').innerText(), 'Còn thiếu 1 ký tự');
     assert.equal(await dialog.locator('.btn.teal').isDisabled(), true);
     await dialog.locator('textarea').fill('Đối chiếu dữ liệu của lô đang vận hành.');
     await page.setViewportSize({ width: 1366, height: 1000 });
     await page.mouse.move(0, 0);
     await dialog.screenshot({ path: path.join(userDataDir, 'range-manual.png') });
     await page.setViewportSize({ width: 480, height: 800 });
+    await checkRangeDrawer(dialog, true);
     await checkComparison();
     assert.ok(await dialog.locator('.modal-b').evaluate(el => el.scrollWidth <= el.clientWidth));
     assert.ok(await selected.evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'nhóm chỉ số không chồng hàng');
     await dialog.screenshot({ path: path.join(userDataDir, 'range-narrow.png') });
+    await toggle.click();
+    assert.ok(await criteria.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.ok(await details.locator('.modal-b').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await back.click();
+    assert.equal(await manual.getAttribute('aria-pressed'), 'true');
+    assert.equal(await mean.inputValue(), '5');
+    assert.equal(await sd.inputValue(), '0.1');
+    assert.equal(await dialog.locator('#rangeReasonInput').inputValue(), 'Đối chiếu dữ liệu của lô đang vận hành.');
     await page.setViewportSize({ width: 1366, height: 768 });
     const authenticate = async () => {
       await page.fill('#reauth-password', ADMIN.password);
@@ -180,6 +232,7 @@ test('dải QC: đối chiếu, chỉnh tay, xác thực và hoàn dải trên h
     assert.ok(Math.abs(noteBox.x + noteBox.width - buttonBox.x - buttonBox.width) <= 0.5, 'Nút hoàn dải thẳng mép phải khối thông tin');
     await page.getByRole('button', { name: /Hoàn dải nhà sản xuất/ }).click();
     const revert = page.getByRole('dialog', { name: 'Hoàn dải QC nhà sản xuất' });
+    await checkRangeDrawer(revert);
     await revert.locator('textarea').fill('Khôi phục dải gốc.');
     await revert.getByRole('button', { name: 'Hoàn dải', exact: true }).click();
     await authenticate();

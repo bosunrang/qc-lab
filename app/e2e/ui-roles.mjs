@@ -127,6 +127,24 @@ export async function checkColors(page, selector, tokens) {
   assert.deepEqual(problems, [], selector + ' / ' + problems.join('\n'));
 }
 
+export async function checkDeleteButton(page, scope) {
+  const selector = scope + ' .row-action.is-danger';
+  await page.mouse.move(0, 0);
+  await checkColors(page, selector, {
+    color: '--danger-text', 'background-color': '--surface', 'border-top-color': '--danger-border-soft',
+    width: '--control-h-compact', height: '--control-h-compact',
+  });
+  await checkColors(page, selector + ' svg', { width: '--icon-sm', height: '--icon-sm' });
+  try {
+    await page.locator(selector + ':enabled').first().hover();
+    await checkColors(page, selector + ':hover', {
+      color: '--danger-text', 'background-color': '--danger-surface', 'border-top-color': '--danger-accent',
+    });
+  } finally {
+    await page.mouse.move(0, 0);
+  }
+}
+
 export async function checkRowColors(page, selector, idle = '--table-row-bg', hover = idle === '--table-row-bg' ? '--table-row-hover-bg' : idle) {
   await page.mouse.move(0, 0);
   await checkColors(page, selector, { 'background-color': idle });

@@ -702,7 +702,7 @@ test('Nhập QC không rò kiểu dáng sang Sigma và không giữ dữ liệu 
     'legend Nhập QC không được viết màu trực tiếp trong JSX');
   assert.match(page, /value=\{draft\?\.text \?\? saved\}/, 'khi không có bản nháp phải hiện ghi chú mới nhất');
   assert.match(page, /base: draft\?\.base \?\? saved/, 'lưu mốc đối chiếu từ lần sửa đầu tiên');
-  assert.match(page, /onSave\(date, value, draft\.base\)/, 'gửi ghi chú gốc để chặn ghi đè');
+  assert.match(page, /onSave\(date, value, draft\.base, draft\.variants\)/, 'gửi cả ghi chú gốc và các bản khác nhau để chặn ghi đè');
 });
 
 test('mật độ control dùng token component, không viết lại số chuẩn tại trang', () => {
@@ -933,18 +933,16 @@ test('tiêu đề khung không cộng lề vào khoảng cách của nội dung'
   assert.match(issuer, /\.issuer-fields\{[^}]*padding:var\(--panel-content-gap\) var\(--panel-header-px\)/);
 });
 
-test('dải QC: chỉ thanh tóm tắt dùng màu trạng thái, phần chi tiết và ghi chú dùng nền nội dung', () => {
-  for (const selector of ['.range-conditions', '.range-checks', '.range-checks p']) {
+test('dải QC: thanh tóm tắt trung tính, giữ màu cảnh báo khi chưa đủ dữ liệu', () => {
+  for (const selector of ['.range-checks', '.range-checks p']) {
     assert.equal(styleOf(selector).background, 'var(--surface)', selector);
   }
-  assert.equal(styleOf('.range-conditions.is-blocked').background, undefined);
-  for (const [selector, tone] of [['.range-toggle', 'success'], ['.range-conditions.is-blocked .range-toggle', 'warning']]) {
-    assert.equal(styleOf(selector).background, `var(--${tone}-surface)`);
-    assert.equal(styleOf(selector).color, `var(--${tone}-text)`);
-  }
-  for (const selector of ['.range-checks', '.range-checks p']) {
-    assert.equal(styleOf(selector)['border-top'], '1px solid var(--surface-divider)');
-  }
+  assert.equal(styleOf('.range-toggle').border, '1px solid var(--surface-divider)');
+  assert.equal(styleOf('.range-toggle').background, 'var(--surface-section-header)');
+  assert.equal(styleOf('.range-toggle').color, 'var(--text-primary)');
+  assert.equal(styleOf('.range-toggle strong svg').color, 'var(--warning-text)');
+  assert.equal(styleOf('.range-criteria .range-criteria-head').background, 'var(--table-head-bg)');
+  assert.equal(styleOf('.range-scale').height, 'var(--space-1-5)');
 });
 
 test('vòng lấy nét trên nút thu gọn theo nền thực của nút', () => {

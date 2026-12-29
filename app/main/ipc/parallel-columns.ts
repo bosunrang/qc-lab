@@ -3,7 +3,7 @@
 // định mới tính lại theo Mean/SD xin duyệt, không đổi lịch sử đã chốt.
 import type { Db } from '../db/sqlite-like';
 import { countOperationalLevels } from '../db/operational-levels';
-import { evaluateInContext } from '../db/run-context';
+import { evaluateInContext, markRuns } from '../db/run-context';
 import { evaluateQcSets } from '../db/westgard-evaluation';
 import { acceptedRunPoints, rejectedLevelsByRun } from '../domain/westgard-engine';
 import { compareQcPointOrder, qcRunKey } from '../domain/sort-order';
@@ -67,7 +67,7 @@ export function pointsForLot(db: Db, testId: string, level: number, lot: string,
  *
  * `override`: Mean/SD ứng viên đang được lưu cùng lúc với việc chấp nhận lô,
  * dùng thay cho bản đã lưu của đúng hồ sơ đó. */
-export function parallelLotTargets(db: Db, testId: string, override?: { transitionId: string; criteria: readonly TransitionCriterion[] }) {
+export function parallelLotTargets(db: Db, testId: string, override?: { transitionId: string; startDate?: string; criteria: readonly TransitionCriterion[] }) {
   const rows = db.prepare(`SELECT tr.id transition_id,tr.start_date,tr.criteria_json,tl.level,
       ql.id lot_id,ql.lot_no,ql.exp
     FROM lot_transitions tr
@@ -89,15 +89,16 @@ export function parallelLotTargets(db: Db, testId: string, override?: { transiti
   return columns;
 }
 
-export function listParallelColumns(db: Db, testId: string, override?: { transitionId: string; criteria: readonly TransitionCriterion[] }, cutoff?: string): ParallelEntryColumn[] {
+export function listParallelColumns(db: Db, testId: string, override?: { transitionId: string; startDate?: string; criteria: readonly TransitionCriterion[] }, cutoff?: string): ParallelEntryColumn[] {
   const test = db.prepare('SELECT rule_actions_json,rule_scopes_json FROM tests WHERE id=?').get(testId) as { rule_actions_json: string; rule_scopes_json: string } | undefined;
   if (!test) return [];
   const columns = parallelLotTargets(db, testId, override).map(({ row, target }) => {
-    const history = pointsForLot(db, testId, row.level, row.lot_no, cutoff);
+    const start = override?.transitionId === row.transition_id ? override.startDate ?? row.start_date : row.start_date;
+    const history = pointsForLot(db, testId, row.level, row.lot_no, cutoff).filter(point => point.date >= start);
     // Westgard ưu tiên qcMean/qcSd đã chốt trên điểm. Thẩm định trên bản
     // sao của đúng lô xin duyệt, kể cả khi dải mới đã được lưu từ trước.
     const pts = override ? history.map(point => ({
-      ...point, run_context: '', run_level_count: 0,
+      ...point, run_level_count: 0,
       ...(override.transitionId === row.transition_id ? { qcMean: target.mean, qcSd: target.sd } : {}),
     })) : history;
     return { row, target, pts };
@@ -118,7 +119,7 @@ export function listParallelColumns(db: Db, testId: string, override?: { transit
   // kết luận thường quy.
   const parallelSets = columns.map((column) => ({ level: column.row.level, key: `${column.row.level}:${column.row.lot_no}`, pts: column.pts, mean: column.target.mean, sd: column.target.sd }));
   const byPoint = override
-    ? evaluateQcSets(db, testId, parallelSets, levelCount)
+    ? markRuns(db, testId, parallelSets, evaluateQcSets(db, testId, parallelSets, levelCount))
     : evaluateInContext(db, testId, parallelSets, levelCount, cutoff);
   const accepted = acceptedRunPoints(byPoint);
   const rejectedBy = rejectedLevelsByRun(parallelSets, byPoint);

@@ -292,6 +292,7 @@ export interface QcRunConclusionChange {
 }
 
 export interface QcPointView {
+  run_context?: string;
   /** Tập thống kê do main đánh giá cho chuỗi lô lịch sử. */
   accepted?: boolean;
   id: string; test_id: string; level: number; date: string; run_id: string; val: number;
@@ -340,6 +341,7 @@ export interface TestSummary {
      * phạm hôm trước mà điểm mới nhất đã đạt thì không còn nằm trong "Cần xử lý". */
     latestVerdict: 'ok' | 'warn' | 'rej'; latestRules: string[];
     latestRunRejectedBy?: number[];
+    latestRequiresRerun?: boolean;
     pointCount: number; todayPointCount: number;
     /** Tổng hợp theo ngày của lô đang chạy. Máy chủ cũ có thể chưa trả trường này. */
     daily?: { date: string; evaluated: number; passed: number; rejected?: number }[];
@@ -348,7 +350,7 @@ export interface TestSummary {
     cv: number | null;
     // `id` cần cho trang Khắc phục sự cố: trang gắn dòng sự cố với hồ sơ
     // NCE theo ĐIỂM QC, không theo test+mức.
-    latest: { id: string; date: string; runId: string; val: number; valueDecimals?: number } | null;
+    latest: { id: string; date: string; runId: string; runContext?: string; val: number; valueDecimals?: number } | null;
   }[];
 }
 
@@ -458,6 +460,8 @@ export interface EntryWindow {
   parallelColumns: (ParallelEntryColumn & { cumulative: EntryCumulativeStats })[];
   previousLotSeries: (PreviousLotSeries & { cumulative?: EntryCumulativeStats })[];
   voidedPoints: VoidedQcPointView[];
+  worksheetVoids?: VoidedQcPointView[];
+  dayNotes?: Record<string, string[]>;
 }
 
 /** Trạng thái CHUNG của 1 luật Westgard (toàn phòng xét nghiệm, không riêng
@@ -1367,7 +1371,7 @@ export interface QcApi {
    * Huỷ điểm làm đổi trạng thái loại bỏ của lần chạy khác cũng cần `reason`
    * ≥10 ký tự (`reason-required-retro`); chạm kỳ đã khoá thì `retro-locked`. */
   voidPoint(input: { data: { pointId: string; reason: string; kind?: 'analytical' | 'data-entry' | 'other'; openNce?: boolean } }): Promise<IpcResult<{ id: string; nceId: string | null; reusedAction: boolean; retroChanges: QcRunConclusionChange[] }>>;
-  setDayNote(input: { data: { testId: string; date: string; note: string; expectedNote: string } }): Promise<IpcResult<{ note: string; updated: number }>>;
+  setDayNote(input: { data: { testId: string; date: string; note: string; expectedNote: string; expectedNotes?: string[] } }): Promise<IpcResult<{ note: string; updated: number }>>;
   getBusinessClock(): Promise<{ today: string; untilMidnight: number }>;
   listTestSummaries(): Promise<TestSummary[]>;
   analyzeLevel(testId: string, level: number): Promise<LevelAnalysis>;

@@ -59,7 +59,7 @@ function storedSets(db: Db, testId: string, cutoff?: string) {
 
 /** Chốt các mức làm loại cho từng điểm TRƯỚC khi lọc bớt mức đã thay lô.
  * Hai lần chạy trùng ngày và mã ở hai luồng có thể có kết luận trái nhau. */
-function markRuns<T extends QcPointLike>(sets: readonly MultiLevelSet<T>[], byPoint: Map<T, CombinedPointFlag>) {
+export function markRuns<T extends QcPointLike & { id: string }>(db: Db, testId: string, sets: readonly MultiLevelSet<T>[], byPoint: Map<T, CombinedPointFlag>) {
   const rejected = new Map<string, number[]>();
   const key = (point: T) => JSON.stringify([point.run_context || '', qcRunKey(point)]);
   for (const set of sets) for (const point of set.pts) {
@@ -68,8 +68,38 @@ function markRuns<T extends QcPointLike>(sets: readonly MultiLevelSet<T>[], byPo
     if (!levels.includes(set.level)) levels.push(set.level);
     rejected.set(run, levels);
   }
+  // Huỷ do sự cố phân tích chỉ bỏ giá trị khỏi chuỗi, không phục hồi
+  // các mức còn lại của lần chạy phải làm lại.
+  const voids = db.prepare(`SELECT p.date,p.run_id,p.run_context,p.level,p.lot,l.group_id FROM qc_points p
+    LEFT JOIN qc_lots l ON l.level=p.level AND l.lot_no=p.lot
+    WHERE p.test_id=? AND p.voided=1 AND p.void_requires_rerun=1`).all(testId) as {
+      date: string; run_id: string; run_context: string; level: number; lot: string; group_id: string | null;
+    }[];
+  for (const row of voids) {
+    const context = row.run_context || 'legacy:' + (row.group_id || JSON.stringify([row.level, row.lot]));
+    const run = JSON.stringify([context, qcRunKey({ date: row.date, runId: row.run_id })]);
+    const levels = rejected.get(run) ?? [];
+    if (!levels.includes(row.level)) levels.push(row.level);
+    rejected.set(run, levels);
+  }
   for (const levels of rejected.values()) levels.sort((a, b) => a - b);
-  for (const [point, flag] of byPoint) flag.runRejectedBy = rejected.get(key(point)) ?? [];
+  for (const [point, flag] of byPoint) flag.runRejectedBy = rejected.size ? rejected.get(key(point)) ?? [] : [];
+  // Điểm đời cũ đọc trực tiếp có run_context rỗng. Chỉ ghép khi cùng
+  // nhóm lô, tránh kéo theo cả lô song song có mã lần trùng.
+  if (voids.some(row => !row.run_context)) {
+    const members = db.prepare(`SELECT p.id,v.level FROM qc_points v
+      JOIN qc_lots source ON source.level=v.level AND source.lot_no=v.lot
+      JOIN qc_lots member ON member.group_id=source.group_id AND member.group_id<>''
+      JOIN qc_points p ON p.test_id=v.test_id AND p.level=member.level AND p.lot=member.lot_no
+        AND p.date=v.date AND p.run_id=v.run_id AND p.voided=0 AND p.run_context=''
+      WHERE v.test_id=? AND v.voided=1 AND v.void_requires_rerun=1 AND v.run_context=''`)
+      .all(testId) as { id: string; level: number }[];
+    const flags = new Map(Array.from(byPoint, ([p, flag]) => [p.id, flag]));
+    for (const { id, level } of members) {
+      const flag = flags.get(id);
+      if (flag && !flag.runRejectedBy?.includes(level)) flag.runRejectedBy = [...(flag.runRejectedBy ?? []), level].sort((a, b) => a - b);
+    }
+  }
   return byPoint;
 }
 
@@ -89,9 +119,9 @@ export function evaluateInContext<T extends QcPointLike & { id: string }>(
   const total = visible && (db.prepare(`SELECT COUNT(*) AS n FROM qc_points
     WHERE test_id=? AND voided=0 AND run_context IN (SELECT value FROM json_each(?))${cutoff ? ' AND date<=?' : ''}`)
     .get(testId, JSON.stringify([...contexts]), ...(cutoff ? [cutoff] : [])) as { n: number }).n;
-  if (total <= visible) return markRuns(sets, evaluateQcSetsWithRules(db, testId, sets, rules, extraCuts));
+  if (total <= visible) return markRuns(db, testId, sets, evaluateQcSetsWithRules(db, testId, sets, rules, extraCuts));
   const full = storedSets(db, testId, cutoff);
-  const flags = markRuns(full, evaluateQcSetsWithRules(db, testId, full, rules, extraCuts));
+  const flags = markRuns(db, testId, full, evaluateQcSetsWithRules(db, testId, full, rules, extraCuts));
   const byId = new Map<string, CombinedPointFlag>();
   for (const [point, flag] of flags) byId.set(point.id, flag);
   const out = new Map<T, CombinedPointFlag>();

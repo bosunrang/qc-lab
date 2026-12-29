@@ -2,23 +2,39 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest } from './helpers.mjs';
 
+async function assertTodayVisible(page) {
+  const positions = await page.locator('.qc-sheet-wrap').evaluate(async sheet => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const main = sheet.closest('main');
+    const title = sheet.closest('.qc-sheet-panel').querySelector('.qc-sheet-title').getBoundingClientRect();
+    const header = sheet.querySelector('thead th').getBoundingClientRect();
+    const today = sheet.querySelector('tr.today').getBoundingClientRect();
+    return {
+      title: title.top >= main.querySelector('.head').getBoundingClientRect().bottom,
+      header: header.top >= title.bottom && header.bottom <= today.top + 1,
+      today: today.bottom <= Math.min(sheet.getBoundingClientRect().bottom, main.getBoundingClientRect().bottom) + 1,
+    };
+  });
+  assert.deepEqual(positions, { title: true, header: true, today: true }, 'Phải thấy đồng thời tên xét nghiệm, tiêu đề cột và hàng hôm nay');
+}
+
 test('đổi xét nghiệm giữ khung đang xem và chỉ cuộn tới hôm nay trong bảng nhập', { timeout: 90_000 }, async () => {
   const { app, page, errors } = await launchApp();
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await bootstrapAndLogin(page);
-    // Dùng ngày 20 của tháng trước để hàng hôm nay luôn nằm ngoài vùng xem ban đầu.
+    // Ngày 28 luôn có trong tháng và nằm gần cuối bảng.
     const now = new Date();
-    const date = new Date(Date.UTC(now.getFullYear(), now.getMonth() - 1, 20));
+    const date = new Date(Date.UTC(now.getFullYear(), now.getMonth() - 1, 28));
     const today = date.toISOString().slice(0, 10);
     // Máy trạm lệch tháng so với máy chủ. Bảng nhập và biểu đồ phải theo máy chủ.
     await app.evaluate(({ ipcMain }, today) => {
       ipcMain._invokeHandlers.set('clock:businessDay', () => ({ today, untilMidnight: 60000 }));
     }, today);
-    const yesterday = `${today.slice(0, 7)}-19`;
+    const yesterday = `${today.slice(0, 7)}-27`;
     const partial = await seedOperationalTest(page);
     const emptyName = 'Ure E2E';
-    await page.evaluate(async ({ partial, emptyName, today }) => {
+    await page.evaluate(async ({ partial, emptyName, today, yesterday }) => {
       const api = window.qcApi;
       const must = (result) => {
         if (!result.ok) throw new Error(result.error.message);
@@ -29,7 +45,7 @@ test('đổi xét nghiệm giữ khung đang xem và chỉ cuộn tới hôm nay
       must(await api.saveTestLevel({ testId: empty.id, data: { level: 1, mean: 5, sd: 0.2, qcLotId: levels.find((l) => l.level === 1).qc_lot_id } }));
       must(await api.savePanel({ data: { name: 'Panel Ure E2E', instrumentId: partial.instrumentId, testIds: [empty.id] } }));
       must(await api.addPoint({ data: { testId: partial.testId, level: 1, date: today, val: 5 } }));
-      must(await api.addPoint({ data: { testId: empty.id, level: 1, date: today.slice(0, 7) + '-19', val: 5.1 } }));
+      must(await api.addPoint({ data: { testId: empty.id, level: 1, date: yesterday, val: 5.1 } }));
 
       const scrollIntoView = Element.prototype.scrollIntoView;
       window.entryJumps = [];
@@ -37,7 +53,7 @@ test('đổi xét nghiệm giữ khung đang xem và chỉ cuộn tới hôm nay
         if (this.closest('.qc-sheet')) window.entryJumps.push(this.matches('tr.today') ? 'today' : 'other');
         return scrollIntoView.apply(this, args);
       };
-    }, { partial, emptyName, today });
+    }, { partial, emptyName, today, yesterday });
 
     const sheet = page.locator('.qc-sheet-wrap');
     const jumpLog = () => page.evaluate(() => window.entryJumps);
@@ -47,6 +63,7 @@ test('đổi xét nghiệm giữ khung đang xem và chỉ cuộn tới hôm nay
       await page.waitForFunction((expected) => window.entryJumps.length >= expected, count);
       assert.deepEqual(await jumpLog(), Array(count).fill('today'));
       assert.ok(await sheet.evaluate((el) => el.scrollTop > 0));
+      await assertTodayVisible(page);
     };
     const assertPlainInput = async (date, level) => {
       const input = sheet.locator(`input[data-focus-date="${date}"][data-focus-level="${level}"]`);
@@ -62,6 +79,8 @@ test('đổi xét nghiệm giữ khung đang xem và chỉ cuộn tới hôm nay
     await choose(partial.testName, 1);
     await page.evaluate(() => { window.entryJumps = []; });
     assert.equal(await filledToday.count(), 1);
+    // Khi bảng đang cuộn dở, đổi xét nghiệm phải đưa tiêu đề trở lại.
+    await page.locator('main').evaluate(el => { el.scrollTop = 220; });
     await choose(emptyName, 1);
     await assertPlainInput(today, 1);
     assert.equal(await filledToday.count(), 0);
@@ -190,6 +209,7 @@ test('danh sách máy và công việc trong ca cuộn tới đúng lần chạy
     }), 'Khung cuộn phải hiện đủ viền chọn của ô đầu tiên');
     await page.getByRole('button', { name: 'Tới hôm nay' }).click();
     await page.locator('.qc-sheet tr.today .qc-value-cell').waitFor();
+    await assertTodayVisible(page);
 
     await openPage(page, 'Tổng quan');
     const work = page.locator('.dash-work');

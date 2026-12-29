@@ -6,6 +6,7 @@ import test from 'node:test';
 import { createRequire } from 'node:module';
 import { must } from './helpers/nce-flow.mjs';
 import { seedParallelRun } from './helpers/parallel-run.mjs';
+import { makeOperationalQc } from './helpers/operational-fixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
@@ -36,9 +37,46 @@ function scenario() {
   const criteria = [{ testId: t.id, level: 1, mean: 6, sd: 0.25 }];
   const data = { panelId: panel.id, fromLotId: oldLot.id, toLotId: newLot.id, startDate: '2026-05-01', criteria };
   const transition = must(config.createLotTransition({ data: { ...data, status: 'active' } }, actor), 'hồ sơ');
-  const accept = () => config.createLotTransition({ id: transition.id, data: { ...data, status: 'accepted' } }, actor);
-  return { db, config, testId: t.id, transitionId: transition.id, accept };
+  const accept = (startDate = data.startDate) => config.createLotTransition({ id: transition.id, data: { ...data, startDate, status: 'accepted' } }, actor);
+  return { db, config, testId: t.id, transitionId: transition.id, accept, inst, panel, oldLot };
 }
+
+for (const reverse of [false, true]) test('Huỷ cùng mã ở hai luồng lô, bắt đầu từ ' + (reverse ? 'lô mới' : 'lô cũ'), t => {
+  const { db, testId, inst, panel, oldLot } = scenario();
+  t.after(() => db.close());
+  makeOperationalQc(db, { testId, instrumentId: inst.id, panelId: panel.id, assignments: [{ level: 1, lotId: oldLot.id }] });
+  const entry = require('../../app-dist/main/ipc/entry-handlers.js').createEntryHandlers(db);
+  const write = (lotNo, val, date = '2026-05-02') => entry.addPoint({ data: { testId, level: 1, lotNo, val, date, runId: 'r1' } }, actor);
+  assert.equal(write('NEW', 6, '2026-04-30').error.code, 'before-transition');
+  db.prepare("UPDATE qc_lots SET depleted=1 WHERE lot_no='NEW'").run();
+  assert.equal(write('NEW', 6).error.code, 'depleted-lot');
+  db.prepare("UPDATE qc_lots SET depleted=0 WHERE lot_no='NEW'").run();
+  const points = [must(write('OLD', 6), 'lô cũ'), must(write('NEW', 7), 'lô mới')];
+  if (reverse) points.reverse();
+  const ids = new Set();
+  for (const point of points) {
+    const result = must(entry.voidPoint({ data: { pointId: point.id, kind: 'analytical', reason: 'Đã kiểm tra và cần chạy lại QC' } }, actor), 'huỷ');
+    assert.equal(result.reusedAction, false);
+    ids.add(result.nceId);
+    const row = db.prepare('SELECT snapshot_json FROM nce_runs JOIN nce_records ON nce_records.id=nce_record_id WHERE nce_id=?').get(result.nceId);
+    assert.deepEqual(JSON.parse(row.snapshot_json).points.filter(p => p.inScope && p.verdict === 'rej').map(p => p.pointId), [point.id]);
+    const audit = db.prepare("SELECT detail FROM activity WHERE type='Huỷ điểm QC' ORDER BY rowid DESC LIMIT 1").get();
+    assert.ok(audit.detail.includes(point.id) && audit.detail.includes(point.lot) && audit.detail.includes('r1'));
+  }
+  assert.equal(ids.size, 2);
+});
+
+test('Không dùng dữ liệu trước ngày bắt đầu, cả khi đổi ngày ngay lúc duyệt', () => {
+  const { db, testId, transitionId, accept } = scenario();
+  seedParallelRun(db, { transitionId, testId, level: 1, lotNo: 'NEW', mean: 6, sd: 0.25, start: '2026-04-20' });
+  const entry = require('../../app-dist/main/ipc/entry-handlers.js').createEntryHandlers(db);
+  assert.equal(entry.listParallelColumns(testId)[0].points.length, 0);
+  assert.equal(accept().error.code, 'parallel-insufficient');
+  db.prepare("UPDATE qc_points SET date=replace(date,'2026-04','2026-05') WHERE test_id=?").run(testId);
+  assert.equal(entry.listParallelColumns(testId)[0].points.length, 10);
+  assert.equal(accept('2026-05-21').error.code, 'parallel-insufficient');
+  db.close();
+});
 
 test('thiếu dữ liệu song song thì chưa chấp nhận, nói rõ còn thiếu bao nhiêu', () => {
   const { db, testId, transitionId, accept } = scenario();

@@ -149,8 +149,8 @@ main{height:100vh;overflow-y:auto;width:100%;max-width:100%;min-width:0;padding:
 .row-action.is-detail{color:var(--row-detail-ink);}
 .row-action.is-detail svg{width:var(--icon);height:var(--icon);}
 .row-action:where(:enabled):hover{background:var(--row-action-hover-bg);color:var(--accent);}
-.row-action.is-danger{border-color:var(--danger-border);color:var(--danger-accent);}
-.row-action.is-danger:where(:enabled):hover{background:var(--danger-surface);border-color:var(--danger-border);color:var(--danger-text);}
+.row-action.is-danger{border-color:var(--danger-border-soft);color:var(--danger-text);}
+.row-action.is-danger:where(:enabled):hover{background:var(--danger-surface);border-color:var(--danger-accent);color:var(--danger-text);}
 .row-action:disabled{opacity:.45;cursor:not-allowed;}
 /* Chỉ phần nội dung tạo khoảng cách dưới tiêu đề. Lề hai khối có
    thể gộp ở bố cục thường nhưng sẽ cộng dồn khi chuyển sang grid/flex. */
@@ -168,7 +168,7 @@ main{height:100vh;overflow-y:auto;width:100%;max-width:100%;min-width:0;padding:
 .panel>.panel-head:first-child:has(input,select,button,.btn){min-height:var(--toolbar-h);}
 /* Dải tiêu đề bảng con trong biểu mẫu và khung chi tiết. */
 .modal-b>h4:has(+ table,+ .empty-notice),
-.qc-voided-box h4,.range-workflow-table-section h3,.eqa-import-block h3,.rc-stat-section h4,
+.qc-voided-box h4,.range-comparison-head,.eqa-import-block h3,.rc-stat-section h4,
 .analysis-guide>summary{
   display:flex;align-items:center;justify-content:space-between;gap:var(--toolbar-gap);
   min-height:var(--subpanel-header-h);
@@ -189,7 +189,7 @@ main{height:100vh;overflow-y:auto;width:100%;max-width:100%;min-width:0;padding:
 /* Tiêu đề ngoài viền bảng đã có lề từ khối cha. Giữ đệm trong, không cộng
    thêm lề dưới khi bảng nằm ngay sau tiêu đề. */
 .modal-b>h4:has(+ table,+ .empty-notice),
-.qc-voided-box h4,.range-workflow-table-section h3,.eqa-import-block h3{
+.qc-voided-box h4,.range-comparison-head,.eqa-import-block h3{
   margin:0;
   padding:var(--panel-header-py) var(--standalone-heading-px);
   background:var(--surface);

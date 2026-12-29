@@ -63,7 +63,7 @@ export interface NceRunKey { date: string; runId: string }
  * điểm chụp; `none` = mức chưa có Mean/SD hợp lệ nên không đánh giá được. */
 export interface NceRunPoint {
   teaSnapshot?: { tea: number | null; teaSource: string; capturedAt?: string };
-  pointId: string; level: number; lot: string; voided: boolean;
+  pointId: string; level: number; lot: string; voided: boolean; voidRequiresRerun?: boolean;
   /** Nhóm lô lúc nhập để không lấy nhiều luồng làm một lần xác minh.
    * Ảnh chụp trước khi lưu thông tin luồng có thể thiếu trường này. */
   runContext?: string;

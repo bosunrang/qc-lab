@@ -1,10 +1,5 @@
 import { qcMeasurement, qcZText } from '../lib/westgard-view';
-// Trang Nhập QC: điều phối dữ liệu và trạng thái chung, còn từng khối hiển
-// thị nằm ở `pages/entry/`. Tách ngày 2026-09-26 (kế hoạch kiến trúc D.6):
-// trước đó một component 1.070 dòng giữ 35 state, nên gõ một ký tự vào ô lý
-// do huỷ điểm là vẽ lại cả bảng 31 ngày và mọi biểu đồ. Nay hộp thoại tự giữ
-// form của mình, còn bảng nhập và biểu đồ bọc `memo` và chỉ nhận props ổn
-// định (cột dựng bằng `useMemo`, callback bằng `useCallback`).
+// Giữ tham chiếu cột và thao tác ổn định để mở hộp thoại không vẽ lại bảng và biểu đồ.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
@@ -24,10 +19,8 @@ import { confirmDialog, errorDialog, reasonDialog } from '../state/dialog-store'
 import { showToast } from '../state/toast-store';
 import { meanSdOnDate } from '../../main/domain/manage-validation';
 import { extremeQcPointDeviation } from '../../main/domain/entry-validation';
-import { qcZScore } from '../../main/domain/westgard-engine';
 import { isoLocalDate, isoLocalDateAfter, validLocalDate } from '../../main/domain/local-date';
 import { describeRunChanges, flipsRejection, RETRO_REASON_MIN } from '../../main/domain/run-conclusion-change';
-import type { QcChartPoint } from '../components/QcChart';
 import type { EntryWindow, EntryWindowRequest, QcPointView, TestLevel, TestSummary } from '../../shared/qc-api';
 import { createOperationalCatalog } from './entry/operational';
 import { EntryTree, TreeToggleIcon } from './entry/EntryTree';
@@ -37,8 +30,8 @@ import { EntryPointsPanel } from './entry/EntryPointsPanel';
 import { EntryRangePanel } from './entry/EntryRangePanel';
 import { VoidPointModal } from './entry/VoidPointModal';
 import { RangeWorkflowModal, type RangeMode } from './entry/RangeWorkflowModal';
-import { parseQcValueText, vnDate, type DisplayColumn, type EntryColumn } from './entry/shared';
-import { lotNoOfLevel } from '../lib/lot-label';
+import { parseQcValueText, vnDate } from './entry/shared';
+import { buildDisplayColumns, buildEntryColumns, type EntryColumn } from './entry/columns';
 
 const EMPTY_LEVELS: TestLevel[] = [];
 const EMPTY_LOT_SELECTION: Record<number, string> = {};
@@ -139,7 +132,8 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
   const windowReady = sameTest && !windowError && loadedRequest === windowRequest;
   const worksheetReady = sameTest && !windowError && loadedRequest?.worksheetFrom === windowRequest.worksheetFrom
     && loadedRequest.worksheetTo === windowRequest.worksheetTo;
-  const { current, parallelColumns, previousLotSeries, voidedPoints } = sameTest && entryWindow ? entryWindow : EMPTY_WINDOW;
+  const data = sameTest && entryWindow ? entryWindow : EMPTY_WINDOW;
+  const { previousLotSeries, voidedPoints } = data;
   // Bảng cấu hình giữ cả mức đã dừng. Chỉ dựng cột và đếm tiến độ
   // cho các mức đang vận hành, cùng tập với điểm trả về từ main.
   const allLevels = sameTest && loadedLevels ? loadedLevels : EMPTY_LEVELS;
@@ -195,6 +189,10 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
     else if (anchor) setPanelAnchor(anchor);
   }, [selectLeaf, testId]);
   const clearSheetJump = useCallback(() => setSheetJump(null), []);
+  const jumpToToday = useCallback(() => {
+    setPeriod(null);
+    setSheetJump({ testId });
+  }, [testId]);
 
   useLayoutEffect(() => {
     if (!panelAnchor || panelAnchor.testId !== testId) return;
@@ -217,7 +215,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
       setPanelAnchor((current) => current === panelAnchor ? null : current);
     });
     return () => cancelAnimationFrame(frame);
-  });
+  }, [panelAnchor, testId, testDataReady, data, treeCollapsed]);
 
   // Đầu phiên để trống bảng nhập cho tới khi người dùng chọn xét nghiệm
   // trong danh mục hoặc mở một kết quả cụ thể từ Tổng quan.
@@ -264,60 +262,10 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
     }
   }, [testId, levelNums, navState?.testId, navState?.level, location.key]);
 
-  /** Cột nhập được xếp theo mức: lô đang vận hành trước, lô chuyển tiếp ngay
-   * sau nó. Lô song song dùng Mean/SD của hồ sơ chuyển lô và chuỗi Westgard
-   * riêng do main process trả về; renderer chỉ dựng hình từ kết quả đó. */
-  const entryColumns: EntryColumn[] = useMemo(() => {
-    const lotLabelFor = (level: number) => lotNoOfLevel(levels, lots, level);
-    return levels.flatMap((level) => {
-      const levelData = current[level.level];
-      const rows = levelData?.points || [];
-      const main: EntryColumn = {
-        key: `main:${level.level}:${lotLabelFor(level.level)}`,
-        level: level.level, lot: lotLabelFor(level.level), mean: level.mean, sd: level.sd, exp: '',
-        parallel: false, applied: level.applied, points: rows, cumulative: levelData?.cumulative,
-        chartPoints: rows.map(point => ({
-          date: point.date, runId: point.run_id, val: point.val, z: point.chartZ ?? NaN, verdict: point.chartVerdict,
-          rules: point.chartVerdict === 'none' ? [] : point.rules, accepted: point.chartVerdict !== 'none' && point.accepted,
-          runRejectedBy: point.runRejectedBy || [],
-        })),
-      };
-      const candidate = parallelColumns.find((item) => item.level === level.level);
-      if (!candidate) return [main];
-      const chartPoints: QcChartPoint[] = candidate.points.map((point) => ({
-        date: point.date, runId: point.run_id, val: point.val,
-        z: point.chartZ ?? NaN,
-        // `accepted` do main tính (loại CẢ lần chạy khi một mức của lô song song
-        // bị loại), không phải cờ theo từng điểm — cùng ngữ nghĩa với cột chính.
-        verdict: point.verdict, rules: point.rules, accepted: point.accepted === true,
-        runRejectedBy: point.runRejectedBy || [],
-      }));
-      return [main, {
-        key: `parallel:${candidate.transitionId}:${candidate.level}:${candidate.lot}`,
-        level: candidate.level, lot: candidate.lot, mean: candidate.mean, sd: candidate.sd,
-        exp: candidate.exp, parallel: true, applied: 'mfg' as const,
-        points: candidate.points, chartPoints, cumulative: candidate.cumulative,
-      }];
-    });
-  }, [levels, lots, current, parallelColumns]);
-
-  const displayColumns: DisplayColumn[] = useMemo(() => entryColumns.map((column) => {
-    if (column.parallel) return { ...column, previous: false };
-    const previous = previousLotSeries.find((series) => series.level === column.level && series.lotId === previousLotOpen[column.level]);
-    if (!previous) return { ...column, previous: false };
-    return {
-      ...column,
-      key: `previous:${column.level}:${previous.lot}`,
-      lot: previous.lot, mean: previous.mean, sd: previous.sd, points: previous.points, previous: true, cumulative: previous.cumulative,
-      chartPoints: previous.points.map((point) => ({
-        date: point.date, runId: point.run_id, val: point.val,
-        z: point.qc_mean != null && point.qc_sd != null && point.qc_sd > 0
-          ? qcZScore(point.val, point.qc_mean, point.qc_sd) : qcZScore(point.val, previous.mean, previous.sd),
-        verdict: point.verdict, rules: point.rules, accepted: point.accepted === true,
-        runRejectedBy: point.runRejectedBy || [],
-      })),
-    };
-  }), [entryColumns, previousLotSeries, previousLotOpen]);
+  const entryColumns = useMemo(() => buildEntryColumns(levels, lots, data), [levels, lots, data]);
+  const displayColumns = useMemo(() => windowReady && !invalidRange
+    ? buildDisplayColumns(entryColumns, previousLotSeries, previousLotOpen, chartRange) : [],
+  [windowReady, invalidRange, entryColumns, previousLotSeries, previousLotOpen, chartRange]);
 
   const togglePreviousLot = useCallback((level: number) => {
     setLotSelection((selection) => {
@@ -387,11 +335,16 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
     return { saved: true };
   }, [testId, testName, decimals, unit, addPoint, clockError, levels]);
 
-  const saveDayNote = useCallback(async (date: string, note: string, expectedNote: string) => {
+  const saveDayNote = useCallback(async (date: string, note: string, expectedNote: string, expectedNotes?: string[]) => {
     try {
-      const result = await setDayNote(testId, date, note, expectedNote);
+      if (expectedNotes && !await confirmDialog(
+        'Các ghi chú đang có trong ngày\n' + expectedNotes.map(value => '• ' + (value || '(trống)')).join('\n')
+          + '\n\nThay tất cả bằng nội dung sau?\n' + (note || '(trống)'),
+        { title: 'Thống nhất ghi chú ngày', confirmLabel: 'Thay ghi chú', cancelLabel: 'Quay lại' },
+      )) return false;
+      const result = await setDayNote(testId, date, note, expectedNote, expectedNotes);
       if (result.ok) return true;
-      if (!result.ok) await errorDialog(result.error.message, { title: 'Chưa lưu được ghi chú' });
+      await errorDialog(result.error.message, { title: 'Chưa lưu được ghi chú' });
     } catch {
       await errorDialog('Kiểm tra lại ghi chú sau khi kết nối được khôi phục.', { title: 'Chưa xác nhận được ghi chú' });
     }
@@ -448,17 +401,18 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
             ) : (
               <>
                 {sameTest && windowError && <LoadNotice state="error" error={windowError} what="dữ liệu QC" onRetry={() => void loadTestData(testId, windowRequest)} />}
-                <EntrySheet key={testId} testId={testId} testName={testName} instrument={instrument} entryColumns={entryColumns}
+                <EntrySheet key={testId} worksheetVoids={data.worksheetVoids} dayNotes={data.dayNotes} testName={testName} instrument={instrument} entryColumns={entryColumns}
                   previousLotSeries={previousLotSeries} decimals={decimals} writable={writable && worksheetReady}
-                  jump={testDataReady && sheetJump?.testId === testId ? sheetJump : null} onJumpHandled={clearSheetJump}
+                  jump={worksheetReady && levelNums.length && sheetJump?.testId === testId ? sheetJump : null}
+                  onJumpHandled={clearSheetJump} onToday={jumpToToday}
                   todayStr={today} viewYear={viewYear} viewMonth={viewMonth} onPeriod={changePeriod}
                   onCommitRun={commitRun} onSaveNote={saveDayNote} />
                 <EntryLjPanel key={`charts:${testId}`} displayColumns={displayColumns} levelCount={levels.length}
                   previousLotSeries={previousLotSeries} decimals={decimals}
                   range={chartRange} today={today} onChange={changeRange} ready={windowReady} error={sameTest && !!windowError}
                   onTogglePreviousLot={togglePreviousLot} />
-                {!invalidRange && windowReady && <EntryPointsPanel displayColumns={displayColumns} voidedPoints={voidedPoints} decimals={decimals}
-                  writable={writable} ljFrom={ljFrom} ljTo={ljTo} onVoid={openVoid} />}
+                {!invalidRange && windowReady && <EntryPointsPanel key={`points:${testId}`} displayColumns={displayColumns} voidedPoints={voidedPoints} decimals={decimals}
+                  writable={writable} range={chartRange} onVoid={openVoid} />}
                 <EntryRangePanel rangeCandidate={selectedRange} rangeError={sameTest ? rangeError : null} onRetry={reloadRange} levelNums={levelNums} rangeLevel={rangeLevel}
                   decimals={decimals} writable={writable} onRangeLevel={setRangeLevel} onOpen={setRangeMode} />
               </>
@@ -468,8 +422,8 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
       )}
 
       {voiding && <VoidPointModal point={voiding} decimals={decimals} onClose={closeVoid} onVoided={onVoided} />}
-      {rangeMode && rangeCandidate && rangeCandidate.testId === testId && rangeCandidate.level === rangeLevel && (
-        <RangeWorkflowModal key={`${testId}:${rangeLevel}:${rangeMode}`} mode={rangeMode} testId={testId} testName={testName} rangeCandidate={rangeCandidate}
+      {rangeMode && selectedRange && (
+        <RangeWorkflowModal key={`${testId}:${rangeLevel}:${rangeMode}`} mode={rangeMode} testId={testId} testName={testName} rangeCandidate={selectedRange}
           decimals={decimals} unit={currentSummary?.unit} onClose={closeRange} />
       )}
     </div>

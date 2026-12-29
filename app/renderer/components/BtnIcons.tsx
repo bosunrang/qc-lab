@@ -85,9 +85,9 @@ export function CalcIcon() {
 export function TrashIcon() {
   return (
     <svg {...COMMON}>
-      <path d="M3 6h18" />
-      <path d="M8 6V4h8v2" />
-      <path d="M19 6l-1 14H6L5 6" />
+      <path d="M4 7h16" />
+      <path d="M9 7V4h6v3" />
+      <path d="m6.5 7 .8 13h9.4l.8-13" />
       <path d="M10 11v5M14 11v5" />
     </svg>
   );

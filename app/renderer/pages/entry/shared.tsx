@@ -1,11 +1,7 @@
 import { qcZText } from '../../lib/westgard-view';
-// Phần dùng chung giữa các khối của trang Nhập QC: hằng hiển thị, hàm thuần
-// định dạng và kiểu cột nhập. Tách khỏi `EntryPage.tsx` (2026-09-26, kế hoạch
-// kiến trúc D.6) cùng lúc với các khối con.
 import { pointZ } from '../../../main/domain/westgard-engine';
 import { vnDate as formatVnDate } from '../../lib/format';
-import type { QcChartPoint } from '../../components/QcChart';
-import type { EntryCumulativeStats, QcPointView } from '../../../shared/qc-api';
+import type { QcPointView } from '../../../shared/qc-api';
 
 export const VERDICT_LABEL: Record<string, string> = { ok: 'Đạt', warn: 'Cảnh báo', rej: 'Loại bỏ', none: 'Chưa đánh giá' };
 
@@ -34,13 +30,6 @@ export function parseQcValueText(raw: string): number | null {
   return Number.isFinite(value) ? value : Number.NaN;
 }
 
-export type EntryColumn = {
-  key: string; level: number; lot: string; mean: number | null; sd: number | null; exp: string;
-  parallel: boolean; applied: 'mfg' | 'lab'; points: QcPointView[]; chartPoints: QcChartPoint[];
-  cumulative?: EntryCumulativeStats;
-};
-export type DisplayColumn = EntryColumn & { previous: boolean };
-
 /** Định dạng Mean và dải tham chiếu theo số thập phân của xét nghiệm. */
 export function formatQcValue(val: number, decimals: number): string {
   return val.toFixed(decimals);
@@ -57,18 +46,4 @@ export function zText(point: QcPointView, level: { mean: number | null; sd: numb
   if ('chartZ' in point) return typeof point.chartZ === 'number' ? qcZText(point.chartZ, 's') : '—';
   const z = pointZ({ val: point.val, qcMean: point.qc_mean, qcSd: point.qc_sd }, level.mean, level.sd);
   return qcZText(z, 's');
-}
-
-/** Lọc điểm theo cửa sổ Từ/Đến của biểu đồ. Ô trống = không giới hạn đầu tương ứng. */
-export function inLjWindow<T extends { date: string }>(points: T[], ljFrom: string, ljTo: string): T[] {
-  return points.filter((p) => (!ljFrom || p.date >= ljFrom) && (!ljTo || p.date <= ljTo));
-}
-
-export function TrashIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 7h16" /><path d="M9 7V4h6v3" /><path d="m6.5 7 .8 13h9.4l.8-13" />
-      <path d="M10 11v5M14 11v5" />
-    </svg>
-  );
 }

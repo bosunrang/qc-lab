@@ -308,7 +308,7 @@ export function QcChart({ mode, points, cusum, mean, sd, lot, decimals = 2, heig
       {comparison ? <>
         <span className="sr-only" aria-live="polite">{comparison.labels[comparison.selectedIndex] ?? ''}</span>
         {ljHover?.index !== undefined && points[ljHover.index] === ljHover.point && <div className="qc-chart-tooltip" style={{ left: ljHover.left, top: ljHover.top }}>{comparison.tooltip(ljHover.index)}</div>}
-      </> : <LjTooltip hit={ljHover} decimals={decimals} />}
+      </> : <LjTooltip hit={ljHover?.index !== undefined && points[ljHover.index] === ljHover.point ? ljHover : null} decimals={decimals} />}
     </div>
   );
 }

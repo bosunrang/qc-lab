@@ -28,9 +28,10 @@ import { isoLocalDate, validLocalDate, viDate } from '../domain/local-date';
 import { observedStats } from '../domain/observed-stats';
 import { initialsFromName } from '../domain/name-initials';
 import { nextNceId } from '../db/nce-ids';
-import { insertNceRecord, insertNceRun, openRecordOfRun, readNceConfig, updateNceRecord } from '../db/nce-repository';
+import { extendNceTrigger, insertNceRecord, insertNceRun, openRecordOfRun, readNceConfig, updateNceRecord } from '../db/nce-repository';
 import { activeNceContaining, nceRunSnapshot } from '../db/nce-evaluation';
 import { nceErrorClass } from '../domain/nce/tier';
+import { nceRejectedRunMembers } from '../domain/nce/rerun';
 import { WG_RULE_BY_ID } from '../domain/westgard-rules';
 import { qcCuts, testRuleActionOf } from '../db/westgard-evaluation';
 import { emptyChecklist } from '../domain/nce/update';
@@ -47,10 +48,8 @@ import { capturePointTea, operationalTeaResolver } from '../db/operational-tea';
 import { listParallelColumns as listParallelColumnsOf, parallelLotTargets, pointsForLot as pointsForLotOf } from './parallel-columns';
 import { describeRunChanges, flipsRejection, retroChangeError, type QcRunConclusionChange } from '../domain/run-conclusion-change';
 
-/** Phần ghi trong transaction làm đổi kết luận lần chạy khác mà không qua
- * được cổng (`retroChangeError()`): ném ra để huỷ phần đã ghi, handler bắt
- * lại và trả đúng lỗi nghiệp vụ. */
-class RetroChangeBlocked extends Error {
+/** Huỷ toàn bộ giao dịch nếu dữ liệu đọc lại khi ghi không còn phù hợp. */
+class EntryWriteBlocked extends Error {
   readonly error: { code: string; message: string };
   constructor(error: { code: string; message: string }) {
     super(error.code);
@@ -231,7 +230,14 @@ export function createEntryHandlers(db: Db, options: {
       }
       return result;
     });
-    return { current, parallelColumns, previousLotSeries, voidedPoints: listVoidedPoints(testId, chartFrom, chartTo) };
+    const dayNotes: Record<string, string[]> = {};
+    const notes = db.prepare(`SELECT DISTINCT date,COALESCE(note,'') AS note FROM qc_points
+      WHERE test_id=? AND voided=0 AND date BETWEEN ? AND ? ORDER BY date,note`)
+      .all(testId, worksheetFrom, worksheetTo) as { date: string; note: string }[];
+    for (const row of notes) (dayNotes[row.date] ??= []).push(row.note);
+    return { current, parallelColumns, previousLotSeries, dayNotes,
+      worksheetVoids: listVoidedPoints(testId, worksheetFrom, worksheetTo),
+      voidedPoints: listVoidedPoints(testId, chartFrom, chartTo) };
   }
 
   /** Tôn trọng cả hai tầng cấu hình bật/tắt luật: chung toàn phòng xét nghiệm và
@@ -277,6 +283,7 @@ export function createEntryHandlers(db: Db, options: {
     const rows = db.prepare(`SELECT id,test_id,level,date,run_id,lot,val,qc_mean,qc_sd,note,
         operator_name,operator_username,operator_code,voided,void_reason
       FROM qc_points WHERE test_id=? AND voided=0 ORDER BY level,date,run_id`).all(testId) as unknown as Omit<HistoryQcPointView, 'verdict' | 'rules' | 'accepted' | 'run_rejected_by'>[];
+    rows.sort((a, b) => a.level - b.level || compareQcPointOrder(a, b));
     const evaluations = pointEvaluationsOf(db, testId, rows);
     return rows.map((point) => {
       const result = evaluations.get(point.id);
@@ -489,7 +496,7 @@ export function createEntryHandlers(db: Db, options: {
     if (!canEnterQcForLevel(testId, levelRow?.qc_lot_id ?? null)) {
       return { ok: false, error: { code: 'level-not-operational', message: 'Mức QC chưa thuộc Panel và nhóm lô đang vận hành, không thể nhập QC.' } };
     }
-    const lotRow = levelRow?.qc_lot_id ? db.prepare('SELECT lot_no, exp, opened FROM qc_lots WHERE id=?').get(levelRow.qc_lot_id) as { lot_no: string; exp: string; opened: string } | undefined : undefined;
+    const lotRow = levelRow?.qc_lot_id ? db.prepare('SELECT lot_no, exp, opened, depleted FROM qc_lots WHERE id=?').get(levelRow.qc_lot_id) as { lot_no: string; exp: string; opened: string; depleted: number } | undefined : undefined;
     const currentLot = lotRow?.lot_no || '';
     const parallel = lotNo && lotNo !== currentLot ? listParallelColumns(testId).find((column) => column.level === level && column.lot === lotNo) : undefined;
     if (lotNo && lotNo !== currentLot && !parallel) {
@@ -497,11 +504,16 @@ export function createEntryHandlers(db: Db, options: {
     }
     const targetLot = parallel?.lot || currentLot;
     // Vật liệu QC quá hạn dùng không còn bảo đảm giá trị đích (N9).
-    const opened = parallel
-      ? (db.prepare('SELECT opened FROM qc_lots WHERE id=?').get(parallel.lotId) as { opened: string } | undefined)?.opened
-      : lotRow?.opened;
+    const material = parallel
+      ? db.prepare('SELECT opened,depleted FROM qc_lots WHERE id=?').get(parallel.lotId) as { opened: string; depleted: number } | undefined
+      : lotRow;
+    if (material?.depleted) return { ok: false, error: { code: 'depleted-lot', message: `Lô ${targetLot} đã hết dùng, không thể nhập thêm điểm QC.` } };
+    const opened = material?.opened;
     if (opened && date < opened) {
       return { ok: false, error: { code: 'lot-not-open', message: `Lô ${targetLot} mở ngày ${viDate(opened)}. Kiểm tra lại ngày chạy và lô QC.` } };
+    }
+    if (parallel && date < parallel.startDate) {
+      return { ok: false, error: { code: 'before-transition', message: `Lô ${targetLot} bắt đầu chạy song song từ ${viDate(parallel.startDate)}.` } };
     }
     const lotExp = parallel ? parallel.exp : lotRow?.exp || '';
     if (lotExp && date > lotExp) {
@@ -526,11 +538,6 @@ export function createEntryHandlers(db: Db, options: {
     if (duplicateRun) {
       return { ok: false, error: { code: 'duplicate-run', message: `Mức ${level}, lô ${targetLot || 'đang dùng'} đã có kết quả ở lần chạy ${runId}. Hãy tạo lần chạy bổ sung.` } };
     }
-    // Ghi chú theo ngày kế thừa từ điểm khác cùng ngày/cùng xét nghiệm đã có
-    // ghi chú — ghi chú theo
-    // ngày không có cột riêng, nằm ở `note` của MỌI điểm còn hiệu lực trong
-    // ngày, nên điểm MỚI thêm phải mang đúng ghi chú đó thay vì để trống.
-    const dayNoteRow = db.prepare('SELECT note FROM qc_points WHERE test_id=? AND date=? AND voided=0 AND note<>\'\' LIMIT 1').get(testId, date) as { note: string } | undefined;
     const id = uid();
     let view: (QcPointView & { retroChanges: QcRunConclusionChange[] }) | undefined;
     try {
@@ -541,19 +548,34 @@ export function createEntryHandlers(db: Db, options: {
         const operational = listOperationalLevels(db, testId);
         const { context, count } = contextForEntry(db, testId, date, runId, parallel ? 'parallel' : 'main',
           parallel ? parallelLotTargets(db, testId).map(c => c.row.lot_id).sort() : operational.map(l => l.qc_lot_id), operational.length);
+        const blocked = db.prepare(`SELECT 1 FROM qc_points WHERE test_id=? AND date=? AND run_id=?
+          AND voided=1 AND void_requires_rerun=1 AND (run_context=? OR (level=? AND lot=?)) LIMIT 1`)
+          .get(testId, date, runId, context, level, targetLot);
+        if (blocked) throw new EntryWriteBlocked({ code: 'rerun-required', message: 'Lần QC đã huỷ do sự cố. Hãy nhập kết quả vào lần chạy mới.' });
+        // Ghi chú dùng chung cho mọi điểm còn hiệu lực của xét nghiệm trong ngày.
+        const notes = db.prepare("SELECT DISTINCT COALESCE(note,'') AS note FROM qc_points WHERE test_id=? AND date=? AND voided=0")
+          .all(testId, date) as { note: string }[];
+        const dayNote = notes[0]?.note || '';
+        if (notes.length > 1 || (note && dayNote && note !== dayNote)) {
+          throw new EntryWriteBlocked({ code: 'note-conflict', message: 'Ghi chú trong ngày khác nhau. Hãy thống nhất tại ô Ghi chú trước khi thêm điểm.' });
+        }
+        if (note && !dayNote && notes.length) {
+          db.prepare('UPDATE qc_points SET note=? WHERE test_id=? AND date=? AND voided=0').run(note, testId, date);
+          tx.audit('Ghi chú QC', `Ngày ${date} · ${note}`, test.name);
+        }
         const savedInitials = (db.prepare('SELECT initials FROM users WHERE id=?').get(actor.userId) as { initials: string } | undefined)?.initials || '';
         const operatorCode = operatorName || savedInitials || initialsFromName(actor.name);
         const teaSnapshot = { ...capturePointTea(db, testId, targetMean, level), capturedAt: nowIso() };
         db.prepare(`INSERT INTO qc_points(id,test_id,level,date,run_id,lot,val,value_decimals,qc_mean,qc_sd,note,operator_id,operator_username,operator_name,operator_code,run_context,run_level_count,tea_snapshot_json)
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-          .run(id, testId, level, date, runId, targetLot, val, test.decimal_places ?? 2, targetMean, targetSd, note || dayNoteRow?.note || '', actor.userId, actor.username, operatorName || actor.name, operatorCode, context, count, JSON.stringify(teaSnapshot));
+          .run(id, testId, level, date, runId, targetLot, val, test.decimal_places ?? 2, targetMean, targetSd, note || dayNote, actor.userId, actor.username, operatorName || actor.name, operatorCode, context, count, JSON.stringify(teaSnapshot));
         // N27: luật nhiều lần chạy nhìn lại lần chạy trước, nên điểm nhập lùi
         // ngày đổi được kết luận của lần chạy SAU nó đã có. Lần chạy của chính
         // điểm này bỏ qua: nhập dần từng mức của một lần chạy là bình thường.
         const active = parallel ? null : activeEvaluation(testId);
         const retroChanges = readChanges();
         const gate = retroChangeError(retroChanges, isPeriodLocked, retroReason, 'Nhập điểm này', 'retro-reason-required');
-        if (gate) throw new RetroChangeBlocked(gate);
+        if (gate) throw new EntryWriteBlocked(gate);
         const retroNote = retroChanges.length
           ? ` · Đổi kết luận lần chạy khác: ${describeRunChanges(retroChanges)}${retroReason ? ` · Lý do: ${retroReason}` : ''}`
           : '';
@@ -568,7 +590,7 @@ export function createEntryHandlers(db: Db, options: {
         return { ...pointView, retroChanges };
       });
     } catch (error) {
-      if (error instanceof RetroChangeBlocked) return { ok: false, error: error.error };
+      if (error instanceof EntryWriteBlocked) return { ok: false, error: error.error };
       if (error instanceof Error && error.message === 'point-view-missing') {
         return { ok: false, error: { code: 'point-view-missing', message: 'Không thể dựng kết quả đánh giá nên điểm chưa được lưu.' } };
       }
@@ -601,8 +623,8 @@ export function createEntryHandlers(db: Db, options: {
     const actionOf = testRuleActionOf(db, point.test_id, { ...context, date: point.date, runId: point.run_id });
     return { ...snapshot, points: snapshot.points.map((p) => {
       const result = p.voided ? undefined : evaluated.get(p.pointId);
-      return result ? { ...p, verdict: result.verdict, rules: [...result.rules], rejectRules: rejectingRules(result.rules, actionOf), mean: result.target_mean, sd: result.target_sd, z: result.z }
-        : { ...p, verdict: 'none', rules: [], rejectRules: [] };
+      return result ? { ...p, inScope: true, verdict: result.verdict, rules: [...result.rules], rejectRules: rejectingRules(result.rules, actionOf), mean: result.target_mean, sd: result.target_sd, z: result.z }
+        : { ...p, inScope: sameContext(p), verdict: 'none', rules: [], rejectRules: [] };
     }) };
   }
 
@@ -616,8 +638,9 @@ export function createEntryHandlers(db: Db, options: {
     const errorClass = nceErrorClass([{ role: 'trigger', snapshot }]);
     const rejectedRules = [...new Set(rejected.flatMap((p) => [...(p.rejectRules ?? p.rules)]))];
     const rules = errorClass ? rejectedRules.filter((id) => WG_RULE_BY_ID[id]?.err === errorClass) : rejectedRules;
-    return { ok: true, data: { error_class: errorClass, rules, run_rejected: rejected.length > 0,
-      rejected_levels: [...new Set(rejected.map((p) => p.level))].sort((a, b) => a - b) } };
+    const invalidated = snapshot.points.filter(p => p.inScope && p.voided && p.voidRequiresRerun);
+    const levels = [...new Set([...rejected, ...invalidated].map(p => p.level))].sort((a, b) => a - b);
+    return { ok: true, data: { error_class: errorClass, rules, run_rejected: levels.length > 0, rejected_levels: levels } };
   }
 
   const voidPoint = writeCommand(db, 'voidPoint', 'write', (w, input: { data: VoidPointInput }): IpcResult<{ id: string; nceId: string | null; reusedAction: boolean; retroChanges: QcRunConclusionChange[] }> => {
@@ -681,10 +704,19 @@ export function createEntryHandlers(db: Db, options: {
     // chạy này; không có thì chụp lần chạy TRƯỚC khi đánh dấu huỷ để làm lần
     // khởi đầu. Điểm ngoài tập đang vận hành (lô song song/lịch sử) lấy kết
     // luận đã tính ở trên.
-    const existingNce = openNce ? openRecordOfRun(db, point.test_id, point.date, point.run_id) : undefined;
+    const existingNce = openNce ? openRecordOfRun(db, point) : undefined;
+    // Mức nhập sau khi lập hồ sơ: ghi thêm vào lần khởi đầu trước khi huỷ,
+    // nếu không thì kết luận của điểm mất khỏi hồ sơ cùng với điểm.
+    const additions = existingNce?.role === 'trigger' && existingNce.evaluated && !existingNce.evaluated.has(pointId)
+      ? nceRejectedRunMembers(snapshotBeforeVoid(point)).map(({ point: p }) => p).filter(p => !existingNce.evaluated?.has(p.pointId)) : [];
+    if (existingNce && additions.length && existingNce.status === 'pending_approval') return { ok: false, error: { code: 'attach-prior-failure',
+      message: `Lần QC thuộc hồ sơ ${existingNce.nce_id} đang chờ duyệt. Trả hồ sơ về xử lý trước khi bổ sung bằng chứng.` } };
     // Huỷ do sự cố phân tích cũng phải giữ lần hỏng lặp trong cùng hồ sơ.
-    const prior = openNce && runRejected && !existingNce
+    const candidate = openNce && runRejected && !existingNce
       ? activeNceContaining(db, point.test_id, { date: point.date, runId: point.run_id }) : undefined;
+    // Cùng ngày và mã nhưng hồ sơ đã lưu bằng chứng thuộc luồng lô khác.
+    const prior = candidate && !db.prepare('SELECT 1 FROM nce_runs WHERE nce_record_id=? AND test_id=? AND date=? AND run_id=?')
+      .get(candidate.id, point.test_id, point.date, point.run_id) ? candidate : undefined;
     if (prior?.status === 'pending_approval') return { ok: false, error: { code: 'attach-prior-failure',
       message: `Lần QC thuộc hồ sơ ${prior.nce_id} đang chờ duyệt. Trả hồ sơ về xử lý trước khi bổ sung bằng chứng.` } };
     let snapshot: NceRunSnapshot | null = null;
@@ -706,7 +738,7 @@ export function createEntryHandlers(db: Db, options: {
         // kỳ đã khoá thì chặn.
         const retroChanges = readChanges();
         const gate = retroChangeError(retroChanges, isPeriodLocked, reason, 'Huỷ điểm này', 'reason-required-retro');
-        if (gate) throw new RetroChangeBlocked(gate);
+        if (gate) throw new EntryWriteBlocked(gate);
         const affectedRuns = retroChanges.filter(flipsRejection);
         if (affectedRuns.length) {
           // Biên bản tháng đếm điểm huỷ mang bằng chứng loại bỏ qua cột này.
@@ -717,12 +749,20 @@ export function createEntryHandlers(db: Db, options: {
           ? ` · Thuộc lần chạy ${point.run_id || '(không mã)'} bị loại${view?.rules.length ? ` (luật ${view.rules.join(', ')})` : ''}${rejectedLevels.length ? `, mức vi phạm: ${rejectedLevels.join(', ')}` : ''}`
           : '';
         const retroNote = retroChanges.length ? ` · Đổi kết luận lần chạy khác: ${describeRunChanges(retroChanges)}` : '';
-        tx.audit('Huỷ điểm QC', `Điểm QC mức ${point.level}, ngày ${point.date}, giá trị ${point.val} · Lý do: ${composedReason}${rejectionNote}${retroNote}`, test ? test.name : '');
+        tx.audit('Huỷ điểm QC', `Điểm QC mức ${point.level}, ngày ${point.date}, giá trị ${point.val} · Lô ${point.lot || '—'} · Lần chạy ${point.run_id || '—'} · Mã điểm ${point.id} · Lý do: ${composedReason}${rejectionNote}${retroNote}`, test ? test.name : '');
         let nceId: string | null = null, reusedAction = false, createdAction = false;
-        if (openNce && existingNce) { nceId = existingNce.nce_id; reusedAction = true; }
+        if (openNce && existingNce) {
+          nceId = existingNce.nce_id; reusedAction = true;
+          if (additions.length) {
+            const now = nowIso();
+            if (!updateNceRecord(db, existingNce.id, existingNce.row_version, now)) throw new EntryWriteBlocked({ code: 'stale', message: 'Hồ sơ NCE đã thay đổi. Kiểm tra lại trước khi huỷ điểm.' });
+            extendNceTrigger(db, existingNce.id, existingNce.snapshot, additions, actor, now);
+            tx.audit('Bổ sung mức vào lần khởi đầu NCE', `${nceId} · lần QC ${point.run_id} ngày ${point.date} · ${additions.map(p => `M${p.level} lô ${p.lot}`).join(', ')}`, test ? test.name : '');
+          }
+        }
         else if (prior && snapshot) {
           const now = nowIso();
-          if (!updateNceRecord(db, prior.id, prior.row_version, now)) throw new RetroChangeBlocked({ code: 'stale', message: 'Hồ sơ NCE đã thay đổi. Kiểm tra lại trước khi huỷ điểm.' });
+          if (!updateNceRecord(db, prior.id, prior.row_version, now)) throw new EntryWriteBlocked({ code: 'stale', message: 'Hồ sơ NCE đã thay đổi. Kiểm tra lại trước khi huỷ điểm.' });
           insertNceRun(db, prior.id, 'repeat_reject', { ...snapshot, lateEvidence: true }, actor, now);
           nceId = prior.nce_id;
           reusedAction = true;
@@ -753,11 +793,11 @@ export function createEntryHandlers(db: Db, options: {
           tx.audit('Tạo hồ sơ NCE', `Mở hồ sơ ${nceId} từ huỷ điểm QC`, test ? test.name : '');
           createdAction = true;
         }
-        tx.changed(createdAction || prior ? ['qc_points', 'nce_records'] : ['qc_points'], [point.test_id]);
+        tx.changed(createdAction || prior || additions.length ? ['qc_points', 'nce_records'] : ['qc_points'], [point.test_id]);
         return { nceId, reusedAction, retroChanges };
       });
     } catch (error) {
-      if (error instanceof RetroChangeBlocked) return { ok: false, error: error.error };
+      if (error instanceof EntryWriteBlocked) return { ok: false, error: error.error };
       throw error;
     }
     return { ok: true, data: { id: pointId, ...mutation } };
@@ -766,7 +806,7 @@ export function createEntryHandlers(db: Db, options: {
   /** Ghi chú theo ngày (cột "Ghi chú" của bảng nhập QC). Không có bảng riêng;
    * ghi chú nằm ở trường `note` của mọi điểm QC còn hiệu lực trong ngày, nên
    * ngày chưa có điểm nào thì không lưu được (`no-points`). */
-  const setDayNote = writeCommand(db, 'setDayNote', 'write', (w, input: { data: { testId: string; date: string; note: string; expectedNote: string } }): IpcResult<{ note: string; updated: number }> => {
+  const setDayNote = writeCommand(db, 'setDayNote', 'write', (w, input: { data: { testId: string; date: string; note: string; expectedNote: string; expectedNotes?: string[] } }): IpcResult<{ note: string; updated: number }> => {
     const testId = String(input.data?.testId || '').trim();
     const date = String(input.data?.date || '').trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, error: { code: 'invalid-date', message: 'Ngày không hợp lệ (định dạng YYYY-MM-DD).' } };
@@ -780,13 +820,14 @@ export function createEntryHandlers(db: Db, options: {
     // nhật ký, không báo thay đổi.
     if (rows.every((row) => (row.note || '') === note)) return w.noChange({ note, updated: 0 });
     if (isPeriodLocked(date)) return { ok: false, error: { code: 'period-locked', message: `Kỳ ${ymOfDate(date)} đã bị khoá, không thể sửa ghi chú.` } };
-    const expected = input.data.expectedNote ?? '';
-    if (rows.some(row => (row.note || '') !== expected)) {
+    const expected = input.data.expectedNotes ?? [input.data.expectedNote ?? ''];
+    const current = new Set(rows.map(row => row.note || ''));
+    if (!Array.isArray(expected) || expected.length !== current.size || new Set(expected).size !== current.size || expected.some(value => !current.has(value))) {
       return { ok: false, error: { code: 'stale', message: 'Ghi chú đã thay đổi ở phiên khác. Bản nháp vẫn được giữ trong ô. Sao chép nội dung cần giữ rồi nhấn Esc trong ô để xem lại bản đã lưu.' } };
     }
     w.commit((tx) => {
-      const result = db.prepare("UPDATE qc_points SET note=? WHERE test_id=? AND date=? AND voided=0 AND COALESCE(note,'')=?")
-        .run(note, testId, date, expected);
+      const result = db.prepare("UPDATE qc_points SET note=? WHERE test_id=? AND date=? AND voided=0 AND COALESCE(note,'') IN (SELECT value FROM json_each(?))")
+        .run(note, testId, date, JSON.stringify(expected));
       // Nếu bất kỳ điểm nào đổi sau khi đọc, hoàn tác cả ngày.
       checkEditVersion(String(rows.length), String(result.changes));
       tx.audit('Ghi chú QC', `Ngày ${date}${note ? ' · ' + note : ' · xoá ghi chú'}`, test.name);

@@ -11,7 +11,7 @@ import { treeVerdict, type TreeVerdict } from '../../lib/entry-verdict';
 import type { Instrument, TestSummary } from '../../../shared/qc-api';
 
 /** Nhãn ngắn dùng riêng cho cây điều hướng ('Loại', không phải 'Loại bỏ'). */
-const TREE_STATE: Record<TreeVerdict, string> = { unevaluated: 'Chưa đánh giá', rej: 'Loại', warn: 'Cảnh báo', ok: 'Đạt', none: 'Chưa có' };
+const TREE_STATE: Record<TreeVerdict, string> = { incomplete: 'Chưa đủ mức', unevaluated: 'Chưa đánh giá', rej: 'Loại', warn: 'Cảnh báo', ok: 'Đạt', none: 'Chưa có' };
 
 /** Khoảng kéo được, cùng giới hạn với danh sách ở Phân tích ngoại kiểm. */
 const TREE_MIN_WIDTH = 280;
@@ -124,7 +124,7 @@ export const EntryTree = memo(function EntryTree({ summaries, instruments, catal
                       tabIndex={0} onKeyDown={handleTreeKeyDown}
                       onClick={() => needle ? toggleMatch(groupKey) : toggleGroup(groupKey)}>
                       <span className="caret" aria-hidden="true"><TreeNodeToggleIcon open={open} /></span>{group.name}
-                      <span className={`tag ${groupWorst === 'unevaluated' ? 'none' : groupWorst}`}>{TREE_STATE[groupWorst]}</span>
+                      <span className={`tag ${groupWorst === 'unevaluated' || groupWorst === 'incomplete' ? 'none' : groupWorst}`}>{TREE_STATE[groupWorst]}</span>
                     </div>
                     {open && group.tests.map((s) => {
                       const state = treeVerdict([s]);
@@ -133,7 +133,7 @@ export const EntryTree = memo(function EntryTree({ summaries, instruments, catal
                           tabIndex={0} onKeyDown={handleTreeKeyDown}
                           aria-current={testId === s.testId ? 'true' : 'false'} onClick={() => onSelect(s)}>
                           <span className="config-name">{s.testName}</span>
-                          <span className={`tag ${state === 'unevaluated' ? 'none' : state}`}>{TREE_STATE[state]}</span>
+                          <span className={`tag ${state === 'unevaluated' || state === 'incomplete' ? 'none' : state}`}>{TREE_STATE[state]}</span>
                         </div>
                       );
                     })}

@@ -10,6 +10,7 @@ import { type Actor, type IpcResult, nowIso, requireWrite } from './shared';
 import { writeCommand, writeCommandAsync } from './write-command';
 import { uid } from '../domain/text-utils';
 import { listParallelColumns } from './parallel-columns';
+import { lisRunId } from '../db/lis-run-order';
 
 const APP_META_KEY = 'lisGatewaySettings';
 const OWNER_KEY = 'lisGatewayOwner';
@@ -364,12 +365,13 @@ export function createLisHandlers(db: Db) {
       if (receiptOfSource(settings, record)) return { ok: false, error: { code: 'lis-duplicate-source', message: duplicateSourceReason(record) } };
       const prepared = prepareRecord(record);
       if (!prepared.ok) return prepared;
-      const pointInput = prepared.data;
+      const pointInput = { ...prepared.data, runId: lisRunId(db, prepared.data, record.message.measuredAt) };
+      const moved = !!prepared.data.runId && prepared.data.runId !== pointInput.runId;
       const sourceRecord = { ...record, destination: target };
       const entry = createEntryHandlers(db, { onPointAdded(pointId, tx) {
         db.prepare(`INSERT INTO lis_imports(id,gateway_origin,message_id,point_id,record_json,imported_at,imported_by)
           VALUES (?,?,?,?,?,?,?)`).run(uid(), lisGatewayKey(settings.url), messageId, pointId, JSON.stringify(sourceRecord), nowIso(), actor.name);
-        tx.audit('Nhận QC từ LIS', `Bản tin ${messageId} · lô ${pointInput.lotNo} · đơn vị ${pointInput.unit}`, pointId);
+        tx.audit('Nhận QC từ LIS', `Bản tin ${messageId} · lô ${pointInput.lotNo} · đơn vị ${pointInput.unit}${moved ? ` · lần chạy ${prepared.data.runId} lưu là ${pointInput.runId} theo giờ đo` : ''}`, pointId);
         tx.changed(['lis_imports'], [pointInput.testId]);
       } });
       const saved = entry.addPoint({ data: pointInput }, actor);
