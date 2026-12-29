@@ -2,8 +2,10 @@
 // do, không xoá, để hồ sơ còn dấu vết (ISO 15189:2022 8.4).
 import type { Db } from '../db/sqlite-like';
 import { eventsForTest, readInstrumentEvent, readInstrumentEvents } from '../db/instrument-events';
+import { isDateInLockedPeriod } from '../db/period-locks';
 import { eventSummaryText, validateInstrumentEvent } from '../domain/instrument-events';
 import { isoLocalDate, validLocalDate } from '../domain/local-date';
+import { ymOfDate } from '../domain/period-lock-validation';
 import { cleanId, cleanText, uid } from '../domain/text-utils';
 import type { InstrumentEventRow } from '../../shared/qc-api';
 import { nowIso, type IpcResult } from './shared';
@@ -17,6 +19,12 @@ function objectInput(value: unknown): Record<string, unknown> {
 }
 
 export function createInstrumentEventHandlers(db: Db) {
+  /** Kỳ đã khoá giữ nguyên cả sự kiện, như điểm và ghi chú QC. */
+  function lockedPeriod(dates: readonly string[], action: string) {
+    const date = dates.find((item) => isDateInLockedPeriod(db, item));
+    return date ? { ok: false, error: { code: 'period-locked', message: `Kỳ ${ymOfDate(date)} đã bị khoá, không thể ${action} sự kiện máy.` } } as const : null;
+  }
+
   /** Có `testId`: chỉ sự kiện còn hiệu lực ảnh hưởng xét nghiệm đó, cho biểu
    * đồ. Không có: cả sổ, kể cả sự kiện đã huỷ. */
   function listEvents(input?: unknown): InstrumentEventRow[] {
@@ -55,6 +63,9 @@ export function createInstrumentEventHandlers(db: Db) {
       existing.event_date, existing.after_run, JSON.stringify(existing.tests), existing.lot_old, existing.lot_new, existing.note, existing.performed_by])) {
       return w.noChange(existing);
     }
+    // Sửa ngày thì cả kỳ cũ lẫn kỳ mới đều phải còn mở.
+    const locked = lockedPeriod(existing ? [existing.event_date, data.date] : [data.date], existing ? 'sửa' : 'ghi thêm');
+    if (locked) return locked;
     const eventId = existing?.id ?? cleanId(uid());
     const row = w.commit((tx) => {
       if (existing) {
@@ -81,6 +92,8 @@ export function createInstrumentEventHandlers(db: Db) {
     const existing = readInstrumentEvent(db, cleanId(payload.id));
     if (!existing) return NOT_FOUND;
     if (existing.voided) return VOIDED;
+    const locked = lockedPeriod([existing.event_date], 'huỷ');
+    if (locked) return locked;
     const reason = cleanText(payload.reason, 500).trim();
     if (reason.length < 5) return { ok: false, error: { code: 'missing-reason', message: 'Ghi lý do huỷ, ít nhất 5 ký tự.' } };
     const row = w.commit((tx) => {

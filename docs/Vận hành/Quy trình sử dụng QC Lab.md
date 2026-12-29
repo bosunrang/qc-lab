@@ -676,7 +676,7 @@ Chỉ quản trị viên trên máy chính. Thứ tự nên theo: xử lý hồ 
 
 App liệt kê việc còn tồn trước khi khoá: lần bị loại chưa có hồ sơ, hồ sơ chưa đóng, biên bản chưa ký hoặc cần ký lại. Vẫn khoá được sau khi xác nhận, và việc này được ghi nhật ký.
 
-Kỳ đã khoá không cho thêm, huỷ điểm hoặc sửa ghi chú của mọi xét nghiệm. Mở khoá cần lý do từ 5 ký tự và mật khẩu.
+Kỳ đã khoá không cho thêm, huỷ điểm hoặc sửa ghi chú của mọi xét nghiệm, cũng không cho ghi, sửa hay huỷ sự kiện máy. Mở khoá cần lý do từ 5 ký tự và mật khẩu.
 
 ### 12.4. Biểu mẫu
 
@@ -810,7 +810,7 @@ Ghi những việc có thể làm lệch kết quả QC, để khi biểu đồ 
 
 **Trong hồ sơ NCE.** Bước **Kiểm tra nhanh** liệt kê sự kiện từ 30 ngày trước sự cố và nhắc ở mục liên quan nếu sự kiện xảy ra trong 14 ngày trước đó. Việc làm sau lần QC bị loại được ghi **Sau sự cố** và không nhắc như nguyên nhân. Khi hồ sơ được duyệt đóng, danh sách này được lưu cùng hồ sơ và không đổi nữa.
 
-**Tìm lại.** Lọc theo máy, loại sự kiện, trạng thái (còn hiệu lực, đã huỷ) và kỳ xem. Nút biểu đồ trên dòng mở Nhập QC đúng xét nghiệm và ngày.
+**Tìm lại.** Lọc theo máy, loại sự kiện, trạng thái (còn hiệu lực, đã huỷ) và kỳ xem. Nút biểu đồ trên dòng mở Nhập QC đúng xét nghiệm, gồm cả QC trước và sau sự kiện.
 
 **Ghi nhầm.** Sửa ngay trên dòng, hoặc huỷ kèm lý do. Sự kiện đã huỷ vẫn còn trong sổ nhưng không hiện trên biểu đồ.
 

@@ -11,6 +11,7 @@ const events = require('../../app-dist/main/domain/instrument-events.js');
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handlers.js');
 const { createEntryHandlers } = require('../../app-dist/main/ipc/entry-handlers.js');
+const { createReportHandlers } = require('../../app-dist/main/ipc/report-handlers.js');
 const { createNceHandlers } = require('../../app-dist/main/ipc/nce-handlers.js');
 const { runOrdinalInDay } = require('../../app-dist/main/db/instrument-events.js');
 const { createInstrumentEventHandlers } = require('../../app-dist/main/ipc/instrument-event-handlers.js');
@@ -62,6 +63,15 @@ test('Vạch đứng đúng giữa hai lần chạy, kể cả mức thiếu l�
   assert.deepEqual(grouped.map((m) => [m.index, m.events.length]), [[3, 2]], 'cùng vị trí gộp một vạch');
 });
 
+test('Biểu đồ mở từ sổ có cả những ngày sau sự kiện nên vạch hiện dù hôm đó không chạy QC', () => {
+  assert.equal(events.eventChartEnd('2026-12-10', '2026-12-29'), '2026-12-24');
+  assert.equal(events.eventChartEnd('2026-12-20', '2026-12-29'), '2026-12-29', 'không quá hôm nay');
+  assert.equal(events.eventChartEnd('2026-12-29', '2026-12-29'), '2026-12-29');
+  const end = events.eventChartEnd('2026-12-10', '2026-12-29');
+  const runs = ['2026-12-08', '2026-12-09', '2026-12-11', '2026-12-28'].filter((date) => date <= end).map((date) => ({ date, runId: date + '-1' }));
+  assert.deepEqual(events.eventMarks(runs, [{ event_date: '2026-12-10', after_run: 0 }]).map((m) => m.index), [2]);
+});
+
 /** Hai máy, máy A có hai xét nghiệm. */
 function fixture() {
   const db = openDatabase(':memory:');
@@ -108,6 +118,31 @@ test('Ghi, sửa, huỷ sự kiện: có nhật ký, chặn bản cũ và không
   assert.equal(f.save({}, { id: created.id, expectedVersion: voided.row_version }).error.code, 'voided');
   assert.equal(f.voidEvent({ id: created.id, expectedVersion: voided.row_version, reason: 'Lần nữa' }, tech).error.code, 'voided');
   assert.equal(f.voidEvent({ id: 'khong-co', expectedVersion: 1, reason: 'Ghi nhầm máy' }, tech).error.code, 'not-found');
+});
+
+test('Kỳ đã khoá: không ghi thêm, sửa, dời ngày hay huỷ sự kiện; mở khoá thì làm được', () => {
+  const f = fixture();
+  const august = must(f.save({ date: '2026-08-20' }), 'tháng 8'), september = must(f.save({}), 'tháng 9');
+  const key = (row) => ({ id: row.id, expectedVersion: row.row_version });
+  f.db.prepare("INSERT INTO period_locks(id,ym,locked_at,locked_by,note) VALUES ('k','2026-08','2026-09-01T00:00:00.000Z','admin','')").run();
+  const audits = () => f.db.prepare('SELECT COUNT(*) n FROM activity').get().n;
+  const before = audits();
+  for (const [step, result] of [
+    ['ghi thêm', f.save({ date: '2026-08-21' })],
+    ['sửa', f.save({ date: '2026-08-20', note: 'Khác' }, key(august))],
+    ['dời ra khỏi kỳ khoá', f.save({ date: '2026-09-03' }, key(august))],
+    ['dời vào kỳ khoá', f.save({ date: '2026-08-31' }, key(september))],
+    ['huỷ', f.voidEvent({ ...key(august), reason: 'Ghi nhầm máy' }, admin)],
+  ]) {
+    assert.equal(result.error?.code, 'period-locked', step);
+    assert.match(result.error.message, /^Kỳ 2026-08 đã bị khoá/, step);
+  }
+  assert.equal(audits(), before);
+  assert.deepEqual(f.listEvents().map((e) => [e.event_date, e.voided, e.row_version]), [['2026-09-02', 0, 1], ['2026-08-20', 0, 1]]);
+  must(f.save({ note: 'Bổ sung' }, key(september)), 'tháng 9 chưa khoá vẫn sửa được');
+
+  must(createReportHandlers(f.db).unlockPeriod({ data: { ym: '2026-08', note: 'Bổ sung sự kiện máy còn thiếu' } }, admin), 'mở khoá');
+  must(f.voidEvent({ ...key(august), reason: 'Ghi nhầm máy' }, admin), 'huỷ sau khi mở khoá');
 });
 
 test('Phạm vi: sự kiện toàn máy lên mọi xét nghiệm của máy, sự kiện khai đích danh chỉ lên xét nghiệm đó', () => {

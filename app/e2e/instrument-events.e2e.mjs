@@ -16,6 +16,31 @@ async function checkDrawer(dialog) {
   assert.ok(aligned, 'Khung bám cạnh phải, hàng nút nằm sát đáy cửa sổ');
 }
 
+test('Mở biểu đồ từ sự kiện của ngày không chạy QC vẫn thấy vạch và QC sau đó', { timeout: 120_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const { instrumentId, testId } = await seedOperationalTest(page);
+    const { today } = await page.evaluate(() => window.qcApi.getBusinessClock());
+    const daysAgo = days => { const at = new Date(today + 'T12:00:00Z'); at.setUTCDate(at.getUTCDate() - days); return at.toISOString().slice(0, 10); };
+    for (const date of [daysAgo(3), daysAgo(1)]) for (const [level, val] of [[1, 5], [2, 15]]) {
+      const result = await page.evaluate(data => window.qcApi.addPoint({ data }), { testId, date, runId: `${date}-1`, level, val });
+      assert.ok(result.ok, JSON.stringify(result.error));
+    }
+    const saved = await page.evaluate(data => window.qcApi.saveInstrumentEvent({ data }), { instrumentId, kind: 'maintenance', date: daysAgo(2), afterRun: 0,
+      testIds: [], lotOld: '', lotNew: '', note: 'Bảo trì tháng', performedBy: 'KTV E2E' });
+    assert.ok(saved.ok, JSON.stringify(saved.error));
+    await openPage(page, 'Sổ sự kiện máy');
+    await page.getByRole('button', { name: /^Xem biểu đồ QC/ }).click();
+    await page.getByRole('dialog', { name: 'Xem biểu đồ QC' }).getByRole('button', { name: 'Xem biểu đồ' }).click();
+    await page.locator('canvas.entryLJStack').first().waitFor();
+    await page.locator('.qc-legend').getByText('Sự kiện máy').waitFor({ timeout: 10_000 });
+    assert.deepEqual(errors, []);
+  } finally {
+    await app.close();
+  }
+});
+
 test('Ghi sự kiện máy, hiện vạch trên biểu đồ và trong hồ sơ NCE, huỷ thì vạch mất', { timeout: 120_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
   try {

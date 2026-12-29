@@ -4,7 +4,7 @@
 // 6.4.5, 6.5.2, 6.6.7 đòi lưu hồ sơ bảo trì, hiệu chuẩn và lô hoá chất).
 //
 // Phần này thuần tính toán, dùng chung cho main và renderer.
-import { validLocalDate, viDate } from './local-date';
+import { isoLocalDateAfter, validLocalDate, viDate } from './local-date';
 import { cleanId, cleanText } from './text-utils';
 
 export const INSTRUMENT_EVENT_KINDS = ['calibration', 'reagent_lot', 'maintenance', 'repair'] as const;
@@ -118,6 +118,14 @@ export function eventMarks<T extends EventMarkSource>(runs: readonly { date: str
     byIndex.set(index, [...(byIndex.get(index) ?? []), event]);
   }
   return [...byIndex].sort(([a], [b]) => a - b).map(([index, items]) => ({ index, events: items }));
+}
+
+/** Ngày cuối của biểu đồ mở từ sổ: hai tuần sau sự kiện, không quá hôm nay.
+ * Dừng đúng ngày sự kiện thì ngày không chạy QC không có vạch, và không thấy
+ * được QC sau can thiệp. */
+export function eventChartEnd(date: string, today: string): string {
+  const end = isoLocalDateAfter(14, new Date(date + 'T12:00:00'));
+  return end < today ? end : today;
 }
 
 /** Số ngày trước sự cố còn nhắc sự kiện ở checklist, cùng mốc với lô QC mới. */

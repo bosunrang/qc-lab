@@ -18,7 +18,7 @@ import type { InstrumentEventKind, InstrumentEventRow } from '../../../shared/qc
 import { FieldRow, RequiredMark } from '../manage/shared';
 
 const FIELD_ERRORS: FieldErrorMap = {
-  'missing-instrument': 'instrumentId', 'invalid-kind': 'kind', 'invalid-date': 'date', 'future-date': 'date', 'invalid-after-run': 'afterRun',
+  'missing-instrument': 'instrumentId', 'invalid-kind': 'kind', 'invalid-date': 'date', 'future-date': 'date', 'period-locked': 'date', 'invalid-after-run': 'afterRun',
   'invalid-tests': 'testIds', 'missing-lot': 'lotNew', 'same-lot': 'lotNew', 'missing-note': 'note', 'missing-performer': 'performedBy',
 };
 type Scope = 'machine' | 'tests';

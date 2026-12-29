@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { eventChartEnd } from '../../../main/domain/instrument-events';
 import type { InstrumentEventRow } from '../../../shared/qc-api';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadNotice } from '../../components/LoadNotice';
@@ -12,7 +13,7 @@ import { useWestgardStore } from '../../store/westgard-store';
 import { createOperationalCatalog } from '../entry/operational';
 
 /** Chỉ nạp danh mục QC khi mở biểu đồ. Dùng đúng danh sách của cây Nhập QC. */
-export function EventChartPicker({ event, onClose }: { event: InstrumentEventRow; onClose: () => void }) {
+export function EventChartPicker({ event, today, onClose }: { event: InstrumentEventRow; today: string; onClose: () => void }) {
   const navigate = useNavigate();
   const catalog = useCatalog(['tests', 'panels', 'lots', 'lotGroups', 'summaries']);
   const tests = useManageStore(s => s.tests);
@@ -30,7 +31,7 @@ export function EventChartPicker({ event, onClose }: { event: InstrumentEventRow
     subtitle={<span className="hint">{event.instrument_name} · {vnDate(event.event_date)}</span>}
     footer={<><button type="button" className="btn ghost" onClick={onClose}>Huỷ</button>
       <button type="button" className="btn teal" disabled={!testId || catalog.state !== 'ready' || !!catalog.error}
-        onClick={() => navigate('/entry', { state: { testId, chartDate: event.event_date } })}>Xem biểu đồ</button></>}>
+        onClick={() => navigate('/entry', { state: { testId, chartDate: eventChartEnd(event.event_date, today) } })}>Xem biểu đồ</button></>}>
     {catalog.state !== 'ready' || catalog.error
       ? <LoadNotice state={catalog.error ? 'error' : 'loading'} what="xét nghiệm" error={catalog.error} onRetry={catalog.retry} />
       : !options.length ? <EmptyState size="compact">Không có xét nghiệm đang chạy QC trong phạm vi sự kiện này.</EmptyState>

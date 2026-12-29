@@ -645,6 +645,10 @@ Sổ sự kiện máy (bảng `instrument_events`, lược đồ 29) theo các q
 - KTV và quản trị được ghi, kể cả trên máy trạm. Sửa có nhật ký trước và sau.
   Sự kiện ghi nhầm được huỷ kèm lý do, không xoá. Máy đã có sự kiện thì không
   xoá được.
+- Kỳ đã khoá không nhận thêm, sửa hay huỷ sự kiện, như điểm và ghi chú QC. Sửa
+  ngày thì cả kỳ cũ lẫn kỳ mới đều phải còn mở.
+- Nút Xem biểu đồ QC mở biểu đồ 30 ngày, kết thúc hai tuần sau sự kiện và
+  không quá hôm nay (`eventChartEnd()`), để thấy QC trước và sau can thiệp.
 - Hồ sơ NCE liệt kê sự kiện từ 30 ngày trước sự cố ở bước Kiểm tra nhanh.
   Sự kiện trong 14 ngày trước sự cố thành lời nhắc ở mục tương ứng, nên nút
   đánh dấu Đạt hàng loạt bỏ qua mục đó. Cùng ngày thì so với thứ tự lần QC bị

@@ -141,7 +141,7 @@ export function InstrumentEventsPage() {
                       </td>
                       <td>{event.performed_by}{event.created_by_name !== event.performed_by && <div className="hint">Người ghi: {event.created_by_name}</div>}</td>
                       {(writable || canChart) && <td>{event.voided ? '—' : <div className="manage-actions">
-                        {canChart && <RowActionButton kind="chart" label={`Xem biểu đồ QC · ${name}`} onClick={() => setChart(event)} />}
+                        {canChart && <RowActionButton kind="chart" label={`Xem biểu đồ QC · ${name}`} disabled={!today} onClick={() => setChart(event)} />}
                         {writable && <>
                           <RowActionButton kind="edit" label={`Sửa ${name}`} disabled={!today} onClick={() => setEditing(event)} />
                           <RowActionButton kind="delete" label={`Huỷ ${name}`} onClick={() => { void voidEvent(event); }} />
@@ -157,6 +157,6 @@ export function InstrumentEventsPage() {
       </div>
     </>}
     {editing && <InstrumentEventModal event={editing === 'new' ? null : editing} machineId={machine} today={today} onClose={() => setEditing(null)} />}
-    {chart && canChart && <EventChartPicker event={chart} onClose={() => setChart(null)} />}
+    {chart && canChart && <EventChartPicker event={chart} today={today} onClose={() => setChart(null)} />}
   </>;
 }
