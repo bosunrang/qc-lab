@@ -120,6 +120,46 @@ test('Hồ sơ gọn phân trang đủ mẫu và bảo vệ hồ sơ đã chốt
   assert.deepEqual(errors, []);
 });
 
+test('Gõ liên tục khi đang lưu không báo nhầm hồ sơ đã đổi ở phiên khác', { timeout: 90_000 }, async t => {
+  const { app, page, errors } = await launchApp();
+  t.after(() => app.close());
+  await bootstrapAndLogin(page);
+  await openPage(page, 'So sánh hoá chất');
+  await page.locator('.rc-add-btn').click();
+  await page.locator('#rc-reagent').fill('glu');
+  await page.locator('#rc-reagent').press('Enter');
+  await page.locator('#rc-lot-old').fill('GLU-01');
+  await page.locator('#rc-lot-new').fill('GLU-02');
+  await page.locator('.rc-save-btn').click();
+  await page.locator('.rc-editor').waitFor({ state: 'detached' });
+  // Gõ ngay trong trang với nhịp thay đổi dần, để có lần Enter rơi đúng lúc
+  // phản hồi lưu vừa về mà React chưa vẽ lại.
+  const lost = await page.evaluate(async () => {
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    document.querySelector('.rc-pair-row input').focus();
+    for (let n = 0; n < 120; n++) {
+      const input = document.activeElement;
+      if (input.getAttribute('aria-label') !== `Mẫu ${Math.floor(n / 2) + 1} – lô ${n % 2 ? 'mới' : 'cũ'}`) {
+        return `ô thứ ${n + 1}: ${document.querySelector('.rc-pair-wrap')?.closest('.panel')?.querySelector('[role=alert]')?.innerText ?? 'mất tiêu điểm'}`;
+      }
+      setValue.call(input, String(100 + n));
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await wait(n % 13);
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await wait(n % 11);
+    }
+    return '';
+  });
+  assert.equal(lost, '');
+  await page.waitForFunction(async () => {
+    const rows = (await window.qcApi.listReagentComparisons())[0].rows.filter(row => row[0] && row[1]);
+    return rows.length === 60 && rows.every((row, i) => row[0] === String(100 + i * 2) && row[1] === String(101 + i * 2));
+  });
+  assert.equal(await page.locator('.rc-pair-row input:disabled').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test('Nhập bằng Enter qua trang, tính đủ cặp và sửa hồ sơ mà không mất mẫu', { timeout: 90_000 }, async t => {
   const { app, page, errors } = await launchApp();
   t.after(() => app.close());

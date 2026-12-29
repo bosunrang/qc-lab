@@ -154,7 +154,8 @@ export function ReagentPage() {
     // chờ, vì lượt ghi ấy có thể trả về phiên bản mới mà người dùng chưa thấy.
     if (!writable) return;
     if ('coverageConfirmed' in data && (coverageBlocked || pendingSave(comparisonId))) return;
-    const saved = await enqueue(comparisonId, base, version => store.saveMetadata(comparisonId, { ...data }, version));
+    const saved = await enqueue(comparisonId, base, version => store.saveMetadata(comparisonId, { ...data }, version),
+      'coverageConfirmed' in data);
     if (!saved.ok) {
       if (saved.error.code === 'stale') await loadList();
       await errorDialog(saved.error.message, { title: 'Chưa lưu được thông tin' });

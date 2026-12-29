@@ -507,6 +507,9 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
 - Sửa người dùng, máy xét nghiệm và phép so sánh hoá chất gửi phiên bản đã đọc.
   Khi dữ liệu gốc thay đổi, đối chiếu bản mới trước khi lưu. Khoá tài khoản
   chỉ cập nhật trạng thái. Các cặp đo đang xung đột được giữ trên biểu mẫu.
+  Phép so sánh hoá chất nối các lần ghi liên tiếp của chính biểu mẫu
+  (`renderer/lib/version-chain.ts`). Riêng xác nhận độ bao phủ luôn gửi đúng
+  phiên bản đang xem.
 - Khi thay hoá chất, lô, loại mẫu, đơn vị hoặc dữ liệu đo, người thực hiện
   phải xác nhận lại độ bao phủ. Nhật ký lưu phiên bản bộ đo được xác nhận.
 - Lịch ngoại kiểm hỏi lại khi năm hạn nộp cách năm chương trình trên một năm.
