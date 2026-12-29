@@ -25,8 +25,14 @@ async function checkAddRun(page) {
   const colors = { color: '--accent-text', 'background-color': '--row-action-hover-bg' };
   await checkColors(page, '.qc-add-run-btn:focus-visible', { ...colors, 'outline-color': '--focus-ring' });
   await button.blur();
-  await button.locator('..').hover();
-  await button.hover();
+  // Nút chỉ nhận chuột khi con trỏ đang ở trong ô. Bảng còn cuộn giữa hai lần
+  // rê thì con trỏ lọt ra ngoài, nên rê thẳng vào ô tại chỗ có nút và thử lại.
+  const cell = button.locator('..');
+  const { width, height } = await cell.boundingBox();
+  for (let tries = 0; tries < 10 && !await button.evaluate(el => el.matches(':hover')); tries++) {
+    for (const inset of [8, 6]) await cell.hover({ position: { x: width - inset, y: height / 2 } });
+  }
+  assert.ok(await button.evaluate(el => el.matches(':hover')), 'Rê chuột vào ô phải với tới nút thêm lần chạy');
   await checkColors(page, '.qc-add-run-btn:hover', colors);
   await page.mouse.move(0, 0);
 }
