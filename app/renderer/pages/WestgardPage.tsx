@@ -7,6 +7,8 @@ import { useCatalog } from '../lib/useCatalog';
 import { useManageStore } from '../store/manage-store';
 import { useWestgardStore } from '../store/westgard-store';
 import { useStoreInvalidation } from '../lib/useStoreInvalidation';
+import { useInstrumentEvents } from '../lib/useInstrumentEvents';
+import { eventsWithin, eventSummaryText } from '../../main/domain/instrument-events';
 import { useAuthStore } from '../store/auth-store';
 import { canUserAccessPage, canWrite, isAdmin } from '../lib/permissions';
 import { QcChart, QcChartLegend, QcMultiChart, QcMultiCusumChart, renderQcMultiChartPng, type QcMultiLevelSeries, type QcMultiCusumSeries } from '../components/QcChart';
@@ -158,6 +160,9 @@ export function WestgardPage() {
     }),
     [operating, displayBlocks, levels, analysisByLevel, prevOpen, previousLotBlocks, testId, ljRange],
   );
+  // Sự kiện máy có vạch trên biểu đồ chung, theo khoảng ngày của các điểm đang hiện.
+  const { events: machineEvents, ready: eventsReady, error: eventError, reload: reloadEvents } = useInstrumentEvents(testId);
+  const shownEvents = useMemo(() => eventsWithin(multiSeries.flatMap((series) => series.points), machineEvents), [multiSeries, machineEvents]);
   // Đếm số đường chứ không đếm số mức — một xét nghiệm một mức đang
   // mở lô cũ cũng có 2 đường để so sánh.
   const showMultiChart = multiSeries.length >= 2;
@@ -188,7 +193,7 @@ export function WestgardPage() {
 
   const missingHistory = displayBlocks.some(block => isPrevOpen(block.level) && !block.previous);
   // Danh mục hoặc ngày chưa cập nhật được thì không xuất từ dữ liệu có thể đã cũ.
-  const exportReady = !group.loading && !catalog.error && !clockError && analysisReady && (!operating || !analysisLoading) && !savingRules && !previous.loading && !previous.error
+  const exportReady = !group.loading && !catalog.error && !clockError && analysisReady && (!operating || !analysisLoading) && !savingRules && !previous.loading && !previous.error && eventsReady && !eventError
     && !missingHistory && !invalidWestgardRange(ljRange) && displayBlocks.some(block => block.analysis?.points.length);
   const rangeText = westgardRangeText(ljRange);
 
@@ -204,11 +209,13 @@ export function WestgardPage() {
       const filename = reportFilenames(title, ljRange, analysisScope(testName || 'Xét nghiệm', currentSummary?.instrumentName, group.selected?.label))[format];
       const note = `Khoảng hiển thị: ${rangeText}. Kết luận Westgard giữ theo toàn bộ chuỗi dữ liệu; Mean/SD đích giữ nguyên. Thống kê chỉ dùng các lần chạy được chấp nhận trong khoảng.`;
       // Cả hai định dạng dùng cùng biểu đồ, kể cả đường lô cũ khi đang đối chiếu.
-      const chartPng = renderQcMultiChartPng(multiSeries);
+      const chartPng = renderQcMultiChartPng(multiSeries, shownEvents);
       const chartNote = 'Các mức quy về Z-score trên cùng trục. Tròn: đạt · tam giác: cảnh báo · vuông: loại bỏ theo luật Westgard · hình rỗng: lần chạy bị loại, không vào thống kê.';
+      // Bản xuất không rê chuột được nên ghi nội dung từng vạch bằng chữ.
+      const eventNotes = shownEvents.length ? ['Vạch đứt là sự kiện máy:', ...[...shownEvents].reverse().map(eventSummaryText)] : [];
       if (format === 'xlsx') {
         const { buildWestgardWorkbook } = await import('../lib/westgard-workbook');
-        const workbook = await buildWestgardWorkbook({ identity, title, label, note, chartPng, chartNote, blocks: displayBlocks });
+        const workbook = await buildWestgardWorkbook({ identity, title, label, note, chartPng, chartNote, eventNotes, blocks: displayBlocks });
         await downloadWorkbook(workbook, filename);
         return;
       }
@@ -217,12 +224,13 @@ export function WestgardPage() {
       const body = rows.map(row => '<tr>' + row.map(cell => '<td>' + escapeHtml(cell) + '</td>').join('') + '</tr>').join('');
       const chart = chartPng ? `<figure class="lj"><img src="${chartPng}" alt="Biểu đồ Levey-Jennings tổng hợp">
         <figcaption>${escapeHtml(chartNote)}</figcaption></figure>` : '';
+      const events = eventNotes.length ? `<p class="note events">${escapeHtml(eventNotes.join('\n'))}</p>` : '';
       const html = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${escapeHtml(`${title} — ${label}`)}</title>
       <style>${LANDSCAPE_TABLE_CSS}
-      p.note{margin:0 0 8px;color:var(--report-muted-text)}figure.lj{margin:0 0 10px;break-inside:avoid}figure.lj img{display:block;width:100%;height:auto}
+      p.note{margin:0 0 8px;color:var(--report-muted-text)}p.events{white-space:pre-line}figure.lj{margin:0 0 10px;break-inside:avoid}figure.lj img{display:block;width:100%;height:auto}
       figure.lj figcaption{margin-top:4px;color:var(--report-muted-text);font-size:var(--report-size-note);text-align:center}${DOCUMENT_CSS}</style></head>
       <body>${documentHeader(identity, title, label, [])}<p class="note">${escapeHtml(note)}</p>
-      ${chart}<table><thead><tr>${WESTGARD_EXPORT_HEADERS.map(header => '<th>' + escapeHtml(header) + '</th>').join('')}</tr></thead><tbody>${body}</tbody></table>${signatureBlock()}</body></html>`;
+      ${chart}${events}<table><thead><tr>${WESTGARD_EXPORT_HEADERS.map(header => '<th>' + escapeHtml(header) + '</th>').join('')}</tr></thead><tbody>${body}</tbody></table>${signatureBlock()}</body></html>`;
       const error = await printHtmlToPdf(html, filename, { pageNumbers: true });
       if (error) await errorDialog(error);
     } catch {
@@ -396,8 +404,9 @@ export function WestgardPage() {
           </div>
           <div className="hint wg-panel-intro">Khoảng xem áp dụng cho biểu đồ, bảng điểm và tệp xuất. Kết luận Westgard và Mean/SD đích giữ nguyên.</div>
           {multiSeries.some((series) => series.points.length) ? <>
-            <div className="chart-scroll"><QcMultiChart className="wgLJMulti" series={multiSeries} height={300} responsiveHeight decimals={currentSummary?.decimalPlaces ?? 2} /></div>
-            <QcChartLegend />
+            <RefreshNotice error={eventError} what="sự kiện máy trên biểu đồ" onRetry={() => { void reloadEvents(); }} />
+            <div className="chart-scroll"><QcMultiChart className="wgLJMulti" series={multiSeries} events={shownEvents} height={300} responsiveHeight decimals={currentSummary?.decimalPlaces ?? 2} /></div>
+            <QcChartLegend events={shownEvents} />
           </> : <EmptyState title={invalidWestgardRange(ljRange) ? 'Khoảng ngày chưa hợp lệ' : 'Không có điểm QC trong khoảng ngày đã chọn'}>
             {invalidWestgardRange(ljRange) ? 'Kiểm tra lại Từ ngày và Đến ngày.' : 'Mở rộng khoảng ngày để xem dữ liệu.'}
           </EmptyState>}

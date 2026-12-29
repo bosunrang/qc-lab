@@ -4,6 +4,8 @@ import { qcRunKey, compareQcRunKey } from '../../main/domain/sort-order';
 // ±1/±2/±3SD, nhãn bậc SD bên trái, giá trị thật bên phải và nhãn ngày trục X.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { vnDate, vnDayMonth } from '../lib/format';
+import { afterRunText, eventLotText, eventMarks, INSTRUMENT_EVENT_LABEL } from '../../main/domain/instrument-events';
+import type { InstrumentEventRow } from '../../shared/qc-api';
 import {
   chartLevelColor, CHART_DANGER, CHART_LIMIT_LINE, CHART_GRID, CHART_INFO, CHART_INK, CHART_MUTED_TEXT, CHART_NEUTRAL, CHART_OK_BAND,
   CHART_REJECT_BAND, CHART_SURFACE, CHART_TEAL, CHART_WARN_BAND, CHART_WARNING, CHART_WARNING_TEXT,
@@ -116,6 +118,56 @@ function LjTooltip({ hit, decimals = 2 }: { hit: LjHover | null; decimals?: numb
   </div>;
 }
 
+/** Vạch sự kiện máy đã vẽ, giữ lại để bắt con trỏ đúng chỗ. */
+type EventHit = { x: number; top: number; bottom: number; events: readonly InstrumentEventRow[] };
+type EventHover = { events: readonly InstrumentEventRow[]; left: number; top: number };
+
+/** Vạch đứt tại chỗ sự kiện xảy ra, giữa hai lần chạy liền nhau. Dùng màu mực
+ * trung tính và lá cờ nhỏ ở mép trên để không lẫn với hình điểm hay kết luận. */
+function drawEventMarks(ctx: CanvasRenderingContext2D, { padT, ch, x }: Pick<ReturnType<typeof geometry>, 'padT' | 'ch' | 'x'>,
+  runs: readonly { date: string; runId: string }[], events: readonly InstrumentEventRow[]): EventHit[] {
+  const n = runs.length, edge = n === 1 ? 14 : 6;
+  return eventMarks(runs, events).map(({ index, events: items }) => {
+    const px = index === 0 ? x(0) - edge : index === n ? x(n - 1) + edge : (x(index - 1) + x(index)) / 2;
+    ctx.strokeStyle = LJ.ink; ctx.lineWidth = 1.3; ctx.setLineDash([5, 3]);
+    ctx.beginPath(); ctx.moveTo(px, padT); ctx.lineTo(px, padT + ch); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = LJ.ink; ctx.fillRect(px, padT, 7, 5);
+    return { x: px, top: padT, bottom: padT + ch, events: items };
+  });
+}
+
+/** Vạch gần con trỏ nhất trong 5px. Điểm QC luôn được ưu tiên trước vạch. */
+function eventHoverAt(hits: readonly EventHit[], px: number, py: number, event: React.PointerEvent): EventHover | null {
+  let hit: EventHit | undefined, nearest = 5;
+  for (const mark of hits) {
+    const distance = Math.abs(px - mark.x);
+    if (distance <= nearest && py >= mark.top && py <= mark.bottom) { nearest = distance; hit = mark; }
+  }
+  if (!hit) return null;
+  return {
+    events: hit.events,
+    left: Math.max(12, Math.min(window.innerWidth - 248, event.clientX + 14)),
+    top: Math.max(12, Math.min(window.innerHeight - 24 - hit.events.length * 120, event.clientY + 14)),
+  };
+}
+
+function EventTooltip({ hit }: { hit: EventHover | null }) {
+  if (!hit) return null;
+  return <div className="qc-chart-tooltip" style={{ left: hit.left, top: hit.top }}>
+    {hit.events.map((event) => {
+      const lot = eventLotText(event);
+      return <div key={event.id}>
+        <b>{INSTRUMENT_EVENT_LABEL[event.kind]} · {vnDate(event.event_date)}</b>
+        <div>{afterRunText(event.after_run)}</div>
+        {lot && <div>{lot}</div>}
+        {event.note && <div>{event.note.length > 160 ? event.note.slice(0, 160) + '…' : event.note}</div>}
+        <div className="muted">Thực hiện: {event.performed_by}</div>
+      </div>;
+    })}
+  </div>;
+}
+
 /** Bảng màu chuẩn của biểu đồ Levey-Jennings — mọi màu lấy từ `lib/chart-colors.ts`
  * (trùng token). `ink`/`label`/`neutral` là chữ trục, nhãn phụ và điểm chưa đánh giá. */
 const LJ = {
@@ -132,12 +184,17 @@ const LJ = {
  * ±3SD vẫn bị loại theo 2-2s hay R-4s; 1-2s có thể cấu hình thành luật loại
  * hoặc tắt hẳn. Trước 02/11/2026 nhãn ghi "Trong ±2SD", "Cảnh báo 2–3SD",
  * "Loại bỏ ngoài 3SD". */
-export function QcChartLegend() {
+export function QcChartLegend({ events = [] }: {
+  /** Sự kiện máy đang có vạch trên biểu đồ. Canvas không đọc được nên liệt kê lại cho trình đọc màn hình. */
+  events?: readonly InstrumentEventRow[];
+}) {
   return <ul className="qc-legend" aria-label="Chú giải biểu đồ Levey-Jennings">
     <li><span className="qc-mark ok" aria-hidden="true" />Đạt · không vi phạm luật đang bật</li>
     <li><span className="qc-mark warn" aria-hidden="true" />Cảnh báo · vi phạm luật chỉ cảnh báo (thường là 1-2s)</li>
     <li><span className="qc-mark rej" aria-hidden="true" />Loại bỏ theo luật Westgard · kèm tên luật</li>
     <li><span className="qc-mark excluded" aria-hidden="true" />Hình rỗng · lần chạy bị loại, không vào thống kê</li>
+    {events.length > 0 && <li><span className="qc-mark event" aria-hidden="true" />Sự kiện máy
+      <span className="sr-only">: {events.map((event) => [INSTRUMENT_EVENT_LABEL[event.kind], vnDate(event.event_date), afterRunText(event.after_run), eventLotText(event)].filter(Boolean).join(', ')).join('; ')}</span></li>}
   </ul>;
 }
 
@@ -221,18 +278,24 @@ function useCanvasDraw(
   return { canvasRef, wrapRef };
 }
 
-export function QcChart({ mode, points, cusum, mean, sd, lot, decimals = 2, height = 220, responsiveHeight = false, className, comparison }: {
+export function QcChart({ mode, points, cusum, mean, sd, lot, decimals = 2, height = 220, responsiveHeight = false, className, comparison, events }: {
   mode: 'lj' | 'cusum'; points: QcChartPoint[]; cusum?: QcChartCusum;
   /** Mean/SD đích của mức, dùng để in giá trị thật ở trục Y bên phải. */
   mean?: number | null; sd?: number | null; lot?: string; decimals?: number;
   height?: number | '100%'; responsiveHeight?: boolean; className?: string;
   comparison?: QcChartComparison;
+  /** Sự kiện máy, chỉ vẽ trên biểu đồ Levey-Jennings. */
+  events?: readonly InstrumentEventRow[];
 }) {
   const [ljHover, setLjHover] = useState<LjHover | null>(null);
+  const [eventHover, setEventHover] = useState<EventHover | null>(null);
+  const eventHits = useRef<EventHit[]>([]);
   const { canvasRef, wrapRef } = useCanvasDraw(height, responsiveHeight, (ctx, width, renderHeight) => {
-    if (mode === 'lj') drawLJ(ctx, width, renderHeight, points, mean, sd, decimals, comparison);
+    eventHits.current = [];
+    setEventHover(null);
+    if (mode === 'lj') eventHits.current = drawLJ(ctx, width, renderHeight, points, mean, sd, decimals, comparison, events);
     else drawCusum(ctx, width, renderHeight, cusum || { cPos: [], cNeg: [], flags: [] });
-  }, [mode, points, cusum, mean, sd, decimals, comparison]);
+  }, [mode, points, cusum, mean, sd, decimals, comparison, events]);
   // Tooltip đọc props mới nhất qua ref để hàm xử lý giữ một tham chiếu.
   const argsRef = useRef({ mode, points, cusum, mean, sd, lot, comparison });
   argsRef.current = { mode, points, cusum, mean, sd, lot, comparison };
@@ -277,6 +340,7 @@ export function QcChart({ mode, points, cusum, mean, sd, lot, decimals = 2, heig
       const distance = Math.hypot(px - x(index), py - pointY);
       if (distance <= closest) { closest = distance; hit = point; hitIndex = index; }
     });
+    setEventHover(hit ? null : eventHoverAt(eventHits.current, px, py, event));
     if (!hit) { setLjHover(null); return; }
     const left = Math.min(window.innerWidth - 248, event.clientX + 14);
     const top = Math.min(window.innerHeight - 142, event.clientY + 14);
@@ -303,12 +367,13 @@ export function QcChart({ mode, points, cusum, mean, sd, lot, decimals = 2, heig
         }}
         onPointerMove={(event) => { updateCusumTooltip(event); updateLjTooltip(event); }}
         onPointerDown={comparison ? updateLjTooltip : undefined}
-        onPointerLeave={() => { if (canvasRef.current) canvasRef.current.title = ''; setLjHover(null); }}
+        onPointerLeave={() => { if (canvasRef.current) canvasRef.current.title = ''; setLjHover(null); setEventHover(null); }}
         style={{ width: '100%', height: responsiveHeight && height !== '100%' ? 'auto' : height, display: 'block' }} />
       {comparison ? <>
         <span className="sr-only" aria-live="polite">{comparison.labels[comparison.selectedIndex] ?? ''}</span>
         {ljHover?.index !== undefined && points[ljHover.index] === ljHover.point && <div className="qc-chart-tooltip" style={{ left: ljHover.left, top: ljHover.top }}>{comparison.tooltip(ljHover.index)}</div>}
       </> : <LjTooltip hit={ljHover?.index !== undefined && points[ljHover.index] === ljHover.point ? ljHover : null} decimals={decimals} />}
+      <EventTooltip hit={eventHover} />
     </div>
   );
 }
@@ -432,8 +497,8 @@ function crossesLabel({ x1, y1, x2, y2 }: ChartSegment, box: LabelBox) {
 function drawLJ(
   ctx: CanvasRenderingContext2D, width: number, height: number,
   points: QcChartPoint[], meanIn?: number | null, sdIn?: number | null, decimals = 2,
-  comparison?: QcChartComparison,
-) {
+  comparison?: QcChartComparison, events: readonly InstrumentEventRow[] = [],
+): EventHit[] {
   const fonts = chartFonts();
   // Không có Mean/SD đích thì vẽ theo thang z (mean 0, sd 1).
   const hasTarget = meanIn != null && sdIn != null && sdIn > 0;
@@ -487,6 +552,8 @@ function drawLJ(
     ctx.beginPath(); ctx.moveTo(bx, padT); ctx.lineTo(bx, padT + ch); ctx.stroke();
     ctx.setLineDash([]);
   }
+  // Vạch sự kiện máy nằm dưới đường nối và điểm QC.
+  const hits = events.length ? drawEventMarks(ctx, { padT, ch, x }, points, events) : [];
   const segments: ChartSegment[] = [];
   comparison?.limits?.forEach((limit, i) => {
     if (limit === null || !Number.isFinite(limit)) return;
@@ -523,7 +590,7 @@ function drawLJ(
   if (!n) {
     ctx.fillStyle = CHART_MUTED_TEXT; ctx.font = fonts.message;
     ctx.textAlign = 'center'; ctx.fillText('Chưa có điểm QC trong khoảng xem', padL + cw / 2, padT + ch / 2);
-    return;
+    return hits;
   }
 
   const valueOf = (p: QcChartPoint) => plotValue(p, hasTarget, mean, sd);
@@ -637,6 +704,7 @@ function drawLJ(
     ctx.fillText(label, x(tick.index), padT + ch + 10);
   }
   if (comparison) { ctx.textBaseline = 'bottom'; ctx.fillText(comparison.xTitle, padL + cw / 2, height - 2); }
+  return hits;
 }
 
 /** `label` chỉ cần khi một mức có NHIỀU đường (mức hiện hành + lô cũ khi bật
@@ -646,18 +714,24 @@ export interface QcMultiLevelSeries { level: number; lot?: string; label?: strin
 /** Biểu đồ "Levey-Jennings tổng hợp" — quy đổi mọi mức về Z-score để so sánh
  * trên cùng trục, mỗi mức một màu. Trục X dùng ngày chung của mọi mức.
  * Chú thích mức trên màn hình thay cho tiêu đề đã có ở đầu bảng. */
-export function QcMultiChart({ series, height = 220, responsiveHeight = false, className, decimals = 2 }: { series: QcMultiLevelSeries[]; height?: number; responsiveHeight?: boolean; className?: string; decimals?: number }) {
+export function QcMultiChart({ series, height = 220, responsiveHeight = false, className, decimals = 2, events }: {
+  series: QcMultiLevelSeries[]; height?: number; responsiveHeight?: boolean; className?: string; decimals?: number; events?: readonly InstrumentEventRow[];
+}) {
   const [ljHover, setLjHover] = useState<LjHover | null>(null);
+  const [eventHover, setEventHover] = useState<EventHover | null>(null);
+  const eventHits = useRef<EventHit[]>([]);
   const [overlap, setOverlap] = useState(false);
   const legend = useRef<ReturnType<typeof multiLegend> | null>(null);
   const plotted = useRef<LjMark[]>([]);
   const { canvasRef, wrapRef } = useCanvasDraw(height, responsiveHeight, (ctx, width, renderHeight) => {
     if (!legend.current) return;
-    const chart = drawMulti(ctx, width, renderHeight, series, legend.current);
+    const chart = drawMulti(ctx, width, renderHeight, series, legend.current, events);
     plotted.current = chart.marks;
+    eventHits.current = chart.eventHits;
+    setEventHover(null);
     setOverlap(chart.overlap);
     setLjHover(null);
-  }, [series], (ctx, width) => {
+  }, [series, events], (ctx, width) => {
     legend.current = multiLegend(ctx, width, series, true);
     // Giữ chiều cao vùng dữ liệu, chỉ bỏ phần dưới ngày từng dùng để vẽ chú thích mức.
     return legend.current.extra - 22;
@@ -668,6 +742,7 @@ export function QcMultiChart({ series, height = 220, responsiveHeight = false, c
     const px = event.clientX - rect.left;
     const py = event.clientY - rect.top - (legend.current?.extra ?? 0);
     const match = multiReadingAt(plotted.current, px, py);
+    setEventHover(match ? null : eventHoverAt(eventHits.current, px, py, event));
     if (!match) { setLjHover(null); return; }
     const { hit, readings } = match;
     const many = readings.length > 1;
@@ -678,10 +753,11 @@ export function QcMultiChart({ series, height = 220, responsiveHeight = false, c
 
   return (
     <div ref={wrapRef} style={{ width: '100%' }}>
-      <canvas ref={canvasRef} className={className} onPointerMove={updateLjTooltip} onPointerLeave={() => setLjHover(null)}
+      <canvas ref={canvasRef} className={className} onPointerMove={updateLjTooltip} onPointerLeave={() => { setLjHover(null); setEventHover(null); }}
         style={{ width: '100%', height: 'auto', display: 'block' }} />
       {overlap && <div className="wg-lj-overlap">Vòng nhiều màu: các mức trùng vị trí</div>}
       <LjTooltip hit={ljHover} decimals={decimals} />
+      <EventTooltip hit={eventHover} />
     </div>
   );
 }
@@ -691,7 +767,7 @@ export function QcMultiChart({ series, height = 220, responsiveHeight = false, c
  * `scale` lần để bản in không nhoè: 1100 × 3 = 3300 điểm ảnh trải trên khoảng
  * 277 mm bề ngang A4 nằm ngang, tức khoảng 300 DPI, ngưỡng in sắc nét. Bảng
  * màu cố định nên ảnh luôn nền sáng, kể cả khi ứng dụng đang ở chế độ tối. */
-export function renderQcMultiChartPng(series: QcMultiLevelSeries[], width = 1100, height = 320, scale = 3): string | null {
+export function renderQcMultiChartPng(series: QcMultiLevelSeries[], events: readonly InstrumentEventRow[] = [], width = 1100, height = 320, scale = 3): string | null {
   const canvas = document.createElement('canvas');
   canvas.width = width * scale;
   const ctx = canvas.getContext('2d');
@@ -699,14 +775,15 @@ export function renderQcMultiChartPng(series: QcMultiLevelSeries[], width = 1100
   const legend = multiLegend(ctx, width, series);
   canvas.height = (height + legend.extra) * scale;
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  drawMulti(ctx, width, height, series, legend);
+  drawMulti(ctx, width, height, series, legend, events);
   return canvas.toDataURL('image/png');
 }
 
 function drawMulti(ctx: CanvasRenderingContext2D, width: number, height: number, series: QcMultiLevelSeries[],
-  legend = multiLegend(ctx, width, series)) {
+  legend = multiLegend(ctx, width, series), events: readonly InstrumentEventRow[] = []) {
   const fonts = chartFonts();
   const marks: LjMark[] = [];
+  let eventHits: EventHit[] = [];
   const dashes = series.map(({ level }, i) => levelDash(level - 1 + series.slice(0, i).filter(s => s.level === level).length));
   const dates = Array.from(new Set(series.flatMap((s) => s.points.map(qcRunKey)))).sort(compareQcRunKey);
   const n = dates.length;
@@ -739,6 +816,10 @@ function drawMulti(ctx: CanvasRenderingContext2D, width: number, height: number,
     ctx.setLineDash([]);
     ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(padL + cw, gy); ctx.stroke();
   }
+  if (events.length) {
+    const runs = dates.map((key) => { const [date, runId] = key.split('\u0000'); return { date, runId }; });
+    eventHits = drawEventMarks(ctx, { padT, ch, x }, runs, events);
+  }
   ctx.restore();
 
   if (!legend.above) {
@@ -759,7 +840,7 @@ function drawMulti(ctx: CanvasRenderingContext2D, width: number, height: number,
   if (!n) {
     ctx.fillStyle = CHART_MUTED_TEXT; ctx.font = fonts.message;
     ctx.textAlign = 'center'; ctx.fillText('Chưa có điểm QC trong khoảng xem', padL + cw / 2, padT + ch / 2);
-    return { overlap: false, marks };
+    return { overlap: false, marks, eventHits };
   }
 
   ctx.save();
@@ -793,14 +874,14 @@ function drawMulti(ctx: CanvasRenderingContext2D, width: number, height: number,
   const tickIdx = total === 1 ? [0] : [...new Set(Array.from({ length: total }, (_, i) => Math.round((i * (n - 1)) / (total - 1))))];
   for (const i of tickIdx) { const raw = dates[i].split('\u0000')[0]; ctx.fillText(vnDayMonth(raw, raw.slice(0, 5)), x(i), padT + ch + 10); }
 
-  if (legend.above) return { overlap, marks };
+  if (legend.above) return { overlap, marks, eventHits };
   if (overlap) {
     ctx.textBaseline = 'middle';
     ctx.fillText('Vòng nhiều màu: các mức trùng vị trí', width / 2, height - 10);
   }
   ctx.font = fonts.title;
   drawLevelLegend(ctx, series, dashes, legend, height - 10 + (overlap ? 20 : 0));
-  return { overlap, marks };
+  return { overlap, marks, eventHits };
 }
 
 // Dùng lại toạ độ đã vẽ. Các điểm cùng hoành độ thuộc đúng một lần chạy.

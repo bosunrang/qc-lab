@@ -1,7 +1,10 @@
 // Biểu đồ Levey-Jennings theo từng cột (mức, lô song song, lô cũ đang mở) và
 // bộ chọn khoảng xem. Bọc `memo`: vẽ lại canvas tốn kém, chỉ vẽ khi dữ liệu
 // hoặc khoảng xem đổi.
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
+import { eventsWithin } from '../../../main/domain/instrument-events';
+import { RefreshNotice } from '../../components/LoadNotice';
+import { useInstrumentEvents } from '../../lib/useInstrumentEvents';
 import { observedStats } from '../../../main/domain/observed-stats';
 import { QcChart, QcChartLegend } from '../../components/QcChart';
 import { WestgardDateFilter } from '../westgard/WestgardDateFilter';
@@ -11,9 +14,10 @@ import type { DisplayColumn } from './columns';
 import type { PreviousLotSeries } from '../../../shared/qc-api';
 
 export const EntryLjPanel = memo(function EntryLjPanel({
-  displayColumns, levelCount, previousLotSeries, decimals,
+  testId, displayColumns, levelCount, previousLotSeries, decimals,
   range, today, onChange, ready, error, onTogglePreviousLot,
 }: {
+  testId: string;
   displayColumns: DisplayColumn[];
   levelCount: number;
   previousLotSeries: PreviousLotSeries[];
@@ -26,6 +30,8 @@ export const EntryLjPanel = memo(function EntryLjPanel({
   onTogglePreviousLot: (level: number) => void;
 }) {
   const valText = (val: number) => formatQcValue(val, decimals);
+  const { events, error: eventError, reload: reloadEvents } = useInstrumentEvents(testId);
+  const shownEvents = useMemo(() => events.filter((event) => displayColumns.some((column) => eventsWithin(column.chartPoints, [event]).length)), [events, displayColumns]);
 
   return (
     <div className="panel" data-entry-section="charts">
@@ -37,6 +43,7 @@ export const EntryLjPanel = memo(function EntryLjPanel({
         <div className="hint lj-range" role="status">{error ? 'Không tải được biểu đồ. Hãy thử lại ở đầu bảng nhập.' : 'Đang tải dữ liệu biểu đồ…'}</div>
       ) : <>
         <div className="hint lj-range">Khoảng xem: {westgardRangeText(range)} · {levelCount} mức QC</div>
+        <RefreshNotice error={eventError} what="sự kiện máy trên biểu đồ" onRetry={() => { void reloadEvents(); }} />
         <div className="lj-stack">
           {displayColumns.map((column) => {
             const { chartPoints } = column;
@@ -69,13 +76,13 @@ export const EntryLjPanel = memo(function EntryLjPanel({
                 <div className="chart-scroll">
                   <QcChart className="entryLJStack" mode="lj" mean={column.mean} sd={column.sd} lot={column.lot} responsiveHeight
                     decimals={decimals} height={300}
-                    points={chartPoints} />
+                    points={chartPoints} events={shownEvents} />
                 </div>
               </section>
             );
           })}
         </div>
-        <QcChartLegend />
+        <QcChartLegend events={shownEvents} />
       </>}
     </div>
   );

@@ -218,6 +218,10 @@ test('Westgard: lọc ngày LJ, giữ CUSUM toàn bộ chuỗi và không gọi 
     await rejected.getByText('Loại bỏ', { exact: true }).waitFor();
     assert.match(await rejected.innerText(), /2-2s/);
     assert.equal(await page.locator('.wg-table tr', { hasText: '5.44' }).count(), 0);
+    const saved = await page.evaluate(data => window.qcApi.saveInstrumentEvent({ data }), { instrumentId: seeded.instrumentId, kind: 'calibration',
+      date: baseline.first, afterRun: 1, testIds: [seeded.testId], lotOld: '', lotNew: 'CAL-IN', note: '', performedBy: 'KTV E2E' });
+    assert.ok(saved.ok, JSON.stringify(saved.error));
+    await page.locator('.qc-legend').getByText('Sự kiện máy').waitFor();
     await page.getByRole('button', { name: 'Xuất Excel', exact: true }).click();
     const excel = await captured('__wgRangeExcel');
     assert.equal(excel.state, 'completed');
@@ -231,6 +235,8 @@ test('Westgard: lọc ngày LJ, giữ CUSUM toàn bộ chuỗi và không gọi 
     const data = sheet.getSheetValues().filter(Boolean).map(row => row.slice(1));
     const text = data.flat().join(' ');
     assert.ok(text.includes(seeded.testName));
+    const eventText = /Vạch đứt là sự kiện máy:\s+Hiệu chuẩn ngày [\d/]+ · Sau lần chạy QC 1 · Glucose E2E · Calibrator lô CAL-IN · Thực hiện: KTV E2E/;
+    assert.match(text, eventText);
     assert.match(text, /Mã biểu mẫu:.*Phiên bản:.*Phân tích Westgard.*Khoảng hiển thị:.*Z-score.*Bằng chứng lịch sử.*NGƯỜI LẬP BÁO CÁO.*PHÊ DUYỆT/);
     assert.equal(data.filter(row => row[0] === 'Mức').length, 1);
     const headerRow = sheet.getSheetValues().findIndex(row => row?.[1] === 'Mức');
@@ -247,6 +253,7 @@ test('Westgard: lọc ngày LJ, giữ CUSUM toàn bộ chuỗi và không gọi 
     assert.equal(pdf.defaultFileName, base + '.pdf');
     writeFileSync(path.join(userDataDir, 'westgard-report.html'), pdf.html, 'utf8');
     assert.match(pdf.html, /Khoảng hiển thị:/);
+    assert.match(pdf.html, eventText);
     assert.ok(pdf.html.includes(baseline.first.split('-').reverse().join('/')));
     assert.ok(!pdf.html.includes(baseline.previous.split('-').reverse().join('/')));
     assert.match(pdf.html, /data:image\/png;base64/);

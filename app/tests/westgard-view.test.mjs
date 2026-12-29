@@ -12,6 +12,7 @@ import * as colors from '../renderer/lib/chart-colors.ts';
 import * as qcMarker from '../renderer/lib/qc-marker.ts';
 // Công thức thống kê nằm ở main (observed-stats); trang Westgard lọc điểm `accepted` trước khi gọi.
 const { observedStats: statsOf } = createRequire(import.meta.url)('../../app-dist/main/domain/observed-stats.js');
+const { eventMarks } = createRequire(import.meta.url)('../../app-dist/main/domain/instrument-events.js');
 const observedStats = (points) => statsOf(points.filter((point) => point.accepted));
 
 test('WG10/14: displayed historical lot is also exported with targets, run and evidence', () => {
@@ -128,10 +129,11 @@ function loadMultiCharts() {
     // sandbox ném ReferenceError thay vì kiểm được toạ độ.
     source.slice(source.indexOf('function isRunCollateral('), source.indexOf('export interface QcChartCusum')),
     source.slice(source.indexOf('function geometry('), source.indexOf('function ticksOf(')),
+    source.slice(source.indexOf('function drawEventMarks('), source.indexOf('/** Vạch gần con trỏ nhất')),
     source.slice(source.indexOf('function drawMulti('), source.indexOf('export interface QcMultiCusumSeries')),
     source.slice(source.indexOf('function drawMultiCusum(')),
   ].join('\n');
-  const context = vm.createContext({ ...chartDocument, qcRunKey, compareQcRunKey, vnDayMonth: date => date,
+  const context = vm.createContext({ ...chartDocument, eventMarks, qcRunKey, compareQcRunKey, vnDayMonth: date => date,
     LJ: {}, BANDS: [], ...colors, ...qcMarker });
   vm.runInContext(stripTypeScriptTypes(sections), context);
   return context;
@@ -169,6 +171,21 @@ test('CUSUM tổng hợp 4–6 mức tách nhánh, giữ màu từng mức và d
       }
     }
   }
+});
+
+test('Vạch sự kiện máy đứng giữa hai lần chạy, cả trên màn hình lẫn ảnh xuất', () => {
+  const context = loadMultiCharts();
+  const points = ['2026-09-01-1', '2026-09-01-2'].map(runId => ({ runId, date: '2026-09-01', val: 100, z: 0, verdict: 'ok' }));
+  const circles = [], flags = [];
+  const canvas = new Proxy({}, { get: (_, key) => key === 'arc' ? (x) => circles.push(x) : key === 'fillRect' ? (x, y, w, h) => { if (w === 7 && h === 5) flags.push(x); }
+    : key === 'measureText' ? () => ({ width: 20 }) : () => {}, set: () => true });
+  const draw = events => context.drawMulti(canvas, 1000, 300, [{ level: 1, points }], undefined, events);
+  assert.equal(draw([]).eventHits.length, 0);
+  assert.equal(flags.length, 0, 'không có sự kiện thì không vẽ gì thêm');
+  const { eventHits } = draw([{ event_date: '2026-09-01', after_run: 1 }]);
+  assert.equal(eventHits.length, 1);
+  assert.deepEqual(flags, [eventHits[0].x]);
+  assert.ok(circles[0] < eventHits[0].x && eventHits[0].x < circles[1]);
 });
 
 test('WG11: actual canvas drawing places same-day runs at distinct increasing X coordinates', () => {

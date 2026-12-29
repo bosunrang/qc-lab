@@ -9,6 +9,8 @@ interface WestgardReport {
   note: string;
   chartPng: string | null;
   chartNote: string;
+  /** Nội dung các vạch sự kiện máy, rỗng khi biểu đồ không có vạch nào. */
+  eventNotes: string[];
   blocks: Parameters<typeof westgardExportRows>[0];
 }
 
@@ -32,6 +34,7 @@ export async function buildWestgardWorkbook(report: WestgardReport) {
   sheet.header(report.identity, report.title, report.label);
   sheet.note(report.note);
   if (report.chartPng) await sheet.chart(report.chartPng, report.chartNote, 'center');
+  for (const line of report.eventNotes) sheet.note(line);
   const rows = westgardExportRows(report.blocks).map(values => {
     const z = values[7];
     return { values, formats: typeof z === 'number' ? { 8: zFormat(z) } : undefined };

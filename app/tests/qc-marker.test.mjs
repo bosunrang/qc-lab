@@ -68,7 +68,7 @@ test('QcChart vẽ mọi điểm qua traceMarker, không còn chấm tròn tự 
   assert.doesNotMatch(legend, /ngoài 3SD|2–3SD|Trong ±2SD/, 'chú giải không gắn kết luận với khoảng SD');
   assert.match(legend, /Loại bỏ theo luật Westgard/);
   for (const file of ['pages/entry/EntryLjPanel.tsx', 'pages/WestgardPage.tsx']) {
-    assert.match(fs.readFileSync(path.join(APP, 'renderer', file), 'utf8'), /<QcChartLegend \/>/, `${file} có chú giải hình điểm`);
+    assert.match(fs.readFileSync(path.join(APP, 'renderer', file), 'utf8'), /<QcChartLegend events=\{shownEvents\} \/>/, `${file} có chú giải hình điểm và vạch sự kiện máy`);
   }
 });
 
@@ -76,9 +76,9 @@ test('PDF Westgard có biểu đồ L-J tổng hợp đặt trên bảng số li
   const chart = fs.readFileSync(path.join(APP, 'renderer', 'components', 'QcChart.tsx'), 'utf8');
   const page = fs.readFileSync(path.join(APP, 'renderer', 'pages', 'WestgardPage.tsx'), 'utf8');
   // Ảnh in vẽ bằng chính `drawMulti()` của biểu đồ trên màn hình, không có bản vẽ thứ hai.
-  assert.match(chart, /export function renderQcMultiChartPng\([^)]*\)[^{]*\{[\s\S]*?drawMulti\(ctx, width, height, series, legend\);/);
+  assert.match(chart, /export function renderQcMultiChartPng\([^)]*\)[^{]*\{[\s\S]*?drawMulti\(ctx, width, height, series, legend, events\);/);
   const printPdf = page.slice(page.indexOf('async function exportReport('), page.indexOf('printHtmlToPdf(html'));
-  assert.match(printPdf, /renderQcMultiChartPng\(multiSeries\)/, 'PDF dùng cùng các đường đang xem trên màn hình');
-  assert.match(printPdf, /\$\{chart\}<table>/, 'biểu đồ đứng ngay trên bảng số liệu');
+  assert.match(printPdf, /renderQcMultiChartPng\(multiSeries, shownEvents\)/, 'bản xuất dùng cùng các đường và vạch đang xem trên màn hình');
+  assert.match(printPdf, /\$\{chart\}\$\{events\}<table>/, 'biểu đồ đứng ngay trên bảng số liệu');
   assert.match(printPdf, /hình rỗng: lần chạy bị loại/, 'bản in có chú giải hình điểm bằng chữ');
 });

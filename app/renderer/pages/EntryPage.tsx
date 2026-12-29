@@ -407,7 +407,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
                   onJumpHandled={clearSheetJump} onToday={jumpToToday}
                   todayStr={today} viewYear={viewYear} viewMonth={viewMonth} onPeriod={changePeriod}
                   onCommitRun={commitRun} onSaveNote={saveDayNote} />
-                <EntryLjPanel key={`charts:${testId}`} displayColumns={displayColumns} levelCount={levels.length}
+                <EntryLjPanel key={`charts:${testId}`} testId={testId} displayColumns={displayColumns} levelCount={levels.length}
                   previousLotSeries={previousLotSeries} decimals={decimals}
                   range={chartRange} today={today} onChange={changeRange} ready={windowReady} error={sameTest && !!windowError}
                   onTogglePreviousLot={togglePreviousLot} />
