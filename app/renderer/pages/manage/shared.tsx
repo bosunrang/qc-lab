@@ -1,5 +1,6 @@
 // Thành phần và thao tác dùng chung giữa các thẻ Cấu hình chung.
-import type { Instrument, QcPanel } from '../../../shared/qc-api';
+import type { Instrument, QcPanel, Test } from '../../../shared/qc-api';
+import { normalizeName } from '../../../main/domain/tea-suggest';
 import { useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { pageBounds, Pagination } from '../../components/Pagination';
 import { normalizeSearch } from '../../lib/useTestSelection';
@@ -7,6 +8,12 @@ import { daysToExpiry } from '../../view-models/dashboard-view-model';
 import { WG_RULES } from '../../../main/domain/westgard-rules';
 
 export type TabId = 'instruments' | 'tests' | 'panels' | 'lots' | 'targets' | 'transitions' | 'history' | 'tearefs';
+
+/** Cùng xét nghiệm trên nhiều máy có thể mang mã kỹ thuật cũ khác nhau.
+ * Dùng tên và đơn vị để nhóm trong danh mục và giữ lựa chọn khi đổi máy. */
+export function testCatalogKey(test: Pick<Test, 'name' | 'unit'>): string {
+  return normalizeName(`${test.name}|${test.unit}`);
+}
 
 /** Phân biệt Panel trùng tên giữa các máy, tránh lặp tên máy. */
 export function panelLabels(panels: QcPanel[], instruments: Instrument[]) {

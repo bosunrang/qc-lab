@@ -179,7 +179,7 @@ test('tiêu đề và hàng dữ liệu dùng chung chiều cao và lề theo va
   for (const [name, px] of Object.entries({
     '--panel-content-gap': 16, '--panel-padding': 20, '--field-label-gap': 6,
     '--panel-header-h': 48, '--subpanel-header-h': 44, '--panel-header-px': 20, '--panel-header-py': 8,
-    '--toolbar-gap': 8, '--toolbar-group-gap': 24, '--split-header-px': 12, '--subpanel-header-px': 16,
+    '--toolbar-gap': 8, '--split-header-px': 12, '--subpanel-header-px': 16,
     '--modal-padding': 20, '--modal-header-py': 16, '--control-h': 36, '--control-h-compact': 32,
   })) assert.equal(flat(name), px + 'px', name);
   assert.equal(TOKEN['--standalone-heading-px'], 'var(--space-0)');
@@ -1070,10 +1070,10 @@ test('Khắc phục sự cố dùng màu theo vai trò cho tác vụ, số việ
   assert.equal(styleOf('.nce-tabs svg').width, 'var(--icon)');
 });
 
-test('Bộ lọc lần chạy QC dùng chiều cao, lề và đường phân cách của thanh công cụ', () => {
-  const bar = styleOf('.nce-queue-tools');
+test('Hai danh sách NCE dùng chung chiều cao, lề và đường phân cách của thanh công cụ', () => {
+  const bar = styleOf('.nce-workbar');
   assert.equal(bar['min-height'], 'var(--toolbar-h)');
-  assert.equal(bar.padding, 'var(--panel-header-py) var(--panel-header-px)');
+  assert.equal(bar.padding, '0 var(--panel-header-px)');
   assert.equal(bar.gap, 'var(--toolbar-gap)');
   assert.equal(bar['border-bottom'], '1px solid var(--surface-divider)');
   assert.equal(styleOf('.nce-record-table>.nce-table').border, '0');
@@ -1111,10 +1111,10 @@ test('Khoảng cách nhóm thao tác và nội dung từng bước NCE dùng tok
 
 test('Tìm kiếm và bộ lọc hồ sơ NCE dùng khoảng cách thanh công cụ', () => {
   const bar = styleOf('.nce-list-tools');
-  assert.equal(bar.padding, 'var(--panel-header-py) var(--panel-header-px)');
+  assert.equal(bar['padding-block'], 'var(--panel-header-py)');
   assert.equal(bar.gap, 'var(--toolbar-gap)');
-  assert.equal(bar['column-gap'], 'var(--toolbar-group-gap)');
-  assert.equal(styleOf('.nce-record-tools').gap, 'var(--toolbar-gap)');
+  assert.equal(bar['justify-content'], 'flex-end');
+  assert.equal(styleOf('.nce-list-tools input[type="search"]')['max-width'], 'var(--nce-search-max)');
 });
 
 test('Hồ sơ NCE: tiêu đề gọn, phân biệt lời nhắc và trạng thái đã xác nhận bằng token theo vai trò', () => {

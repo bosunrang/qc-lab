@@ -25,9 +25,8 @@ export const standaloneToolbars = ['.users-toolbar', '.eqa-scope-controls', '.co
 export const panelContentSurfaces = {
   'Tổng quan': ['.dash-device'],
   'Nhập QC & Biểu đồ': ['.tree-tools'],
-  'Sổ sự kiện máy': ['.events-filters'],
   'So sánh hoá chất': ['.rc-info-grid', '.rc-pair-wrap'],
-  'Khắc phục sự cố': ['.nce-filters'],
+  'Khắc phục sự cố': ['.nce-list-tools'],
   'Báo cáo & Biểu mẫu': ['.report-export-bar', '.monthly-review-controls', '.report-lock-controls'],
 };
 
@@ -100,7 +99,7 @@ export const headerMetrics = [
   header(['.panel>.panel-head:first-child:has(input,select,button,.btn)'], '--toolbar-h', '--panel-header-px',
     '.panel>.panel-head:first-child:has(input,select,button,.btn):not(.nce-capa-workflow *)'),
   header(['.nce-capa-workflow .panel>.panel-head:first-child'], '--subpanel-header-h', '--subpanel-header-px'),
-  header(['.nce-queue-tools'], '--toolbar-h', '--panel-header-px'),
+  role(['.nce-workbar'], { 'min-height': '--toolbar-h', 'padding-left': '--panel-header-px', 'padding-right': '--panel-header-px' }),
   header(['.rcfg-toolbar'], '--toolbar-h', '--panel-header-px', '.rcfg-toolbar:not(.stock-item-detail *)'),
   header(['.lj-toolbar', '.wg-lj-heading', '.wg-cusum-heading', '.sg-data-head', '.audit-log-head',
     '.users-toolbar', '.target-selector', '.target-level-toolbar'],
@@ -161,7 +160,7 @@ export const roles = [
     '.wg-lj-heading', '.report-template-summary', '.analysis-guide>summary',
     '.assay-card-head', '.assay-advanced summary', '.rc-stat-section h4', '.rc-chart-box h3', '.sg-chart-box>h3', '.lj-mini-h',
   ], { 'background-color': '--surface-section-header' }),
-  role(['.nce-workbar', '.nce-list-tools', '.nce-queue-tools', '.monthly-review-followup>summary'], { 'background-color': '--surface' }),
+  role(['.nce-workbar', '.nce-list-tools', '.monthly-review-followup>summary'], { 'background-color': '--surface' }),
   role(['.qc-sheet-heading', '.rcfg-toolbar', '.sg-data-head', '.audit-log-head',
     '.qc-table-card h4', '.history-detail-heading', '.history-points-toolbar',
     '.lot-panel-head', '.target-selector', '.target-level-toolbar',

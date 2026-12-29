@@ -515,7 +515,6 @@
      2026-09-24 lẫn 8/10/12/14/16/20px và cộng dồn margin-top 8px của nhãn. */
   --field-gap:var(--space-4);
   --toolbar-gap:var(--space-2);
-  --toolbar-group-gap:var(--space-6);
   --page-header-gap:var(--space-4);
   /* Khoảng ngang co theo cửa sổ giữa tiêu đề và tài khoản. */
   --page-header-content-gap:clamp(var(--space-3),1.4vw,var(--space-5));

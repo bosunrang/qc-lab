@@ -13,22 +13,12 @@ import { showToast } from '../../state/toast-store';
 import { teaSuggestions, findTeaSuggestion, normalizeName, type TeaSuggestion } from '../../../main/domain/tea-suggest';
 import { operationalTeaText, sigmaOperationalTeaSource, TEA_SOURCES } from '../../lib/sigma-tea';
 import { TableTitle } from '../../components/TableTitle';
-import { EmptyState, useConfigList, RequiredMark, WESTGARD_RULES, parseRuleConfig } from './shared';
+import { EmptyState, useConfigList, RequiredMark, WESTGARD_RULES, parseRuleConfig, testCatalogKey } from './shared';
 import { defaultRuleAction } from '../../../main/domain/westgard-rules';
 import type { Test } from '../../../shared/qc-api';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { formError, formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
-
-export function testCatalogKey(test: Test): string {
-  // `analyte_id` là mã kỹ thuật từ các lần tạo/cập nhật trước. Một số bản ghi
-  // cũ của cùng xét nghiệm trên hai máy có thể mang mã khác nhau, nên dùng nó
-  // để dựng bảng sẽ tách sai một danh mục thành nhiều dòng. Danh mục hiển thị
-  // được xác định theo tên và đơn vị; mỗi máy vốn đã không được có bản ghi
-  // trùng cặp này.
-  return normalizeName(`${test.name}|${test.unit}`);
-}
-
 
 // Nhãn của hai ô "để trống" trong bảng luật nâng cao. Phải khớp từng chữ với
 // các <option> tường minh ngay bên dưới, để "Theo chuẩn — Cả hai phạm vi" và

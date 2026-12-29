@@ -11,7 +11,7 @@ import type { HistoryQcPointView, Test, TestLevel, QcLot } from '../../../shared
 import { vnDate } from '../../lib/format';
 import { targetInputText } from '../../lib/target-range';
 import { TableTitle } from '../../components/TableTitle';
-import { EmptyState, useConfigPagination } from './shared';
+import { EmptyState, testCatalogKey, useConfigPagination } from './shared';
 import { observedStats } from '../../../main/domain/observed-stats';
 import { pointTarget } from '../../../main/domain/westgard-engine';
 import { compareQcPointOrder } from '../../../main/domain/sort-order';
@@ -21,6 +21,7 @@ import { useStoreInvalidation } from '../../lib/useStoreInvalidation';
 
 const HISTORY_POINT_PAGE = 50;
 const EMPTY_POINTS: HistoryQcPointView[] = [];
+const EMPTY_LEVELS: TestLevel[] = [];
 const QC_CONCLUSION_FILTERS = [
   { value: 'all', label: 'Tất cả' },
   { value: 'ok', label: 'Đạt' },
@@ -47,12 +48,19 @@ type HistoryRow = {
   from: string;
   to: string;
   source: 'lab' | 'mfg';
-  current: boolean;
   key: string;
 };
 
-function pointsOf(points: HistoryQcPointView[], row: HistoryRow) {
-  return points.filter(point => point.level === row.level && (point.lot || '') === row.lotNo);
+/** Mỗi mức và số lô dùng chung một nhóm điểm, kể cả khi có nhiều mốc Mean/SD. */
+function groupHistoryPoints(points: HistoryQcPointView[]) {
+  const groups = new Map<string, HistoryQcPointView[]>();
+  for (const point of points) {
+    const key = `${point.level}:${point.lot || ''}`;
+    const group = groups.get(key);
+    if (group) group.push(point);
+    else groups.set(key, [point]);
+  }
+  return (row: HistoryRow) => groups.get(`${row.level}:${row.lotNo}`) ?? EMPTY_POINTS;
 }
 
 /** Mean/SD mẫu/CV của một mảng giá trị — công thức chung ở
@@ -72,8 +80,6 @@ function parseHistory(json: string): HistoryEntry[] {
   }
 }
 
-
-
 function hasCurrent(level: TestLevel) {
   return level.mean != null || level.sd != null;
 }
@@ -91,20 +97,25 @@ function fmt(value: number | null, decimals: number): string {
   return value == null ? '—' : value.toFixed(decimals);
 }
 
-
-function testSearchValues(test: Test, levels: TestLevel[], lots: QcLot[], instrumentLabel = ''): string[] {
-  const values: unknown[] = [test.name, instrumentLabel, test.section];
+function testKeywords(test: Test, levels: TestLevel[], lotById: ReadonlyMap<string, QcLot>, instrumentLabel = '') {
+  const values = [test.unit, instrumentLabel, test.section];
   for (const level of levels) {
-    const history = parseHistory(level.mean_sd_history_json);
-    values.push(level.level, `M${level.level}`, `Mức ${level.level}`, lots.find(item => item.id === level.qc_lot_id)?.lot_no);
-    for (const entry of history) values.push(entry.lot, lots.find(item => item.id === entry.qcLotId)?.lot_no);
+    values.push(`M${level.level}`, `Mức ${level.level}`, lotById.get(level.qc_lot_id ?? '')?.lot_no ?? '');
+    for (const entry of parseHistory(level.mean_sd_history_json)) {
+      values.push(entry.lot ?? '', lotById.get(entry.qcLotId ?? '')?.lot_no ?? '');
+    }
   }
-  return values.filter((value) => value != null).map((value) => String(value));
+  return values.join(' ');
 }
 
 export function HistoryTab() {
-  const { tests, instruments, lots, lotGroups, levelsByTestId, loadLevels, loadHistoryPoints } = useManageStore(useShallow((s) => ({ tests: s.tests, instruments: s.instruments, lots: s.lots, lotGroups: s.lotGroups, levelsByTestId: s.levelsByTestId, loadLevels: s.loadLevels, loadHistoryPoints: s.loadHistoryPoints })));
+  const { tests, instruments, panels, lots, lotGroups, levelsByTestId, loadLevels, loadHistoryPoints } =
+    useManageStore(useShallow(s => ({
+      tests: s.tests, instruments: s.instruments, panels: s.panels, lots: s.lots, lotGroups: s.lotGroups,
+      levelsByTestId: s.levelsByTestId, loadLevels: s.loadLevels, loadHistoryPoints: s.loadHistoryPoints,
+    })));
   const [testId, setTestId] = useState('');
+  const [panelId, setPanelId] = useState('');
   const [levelFilter, setLevelFilter] = useState<number | null>(null);
   const points = useManageStore(s => s.historyPointsByTestId[testId]) ?? EMPTY_POINTS;
   const [detail, setDetail] = useState<HistoryRow | null>(null);
@@ -118,13 +129,14 @@ export function HistoryTab() {
   useEffect(() => {
     if (!tests.some(test => test.id === testId)) {
       setTestId(tests[0]?.id || '');
+      setPanelId('');
       setLevelFilter(null);
       setDetail(null);
     }
   }, [testId, tests]);
   useEffect(() => { tests.forEach((test) => loadLevels(test.id)); }, [tests, loadLevels]);
 
-  const levels = levelsByTestId[testId] || [];
+  const levels = levelsByTestId[testId] ?? EMPTY_LEVELS;
   const selectedTest = tests.find((test) => test.id === testId);
   const selectedInstrument = instruments.find((instrument) => instrument.id === selectedTest?.instrument_id);
   const decimals = selectedTest?.decimal_places ?? 2;
@@ -134,21 +146,24 @@ export function HistoryTab() {
   // xoá ngay sau khi chấp nhận chuyển tiếp.
   useEffect(() => { if (testId) void loadHistoryPoints(testId); }, [testId, loadHistoryPoints]);
 
-  const groupLabel = (lotId: string | null | undefined) => {
-    if (!lotId) return 'Chưa thuộc nhóm';
-    const group = lotGroups.find((item) => item.lotIds.includes(lotId));
-    return group ? group.name : 'Chưa thuộc nhóm';
-  };
+  const lotById = useMemo(() => new Map(lots.map(lot => [lot.id, lot])), [lots]);
+  const groupByLot = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const group of lotGroups) {
+      for (const id of group.lotIds) if (!names.has(id)) names.set(id, group.name);
+    }
+    return names;
+  }, [lotGroups]);
 
   const rows = useMemo<HistoryRow[]>(() => levels.flatMap((level) => {
-    const build = (entry: HistoryEntry, current: boolean, from: string, to: string, index: number): HistoryRow => {
-      const lot = lots.find((item) => item.id === entry.qcLotId);
+    const build = (entry: HistoryEntry, from: string, to: string, index: number | 'now'): HistoryRow => {
+      const lot = lotById.get(entry.qcLotId ?? '');
 
       return {
         level: level.level,
         lotId: entry.qcLotId,
         lotNo: lot?.lot_no || entry.lot || '',
-        group: groupLabel(entry.qcLotId),
+        group: groupByLot.get(entry.qcLotId ?? '') ?? 'Chưa thuộc nhóm',
         mean: entry.mean,
         sd: entry.sd,
         // In giới hạn dưới/trên ĐÚNG như đã lưu ở mức (`level.low`/
@@ -160,46 +175,88 @@ export function HistoryTab() {
         from,
         to,
         source: entry.source || (level.applied === 'lab' ? 'lab' : 'mfg'),
-        current,
-        key: `${level.level}:${entry.qcLotId || ''}:${current ? 'now' : index}`,
+        key: `${level.level}:${entry.qcLotId || ''}:${index}`,
       };
     };
-    const currentLot = lots.find((item) => item.id === level.qc_lot_id);
+    const currentLot = lotById.get(level.qc_lot_id ?? '');
     const history = parseHistory(level.mean_sd_history_json);
-    const lastHistoryAt = history.length ? history[history.length - 1].at || '' : '';
+    const lastHistoryAt = history.at(-1)?.at ?? '';
     // Mỗi lần đổi dải có mốc riêng dù giá trị trùng với một dải trước đó.
     const activeFrom = level.mean_sd_effective_from || currentLot?.opened || lastHistoryAt;
     const currentRow = hasCurrent(level)
-      ? [build({ mean: level.mean, sd: level.sd, qcLotId: level.qc_lot_id, lot: currentLot?.lot_no, low: level.low, high: level.high, source: level.applied }, true, activeFrom, currentLot?.exp || '', 0)]
+      ? [build({ mean: level.mean, sd: level.sd, qcLotId: level.qc_lot_id, low: level.low, high: level.high,
+        source: level.applied }, activeFrom, currentLot?.exp || '', 'now')]
       : [];
-    const past = history
-      .flatMap((entry, index) => {
-        const lot = lots.find((item) => item.id === entry.qcLotId);
-        const from = entry.effectiveFrom || lot?.opened || (index > 0 ? (history[index - 1].at || '') : '');
-        const to = entry.effectiveTo || entry.at || lot?.exp || '';
-        return [build(entry, false, from, to, index)];
-      });
+    const past = history.map((entry, index) => {
+      const lot = lotById.get(entry.qcLotId ?? '');
+      const from = entry.effectiveFrom || lot?.opened || history[index - 1]?.at || '';
+      const to = entry.effectiveTo || entry.at || lot?.exp || '';
+      return build(entry, from, to, index);
+    });
     // Giữ lô đang dùng đầu mỗi mức; các mốc cũ xếp theo ngày bắt đầu hiệu lực
     // giảm dần. Khi trùng/thiếu ngày, mốc ghi sau trong lịch sử đứng trước.
     return [...currentRow, ...past.reverse().sort((a, b) => b.from.localeCompare(a.from))];
-  }), [levels, lots, lotGroups]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [levels, lotById, groupByLot]);
 
-  // Ô chọn tìm được theo tên xét nghiệm, máy, chuyên khoa, mức và số lô QC
-  // (kể cả lô cũ trong lịch sử); thay cho ô lọc riêng trên thanh công cụ.
-  const testOptions = useMemo<SearchSelectOption[]>(() => tests.map((test) => {
-    const machine = instruments.find((item) => item.id === test.instrument_id)?.name || 'Máy không còn tồn tại';
-    return { value: test.id, label: `${test.name} — ${machine}`, keywords: testSearchValues(test, levelsByTestId[test.id] || [], lots, machine).join(' ') };
-  }), [tests, instruments, levelsByTestId, lots]);
+  // Lấy máy theo xét nghiệm đang xem, kể cả máy đã ngừng dùng nhưng còn lịch sử.
+  const machines = useMemo(() => {
+    const ids = new Set(tests.map(test => test.instrument_id));
+    const options = instruments.filter(machine => ids.has(machine.id));
+    for (const machine of options) ids.delete(machine.id);
+    return [...options, ...Array.from(ids, id => ({ id, name: 'Máy không còn tồn tại' }))];
+  }, [instruments, tests]);
+  const machineId = selectedTest?.instrument_id;
+  // Tất cả panel bao gồm cả xét nghiệm ngoài panel. Khi lọc, giữ thứ tự đã cấu hình.
+  const { machineTests, machinePanels } = useMemo(() => {
+    const machineTests = tests.filter(test => test.instrument_id === machineId);
+    const byId = new Map(machineTests.map(test => [test.id, test]));
+    const machinePanels = panels.filter(panel => panel.instrument_id === machineId).map(panel => ({
+      ...panel, tests: panel.testIds.map(id => byId.get(id)).filter(test => test !== undefined),
+    }));
+    return { machineTests, machinePanels };
+  }, [machineId, tests, panels]);
+  const panel = machinePanels.find(item => item.id === panelId && item.testIds.includes(testId));
+  const scope = panel?.tests ?? machineTests;
+  const testOptions = useMemo<SearchSelectOption[]>(() => {
+    const counts = new Map<string, number>();
+    for (const test of scope) counts.set(test.name, (counts.get(test.name) ?? 0) + 1);
+    return scope.map(test => ({
+      value: test.id,
+      label: counts.get(test.name) === 1 || !test.unit ? test.name : `${test.name} · ${test.unit}`,
+      keywords: testKeywords(test, levelsByTestId[test.id] ?? EMPTY_LEVELS, lotById, selectedInstrument?.name),
+    }));
+  }, [scope, selectedInstrument, levelsByTestId, lotById]);
+
+  function selectTest(id: string) {
+    setTestId(id);
+    setLevelFilter(null);
+    setDetail(null);
+  }
+
+  function selectMachine(id: string) {
+    setPanelId('');
+    const scope = tests.filter(test => test.instrument_id === id);
+    const key = selectedTest && testCatalogKey(selectedTest);
+    const matching = scope.find(test => testCatalogKey(test) === key);
+    selectTest(matching?.id ?? scope[0]?.id ?? '');
+  }
+
+  function selectPanel(id: string) {
+    const next = machinePanels.find(item => item.id === id);
+    setPanelId(id);
+    selectTest(next && !next.testIds.includes(testId) ? next.tests[0]?.id ?? testId : testId);
+  }
 
   const historyLevels = [...new Set(rows.map((row) => row.level))].sort((a, b) => a - b);
   const activeLevel = levelFilter != null && historyLevels.includes(levelFilter) ? levelFilter : null;
   const visibleRows = activeLevel == null ? rows : rows.filter((row) => row.level === activeLevel);
-  const list = useConfigPagination(visibleRows, 'mốc', 'Phân trang lịch sử dữ liệu', `${testId}:${activeLevel}`);
+  const list = useConfigPagination(visibleRows, 'mốc', 'Phân trang lịch sử dữ liệu', `${testId}:${panel?.id ?? ''}:${activeLevel}`);
 
   // Sắp xếp khi dữ liệu thay đổi, chuyển trang chỉ cần lấy đoạn đang xem.
+  const pointsOf = useMemo(() => groupHistoryPoints(points), [points]);
   const detailPoints = useMemo(() => detail
-    ? pointsOf(points, detail).sort((a, b) => compareQcPointOrder(b, a))
-    : [], [points, detail]);
+    ? pointsOf(detail).slice().sort((a, b) => compareQcPointOrder(b, a))
+    : EMPTY_POINTS, [pointsOf, detail]);
   // Lọc trên toàn bộ lô theo kết luận hiển thị, giữ nguyên số liệu tích luỹ.
   const filteredPoints = useMemo(() => conclusionFilter === 'all' ? detailPoints
     : detailPoints.filter((point) => historyQcConclusion(point).tone === conclusionFilter), [detailPoints, conclusionFilter]);
@@ -209,15 +266,26 @@ export function HistoryTab() {
       <div className="panel target-matrix-panel">
         <div className="target-selector history-selector">
           <TableTitle>Lịch sử dữ liệu QC</TableTitle>
-          <div className="field history-test-field">
-            <SearchSelect id="history-test" value={testId} options={testOptions}
-              onChange={(id) => { setTestId(id); setLevelFilter(null); }}
-              ariaLabel="Xét nghiệm / Máy" placeholder="Tìm theo xét nghiệm, máy hoặc số lô…" />
+          <select aria-label="Máy xét nghiệm" value={machineId ?? ''}
+            disabled={!machines.length} onChange={event => selectMachine(event.target.value)}>
+            {!machines.length && <option value="">Máy xét nghiệm</option>}
+            {machines.map(machine => <option key={machine.id} value={machine.id}>{machine.name}</option>)}
+          </select>
+          <select aria-label="Panel QC" disabled={!machinePanels.length}
+            title={panel?.name ?? 'Tất cả panel'} value={panel?.id ?? ''} onChange={event => selectPanel(event.target.value)}>
+            <option value="">Tất cả panel</option>
+            {machinePanels.map(item => <option key={item.id} value={item.id} disabled={!item.tests.length}>{item.name}</option>)}
+          </select>
+          <div className="field">
+            <SearchSelect key={panel?.id ?? machineId} id="history-test" value={testId} options={testOptions}
+              disabled={!testOptions.length} onChange={selectTest}
+              ariaLabel="Tìm xét nghiệm" placeholder="Tìm xét nghiệm, số lô…" />
           </div>
-          <div className="dayseg history-level-filter" role="group" aria-label="Lọc theo mức QC">
-            <button type="button" className={activeLevel == null ? 'on' : ''} aria-pressed={activeLevel == null} onClick={() => setLevelFilter(null)}>Tất cả</button>
-            {historyLevels.map((level) => <button type="button" key={level} className={activeLevel === level ? 'on' : ''} aria-pressed={activeLevel === level} onClick={() => setLevelFilter(level)}>Mức {level}</button>)}
-          </div>
+          <select aria-label="Lọc theo mức QC" value={activeLevel ?? ''}
+            disabled={!historyLevels.length} onChange={event => setLevelFilter(event.target.value ? Number(event.target.value) : null)}>
+            <option value="">Tất cả mức</option>
+            {historyLevels.map(level => <option key={level} value={level}>Mức {level}</option>)}
+          </select>
         </div>
         <div className="rcfg-list" ref={list.scrollRef}>
           {!tests.length ? <EmptyState title="Chưa có xét nghiệm">Tạo xét nghiệm trước, sau đó cấu hình lô và Mean/SD.</EmptyState> : rows.length ? (
@@ -234,7 +302,7 @@ export function HistoryTab() {
                   <td className="num">{targetInputText(row.sd, decimals) || '—'}</td>
                   <td>{row.period}</td>
                   <td><span className={`tag ${row.source === 'lab' ? 'warn' : 'ok'}`}>{row.source === 'lab' ? 'PXN' : 'NSX'}</span></td>
-                  <td className="num">{pointsOf(points, row).length}</td>
+                  <td className="num">{pointsOf(row).length}</td>
                   <td>
                     <RowActionButton kind="detail" title="Xem chi tiết" aria-haspopup="dialog"
                       aria-expanded={detail?.key === row.key}
@@ -266,7 +334,7 @@ export function HistoryTab() {
                   <table className="history-detail-table hist-meansd-table">
                     <thead><tr><th scope="col" className="num">STT</th><th>Lô QC</th><th className="num">Mean</th><th className="num">SD</th><th className="num">Mean tích luỹ</th><th className="num">SD tích luỹ</th><th className="num">CV tích luỹ</th><th>Hiệu lực</th><th>Nguồn</th></tr></thead>
                     <tbody>{historyEntries.map((row, index) => {
-                      const vals = pointsOf(points, row).filter(p => !row.to || p.date <= row.to).map(p => p.val);
+                      const vals = pointsOf(row).filter(p => !row.to || p.date <= row.to).map(p => p.val);
                       const st = statsOf(vals);
                       return (
                         <tr key={row.key}>
@@ -297,7 +365,7 @@ export function HistoryTab() {
                 key={`${conclusionFilter}-${detailPageClamped}`}>
                 {filteredPoints.length ? (
                   <table className="history-detail-table hist-points-table">
-                    <thead><tr><th scope="col" className="num">STT</th><th>Ngày</th><th>Lần chạy</th><th className="num">Giá trị</th><th className="num">Z</th><th className="num">Mean lúc nhập</th><th className="num">SD lúc nhập</th><th>Kết luận QC</th><th>Người thực hiện</th></tr></thead>
+                    <thead><tr><th scope="col" className="num">STT</th><th>Ngày</th><th>Lần chạy</th><th className="num">Giá trị</th><th className="num">Z</th><th className="num">Mean</th><th className="num">SD</th><th>Kết luận QC</th><th>Người thực hiện</th></tr></thead>
                     <tbody>{filteredPoints.slice(detailBounds.from - 1, detailBounds.to).map((point, index) => {
                       // Cùng quy tắc với kết luận Westgard: Mean/SD chốt lúc nhập chỉ
                       // dùng khi có đủ cả cặp. Trước đây lấy `qc_mean` và `qc_sd`
@@ -319,7 +387,7 @@ export function HistoryTab() {
                           <td><span title={conclusion.title} className={`tag ${conclusion.tone}`}>{conclusion.label}</span>
                             {conclusion.details.map((reason) => <div className="hint" key={reason}>{reason}</div>)}
                           </td>
-                          <td>{point.operator_username || point.operator_name || '—'}</td>
+                          <td>{point.operator_name?.trim() || point.operator_username || '—'}</td>
                         </tr>
                       );
                     })}</tbody>

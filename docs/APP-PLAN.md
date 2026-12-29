@@ -432,10 +432,19 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
 - Lịch sử dữ liệu giữ thứ tự mức QC; trong từng mức, lô đang dùng đứng đầu,
   các mốc lô cũ xếp theo ngày bắt đầu hiệu lực từ mới đến cũ. Mốc thiếu ngày
   đứng cuối; khi trùng hoặc cùng thiếu ngày thì mốc ghi sau đứng trước.
-  Bộ lọc Tất cả/Mức QC nằm bên phải phía trên bảng, chỉ lọc phần hiển thị;
-  đổi xét nghiệm trở về Tất cả và không đổi thứ tự lô hoặc dữ liệu chi tiết.
+  Thanh lọc phía trên bảng luôn hiện máy, Panel QC, ô tìm xét nghiệm theo tên
+  hoặc số lô và danh sách mức QC. Chỉ vô hiệu hoá ô Panel QC khi máy chưa có
+  panel. Khi đổi máy, ưu tiên cùng xét nghiệm và đơn vị nếu có. Bộ lọc trở
+  về Tất cả panel để tra được cả xét nghiệm chưa thuộc panel. Khi chọn panel,
+  giữ xét nghiệm đang xem nếu thuộc panel đó. Nếu không, chọn xét nghiệm
+  đầu tiên theo thứ tự đã cấu hình.
+  Đổi máy, panel hoặc xét nghiệm trở về Tất cả mức. Lọc mức chỉ
+  thay đổi phần hiển thị, giữ nguyên thứ tự lô và dữ liệu chi tiết.
   Bảng điểm QC trong Chi tiết xếp ngày mới nhất trước, cùng ngày xếp lần chạy
   sau trước (thứ tự số tự nhiên, ví dụ 10 trước 2), rồi mới phân trang.
+  Cột Mean và SD ưu tiên cặp giá trị đã lưu tại điểm QC. Người thực hiện
+  ưu tiên họ tên lúc nhập. Nếu điểm cũ thiếu họ tên hoặc chỉ lưu tên đăng
+  nhập, tra họ tên theo mã tài khoản rồi mới dùng tên đăng nhập nếu cần.
   Thứ tự biểu đồ và chuỗi đánh giá QC giữ nguyên từ cũ đến mới.
   Góc phải phía trên bảng điểm có bộ lọc Tất cả/Đạt/Cảnh báo/Loại, dùng đúng
   Kết luận QC đang hiển thị (gồm loại theo mức khác). Lọc trước phân trang,
@@ -636,18 +645,35 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
 
 Sổ sự kiện máy (bảng `instrument_events`, lược đồ 29) theo các quy tắc sau:
 
+- Thanh Danh sách sự kiện đặt ô tìm kiếm, bộ lọc máy, loại sự kiện, trạng thái
+  và thời gian cạnh nút Ghi sự kiện. Tiêu đề cột luôn hiện khi sổ trống hoặc
+  không có sự kiện phù hợp với bộ lọc. Hai cột đầu hiển thị riêng Ngày
+  (dd/mm/yyyy) và Thời điểm so với lần chạy QC trong ngày. Cột Trạng thái
+  sau Người thực hiện ghi Còn hiệu lực hoặc Đã huỷ. Rê chuột hoặc dùng phím
+  Tab đến nhãn Đã huỷ để xem lý do và người huỷ. Cột Nội dung giữ thông tin
+  lô và ghi chú ban đầu.
 - Điểm QC không lưu giờ đo, nên sự kiện khai `after_run`: 0 là trước lần chạy
   QC đầu tiên trong ngày, n là sau lần chạy thứ n. `eventMarks()` đổi giá trị
   này thành vị trí giữa hai điểm liền nhau. Sự kiện ngoài khoảng ngày đang xem
   không vẽ. Vạch dùng màu trung tính, không ảnh hưởng luật Westgard hay thống kê.
 - `tests_json` giữ mã và tên xét nghiệm lúc ghi, rỗng nghĩa là toàn máy. Sự
   kiện khai đích danh vẫn theo xét nghiệm khi xét nghiệm chuyển sang máy khác.
+  Cột Phạm vi hiển thị số lượng, bấm để xem danh sách trong khung bên phải.
+  Với sự kiện toàn máy, số lượng, danh sách và tìm kiếm theo tên xét nghiệm
+  đều dùng danh mục hiện tại của máy.
+- Khi ghi hoặc sửa sự kiện, các xét nghiệm chịu ảnh hưởng nằm trong một bảng
+  có số lượng đã chọn. Chọn tất cả vẫn lưu từng xét nghiệm theo tên và mã
+  lúc ghi. Với hơn 10 xét nghiệm, có thể tìm và chọn hoặc bỏ chọn riêng
+  các dòng khớp, giữ nguyên lựa chọn ngoài kết quả tìm kiếm.
 - KTV và quản trị được ghi, kể cả trên máy trạm. Sửa có nhật ký trước và sau.
   Sự kiện ghi nhầm được huỷ kèm lý do, không xoá. Máy đã có sự kiện thì không
   xoá được.
 - Kỳ đã khoá không nhận thêm, sửa hay huỷ sự kiện, như điểm và ghi chú QC. Sửa
   ngày thì cả kỳ cũ lẫn kỳ mới đều phải còn mở.
-- Nút Xem biểu đồ QC mở biểu đồ 30 ngày, kết thúc hai tuần sau sự kiện và
+- Nút Xem biểu đồ QC mở bảng bên phải với các xét nghiệm thuộc phạm vi sự kiện.
+  Mỗi dòng có nút Xem biểu đồ, riêng xét nghiệm ngoài cây Nhập QC hiển thị
+  lý do thay cho nút. Bảng có ô tìm kiếm khi có hơn 10 xét nghiệm.
+  Biểu đồ hiển thị 30 ngày, kết thúc hai tuần sau sự kiện và
   không quá hôm nay (`eventChartEnd()`), để thấy QC trước và sau can thiệp.
 - Hồ sơ NCE liệt kê sự kiện từ 30 ngày trước sự cố ở bước Kiểm tra nhanh.
   Sự kiện trong 14 ngày trước sự cố thành lời nhắc ở mục tương ứng, nên nút
@@ -886,20 +912,21 @@ có hành động đang mở.
 Khắc phục sự cố dùng chung một vùng bảng cho hai tác vụ. Khung bảng kéo dài
 đến cuối vùng làm việc, giữ thanh phân trang ở đáy kể cả khi lọc không có
 kết quả. Khi thiếu chỗ, chỉ các dòng dữ liệu cuộn dưới tiêu đề cột. Mặc định mở
-**Hồ sơ NCE** ở mục Đang xử lý, 5 hồ sơ mỗi trang, mới lập trước. Cột
+**Hồ sơ NCE** ở mục Tất cả, 5 hồ sơ mỗi trang, mới lập trước. Cột
 Phụ trách / nguồn hiển thị cả đợt ngoại kiểm. Tên máy, đợt, năm và chương
 trình ngoại kiểm lấy từ ảnh chụp khi lập hồ sơ và có thể tìm kiếm. Hồ sơ
 cũ chưa có căn cứ không tự suy đợt từ ngày phát hiện. Với nội kiểm, tên
-máy tra theo danh mục hiện tại. Ô tìm kiếm và bộ lọc nguồn nằm bên trái, nhóm trạng thái căn phải
-trên cùng thanh công cụ. Khi thiếu chỗ để hiện trọn gợi ý tìm kiếm và giữ khoảng cách giữa hai nhóm,
-cả nhóm trạng thái xuống hàng theo chiều rộng thực tế của thanh công cụ.
+máy tra theo danh mục hiện tại. Thanh công cụ giữ hai thẻ bên trái. Ô tìm kiếm
+và hai bộ lọc theo nguồn, trạng thái nằm bên phải, ngay trước nút Lập từ nguồn khác.
+Khi thiếu chỗ, nhóm này xuống hàng dưới các thẻ.
 Số đếm trạng thái theo nguồn đang chọn, số trên thẻ Hồ sơ NCE tính mọi nguồn.
 Tìm đợt ngoại kiểm chấp nhận cả “11/2026” và “11 / 2026”. Nếu mở hồ sơ gặp
 lỗi tải, người dùng có thể thử lại hoặc quay về danh sách với bộ lọc cũ.
 
 **Lần chạy QC** luôn hiển thị số lần bị loại chưa lập hồ sơ trên thẻ, độc lập với bộ lọc. Mỗi dòng
 chứa một lần chạy cùng tất cả mức vi phạm, 6 dòng mỗi trang. Bộ lọc trạng
-thái đặt cạnh xét nghiệm, mặc định Chưa có hồ sơ. Có thể chuyển sang Đã có
+thái đặt cạnh xét nghiệm trên cùng thanh công cụ với nút Lập từ nguồn khác,
+mặc định Chưa có hồ sơ. Có thể chuyển sang Đã có
 hồ sơ hoặc Tất cả lần chạy. Mỗi lựa chọn đếm số lần trong hàng chờ theo
 xét nghiệm đang chọn. Khi bộ lọc không có kết quả, “Xem mọi trạng thái” giữ
 nguyên xét nghiệm và trở về trang đầu. Việc gắn lần chạy vẫn cần

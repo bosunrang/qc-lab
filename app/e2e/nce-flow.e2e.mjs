@@ -536,7 +536,7 @@ test('hồ sơ NCE: lập, cho chạy lại, nộp duyệt, người độc lậ
     await page.getByRole('button', { name: 'Đăng xuất' }).first().click();
     await login(page, TECH);
     await openPage(page, 'Khắc phục sự cố');
-    await page.getByRole('group', { name: 'Lọc hồ sơ' }).getByRole('button', { name: /Chờ duyệt/ }).click();
+    await page.getByLabel('Lọc hồ sơ theo trạng thái').selectOption('approve');
     // Dòng hàng chờ của lần chạy cũng có nút "Mở hồ sơ"; chọn đúng dòng trong bảng hồ sơ.
     await page.locator('table.nce-table tbody tr', { hasText: 'Chờ duyệt' }).getByRole('button', { name: 'Mở hồ sơ' }).click();
     const current = await page.evaluate(async (testId) => {

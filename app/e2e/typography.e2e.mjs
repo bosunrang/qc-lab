@@ -313,16 +313,17 @@ for (const width of [1680, 1366, 1050]) {
             await checkColors(page, '.rc-pair-row input', { 'font-weight': '--weight-normal' });
           }
           await checkTypography(label, width, exportCounts[label]);
-          if (width === 1366 && (label === 'Tổng quan' || label === 'Khắc phục sự cố')) {
-            const bar = label === 'Tổng quan' ? '.dash-device-filters' : '.nce-filters';
+          if (width === 1366 && label === 'Tổng quan') {
+            const bar = '.dash-device-filters';
             await checkRowColors(page, bar + ' button:not(.on)', '--surface', '--filter-hover-bg');
             await checkRowColors(page, bar + ' button.on', '--filter-selected-bg');
-            if (label === 'Tổng quan') await checkRowColors(page, '.dash-device-button[aria-current="true"]', '--table-row-selected-bg');
+            await checkRowColors(page, '.dash-device-button[aria-current="true"]', '--table-row-selected-bg');
           }
           if (label === 'Khắc phục sự cố') {
+            await checkColors(page, '.nce-record-filter', { 'border-top-color': '--input-border' });
             const tabs = page.getByRole('group', { name: 'Danh sách công việc' });
             await tabs.getByRole('button', { name: /Lần chạy QC/ }).click();
-            await page.locator('.nce-queue-tools').waitFor();
+            await page.getByRole('region', { name: 'Lần chạy QC cần xử lý' }).waitFor();
             await checkTypography('Lần chạy QC', width);
             await tabs.getByRole('button', { name: /Hồ sơ NCE/ }).click();
             await page.getByRole('button', { name: 'Mở hồ sơ', exact: true }).click();

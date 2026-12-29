@@ -562,6 +562,21 @@ test('EN13: thẻ biểu đồ là vùng thông tin, không lồng tương tác 
     'canvas có mô tả thay thế cho công cụ hỗ trợ');
 });
 
+test('Lịch sử điểm QC giữ họ tên lúc nhập và tra theo mã tài khoản khi thiếu tên', t => {
+  const { db, test: subject, entry } = twoOperationalLevels();
+  t.after(() => db.close());
+  db.prepare('INSERT INTO users(id,username,name) VALUES (?,?,?)').run('ktv-1', 'ktv', 'Nguyễn Văn An');
+  const insert = db.prepare(`INSERT INTO qc_points(id,test_id,level,date,run_id,val,lot,operator_id,operator_username,operator_name)
+    VALUES (?, ?, 1, '2026-09-01', ?, 100, 'A1', ?, 'ktv', ?)`);
+  insert.run('p1', subject.id, '1', 'ktv-1', 'Họ tên khi nhập');
+  insert.run('p2', subject.id, '2', 'ktv-1', '');
+  insert.run('p3', subject.id, '3', 'ktv-1', 'ktv');
+  insert.run('p4', subject.id, '4', 'tài-khoản-cũ', '');
+  const points = entry.listHistoryPoints(subject.id);
+  assert.deepEqual(points.map(point => point.operator_name), ['Họ tên khi nhập', 'Nguyễn Văn An', 'Nguyễn Văn An', '']);
+  assert.ok(points.every(point => point.operator_username === 'ktv'));
+});
+
 test('EN12: listHistoryPoints trả kết luận Westgard thật và giữ snapshot Mean/SD', () => {
   const { db, test: subject, entry } = twoOperationalLevels();
   const ins = db.prepare('INSERT INTO qc_points(id,test_id,level,date,run_id,val,lot,qc_mean,qc_sd,voided) VALUES (?,?,?,?,?,?,?,?,?,0)');

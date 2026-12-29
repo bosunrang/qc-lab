@@ -1,4 +1,4 @@
-// Tổng quan ưu tiên việc cần làm; kết luận và số ngày quá hạn do main tính.
+// Tổng quan hồ sơ và lần chạy QC. Kết luận và số ngày quá hạn do main tính.
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useNceStore } from '../../store/nce-store';
@@ -12,7 +12,7 @@ import { sendClientError } from '../../lib/unhandled-errors';
 import { confirmDialog, errorDialog } from '../../state/dialog-store';
 import { nceStatusBadge } from '../../lib/nce-labels';
 import { NCE_SOURCE_LABEL } from '../../../main/domain/nce/labels';
-import type { NceDossierView, NceQueueRowView, NceRecordRow, NceSource } from '../../../shared/qc-api';
+import type { NceDossierView, NceInstrumentScope, NceQueueRowView, NceRecordRow, NceSource } from '../../../shared/qc-api';
 import { filterNceRecords, nceFilterCounts, nceRunLabel, nceRunText, NCE_LIST_FILTERS, type NceListFilter } from '../../../main/domain/nce/presentation';
 import { CreateNceModal, type NceCreatePrefill } from './CreateNceModal';
 import { dateText, eqaReportOf } from './shared';
@@ -45,7 +45,7 @@ interface OverviewState {
 }
 
 export const initialOverview: OverviewState = {
-  tab: 'records', filter: 'active', source: 'all', query: '', recordPage: 1,
+  tab: 'records', filter: 'all', source: 'all', query: '', recordPage: 1,
   queueTest: '', queuePage: 1, queueStatus: 'untracked',
 };
 
@@ -68,13 +68,33 @@ function OverviewResults({ view, children, ...pagination }: PaginationProps & { 
   </>;
 }
 
-function RecordList({ view, onChange, onOpen, records }: OverviewProps & { records: NceRecordRow[] }) {
-  const userId = useAuthStore(s => s.user?.id ?? '');
+interface RecordListProps extends OverviewProps {
+  sourceRows: NceRecordRow[];
+  userId: string;
+  hasRecords: boolean;
+}
+
+function RecordFilters({ view, onChange, sourceRows, userId }: Omit<RecordListProps, 'onOpen' | 'hasRecords'>) {
+  const counts = useMemo(() => nceFilterCounts(sourceRows, userId), [sourceRows, userId]);
+  return <>
+    <input type="search" aria-label="Tìm hồ sơ NCE" placeholder="Tìm mã hồ sơ, xét nghiệm…" title="Tìm theo mã hồ sơ, xét nghiệm, máy, người phụ trách hoặc đợt"
+      value={view.query} onChange={event => onChange({ query: event.target.value, recordPage: 1 })} />
+    <select className="nce-source-filter" aria-label="Lọc hồ sơ theo nguồn" value={view.source}
+      onChange={event => onChange({ source: event.target.value as OverviewState['source'], recordPage: 1 })}>
+      <option value="all">Tất cả nguồn</option>
+      {Object.entries(NCE_SOURCE_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select>
+    <select className="nce-record-filter" aria-label="Lọc hồ sơ theo trạng thái" value={view.filter}
+      onChange={event => onChange({ filter: event.target.value as NceListFilter, recordPage: 1 })}>
+      {NCE_LIST_FILTERS.map(([key, label]) => <option key={key} value={key}>{label} ({counts[key]})</option>)}
+    </select>
+  </>;
+}
+
+function RecordList({ view, onChange, onOpen, sourceRows, userId, hasRecords }: RecordListProps) {
   const tests = useManageStore(s => s.tests);
   const instruments = useManageStore(s => s.instruments);
-  const { source, filter, query } = view;
-  const sourceRows = useMemo(() => source === 'all' ? records : records.filter(r => r.source === source), [records, source]);
-  const counts = useMemo(() => nceFilterCounts(sourceRows, userId), [sourceRows, userId]);
+  const { filter, query } = view;
   const rows = useMemo(() => {
     const machines = new Map(instruments.map(item => [item.id, item.name]));
     const machineByTest = new Map(tests.map(item => [item.id, machines.get(item.instrument_id)]));
@@ -83,7 +103,7 @@ function RecordList({ view, onChange, onOpen, records }: OverviewProps & { recor
       .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.updated_at.localeCompare(a.updated_at) || b.nce_id.localeCompare(a.nce_id))
       .map(record => {
         const report = eqaReportOf(record);
-        let scope: import('../../../shared/qc-api').NceInstrumentScope | undefined;
+        let scope: NceInstrumentScope | undefined;
         if (record.instrument_scope_json) {
           try { scope = JSON.parse(record.instrument_scope_json); } catch { /* Vẫn tìm được hồ sơ theo mã. */ }
         }
@@ -100,29 +120,11 @@ function RecordList({ view, onChange, onOpen, records }: OverviewProps & { recor
   const page = Math.min(view.recordPage, pages);
   const bounds = pageBounds(page, RECORD_PAGE_SIZE, shown.length);
 
-  return <section aria-label="Danh sách hồ sơ NCE">
-    <div className="nce-list-tools">
-      <div className="nce-record-tools">
-        <input type="search" aria-label="Tìm hồ sơ NCE" placeholder="Tìm mã hồ sơ, xét nghiệm…" title="Tìm theo mã hồ sơ, xét nghiệm, máy, người phụ trách hoặc đợt"
-          value={query} onChange={event => onChange({ query: event.target.value, recordPage: 1 })} />
-        <select className="nce-source-filter" aria-label="Lọc hồ sơ theo nguồn" value={source}
-          onChange={event => onChange({ source: event.target.value as OverviewState['source'], recordPage: 1 })}>
-          <option value="all">Tất cả nguồn</option>
-          {Object.entries(NCE_SOURCE_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-      </div>
-      <div className="nce-filters" role="group" aria-label="Lọc hồ sơ">
-        {NCE_LIST_FILTERS.map(([key, label]) => <button type="button" key={key} className={filter === key ? 'on' : ''}
-          aria-pressed={filter === key} onClick={() => onChange({ filter: key, recordPage: 1 })}>
-          {label}<b className={key === 'overdue' && counts[key] ? 'count nce-urgent' : 'count'}>{counts[key]}</b>
-        </button>)}
-      </div>
-    </div>
-    <OverviewResults view={view} page={page} pageCount={pages} {...bounds} total={shown.length}
+  return <OverviewResults view={view} page={page} pageCount={pages} {...bounds} total={shown.length}
       unit="hồ sơ" label="Phân trang hồ sơ NCE" onPageChange={recordPage => onChange({ recordPage })}>
       {!shown.length
         ? <EmptyState size="compact" title={search ? 'Không tìm thấy hồ sơ phù hợp' : 'Không có hồ sơ nào ở mục này'}
-            action={records.length > 0 && <button type="button" className="btn ghost sm"
+            action={hasRecords && <button type="button" className="btn ghost sm"
               onClick={() => onChange({ query: '', filter: 'all', source: 'all', recordPage: 1 })}>Xem tất cả hồ sơ</button>} />
         : <table className="nce-table" aria-label="Hồ sơ NCE">
           <thead><tr>
@@ -157,42 +159,44 @@ function RecordList({ view, onChange, onOpen, records }: OverviewProps & { recor
             </tr>;
           })}</tbody>
         </table>}
-    </OverviewResults>
-  </section>;
+    </OverviewResults>;
 }
 
-function QueueList({ queue, view, onChange, onOpen, writable, busy, onAttach, onCreate }: OverviewProps & {
-  queue: NceQueueRowView[];
+function QueueFilters({ selection, view, onChange }: Pick<OverviewProps, 'view' | 'onChange'> & {
+  selection: ReturnType<typeof selectQueue>;
+}) {
+  const { options, test, counts } = selection;
+  if (!options.length) return null;
+  return <>
+    {options.length > 1 && <select className="nce-test-filter" aria-label="Lọc lần chạy theo xét nghiệm" value={test}
+      onChange={event => onChange({ queueTest: event.target.value, queuePage: 1 })}>
+      <option value="">Tất cả xét nghiệm ({options.length})</option>
+      {options.map(item => <option key={item.testId} value={item.testId}>{item.testName} ({item.count} lần)</option>)}
+    </select>}
+    <select className="nce-status-filter" aria-label="Lọc theo trạng thái hồ sơ" value={view.queueStatus}
+      onChange={event => onChange({ queueStatus: event.target.value as QueueStatus, queuePage: 1 })}>
+      <option value="untracked">Chưa có hồ sơ ({counts.untracked})</option>
+      <option value="tracked">Đã có hồ sơ ({counts.tracked})</option>
+      <option value="all">Tất cả lần chạy ({counts.all})</option>
+    </select>
+  </>;
+}
+
+function QueueList({ selection, view, onChange, onOpen, writable, busy, onAttach, onCreate }: OverviewProps & {
+  selection: ReturnType<typeof selectQueue>;
   writable: boolean;
   busy: boolean;
   onAttach: (row: NceQueueRowView) => void;
   onCreate: (row: NceQueueRowView) => void;
 }) {
-  const { queueStatus, queueTest, queuePage: page } = view;
-  const { options, test, counts, visible } = useMemo(
-    () => selectQueue(queue, queueTest, queueStatus), [queue, queueTest, queueStatus],
-  );
-  const result = useMemo(() => queuePage(visible, page), [visible, page]);
-  return <section aria-label="Lần chạy QC cần xử lý">
-    {queue.length > 0 && <div className="nce-queue-tools">
-      {options.length > 1 && <select aria-label="Lọc lần chạy theo xét nghiệm" value={test}
-        onChange={event => onChange({ queueTest: event.target.value, queuePage: 1 })}>
-        <option value="">Tất cả xét nghiệm ({options.length})</option>
-        {options.map(item => <option key={item.testId} value={item.testId}>{item.testName} ({item.count} lần)</option>)}
-      </select>}
-      <select className="nce-status-filter" aria-label="Lọc theo trạng thái hồ sơ" value={queueStatus}
-        onChange={event => onChange({ queueStatus: event.target.value as QueueStatus, queuePage: 1 })}>
-        <option value="untracked">Chưa có hồ sơ ({counts.untracked})</option>
-        <option value="tracked">Đã có hồ sơ ({counts.tracked})</option>
-        <option value="all">Tất cả lần chạy ({counts.all})</option>
-      </select>
-    </div>}
-    <OverviewResults view={view} page={result.page} pageCount={result.pageCount} total={result.total}
+  const { visible, options } = selection;
+  const result = useMemo(() => queuePage(visible, view.queuePage), [visible, view.queuePage]);
+  return <OverviewResults view={view} page={result.page} pageCount={result.pageCount} total={result.total}
       {...pageBounds(result.page, QUEUE_PAGE_SIZE, result.total)} unit="lần chạy" label="Phân trang lần chạy QC cần xử lý"
       onPageChange={queuePage => onChange({ queuePage })}>
       {!result.total
-        ? <EmptyState size="compact" title={queue.length ? 'Không có lần chạy QC phù hợp với bộ lọc' : 'Không có lần chạy QC mới cần lập hồ sơ'}
-            action={queue.length
+        ? <EmptyState size="compact" title={options.length ? 'Không có lần chạy QC phù hợp với bộ lọc' : 'Không có lần chạy QC mới cần lập hồ sơ'}
+            action={options.length
               ? <button className="btn ghost sm" type="button" onClick={() => onChange({ queueStatus: 'all', queuePage: 1 })}>Xem mọi trạng thái</button>
               : <button className="btn ghost sm" type="button" onClick={() => onChange({ tab: 'records' })}>Xem hồ sơ NCE</button>} />
         : <table className="nce-table nce-queue-table" aria-label="Lần chạy QC bị loại">
@@ -208,7 +212,7 @@ function QueueList({ queue, view, onChange, onOpen, writable, busy, onAttach, on
                 <b>{row.test_name}</b>
                 {record ? <div className="nce-sub">{record.nce_id}</div>
                   : attachTo && writable ? <div className="nce-sub">Có thể gắn · {attachTo.nce_id}</div>
-                  : (queueStatus === 'all' || !writable) && <div className="nce-sub">Chưa có hồ sơ</div>}
+                  : (view.queueStatus === 'all' || !writable) && <div className="nce-sub">Chưa có hồ sơ</div>}
               </td>
               <td>{dateText(row.date)}<div className="nce-sub" title={row.run_id}>{row.run_id && <>Lần {nceRunText({ date: row.date, runId: row.run_id })}</>}</div></td>
               <td><div className="nce-queue-levels">
@@ -230,8 +234,7 @@ function QueueList({ queue, view, onChange, onOpen, writable, busy, onAttach, on
             </tr>;
           }))}</tbody>
         </table>}
-    </OverviewResults>
-  </section>;
+    </OverviewResults>;
 }
 
 export function NceOverview(props: OverviewProps) {
@@ -242,6 +245,10 @@ export function NceOverview(props: OverviewProps) {
   const [creating, setCreating] = useState<{ prefill: NceCreatePrefill | null } | null>(null);
   const untrackedCount = useMemo(() => queue.filter(row => !row.record).length, [queue]);
   const showQueue = view.tab === 'queue';
+  const selection = useMemo(() => showQueue ? selectQueue(queue, view.queueTest, view.queueStatus) : null,
+    [showQueue, queue, view.queueTest, view.queueStatus]);
+  const userId = user?.id ?? '';
+  const sourceRows = useMemo(() => view.source === 'all' ? records : records.filter(r => r.source === view.source), [records, view.source]);
 
   const { busy: attaching, run: attach } = useAsyncAction(async (row: NceQueueRowView) => {
     if (!row.attach_to) return;
@@ -289,7 +296,7 @@ export function NceOverview(props: OverviewProps) {
 
   return <div className="nce-overview">
     {error && <div className="alert rej" role="alert">{error}<button type="button" className="btn ghost sm" onClick={() => void load()}>Thử lại</button></div>}
-    <div className="panel">
+    <section className="panel" aria-label={showQueue ? 'Lần chạy QC cần xử lý' : 'Danh sách hồ sơ NCE'}>
       <div className="nce-workbar">
         <div className="nce-tabs" role="group" aria-label="Danh sách công việc">
           <button type="button" className={showQueue ? '' : 'on'} aria-pressed={!showQueue}
@@ -303,14 +310,19 @@ export function NceOverview(props: OverviewProps) {
             Lần chạy QC <span className={untrackedCount ? 'count nce-urgent' : 'count'}>{untrackedCount} chưa lập</span>
           </button>
         </div>
-        {writable && <button type="button" className="btn" disabled={attaching} aria-label="+ Lập hồ sơ từ nguồn khác"
-          onClick={() => setCreating({ prefill: null })}>+ Lập từ nguồn khác</button>}
+        <div className="nce-list-tools">
+          {selection
+            ? <QueueFilters selection={selection} view={view} onChange={onChange} />
+            : <RecordFilters sourceRows={sourceRows} userId={userId} view={view} onChange={onChange} />}
+          {writable && <button type="button" className="btn" disabled={attaching} aria-label="+ Lập hồ sơ từ nguồn khác"
+            onClick={() => setCreating({ prefill: null })}>+ Lập từ nguồn khác</button>}
+        </div>
       </div>
-      {showQueue
-        ? <QueueList {...props} queue={queue}
+      {selection
+        ? <QueueList {...props} selection={selection}
             writable={writable} busy={attaching} onAttach={row => void attach(row)} onCreate={createFromRun} />
-        : <RecordList {...props} records={records} />}
-    </div>
+        : <RecordList {...props} sourceRows={sourceRows} userId={userId} hasRecords={records.length > 0} />}
+    </section>
     {creating && <CreateNceModal prefill={creating.prefill} onClose={() => setCreating(null)} onCreated={created} />}
   </div>;
 }

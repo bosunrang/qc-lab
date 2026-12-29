@@ -44,14 +44,32 @@ export function InstrumentEventModal({ event, machineId, today, onClose }: { eve
 
   // Xét nghiệm đã ghi mà nay không còn trên máy vẫn hiện để giữ đúng phạm vi cũ.
   const options = tests.filter((test) => test.instrument_id === instrumentId).map(({ id, name }) => ({ id, name }));
-  if (event?.instrument_id === instrumentId) options.push(...event.tests.filter((test) => !options.some((option) => option.id === test.id)));
-  const needle = normalizeSearch(query);
-  const visible = options.filter(test => normalizeSearch(test.name).includes(needle));
+  if (event?.instrument_id === instrumentId) {
+    const currentIds = new Set(options.map(test => test.id));
+    options.push(...event.tests.filter(test => !currentIds.has(test.id)));
+  }
+  const searchable = options.length > 10;
+  const needle = searchable ? normalizeSearch(query) : '';
+  const visible = needle ? options.filter(test => normalizeSearch(test.name).includes(needle)) : options;
   const selected = options.filter(test => testIds.has(test.id)).map(test => test.id);
+  const checkedCount = needle ? visible.filter(test => testIds.has(test.id)).length : selected.length;
+  const partial = checkedCount > 0 && checkedCount < visible.length;
+
+  // Chỉ thay đổi các dòng đang hiển thị, giữ lựa chọn ngoài kết quả tìm kiếm.
+  function checkTests(items: typeof options, checked: boolean) {
+    setTestIds(previous => {
+      const next = new Set(previous);
+      for (const { id } of items) {
+        if (checked) next.add(id); else next.delete(id);
+      }
+      return next;
+    });
+  }
 
   async function submit(form: HTMLFormElement) {
     if (scope === 'tests' && !selected.length) { setErr(formError('Chọn ít nhất một xét nghiệm.', 'testIds')); return; }
-    const text = (name: string) => String(new FormData(form).get(name) ?? '');
+    const data = new FormData(form);
+    const text = (name: string) => String(data.get(name) ?? '');
     const result = await window.qcApi.saveInstrumentEvent({
       ...(event && { id: event.id, expectedVersion: event.row_version }),
       data: {
@@ -66,7 +84,7 @@ export function InstrumentEventModal({ event, machineId, today, onClose }: { eve
   const saving = useAsyncAction(submit);
 
   return (
-    <Modal busy={saving.busy} title={event ? 'Sửa sự kiện máy' : 'Ghi sự kiện máy'} size="lg" placement="right" className="event-drawer" onClose={onClose}
+    <Modal busy={saving.busy} title={event ? 'Sửa sự kiện máy' : 'Ghi sự kiện máy'} placement="right" className="event-drawer" onClose={onClose}
       footer={<><button type="button" className="btn ghost" onClick={onClose}>Huỷ</button><button className="btn teal" type="submit" form="instrument-event-form" disabled={saving.busy}>{saving.busy ? 'Đang lưu…' : event ? 'Lưu thay đổi' : 'Ghi sự kiện'}</button></>}>
       <form id="instrument-event-form" ref={formRef} onSubmit={(e) => { e.preventDefault(); void saving.run(e.currentTarget); }}>
         <FormErrorMessage rootRef={formRef} error={err} id={errorId} />
@@ -97,7 +115,7 @@ export function InstrumentEventModal({ event, machineId, today, onClose }: { eve
         </FieldRow>}
         {kind === 'calibration' && <div className="field"><label htmlFor="event-calibrator">Lô calibrator</label><input id="event-calibrator" name="lotNew" defaultValue={event?.kind === kind ? event.lot_new : ''} /></div>}
         <div className="field"><label htmlFor="event-note">Nội dung{(kind === 'maintenance' || kind === 'repair') && <RequiredMark />}</label>
-          <textarea id="event-note" name="note" rows={3} defaultValue={event?.note ?? ''} /></div>
+          <textarea id="event-note" name="note" rows={2} defaultValue={event?.note ?? ''} /></div>
         <FieldRow>
           <div className="field"><label htmlFor="event-performer">Người thực hiện<RequiredMark /></label>
             <input id="event-performer" name="performedBy" aria-required="true" defaultValue={event?.performed_by ?? (user?.name || user?.username || '')} /></div>
@@ -107,19 +125,23 @@ export function InstrumentEventModal({ event, machineId, today, onClose }: { eve
             </select>
           </div>
         </FieldRow>
-        {scope === 'tests' && <div role="group" aria-label="Xét nghiệm chịu ảnh hưởng" data-field="testIds" tabIndex={-1} className="event-scope">
-          <div className="event-search">
-            <label htmlFor="event-test-query">Xét nghiệm chịu ảnh hưởng<RequiredMark /></label>
-            <span className="hint" role="status">Đã chọn {selected.length}/{options.length}</span>
-            <input type="search" id="event-test-query" placeholder="Tìm xét nghiệm…" value={query} disabled={!options.length}
-              onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }} />
+        {scope === 'tests' && <div role="group" aria-labelledby="event-tests-title" data-field="testIds" tabIndex={-1} className="event-tests">
+          <div className="event-tests-heading">
+            <h4 id="event-tests-title">Xét nghiệm chịu ảnh hưởng<RequiredMark /></h4>
+            <span role="status">Đã chọn <b>{selected.length}</b>/{options.length}</span>
+            <label>
+              <input type="checkbox" ref={input => { if (input) input.indeterminate = partial; }}
+                disabled={!visible.length} checked={visible.length > 0 && checkedCount === visible.length}
+                onChange={e => checkTests(visible, e.target.checked)} />
+              {needle ? 'Chọn kết quả' : 'Chọn tất cả'}
+            </label>
           </div>
+          {searchable && <input type="search" aria-label="Tìm xét nghiệm" placeholder="Tìm xét nghiệm…" value={query}
+            onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }} />}
           {!visible.length ? <EmptyState size="compact">{options.length ? 'Không tìm thấy xét nghiệm phù hợp.' : 'Máy chưa có xét nghiệm.'}</EmptyState>
-          : <div className="event-tests">{visible.map((test) => <label key={test.id} className="choice-card">
-            <input type="checkbox" checked={testIds.has(test.id)} onChange={(e) => {
-              const { checked } = e.target;
-              setTestIds((previous) => { const next = new Set(previous); if (checked) next.add(test.id); else next.delete(test.id); return next; });
-            }} /><span>{test.name}</span>
+          : <div className="event-tests-list">{visible.map(test => <label key={test.id}>
+            <input type="checkbox" checked={testIds.has(test.id)} onChange={e => checkTests([test], e.target.checked)} />
+            <span>{test.name}</span>
           </label>)}</div>}
         </div>}
       </form>

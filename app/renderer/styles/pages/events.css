@@ -1,45 +1,101 @@
 /* Sổ sự kiện máy dùng khung và bảng của Cấu hình chung. Tệp này chỉ khai độ
    rộng cột, thanh lọc và danh sách xét nghiệm trong hộp ghi sự kiện. */
 .events-page>.config-shell-main{margin-top:0;}
-.events-toolbar{flex-wrap:wrap;}
-.events-toolbar>.search-input{flex:0 1 400px;}
-.events-filters,.events-dates,.event-search{display:flex;align-items:center;flex-wrap:wrap;gap:var(--toolbar-gap);min-width:0;}
-.events-filters{flex:none;background:var(--surface);padding:var(--panel-header-py) var(--panel-header-px);border-bottom:1px solid var(--surface-divider);}
-.events-filters>select{flex:1 1 160px;min-width:0;max-width:240px;}
-.events-filters>select:first-child{flex-basis:190px;max-width:320px;}
-/* Giữ nguyên bề rộng các ô khi bỏ nút cuối hàng, kể cả khi chọn khoảng ngày. */
-.events-filters::after{content:"";flex:0 0 98px;}
-.events-dates .datebox{width:150px;}
+.events-toolbar{flex:none;flex-wrap:wrap;}
+.events-toolbar>.search-input{flex:0 1 300px;}
+.events-filters,.events-period-actions,.events-dates{display:flex;align-items:center;flex-wrap:wrap;gap:var(--toolbar-gap);min-width:0;}
+.events-filters,.events-period-actions{justify-content:flex-end;}
+.events-filters>select{min-width:0;max-width:100%;}
+.events-filters>select:first-child{width:220px;flex:1 1 200px;max-width:220px;}
+.events-filters>select:nth-child(2){width:190px;}
+.events-filters>select:nth-child(3){width:170px;}
+.events-period-actions>select{width:160px;}
+/* Thu gọn thanh lọc khi chọn khoảng ngày. Giữ kỳ xem, hai mốc ngày và nút ghi cùng nhóm. */
+.events-toolbar:has(.events-dates)>.search-input{flex:1 1 210px;max-width:240px;}
+.events-filters:has(.events-dates){display:contents;}
+.events-filters:has(.events-dates)>select:first-child{flex:none;width:164px;}
+.events-filters:has(.events-dates)>select:nth-child(2){width:170px;}
+.events-filters:has(.events-dates)>select:nth-child(3){width:158px;}
+.events-period-actions:has(.events-dates)>select{width:144px;}
+.events-dates .hint{margin:0;}
+.events-dates .datebox{width:144px;}
 .events-dates .date-text{min-width:0;flex:1;}
-.events-page .rcfg-list{container:qc-table / inline-size;}
-.config-shell-main table.events-table{width:100%;min-width:890px;table-layout:fixed;}
-.events-table :is(th,td){text-align:center;vertical-align:middle;}
+.events-page .rcfg-list{container:qc-wide-table / inline-size;}
+.config-shell-main table.events-table{width:100%;min-width:920px;table-layout:fixed;}
+.rcfg-list>.events-table :is(th,td){text-align:center;vertical-align:middle;}
 .config-shell-main .rcfg-list>table.events-table tbody td{white-space:normal;overflow-wrap:anywhere;}
-.events-table th:first-child{width:150px;}
-.events-table th:nth-child(2){width:12%;}
-.events-table th:nth-child(3){width:146px;}
-.events-table th:nth-child(4){width:13%;}
-.events-table th:nth-child(6){width:15%;}
-.events-table th:nth-child(7){width:calc(3 * var(--control-h-compact) + 2 * (var(--table-cell-px) + var(--space-1-5)));}
-.events-table :is(th,td):nth-child(5){text-align:left;}
+/* Cột ngày, loại, trạng thái và thao tác có phần đệm theo mật độ bảng. */
+.events-table th:first-child{width:calc(84px + 2 * var(--table-cell-px));}
+.events-table th:nth-child(2){width:calc(128px + 2 * var(--table-cell-px));}
+.events-table th:nth-child(4){width:calc(116px + 2 * var(--table-cell-px));}
+.events-table th:nth-child(8){width:calc(104px + 2 * var(--table-cell-px));}
+.events-table th:nth-child(9){width:calc(3 * var(--control-h-compact) + 2 * (var(--table-cell-px) + var(--space-1-5)));}
+/* Cột Phạm vi chỉ chứa số lượng. Nội dung nhận phần còn lại của bảng. */
+.events-table th:nth-child(3){width:clamp(88px,16cqi - 64px,220px);}
+.events-table th:nth-child(5){width:calc(114px + 2 * var(--table-cell-px));}
+.events-table th:nth-child(7){width:clamp(108px,14cqi - 30px,200px);}
+.rcfg-list>.events-table :is(th,td):is(:nth-child(3),:nth-child(6)){text-align:left;}
+.event-scope-link{
+  max-width:100%;min-height:var(--control-h-compact);padding:0;border:0;background:none;cursor:pointer;
+  font:inherit;font-weight:var(--weight-semibold);color:var(--text-accent);
+}
+.event-voided{display:inline-flex;cursor:help;border-radius:var(--radius-full);}
+.event-void-tip{
+  position:fixed;inset:auto;margin:0;position-area:bottom span-left;
+  position-try-fallbacks:flip-block;position-try-order:most-height;position-visibility:anchors-visible;
+  max-width:min(340px,100%);max-height:100%;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;
+  padding:var(--space-2) var(--space-3);border:0;border-radius:var(--radius-md);
+  background:var(--surface-inverse);color:var(--on-accent);box-shadow:var(--shadow-tooltip);
+  font-size:var(--text-sm);line-height:var(--leading-snug);text-align:left;cursor:auto;
+}
+.event-void-tip>span{display:block;margin-top:var(--space-1);color:var(--text-on-dark-muted);}
 .events-table .events-content>div{white-space:pre-line;}
-@container qc-table (max-width:1060px){
-  .events-table th:first-child{width:132px;}
-  .events-table th:nth-child(3){width:132px;}
-  .events-table th:nth-child(4){width:12%;}
+@container qc-wide-table (max-width:1020px){
+  .events-table th:nth-child(2){width:92px;}
+  .events-table th:nth-child(5){width:96px;}
 }
 .event-drawer>.modal-b{flex:1;min-height:0;}
 .event-drawer>.modal-f{flex:none;flex-wrap:wrap;}
 /* Khoảng cách giữa các hàng do biểu mẫu quản lý, không cộng thêm lề của từng trường. */
-#instrument-event-form{display:grid;row-gap:var(--field-gap);}
+#instrument-event-form{display:grid;row-gap:var(--space-3);}
 #instrument-event-form>:is(.field,.field-error){margin:0;}
-.event-scope{min-width:0;display:grid;gap:var(--toolbar-gap);}
-.event-search{position:sticky;top:0;z-index:var(--z-sticky);background:var(--surface);padding-block:var(--space-2);margin-block:calc(-1 * var(--space-2));}
-.event-search>label,.event-search>.hint{margin:0;}
-.event-search>input[type="search"]{flex:0 1 260px;min-width:0;margin-inline-start:auto;}
-.event-tests{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(200px,100%),1fr));gap:var(--space-1-5);}
-.event-tests .choice-card{display:flex;align-items:center;gap:var(--space-2);min-width:0;overflow-wrap:anywhere;scroll-margin-top:calc(var(--control-h) + var(--field-gap));}
+.event-tests{min-width:0;border:1px solid var(--surface-divider);border-radius:var(--radius-md);}
+.event-tests-heading{
+  display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-1) var(--space-4);
+  padding:var(--space-1) var(--space-3-5);background:var(--surface-subtle);
+  border-radius:var(--radius-md) var(--radius-md) 0 0;border-bottom:1px solid var(--surface-divider);
+}
+.event-tests-heading h4{margin:0 auto 0 0;font-size:var(--title-sub);font-weight:var(--title-sub-weight);}
+.event-tests-heading [role="status"]{color:var(--text-secondary);font-size:var(--text-xs);font-variant-numeric:tabular-nums;}
+.event-tests-heading b{color:var(--accent-text);}
+.event-tests>input[type="search"]{width:calc(100% - 2 * var(--space-3-5));margin:var(--space-2) var(--space-3-5) 0;}
+.event-tests-list{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:var(--space-3);
+  max-height:calc(8 * var(--control-h-compact) + 2 * var(--space-2));overflow:auto;padding:var(--space-2) var(--space-3-5);
+}
+.event-tests label{
+  display:flex;align-items:center;gap:var(--space-2);min-height:var(--control-h-compact);margin:0;
+  padding-block:var(--space-1);color:var(--text-primary);font-weight:var(--weight-medium);cursor:pointer;overflow-wrap:anywhere;
+}
+.event-tests label:has(:disabled){cursor:default;color:var(--text-disabled);}
+.event-tests input[type="checkbox"]{flex:none;width:var(--choice-control-size);height:var(--choice-control-size);margin:0;accent-color:var(--accent);cursor:inherit;}
+.event-tests-list label:has(:checked){color:var(--accent-text);font-weight:var(--weight-semibold);}
+/* Chỉ cuộn bảng, giữ số lượng và ô tìm kiếm phía trên. */
+.event-scope-view{display:grid;min-width:0;height:100%;gap:var(--toolbar-gap);grid-template-rows:auto minmax(0,1fr);}
+.event-chart-summary{display:flex;align-items:center;justify-content:space-between;gap:var(--toolbar-gap);flex-wrap:wrap;}
+.event-chart-summary>.hint{margin:0;}
+.event-chart-summary>input[type="search"]{flex:0 1 260px;min-width:0;}
+.event-scope-table{overflow:auto;}
+.event-scope-table table{width:100%;table-layout:fixed;overflow:visible;}
+.event-scope-table :is(th,td):first-child{width:var(--table-index-width);text-align:center;}
+.event-scope-table td{overflow-wrap:anywhere;}
+.event-chart-table :is(th,td):last-child{width:184px;text-align:center;}
+.event-chart-table .btn svg{width:var(--icon-sm);height:var(--icon-sm);}
 @media(max-width:680px){
   #instrument-event-form>.grid2{grid-template-columns:minmax(0,1fr);}
-  .event-search>input[type="search"],.events-toolbar>.search-input{flex:1 1 100%;}
+  .events-toolbar>.search-input{flex:1 1 100%;}
+}
+@media(max-width:520px){
+  .event-tests-heading h4{flex-basis:100%;}
+  .event-tests-heading [role="status"]{margin-right:auto;}
 }

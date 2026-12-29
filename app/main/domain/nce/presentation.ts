@@ -32,12 +32,12 @@ export function canAssignTests(record: Pick<NceRecordRow, 'source' | 'test_id' |
 export type NceListFilter = 'active' | 'mine' | 'approve' | 'overdue' | 'closed' | 'all';
 
 export const NCE_LIST_FILTERS: readonly [NceListFilter, string][] = [
-  ['active', 'Đang xử lý'], ['mine', 'Của tôi'], ['approve', 'Chờ duyệt'], ['overdue', 'Quá hạn'], ['closed', 'Đã đóng'], ['all', 'Tất cả'],
+  ['all', 'Tất cả'], ['active', 'Đang xử lý'], ['mine', 'Của tôi'], ['approve', 'Chờ duyệt'], ['overdue', 'Quá hạn'], ['closed', 'Đã đóng'],
 ];
 
 const ACTIVE: ReadonlySet<NceRecordRow['status']> = new Set(['open', 'released', 'pending_approval']);
 
-/** Lọc danh sách hồ sơ theo thẻ lọc; `userId` là người đang đăng nhập. */
+/** Lọc danh sách hồ sơ theo lựa chọn của người đang đăng nhập (`userId`). */
 export function filterNceRecords(records: readonly NceRecordRow[], filter: NceListFilter, userId: string): NceRecordRow[] {
   switch (filter) {
     case 'active': return records.filter((r) => ACTIVE.has(r.status));

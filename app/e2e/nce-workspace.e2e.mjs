@@ -353,7 +353,8 @@ test('NCE: tìm không dấu, chuyển bước giữ bản nháp và chặn ghi 
     const source = records.getByRole('combobox', { name: 'Lọc hồ sơ theo nguồn' });
     await search.fill('van chuyen');
     await source.selectOption('other');
-    await records.getByRole('button', { name: /Của tôi/ }).click();
+    const filter = records.getByLabel('Lọc hồ sơ theo trạng thái');
+    await filter.selectOption('mine');
     await queue.click();
     assert.equal(await records.count(), 0);
     assert.equal(await queue.getAttribute('aria-pressed'), 'true');
@@ -361,7 +362,7 @@ test('NCE: tìm không dấu, chuyển bước giữ bản nháp và chặn ghi 
     await dossiers.click();
     assert.equal(await search.inputValue(), 'van chuyen');
     assert.equal(await source.inputValue(), 'other');
-    assert.equal(await records.getByRole('button', { name: /Của tôi/ }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await filter.inputValue(), 'mine');
     const searchBox = await search.boundingBox();
     const sourceBox = await source.boundingBox();
     assert.ok(searchBox.x < sourceBox.x && Math.abs(searchBox.y - sourceBox.y) < 1);

@@ -1,44 +1,41 @@
-import { useState } from 'react';
+import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { eventChartEnd } from '../../../main/domain/instrument-events';
 import type { InstrumentEventRow } from '../../../shared/qc-api';
-import { EmptyState } from '../../components/EmptyState';
-import { LoadNotice } from '../../components/LoadNotice';
-import { Modal } from '../../components/Modal';
-import { SearchSelect } from '../../components/SearchSelect';
-import { vnDate } from '../../lib/format';
+import type { SearchSelectOption } from '../../lib/search-options';
+import { EventScopeDrawer } from './EventScopeDrawer';
 import { useCatalog } from '../../lib/useCatalog';
 import { useManageStore } from '../../store/manage-store';
 import { useWestgardStore } from '../../store/westgard-store';
 import { createOperationalCatalog } from '../entry/operational';
 
-/** Chỉ nạp danh mục QC khi mở biểu đồ. Dùng đúng danh sách của cây Nhập QC. */
-export function EventChartPicker({ event, today, onClose }: { event: InstrumentEventRow; today: string; onClose: () => void }) {
+/** Hiện đủ phạm vi sự kiện, chỉ mở biểu đồ cho xét nghiệm trên cây Nhập QC. */
+export function EventChartPicker({ event, scope, today, onClose }: {
+  event: InstrumentEventRow; scope: InstrumentEventRow['tests']; today: string; onClose: () => void;
+}) {
   const navigate = useNavigate();
-  const catalog = useCatalog(['tests', 'panels', 'lots', 'lotGroups', 'summaries']);
+  const catalog = useCatalog(['panels', 'lots', 'lotGroups', 'summaries']);
   const tests = useManageStore(s => s.tests);
   const panels = useManageStore(s => s.panels);
   const lots = useManageStore(s => s.lots);
   const groups = useManageStore(s => s.lotGroups);
   const summaries = useWestgardStore(s => s.summaries);
-  const [selected, setSelected] = useState('');
-  const active = createOperationalCatalog(tests, panels, lots, groups);
-  const options = active.orderedSummaries(summaries)
-    .filter(item => event.tests.length ? event.tests.some(test => test.id === item.testId) : active.machineKeyOf(item) === event.instrument_id)
-    .map(item => ({ value: item.testId, label: item.testName, keywords: item.testAbbreviation }));
-  const testId = options.length === 1 ? options[0].value : options.find(item => item.value === selected)?.value ?? '';
-  return <Modal title="Xem biểu đồ QC" guardUnsaved={false} onClose={onClose}
-    subtitle={<span className="hint">{event.instrument_name} · {vnDate(event.event_date)}</span>}
-    footer={<><button type="button" className="btn ghost" onClick={onClose}>Huỷ</button>
-      <button type="button" className="btn teal" disabled={!testId || catalog.state !== 'ready' || !!catalog.error}
-        onClick={() => navigate('/entry', { state: { testId, chartDate: eventChartEnd(event.event_date, today) } })}>Xem biểu đồ</button></>}>
-    {catalog.state !== 'ready' || catalog.error
-      ? <LoadNotice state={catalog.error ? 'error' : 'loading'} what="xét nghiệm" error={catalog.error} onRetry={catalog.retry} />
-      : !options.length ? <EmptyState size="compact">Không có xét nghiệm đang chạy QC trong phạm vi sự kiện này.</EmptyState>
-      : <div className="field">
-        <label htmlFor="event-chart-test">Xét nghiệm</label>
-        {options.length === 1 ? <input id="event-chart-test" value={options[0].label} readOnly />
-          : <SearchSelect id="event-chart-test" ariaLabel="Xét nghiệm" value={testId} options={options} onChange={setSelected} clearOnEdit />}
-      </div>}
-  </Modal>;
+  const { options, available } = useMemo(() => {
+    const active = createOperationalCatalog(tests, panels, lots, groups);
+    const ids = new Set(scope.map(test => test.id));
+    const options: SearchSelectOption[] = active.orderedSummaries(summaries)
+      .filter(item => ids.has(item.testId))
+      .map(item => ({ value: item.testId, label: item.testName, keywords: item.testAbbreviation }));
+    const available = new Set(options.map(item => item.value));
+    // Giữ thứ tự trên cây QC rồi bổ sung xét nghiệm chưa có biểu đồ ở cuối.
+    for (const test of scope) {
+      if (!available.has(test.id)) options.push({ value: test.id, label: test.name });
+    }
+    return { options, available };
+  }, [scope, tests, panels, lots, groups, summaries]);
+  function openChart(testId: string) {
+    navigate('/entry', { state: { testId, chartDate: eventChartEnd(event.event_date, today) } });
+  }
+
+  return <EventScopeDrawer event={event} onClose={onClose} chart={{ catalog, options, available, open: openChart }} />;
 }

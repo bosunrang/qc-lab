@@ -280,8 +280,11 @@ export function createEntryHandlers(db: Db, options: {
    * Kết luận lấy từ cùng nguồn với báo cáo: ghép đủ các mức của lần chạy,
    * giữ ngữ cảnh lô cũ/song song/lưu trữ trước khi chia bảng theo mức/lô. */
   function listHistoryPoints(testId: string): HistoryQcPointView[] {
+    // Giữ họ tên lúc nhập. Điểm cũ thiếu họ tên chỉ tra theo mã tài khoản để tránh nhầm khi tên đăng nhập được dùng lại.
     const rows = db.prepare(`SELECT id,test_id,level,date,run_id,lot,val,qc_mean,qc_sd,note,
-        operator_name,operator_username,operator_code,voided,void_reason
+        COALESCE(NULLIF(NULLIF(TRIM(operator_name), ''), operator_username),
+          (SELECT name FROM users WHERE users.id = qc_points.operator_id), operator_name) AS operator_name,
+        operator_username,operator_code,voided,void_reason
       FROM qc_points WHERE test_id=? AND voided=0 ORDER BY level,date,run_id`).all(testId) as unknown as Omit<HistoryQcPointView, 'verdict' | 'rules' | 'accepted' | 'run_rejected_by'>[];
     rows.sort((a, b) => a.level - b.level || compareQcPointOrder(a, b));
     const evaluations = pointEvaluationsOf(db, testId, rows);

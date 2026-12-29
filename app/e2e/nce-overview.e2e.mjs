@@ -25,7 +25,7 @@ test('NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi m�
       'Alanine aminotransferase (ALT)', 'Aspartate aminotransferase (AST)', 'Urea'];
     const records = tests.map((test_name, i) => ({
       ...record, test_name, source: i === 2 ? 'eqa' : 'iqc', nce_id: 'NCE-202612' + (20 - i) + '-01',
-      id: 'record-' + i, created_at: '2026-12-' + (20 - i), status: i === 1 ? 'pending_approval' : 'open',
+      id: 'record-' + i, created_at: '2026-12-' + (20 - i), status: i === 1 ? 'pending_approval' : i === 6 ? 'closed' : 'open',
       next_step: i === 1 ? 'approve' : 'release', overdue_days: i === 3 ? 2 : 0, overdue_actions: i === 2 ? 1 : 0,
       eqa_snapshot_json: i === 2 ? JSON.stringify({ result: { instrument_name: 'AU480' },
         round: { round: 'Đợt 11', year: 2026, program_name: 'Ngoại kiểm hoá sinh' } }) : '',
@@ -57,8 +57,8 @@ test('NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi m�
     assert.ok(Math.abs(layout.gap) <= 2, 'Phân trang sát đáy khung, lệch ' + layout.gap + 'px');
     assert.ok(layout.overflow <= 1, 'Trang không cuộn theo bảng');
   }
-  async function checkFirstColumn(control, expectedItems) {
-    const { x } = await control.boundingBox();
+  async function checkFirstColumn(expectedItems) {
+    const { x } = await page.locator('.nce-tabs').boundingBox();
     const starts = await page.locator('.nce-record-table th:first-child, .nce-record-table td:first-child > *, .table-pagination [role="status"]').evaluateAll(elements =>
       elements.map(el => {
         const text = document.createRange();
@@ -72,14 +72,18 @@ test('NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi m�
       }));
     assert.equal(starts.length, expectedItems + 2);
     assert.ok(starts.every(lines => lines.length && lines.every(left => Math.abs(left - x) < 1)),
-      'Tiêu đề, từng dòng cột đầu và số đếm thẳng mép trái ô lọc');
+      'Tiêu đề, từng dòng cột đầu và số đếm thẳng mép trái nhóm thẻ');
   }
   const next = page.getByRole('button', { name: 'Trang sau', exact: true });
   await records.waitFor();
   const urgent = { color: '--danger-text', 'background-color': '--danger-surface' };
   const selected = { color: '--on-accent', 'background-color': '--accent' };
   await checkColors(page, '.nce-tabs .nce-urgent', urgent);
-  await checkColors(page, '.nce-filters .nce-urgent', urgent);
+  const recordStatus = page.getByLabel('Lọc hồ sơ theo trạng thái');
+  assert.equal(await recordStatus.inputValue(), 'all');
+  assert.deepEqual(await recordStatus.locator('option').allTextContents(), [
+    'Tất cả (8)', 'Đang xử lý (7)', 'Của tôi (7)', 'Chờ duyệt (1)', 'Quá hạn (2)', 'Đã đóng (1)',
+  ]);
   for (const tab of [records, queue]) {
     await page.mouse.move(0, 0);
     const background = await tab.evaluate(el => getComputedStyle(el).backgroundColor);
@@ -97,49 +101,42 @@ test('NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi m�
       await tab.click();
       assert.equal(await rows.count(), size);
       await checkFooter();
-      assert.equal((await page.locator('.nce-workbar').boundingBox()).height, 53);
+      const workbar = await page.locator('.nce-workbar').boundingBox();
+      const tabs = await page.locator('.nce-tabs').boundingBox();
+      const create = await page.getByRole('button', { name: '+ Lập hồ sơ từ nguồn khác' }).boundingBox();
+      assert.ok(Math.abs(workbar.x + workbar.width - create.x - create.width - (tabs.x - workbar.x)) < 1);
+      const gap = await page.locator('.nce-list-tools').evaluate(el => parseFloat(getComputedStyle(el).columnGap));
+      const filters = await (tab === records ? recordStatus : status).boundingBox();
+      const wrapped = width === 1050 || (tab === records && width === 1366 && !collapsed);
+      assert.equal(workbar.height, wrapped ? 105 : 53);
+      assert.equal(filters.y, tabs.y + (wrapped ? tabs.height : 0) + 8);
+      assert.equal(filters.y, create.y);
+      assert.equal(filters.height, create.height);
+      assert.ok(Math.abs(create.x - filters.x - filters.width - gap) < 1);
       if (tab === records) {
-        const search = await page.locator('.nce-record-tools').boundingBox();
-        const filters = await page.locator('.nce-filters').boundingBox();
-        const bar = await page.locator('.nce-list-tools').evaluate(el => {
-          const style = getComputedStyle(el);
-          return {
-            right: el.getBoundingClientRect().right - parseFloat(style.paddingRight),
-            gap: parseFloat(style.rowGap), groupGap: parseFloat(style.columnGap),
-          };
-        });
         const input = await page.getByLabel('Tìm hồ sơ NCE').boundingBox();
         const select = await page.getByLabel('Lọc hồ sơ theo nguồn').boundingBox();
+        assert.equal(input.height, create.height);
         assert.ok(input.width >= 260 && input.width <= 350 && select.width < 200);
         assert.equal(input.y, select.y);
-        await checkFirstColumn(page.getByLabel('Tìm hồ sơ NCE'), size * 3);
-        assert.ok(Math.abs(select.x - input.x - input.width - bar.gap) < 1);
-        if (filters.y >= search.y + search.height) {
-          assert.ok(Math.abs(filters.x - search.x) < 1, 'Bộ lọc xuống hàng thẳng với ô tìm kiếm');
-        } else {
-          assert.ok(Math.abs(filters.x + filters.width - bar.right) < 1, 'Bộ lọc cùng hàng sát lề phải');
-        }
-        if (width > 1366 || (width === 1366 && collapsed)) {
-          assert.ok(Math.abs(search.y + search.height / 2 - filters.y - filters.height / 2) < 1, 'Hai nhóm căn giữa cùng hàng');
-          assert.ok(filters.x >= search.x + search.width + bar.groupGap - 1);
-        } else {
-          assert.equal(filters.y - search.y - search.height, bar.gap, 'Hẹp thì xuống hàng theo khoảng cách thanh công cụ');
-        }
+        await checkFirstColumn(size * 3);
+        assert.ok(Math.abs(select.x - input.x - input.width - gap) < 1);
+        assert.equal(filters.y, select.y);
+        assert.equal(filters.width, 160);
+        assert.equal(filters.height, select.height);
+        assert.ok(Math.abs(filters.x - select.x - select.width - gap) < 1);
       } else {
-        assert.equal((await page.locator('.nce-queue-tools').boundingBox()).height, 53);
+        const testBox = await assay.boundingBox();
+        assert.ok(Math.abs(filters.x - testBox.x - testBox.width - gap) < 1);
+        assert.equal(filters.y, testBox.y);
+        assert.equal(filters.height, testBox.height);
         // Dòng đầu có thêm gợi ý gắn hồ sơ.
-        await checkFirstColumn(assay, size + 1);
+        await checkFirstColumn(size + 1);
         await checkColors(page, '.nce-tabs .nce-urgent', selected);
       }
       assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
       await page.screenshot({ path: path.join(userDataDir, label + '-' + width + (collapsed ? '-collapsed' : '') + '.png') });
     }
-    const testBox = await assay.boundingBox();
-    const statusBox = await status.boundingBox();
-    const gap = await page.locator('.nce-queue-tools').evaluate(el => parseFloat(getComputedStyle(el).columnGap));
-    assert.ok(Math.abs(statusBox.x - testBox.x - testBox.width - gap) < 1, 'Hai bộ lọc cách nhau đúng khoảng cách thanh công cụ');
-    assert.equal(statusBox.y, testBox.y);
-    assert.equal(statusBox.height, testBox.height);
   }
   assert.equal(await status.inputValue(), 'untracked');
   assert.deepEqual(await status.locator('option').allTextContents(), ['Chưa có hồ sơ (7)', 'Đã có hồ sơ (1)', 'Tất cả lần chạy (8)']);
@@ -169,10 +166,10 @@ test('NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi m�
   await checkFooter();
   await resizeAndWaitForLayout(page, 1366, 768);
   await records.click();
-  await page.getByRole('button', { name: /Quá hạn.*2/ }).click();
-  await checkColors(page, '.nce-filters .nce-urgent', selected);
+  await recordStatus.selectOption('overdue');
   assert.equal(await rows.count(), 2);
   await page.getByLabel('Lọc hồ sơ theo nguồn').selectOption('eqa');
+  assert.equal(await recordStatus.locator('option[value="overdue"]').textContent(), 'Quá hạn (1)');
   await page.getByRole('searchbox').fill('dot   11/2026');
   assert.equal(await rows.count(), 1, 'Tìm đợt không phụ thuộc dấu và khoảng cách quanh dấu /');
   await page.getByRole('searchbox').fill('hoa sinh');
@@ -185,7 +182,7 @@ test('NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi m�
   assert.equal(await queue.getAttribute('aria-pressed'), 'true', 'Bộ đếm chưa lập độc lập với bộ lọc đã có hồ sơ');
   assert.equal(await rows.count(), 1);
   assert.equal(await rows.getByRole('button', { name: 'Mở hồ sơ' }).count(), 1);
-  await checkFirstColumn(assay, 2);
+  await checkFirstColumn(2);
   await assay.selectOption('test-1');
   assert.equal(await rows.count(), 0);
   await checkFooter();
@@ -200,18 +197,18 @@ test('NCE: hai danh sách giữ riêng bộ lọc, trang và số đếm khi m�
   await assay.selectOption('test-0');
   assert.deepEqual(await status.locator('option').allTextContents(), ['Chưa có hồ sơ (1)', 'Đã có hồ sơ (1)', 'Tất cả lần chạy (2)']);
   await status.selectOption('all');
-  await checkFirstColumn(assay, 4);
+  await checkFirstColumn(4);
   assert.equal(await queue.getAttribute('aria-pressed'), 'true', 'Bộ đếm chưa lập vẫn tính mọi xét nghiệm');
   assert.equal(await rows.count(), 2);
   await records.click();
   assert.equal(await page.getByRole('searchbox').inputValue(), 'hoa sinh');
   await page.getByRole('searchbox').clear();
   await page.getByLabel('Lọc hồ sơ theo nguồn').selectOption('instrument');
-  await page.getByRole('button', { name: /Của tôi/ }).click();
+  await recordStatus.selectOption('mine');
   await rows.getByRole('button', { name: 'Mở hồ sơ' }).click();
   await page.getByRole('button', { name: 'Về danh sách', exact: true }).click();
   assert.equal(await page.getByLabel('Lọc hồ sơ theo nguồn').inputValue(), 'instrument');
-  assert.equal(await page.getByRole('button', { name: /Của tôi/ }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await recordStatus.inputValue(), 'mine');
   await queue.click();
   assert.equal(await assay.inputValue(), 'test-0');
   assert.equal(await status.inputValue(), 'all');

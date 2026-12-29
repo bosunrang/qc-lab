@@ -158,10 +158,10 @@ test('Lịch sử và TEa phân trang theo dữ liệu đã lọc, không mất 
       await page.locator('.hist-meansd-table tbody tr').nth(15).waitFor();
       await page.keyboard.press('Escape');
       await footer.getByText('16–17 / 17 mốc').waitFor();
-      await main.getByRole('button', { name: 'Mức 1', exact: true }).click();
+      await main.getByLabel('Lọc theo mức QC').selectOption('1');
       await footer.getByText('1–15 / 16 mốc').waitFor();
       await next.click();
-      const picker = main.getByRole('combobox', { name: 'Xét nghiệm / Máy' });
+      const picker = main.getByRole('combobox', { name: 'Tìm xét nghiệm' });
       await picker.fill('Xét nghiệm trống');
       await picker.press('Enter');
       await footer.getByText('0–0 / 0 mốc').waitFor();

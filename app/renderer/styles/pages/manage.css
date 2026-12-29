@@ -82,8 +82,7 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
 .config-shell-main table.instrument-table,
 .config-shell-main table.assay-table{width:100%;table-layout:fixed;}
 .instrument-table .manage-actions,.assay-table .manage-actions{justify-content:center;}
-/* Bảng dùng bố cục cố định. Khai độ rộng ở hàng đầu, để cột tên máy
-   hoặc ô chọn máy nhận phần còn lại sau cột STT và hai nút thao tác. */
+/* Bảng máy xét nghiệm dành phần chiều rộng còn lại cho tên máy. */
 .instrument-table{min-width:920px;}
 .instrument-table th:nth-child(3){width:12%;}
 .instrument-table th:nth-child(4){width:13%;}
@@ -91,11 +90,15 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
 .instrument-table th:nth-child(6){width:11%;}
 .instrument-table th:nth-child(7){width:8%;}
 .instrument-table th:nth-child(8){width:16%;}
+/* Cột máy chỉ rộng bằng ô chọn và lề. TEa nhận phần còn lại để hiển thị cả tiêu chí và nguồn. */
 .assay-table{min-width:880px;}
-.assay-table th:nth-child(2){width:24%;}
-.assay-table th:nth-child(4){width:14%;}
-.assay-table th:nth-child(5){width:132px;}
-.assay-table th:nth-child(6){width:14%;}
+.assay-table th:nth-child(2){width:22%;}
+.assay-table th:nth-child(3){width:min(22cqi,calc(280px + 2 * var(--table-cell-px)));}
+.assay-table th:nth-child(4){width:clamp(10cqi,25cqi - 150px,16cqi);}
+.assay-table th:nth-child(6){width:calc(100px + 2 * var(--table-cell-px));}
+.assay-machine-select{text-overflow:ellipsis;}
+.config-shell-main .rcfg-list>table.assay-table tbody td:nth-child(4){white-space:normal;overflow-wrap:anywhere;}
+.assay-table td:nth-child(5){text-wrap:balance;}
 /* Chừa đủ hai nút vuông, khoảng cách giữa nút và lề của cả hai cạnh ô. */
 .instrument-table th:last-child,.assay-table th:last-child,
 .panel-qc-table th:last-child,.transition-table th:last-child,.lot-table th:last-child{
@@ -255,12 +258,24 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
    chỉ một đường kẻ ngăn với bảng bên dưới. */
 .target-selector{display:grid;gap:var(--toolbar-gap);padding:var(--panel-header-py) var(--panel-header-px);border-bottom:1px solid var(--surface-divider);background:var(--table-title-bg);align-items:end;min-height:var(--toolbar-h);}
 .target-selector select,.target-selector input{height:var(--control-h);}
-/* Tên xét nghiệm kèm tên máy thường dài, cần đủ rộng để đọc trọn trong một dòng. */
-.target-selector.history-selector{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;}
-.history-selector .history-test-field{flex:1 1 200px;max-width:var(--config-selector-width);min-width:0;}
-.history-level-filter.dayseg,.history-status-filter.dayseg{height:var(--control-h);max-width:100%;overflow-x:auto;}
-.history-status-filter.dayseg{margin-left:auto;}
-.history-level-filter button,.history-status-filter button{flex:0 0 auto;white-space:nowrap;}
+/* Giữ kích thước ba ô đầu như báo cáo ngày trên màn hình rộng. */
+.target-selector.history-selector{
+  grid-template-columns:minmax(max-content,1fr) minmax(148px,195px) minmax(156px,215px) minmax(196px,293px) 144px;
+  align-items:center;
+}
+.history-selector select,.history-selector .search-select input:not(:focus){min-width:0;text-overflow:ellipsis;}
+@container manage (max-width:900px){
+  .target-selector.history-selector{grid-template-columns:1fr 1.1fr 1.5fr 144px;}
+  .history-selector .rcfg-title{grid-column:1/-1;}
+}
+@container manage (max-width:740px){
+  .target-selector.history-selector{grid-template-columns:repeat(2,minmax(0,1fr));}
+}
+@container manage (max-width:460px){
+  .target-selector.history-selector{grid-template-columns:minmax(0,1fr);}
+}
+.history-status-filter.dayseg{height:var(--control-h);max-width:100%;overflow-x:auto;margin-left:auto;}
+.history-status-filter button{flex:0 0 auto;white-space:nowrap;}
 .target-config-selector{grid-template-columns:repeat(2,minmax(0,var(--config-selector-width)));justify-content:start;}
 .target-selector .field{margin:0;min-width:0;}
 /* Lưới Mean/SD dùng chung khung với thanh chọn mức. */
@@ -321,7 +336,6 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
   .lot-trans-arrow{display:none;}
 }
 
-.history-selector .field{margin:0;}
 .history-table{min-width:880px;}
 .history-table th:nth-child(2),.history-table td:nth-child(2){width:8%;text-align:center;}
 .history-table th:nth-child(3),.history-table td:nth-child(3){text-align:left;}
@@ -398,6 +412,7 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
 .tea-ref-status{flex-wrap:wrap;}
 @container qc-table (max-width:1060px){
   .rcfg-list>table{min-width:650px;}
+  .assay-table th:nth-child(3){width:23%;}
   .config-shell-main .rcfg-list>table:is(.instrument-table,.assay-table,.transition-table,.tea-ref-table) tbody td{
     white-space:normal;overflow-wrap:anywhere;
   }
@@ -412,14 +427,17 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
   .target-table .target-row .lot-assay-name b{white-space:normal;overflow-wrap:anywhere;}
   .target-table .target-row input[type=number]{padding-inline:var(--space-1);}
 }
+@container qc-table (max-width:960px){
+  .assay-table th:nth-child(2){width:20%;}
+  .assay-table th:nth-child(3){width:21%;}
+  .assay-table th:nth-child(4){width:11%;}
+}
 @container qc-table (max-width:860px){
   .history-table th:last-child{width:var(--table-index-width);}
   .instrument-table th:nth-child(6){width:10%;}
   .instrument-table th:nth-child(8){width:17%;}
-  .assay-table th:nth-child(2){width:21%;}
-  .assay-table th:nth-child(4){width:11%;}
-  .assay-table th:nth-child(5){width:114px;}
-  .assay-table th:nth-child(6){width:15%;}
+  .assay-table th:nth-child(3){width:19%;}
+  .assay-table th:nth-child(6){width:100px;}
   .panel-qc-table th:nth-child(2),.panel-qc-table th:nth-child(3){width:17%;}
   .panel-qc-table th:nth-child(5){white-space:normal;}
   .panel-qc-table th:nth-child(6){width:16%;}
@@ -742,8 +760,8 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
 .hist-points-table th:nth-child(2){width:11%;}
 .hist-points-table th:nth-child(4){width:10%;}
 .hist-points-table th:nth-child(5){width:9%;}
-.hist-points-table th:nth-child(6),.hist-points-table th:nth-child(7){width:12%;}
+.hist-points-table th:nth-child(6),.hist-points-table th:nth-child(7){width:9%;}
 .hist-points-table th:nth-child(8){width:15%;}
-.hist-points-table th:nth-child(9){width:12%;}
+.hist-points-table th:nth-child(9){width:18%;}
 
 

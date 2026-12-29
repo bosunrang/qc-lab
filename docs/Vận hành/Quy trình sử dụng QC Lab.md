@@ -535,6 +535,8 @@ Khi u / σp trên 0,3, giá trị ấn định kém chắc chắn. Khi đó z′
 
 ### 11.1. Lập hồ sơ
 
+Thẻ **Hồ sơ NCE** mặc định hiển thị **Tất cả** trạng thái. Để tìm hồ sơ đã lập, nhập mã hồ sơ hoặc tên xét nghiệm, rồi chọn nguồn và trạng thái nếu cần. Thẻ **Lần chạy QC** có bộ lọc riêng.
+
 - Sự cố nội kiểm: tab **Lần chạy QC** → **Lập hồ sơ**. Nếu lần chạy này là diễn biến của sự cố đang xử lý, bấm **Gắn hồ sơ**.
 - Sự cố ngoại kiểm: lập từ thẻ Phân tích ngoại kiểm → **Khắc phục**.
 - Thiết bị, hoá chất, hiệu chuẩn, nguồn khác: **+ Lập từ nguồn khác**.
@@ -742,7 +744,9 @@ Dùng khi sắp hết lô QC cũ:
 
 ### 13.8. Lịch sử dữ liệu
 
-Tra Mean/SD, điểm QC và thống kê của các nhóm lô cũ. Chỉ đọc.
+Chọn **Máy xét nghiệm**, rồi chọn **Panel QC** nếu muốn thu hẹp danh sách. Mặc định **Tất cả panel** bao gồm cả xét nghiệm chưa được gán vào panel. Tìm theo tên xét nghiệm hoặc số lô, chọn xét nghiệm rồi lọc theo mức QC. Khi đổi máy, panel hoặc xét nghiệm, bộ lọc mức trở về **Tất cả mức**.
+
+Mở **Chi tiết** trên dòng lô cần xem để tra Mean/SD, thống kê tích luỹ và từng điểm QC. Trong bảng điểm, **Mean** và **SD** ưu tiên giá trị đã lưu khi nhập điểm. Cột **Người thực hiện** hiển thị họ tên nếu có. Màn hình này chỉ dùng để tra cứu.
 
 ---
 
@@ -806,11 +810,13 @@ Ghi những việc có thể làm lệch kết quả QC, để khi biểu đồ 
 3. Chọn **Phạm vi ảnh hưởng**: toàn máy hoặc một số xét nghiệm.
 4. Kiểm tra **Người thực hiện** rồi lưu.
 
+Chọn **Toàn máy** để áp dụng theo danh mục hiện tại của máy. Nếu chọn **Một số xét nghiệm** rồi bấm **Chọn tất cả**, sổ lưu danh sách cụ thể tại lúc ghi. Khi có hơn 10 xét nghiệm, bạn có thể tìm theo tên và bấm **Chọn kết quả** để chỉ thay đổi các mục đang hiển thị.
+
 **Trên biểu đồ.** Nhập QC và Phân tích Westgard vẽ vạch đứt tại đúng chỗ sự kiện xảy ra. Rê chuột vào vạch để xem nội dung. Vạch không đổi kết luận Westgard hay Mean/SD. Bản PDF và Excel của Phân tích Westgard cũng có vạch, kèm nội dung từng sự kiện dưới biểu đồ.
 
 **Trong hồ sơ NCE.** Bước **Kiểm tra nhanh** liệt kê sự kiện từ 30 ngày trước sự cố và nhắc ở mục liên quan nếu sự kiện xảy ra trong 14 ngày trước đó. Việc làm sau lần QC bị loại được ghi **Sau sự cố** và không nhắc như nguyên nhân. Khi hồ sơ được duyệt đóng, danh sách này được lưu cùng hồ sơ và không đổi nữa.
 
-**Tìm lại.** Lọc theo máy, loại sự kiện, trạng thái (còn hiệu lực, đã huỷ) và kỳ xem. Nút biểu đồ trên dòng mở Nhập QC đúng xét nghiệm, gồm cả QC trước và sau sự kiện.
+**Tìm lại.** Lọc theo máy, loại sự kiện, trạng thái và kỳ xem. Bấm số xét nghiệm ở cột **Phạm vi** để xem danh sách. Bấm nút biểu đồ trên dòng và chọn xét nghiệm để xem các điểm QC trước và sau sự kiện trong **Nhập QC & Biểu đồ**. Để xem lý do huỷ, rê chuột đến nhãn **Đã huỷ** hoặc dùng phím Tab để đưa tiêu điểm đến nhãn.
 
 **Ghi nhầm.** Sửa ngay trên dòng, hoặc huỷ kèm lý do. Sự kiện đã huỷ vẫn còn trong sổ nhưng không hiện trên biểu đồ.
 
