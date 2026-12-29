@@ -17,7 +17,7 @@ import { sha256Hex } from '../domain/sha256';
 import { validateCompletionCorrection } from '../domain/nce/actions';
 import { riskClassificationProblem, validateRiskMatrix } from '../domain/nce/risk-matrix';
 import type {
-  NceConfigView, NceDossierView, NceQueueRowView, NceRecordRow, NceReleasePreview, NceUserOption,
+  EqaNceEvidence, NceConfigView, NceDossierView, NceInstrumentEvent, NceQueueRowView, NceRecordRow, NceReleasePreview, NceUserOption,
 } from '../../shared/qc-api';
 import { cleanId, uid } from '../domain/text-utils';
 import { isoLocalDate } from '../domain/local-date';
@@ -49,6 +49,8 @@ import {
 } from '../db/nce-repository';
 import { nceCutEffects, nceFailureSnapshot, nceLatestRun, nceOperationalLevels, nceOtherFailures, nceQueueRows, nceRunOutcomes, nceRunSnapshot, nceSuspectChain, nceTechnicalPrefill, nceChecklistHintsOf, nceRunVoids, nceTestScope, nceTriggerAdditions, activeNceContaining } from '../db/nce-evaluation';
 import { canAssignTests } from '../domain/nce/presentation';
+import { eventAfterIncident, instrumentEventHints, type IncidentAnchor } from '../domain/instrument-events';
+import { eventsForIncident, runOrdinalInDay } from '../db/instrument-events';
 import { nceTimeline, type NceTimelineEntry } from '../domain/nce/timeline';
 import { nceRepeatEntryError } from '../db/nce-evaluation';
 import { nceContainmentDraft } from '../domain/nce/containment-draft';
@@ -165,16 +167,17 @@ export function createNceHandlers(db: Db) {
       technical: dossier.technicalAssessments.at(-1)?.decisionId });
   }
 
+  /** Phần đã lưu cùng quyết định đóng hoặc huỷ hồ sơ. Hồ sơ cũ có thể thiếu. */
+  function closingSnapshot({ decisions }: NceLoaded): { suspectWindow?: NceSuspectWindow | null; instrumentEvents?: NceInstrumentEvent[] } {
+    const decision = decisions.find(d => d.type === 'approve' || d.type === 'cancel');
+    try { return (decision && JSON.parse(decision.payload_json)) ?? {}; } catch { return {}; }
+  }
+
   // Hồ sơ cũ chỉ có phạm vi đã ký ở quyết định ảnh hưởng. Không tính lại
   // từ điểm QC hiện tại vì có thể đã nhập hồi cứu sau ngày đóng.
-  function archivedWindow({ decisions, dossier }: NceLoaded): NceSuspectWindow | null {
-    const decision = decisions.find(d => d.type === 'approve' || d.type === 'cancel');
-    if (decision) {
-      try {
-        const saved = JSON.parse(decision.payload_json) as { suspectWindow?: NceSuspectWindow | null };
-        if (saved.suspectWindow !== undefined) return saved.suspectWindow;
-      } catch { /* Dùng phạm vi của quyết định ảnh hưởng nếu còn. */ }
-    }
+  function archivedWindow(loaded: NceLoaded): NceSuspectWindow | null {
+    const { dossier } = loaded, saved = closingSnapshot(loaded).suspectWindow;
+    if (saved !== undefined) return saved;
     const coverage = dossier.patientImpacts.at(-1)?.coverage;
     const trigger = failureSnapshots(dossier).trigger;
     if (!trigger || !coverage?.reviewedRuns) return null;
@@ -193,6 +196,8 @@ export function createNceHandlers(db: Db) {
     const approval = row.status === 'pending_approval' ? canApproveNce(who, dossier, config().separationException) : null;
     const cancellation = row.status === 'open' ? canCancelNce(who, dossier) : null;
     const editable = row.status === 'open' || row.status === 'released';
+    // Hồ sơ đã đóng giữ danh sách lúc duyệt, không đổi theo sổ về sau.
+    const events = archived ? closingSnapshot(loaded).instrumentEvents ?? [] : incidentEvents(loaded);
     const trigger = failureSnapshots(dossier).trigger;
     const review = row.status === 'released' || row.status === 'pending_approval' ? releaseReview(dossier) : null;
     const additions = review?.additions ?? (row.status === 'open' && trigger ? nceTriggerAdditions(db, trigger) : []);
@@ -249,7 +254,8 @@ export function createNceHandlers(db: Db) {
       technical_draft: loaded.technicalDraft,
       technical_prefill: editable && dossier.source === 'iqc' && dossier.testId && suspect
         ? technicalPrefillOf(dossier, suspect.onset) : null,
-      checklist_hints: editable ? checklistHintsOf(dossier) : {},
+      checklist_hints: editable ? checklistHintsOf(loaded, events) : {},
+      instrument_events: events,
       timeline: timelineOf(loaded, suspect),
       containment_draft: editable && dossier.source === 'iqc' ? containmentDraftOf(dossier, suspect) : '',
     };
@@ -283,9 +289,30 @@ export function createNceHandlers(db: Db) {
     });
   }
 
-  function checklistHintsOf(dossier: NceDossier): Record<string, string> {
+  /** Ngày để đối chiếu sự kiện máy: lần chạy khởi đầu của nội kiểm, ngày chạy
+   * mẫu của ngoại kiểm, còn lại là ngày phát hiện. */
+  function incidentAnchor(row: NceLoaded['row'], dossier: NceDossier): IncidentAnchor {
+    if (row.eqa_result_id) {
+      try {
+        const date = (JSON.parse(row.eqa_snapshot_json) as Partial<EqaNceEvidence>).run_date;
+        if (date) return { date, eqaRun: true, runOrdinal: null };
+      } catch { /* Căn cứ cũ không đọc được: dùng ngày phát hiện. */ }
+    }
+    const run = dossier.runs.find((item) => item.role === 'trigger')?.snapshot;
+    return { date: run?.date ?? row.detected_at, eqaRun: false, runOrdinal: run && dossier.testId ? runOrdinalInDay(db, dossier.testId, run) : null };
+  }
+
+  function incidentEvents({ row, dossier }: NceLoaded): NceInstrumentEvent[] {
+    const anchor = incidentAnchor(row, dossier);
+    return eventsForIncident(db, anchor, dossier.testId, parseScope(row.instrument_scope_json))
+      .map((event) => ({ ...event, after_incident: eventAfterIncident(anchor, event) }));
+  }
+
+  function checklistHintsOf({ row, dossier }: NceLoaded, events: NceInstrumentEvent[]): Record<string, string> {
     const trigger = dossier.runs.find((run) => run.role === 'trigger')?.snapshot;
-    return trigger && dossier.testId ? nceChecklistHintsOf(db, dossier.testId, trigger) : {};
+    const hints = trigger && dossier.testId ? nceChecklistHintsOf(db, dossier.testId, trigger) : {};
+    for (const [key, text] of Object.entries(instrumentEventHints(incidentAnchor(row, dossier), events))) hints[key] = hints[key] ? `${hints[key]} ${text}` : text;
+    return hints;
   }
 
   function technicalPrefillOf(dossier: NceDossier, onset: NceRunKey) {
@@ -1119,7 +1146,7 @@ export function createNceHandlers(db: Db) {
     const note = String(data.note ?? '').trim().slice(0, 2000);
     return commitEdit(w, loaded, version, ['Duyệt đóng hồ sơ NCE', allowed.usedException ? `ngoại lệ phân tách theo ${exception.sopRef}` : 'người duyệt độc lập'],
       { status: target, qc_resolved: 1 },
-      (_tx, now) => insertNceDecision(db, loaded.row.id, 'approve', { suspectWindow: suspectOf(loaded.dossier), note, usedException: allowed.usedException, conflicts: allowed.conflicts, sopRef: allowed.usedException ? exception.sopRef : '' }, w.actor, now));
+      (_tx, now) => insertNceDecision(db, loaded.row.id, 'approve', { suspectWindow: suspectOf(loaded.dossier), instrumentEvents: incidentEvents(loaded), note, usedException: allowed.usedException, conflicts: allowed.conflicts, sopRef: allowed.usedException ? exception.sopRef : '' }, w.actor, now));
   });
 
   const returnNce = writeCommand(db, 'returnNce', 'write', (w, input: unknown): IpcResult<NceDossierView> => {
@@ -1151,7 +1178,7 @@ export function createNceHandlers(db: Db) {
         db.prepare("UPDATE nce_actions SET status='cancelled', cancel_reason=? WHERE nce_record_id=? AND status='open'").run(note, loaded.row.id);
         insertNceRevision(db, loaded.row.id, Object.fromEntries(openActions.map(a => [`action:${a.id}:cancel`, [null, note]])), w.actor, now);
       }
-      insertNceDecision(db, loaded.row.id, 'cancel', { reason, suspectWindow: suspectOf(loaded.dossier) }, w.actor, now);
+      insertNceDecision(db, loaded.row.id, 'cancel', { reason, suspectWindow: suspectOf(loaded.dossier), instrumentEvents: incidentEvents(loaded) }, w.actor, now);
     }, ['nce_records', 'nce_actions']);
   });
 

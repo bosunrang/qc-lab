@@ -1,0 +1,179 @@
+// Sổ sự kiện máy: kiểm dữ liệu, vị trí vạch trên biểu đồ, ghi/sửa/huỷ có nhật
+// ký, phạm vi theo xét nghiệm và phần hiện trong hồ sơ NCE.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createRequire } from 'node:module';
+import { makeOperationalQc } from './helpers/operational-fixture.mjs';
+import { createIqcNce, ensureUser, must } from './helpers/nce-flow.mjs';
+const require = createRequire(import.meta.url);
+
+const events = require('../../app-dist/main/domain/instrument-events.js');
+const { openDatabase } = require('../../app-dist/main/db/open-database.js');
+const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handlers.js');
+const { createEntryHandlers } = require('../../app-dist/main/ipc/entry-handlers.js');
+const { createNceHandlers } = require('../../app-dist/main/ipc/nce-handlers.js');
+const { runOrdinalInDay } = require('../../app-dist/main/db/instrument-events.js');
+const { createInstrumentEventHandlers } = require('../../app-dist/main/ipc/instrument-event-handlers.js');
+const { addChangeListener } = require('../../app-dist/main/ipc/shared.js');
+
+const admin = { userId: 'u-admin', username: 'admin', name: 'Quản trị', role: 'admin', clientId: 't' };
+const tech = { userId: 'u-tech', username: 'ktv', name: 'Kỹ thuật viên', role: 'technician', clientId: 't' };
+
+const DRAFT = { instrumentId: 'm1', kind: 'calibration', date: '2026-09-02', afterRun: 0, testIds: [], lotOld: '', lotNew: '', note: '', performedBy: 'KTV A' };
+
+test('Kiểm dữ liệu: mỗi loại sự kiện đòi đúng phần của nó', () => {
+  const codeOf = (over) => { const r = events.validateInstrumentEvent({ ...DRAFT, ...over }, '2026-09-10'); return r.ok ? 'ok' : r.error.code; };
+  assert.equal(codeOf({}), 'ok');
+  assert.equal(codeOf({ instrumentId: '' }), 'missing-instrument');
+  assert.equal(codeOf({ kind: 'khac' }), 'invalid-kind');
+  assert.equal(codeOf({ date: '2026-02-30' }), 'invalid-date');
+  assert.equal(codeOf({ date: '2026-09-11' }), 'future-date');
+  assert.equal(codeOf({ afterRun: 1.5 }), 'invalid-after-run');
+  assert.equal(codeOf({ afterRun: 10 }), 'invalid-after-run');
+  assert.equal(codeOf({ testIds: 'x' }), 'invalid-tests');
+  assert.equal(codeOf({ kind: 'reagent_lot' }), 'missing-lot');
+  assert.equal(codeOf({ kind: 'reagent_lot', lotOld: 'A', lotNew: 'A' }), 'same-lot');
+  assert.equal(codeOf({ kind: 'repair' }), 'missing-note');
+  assert.equal(codeOf({ kind: 'maintenance', note: '  ' }), 'missing-note');
+  assert.equal(codeOf({ performedBy: ' ' }), 'missing-performer');
+  // Đổi loại sau khi đã gõ số lô không để lô lọt vào sự kiện bảo trì.
+  assert.deepEqual(events.validateInstrumentEvent({ ...DRAFT, kind: 'maintenance', note: 'Rửa kim', lotOld: 'A', lotNew: 'B' }, '2026-09-10').data,
+    { ...DRAFT, kind: 'maintenance', note: 'Rửa kim' });
+});
+
+test('Vạch đứng đúng giữa hai lần chạy, kể cả mức thiếu lần 1 và mã lần chạy của LIS', () => {
+  const run = (date, runId) => ({ date, runId });
+  const at = (runs, date, after) => events.eventMarks(runs, [{ event_date: date, after_run: after }]).map((m) => m.index);
+  const runs = [run('2026-09-01', '2026-09-01-1'), run('2026-09-02', '2026-09-02-1'), run('2026-09-02', '2026-09-02-2'), run('2026-09-04', '2026-09-04-1')];
+  assert.deepEqual(at(runs, '2026-09-02', 0), [1], 'trước lần đầu trong ngày');
+  assert.deepEqual(at(runs, '2026-09-02', 1), [2], 'giữa lần 1 và lần 2');
+  assert.deepEqual(at(runs, '2026-09-02', 9), [3], 'sau lần cuối trong ngày');
+  assert.deepEqual(at(runs, '2026-09-03', 0), [3], 'ngày không chạy QC đứng trước lần kế tiếp');
+  assert.deepEqual(at(runs, '2026-09-04', 1), [4], 'sau điểm cuối cùng');
+  assert.deepEqual(at(runs, '2026-08-31', 0), []);
+  assert.deepEqual(at(runs, '2026-09-05', 0), []);
+  assert.deepEqual(at([], '2026-09-02', 0), []);
+  // Mức này chỉ có lần 2: sự kiện sau lần 1 phải đứng trước điểm đó.
+  const missing = [run('2026-09-01', '2026-09-01-1'), run('2026-09-02', '2026-09-02-2')];
+  assert.deepEqual(at(missing, '2026-09-02', 1), [1]);
+  const lis = [run('2026-09-02', 'LIS-a'), run('2026-09-02', 'LIS-b')];
+  assert.deepEqual(at(lis, '2026-09-02', 1), [1]);
+  const grouped = events.eventMarks(runs, [{ event_date: '2026-09-03', after_run: 0 }, { event_date: '2026-09-02', after_run: 2 }]);
+  assert.deepEqual(grouped.map((m) => [m.index, m.events.length]), [[3, 2]], 'cùng vị trí gộp một vạch');
+});
+
+/** Hai máy, máy A có hai xét nghiệm. */
+function fixture() {
+  const db = openDatabase(':memory:');
+  ensureUser(db, admin); ensureUser(db, tech);
+  const config = createConfigHandlers(db);
+  const machine = config.saveInstrument({ data: { name: 'Máy A' } }, admin).data;
+  const other = config.saveInstrument({ data: { name: 'Máy B' } }, admin).data;
+  const glucose = config.saveTest({ data: { name: 'Glucose', instrumentId: machine.id } }, admin).data;
+  const urea = config.saveTest({ data: { name: 'Ure', instrumentId: machine.id } }, admin).data;
+  const handlers = createInstrumentEventHandlers(db);
+  const save = (over, rest = {}) => handlers.saveEvent({ ...rest, data: { ...DRAFT, instrumentId: machine.id, date: '2026-09-02', ...over } }, tech);
+  const lastAudit = () => db.prepare('SELECT type, detail, target FROM activity ORDER BY rowid DESC LIMIT 1').get();
+  return { db, config, machine, other, glucose, urea, save, lastAudit, ...handlers };
+}
+
+test('Ghi, sửa, huỷ sự kiện: có nhật ký, chặn bản cũ và không xoá dòng nào', () => {
+  const f = fixture();
+  const seen = [];
+  const stop = addChangeListener((payload) => seen.push(...payload.tables));
+  const created = must(f.save({ kind: 'reagent_lot', lotOld: 'A1', lotNew: 'A2', testIds: [f.glucose.id] }), 'ghi');
+  stop();
+  assert.deepEqual(seen.sort(), ['activity', 'instrument_events']);
+  assert.deepEqual(created.tests, [{ id: f.glucose.id, name: 'Glucose' }]);
+  assert.equal(created.created_by_name, 'Kỹ thuật viên');
+  assert.deepEqual({ ...f.lastAudit() }, { type: 'Ghi sự kiện máy', target: 'Máy A',
+    detail: 'Đổi lô hoá chất ngày 02/09/2026 · Trước khi chạy QC · Glucose · Lô A1 → A2 · Thực hiện: KTV A' });
+
+  const key = { id: created.id, expectedVersion: created.row_version };
+  const count = f.db.prepare('SELECT COUNT(*) n FROM activity').get().n;
+  must(f.save({ kind: 'reagent_lot', lotOld: 'A1', lotNew: 'A2', testIds: [f.glucose.id] }, key), 'lưu lại như cũ');
+  assert.equal(f.db.prepare('SELECT COUNT(*) n FROM activity').get().n, count, 'không đổi gì thì không ghi nhật ký');
+
+  const edited = must(f.save({ kind: 'reagent_lot', lotOld: 'A1', lotNew: 'A3', afterRun: 1, testIds: [f.glucose.id] }, key), 'sửa');
+  assert.equal(edited.row_version, created.row_version + 1);
+  assert.match(f.lastAudit().detail, /^Trước: .*A1 → A2.*Sau: .*Sau lần chạy QC 1.*A1 → A3/);
+  assert.equal(f.save({ note: 'Máy khác' }, key).error.code, 'stale', 'bản đang mở đã cũ');
+
+  assert.equal(f.voidEvent({ id: created.id, expectedVersion: 1, reason: 'Ghi nhầm máy' }, tech).error.code, 'stale');
+  assert.equal(f.voidEvent({ id: created.id, expectedVersion: edited.row_version, reason: 'x' }, tech).error.code, 'missing-reason');
+  const voided = must(f.voidEvent({ id: created.id, expectedVersion: edited.row_version, reason: 'Ghi nhầm máy' }, tech), 'huỷ');
+  assert.deepEqual([voided.voided, voided.void_reason, voided.voided_by_name], [1, 'Ghi nhầm máy', 'Kỹ thuật viên']);
+  assert.equal(f.listEvents().length, 1, 'sự kiện đã huỷ vẫn còn trong sổ');
+  assert.deepEqual(f.listEvents({ testId: f.glucose.id }), [], 'nhưng không lên biểu đồ');
+  assert.equal(f.save({}, { id: created.id, expectedVersion: voided.row_version }).error.code, 'voided');
+  assert.equal(f.voidEvent({ id: created.id, expectedVersion: voided.row_version, reason: 'Lần nữa' }, tech).error.code, 'voided');
+  assert.equal(f.voidEvent({ id: 'khong-co', expectedVersion: 1, reason: 'Ghi nhầm máy' }, tech).error.code, 'not-found');
+});
+
+test('Phạm vi: sự kiện toàn máy lên mọi xét nghiệm của máy, sự kiện khai đích danh chỉ lên xét nghiệm đó', () => {
+  const f = fixture();
+  const all = must(f.save({ kind: 'repair', note: 'Thay bóng đèn' }), 'toàn máy');
+  const one = must(f.save({ testIds: [f.glucose.id] }), 'một xét nghiệm');
+  must(f.save({ kind: 'repair', note: 'Máy khác', instrumentId: f.other.id }), 'máy B');
+  assert.deepEqual(f.listEvents({ testId: f.glucose.id }).map((e) => e.id).sort(), [all.id, one.id].sort());
+  assert.deepEqual(f.listEvents({ testId: f.urea.id }).map((e) => e.id), [all.id]);
+  assert.deepEqual(f.listEvents({ testId: 'khong-co' }), []);
+  assert.equal(f.save({ instrumentId: f.other.id, testIds: [f.glucose.id] }).error.code, 'invalid-tests');
+  assert.equal(f.save({ instrumentId: 'khong-co' }).error.code, 'missing-instrument');
+
+  // Đổi tên xét nghiệm về sau không làm đổi tên đã ghi trong sổ.
+  must(f.config.saveTest({ id: f.glucose.id, data: { name: 'Glucose mới', instrumentId: f.machine.id } }, admin), 'đổi tên');
+  assert.equal(must(f.save({ testIds: [f.glucose.id], note: 'Bổ sung' }, { id: one.id, expectedVersion: 1 }), 'sửa nội dung').tests[0].name, 'Glucose');
+
+  // Máy còn hồ sơ trong sổ thì không xoá được.
+  assert.equal(f.config.removeInstrument({ id: f.other.id }, admin).error.code, 'in-use');
+});
+
+test('Hồ sơ NCE nội kiểm hiện sự kiện gần sự cố và nhắc đúng mục kiểm tra', () => {
+  const f = fixture();
+  const entry = createEntryHandlers(f.db), nce = createNceHandlers(f.db);
+  for (const level of [1, 2]) must(f.config.saveTestLevel({ testId: f.glucose.id, data: { level, mean: 100, sd: 2 } }, admin), 'Mean/SD');
+  makeOperationalQc(f.db, { testId: f.glucose.id, instrumentId: f.machine.id, assignments: [{ level: 1 }, { level: 2 }] });
+  for (const [level, val] of [[1, 108], [2, 100]]) must(entry.addPoint({ data: { testId: f.glucose.id, level, date: '2026-09-20', runId: '2026-09-20-1', val } }, admin), 'điểm QC');
+
+  must(f.save({ kind: 'reagent_lot', lotNew: 'HC2', date: '2026-09-18', testIds: [f.glucose.id] }), 'đổi lô');
+  must(f.save({ kind: 'maintenance', note: 'Bảo trì tháng', date: '2026-08-30' }), 'cũ hơn 14 ngày');
+  const before = must(f.save({ kind: 'repair', note: 'Thay kim', date: '2026-09-20', testIds: [f.glucose.id] }), 'sửa máy trước lần QC trong ngày');
+  must(f.save({ date: '2026-09-20', afterRun: 1, testIds: [f.glucose.id] }), 'hiệu chuẩn sau sự cố');
+  must(f.save({ kind: 'repair', note: 'Quá xa', date: '2026-08-01' }), 'ngoài 30 ngày');
+  must(f.save({ kind: 'repair', note: 'Xét nghiệm khác', date: '2026-09-19', testIds: [f.urea.id] }), 'của Ure');
+
+  const dossier = createIqcNce(nce, admin, f.glucose.id, { date: '2026-09-20', runId: '2026-09-20-1' });
+  assert.deepEqual(dossier.instrument_events.map((e) => [e.kind, e.event_date]),
+    [['calibration', '2026-09-20'], ['repair', '2026-09-20'], ['reagent_lot', '2026-09-18'], ['maintenance', '2026-08-30']]);
+  assert.deepEqual(dossier.instrument_events.map((e) => e.after_incident), [true, false, false, false]);
+  assert.equal(dossier.checklist_hints.calibration, undefined, 'hiệu chuẩn sau lần QC bị loại là khắc phục, không phải nguyên nhân');
+  assert.match(dossier.checklist_hints.lotChange, /Đổi lô hoá chất ngày 18\/09\/2026 \(2 ngày trước sự cố\) · Lô HC2\.$/);
+  assert.equal(dossier.checklist_hints.instrument, 'Sửa chữa ngày 20/09/2026 (cùng ngày, trước lần QC bị loại).', 'bảo trì cách hơn 14 ngày chỉ liệt kê, không nhắc');
+
+  const cancelled = must(nce.cancelNce({ data: { id: dossier.record.id, expectedVersion: dossier.record.row_version, reason: 'Phát hiện hồ sơ này ghi nhận nhầm' } }, admin), 'huỷ hồ sơ');
+  assert.deepEqual(cancelled.instrument_events, dossier.instrument_events, 'giữ danh sách lúc huỷ hồ sơ');
+  must(f.save({ date: '2026-09-19', testIds: [f.glucose.id] }), 'ghi bù về sau');
+  must(f.voidEvent({ id: before.id, expectedVersion: 1, reason: 'Ghi nhầm máy' }, admin), 'huỷ sự kiện về sau');
+  assert.deepEqual(nce.getNce(dossier.record.id, admin).instrument_events, dossier.instrument_events, 'sổ đổi về sau không làm đổi hồ sơ đã kết thúc');
+});
+
+test('Thứ tự lần chạy trong ngày: mã nhập tay đọc thẳng số, mã LIS đếm theo thứ tự', () => {
+  const f = fixture();
+  const insert = f.db.prepare("INSERT INTO qc_points(id,test_id,level,date,run_id,val) VALUES (?,?,1,'2026-09-20',?,1)");
+  for (const runId of ['LIS-a', 'LIS-b', 'LIS-c']) insert.run(runId, f.glucose.id, runId);
+  const ordinal = (runId) => runOrdinalInDay(f.db, f.glucose.id, { date: '2026-09-20', runId });
+  assert.deepEqual(['LIS-a', 'LIS-b', 'LIS-c', '2026-09-20-4'].map(ordinal), [1, 2, 3, 4]);
+  const anchor = { date: '2026-09-20', eqaRun: false, runOrdinal: 2 };
+  const after = (event_date, after_run) => events.eventAfterIncident(anchor, { event_date, after_run });
+  assert.deepEqual([after('2026-09-20', 1), after('2026-09-20', 2), after('2026-09-19', 9), after('2026-09-21', 0)], [false, true, false, true]);
+});
+
+test('Lời nhắc của hồ sơ ngoại kiểm đếm theo ngày chạy mẫu và gộp vào mục của ngoại kiểm', () => {
+  const row = (kind, event_date, lot_new = '') => ({ kind, event_date, lot_old: '', lot_new });
+  const list = [row('repair', '2026-09-10'), row('calibration', '2026-09-05', 'CAL1'), row('reagent_lot', '2026-09-01', 'HC1'), row('repair', '2026-09-11')];
+  const hints = events.instrumentEventHints({ date: '2026-09-10', eqaRun: true, runOrdinal: null }, list);
+  assert.deepEqual(Object.keys(hints).sort(), ['instrument', 'reagent']);
+  assert.equal(hints.instrument, 'Sửa chữa ngày 10/09/2026 (cùng ngày chạy mẫu ngoại kiểm).', 'sự kiện sau ngày chạy không nhắc');
+  assert.equal(hints.reagent, 'Đổi lô hoá chất ngày 01/09/2026 (9 ngày trước khi chạy mẫu ngoại kiểm) · Lô HC1. Hiệu chuẩn ngày 05/09/2026 (5 ngày trước khi chạy mẫu ngoại kiểm) · Calibrator lô CAL1.');
+});

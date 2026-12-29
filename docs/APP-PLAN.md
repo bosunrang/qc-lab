@@ -627,11 +627,33 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
 | Nhập QC | Ghi điểm, theo dõi lần chạy, ghi chú, huỷ điểm và dải vận hành |
 | Phân tích Westgard | Đánh giá luật, cảnh báo, lịch sử lô và biểu đồ |
 | Six Sigma & Sai số | Kỳ đánh giá, TEa, CV/Bias, MU, OPSpecs và xuất báo cáo |
+| Sổ sự kiện máy | Hiệu chuẩn, đổi lô hoá chất, bảo trì và sửa chữa theo máy hoặc xét nghiệm; vạch trên Levey-Jennings và danh sách trong hồ sơ NCE |
 | Kho vật tư & hoá chất | [Hướng dẫn vận hành kho](<Vận hành/Kho vật tư và hoá chất.md>), nhập xuất, tồn theo lô, kiểm kê và chốt số dư, danh mục, đối chiếu Excel và xuất báo cáo |
 | Phân tích ngoại kiểm | Tổng quan, lịch, báo cáo xem xét và khắc phục: nhập PDF, đối chiếu z/nhóm so sánh, liên kết kết quả cần điều tra với hồ sơ NCE và căn cứ đã chụp |
 | Khắc phục sự cố | Hồ sơ NCE theo lần chạy: kiểm soát, cho phép hoạt động trở lại, CAPA, hiệu lực và duyệt độc lập |
 | Báo cáo & Biểu mẫu | Nội kiểm theo ngày, biên bản tháng, khoá kỳ và cấu hình biểu mẫu |
 | Cài đặt & Kết nối | Hồ sơ đơn vị, sao lưu thủ công và tự động, tự khoá phiên, đồng bộ và cấu hình tích hợp |
+
+Sổ sự kiện máy (bảng `instrument_events`, lược đồ 29) theo các quy tắc sau:
+
+- Điểm QC không lưu giờ đo, nên sự kiện khai `after_run`: 0 là trước lần chạy
+  QC đầu tiên trong ngày, n là sau lần chạy thứ n. `eventMarks()` đổi giá trị
+  này thành vị trí giữa hai điểm liền nhau. Sự kiện ngoài khoảng ngày đang xem
+  không vẽ. Vạch dùng màu trung tính, không ảnh hưởng luật Westgard hay thống kê.
+- `tests_json` giữ mã và tên xét nghiệm lúc ghi, rỗng nghĩa là toàn máy. Sự
+  kiện khai đích danh vẫn theo xét nghiệm khi xét nghiệm chuyển sang máy khác.
+- KTV và quản trị được ghi, kể cả trên máy trạm. Sửa có nhật ký trước và sau.
+  Sự kiện ghi nhầm được huỷ kèm lý do, không xoá. Máy đã có sự kiện thì không
+  xoá được.
+- Hồ sơ NCE liệt kê sự kiện từ 30 ngày trước sự cố ở bước Kiểm tra nhanh.
+  Sự kiện trong 14 ngày trước sự cố thành lời nhắc ở mục tương ứng, nên nút
+  đánh dấu Đạt hàng loạt bỏ qua mục đó. Cùng ngày thì so với thứ tự lần QC bị
+  loại: sự kiện sau lần đó là việc khắc phục, ghi "Sau sự cố" và không nhắc.
+  Hồ sơ ngoại kiểm đếm theo ngày chạy mẫu, không có thứ tự lần chạy.
+- Khi duyệt đóng hoặc huỷ hồ sơ, danh sách được lưu trong quyết định
+  (`instrumentEvents`). Hồ sơ đã kết thúc chỉ hiện danh sách đã lưu.
+- Bản PDF và Excel của Westgard vẽ cùng vạch với màn hình, kèm nội dung từng
+  sự kiện dưới biểu đồ.
 
 Hai khung Thiết lập phân tích và Tình trạng của Sigma đặt cạnh nhau và cao
 bằng nhau khi có tối đa hai mức QC và cửa sổ đủ rộng. Từ ba mức, Tình trạng

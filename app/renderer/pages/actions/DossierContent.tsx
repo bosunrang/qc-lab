@@ -9,6 +9,7 @@ import { NCE_PHASE_LABEL } from '../../../main/domain/nce/labels';
 import { containmentDraftIncomplete, NCE_DRAFT_BLANK } from '../../../main/domain/nce/containment-draft';
 import { useDetectedAtCorrection } from './DetectedAtCorrection';
 import { QcRunItem } from './DossierTimeline';
+import { MachineEvents } from './MachineEvents';
 import { checkCounts, savedChecklist } from './workflow';
 import { dateText, timeText, Field, OptionSelect, Section, UserSelect } from './shared';
 import { useEditor, useMissingEditor, type SectionProps } from './useDossierEditor';
@@ -158,6 +159,7 @@ export function QuickCheckSection(props: SectionProps & { onChecks: (counts: Ret
   const markRemainingOk = () => d && editor.set('checklist', { ...d.checklist, ...Object.fromEntries(quickOk.map((key) => [key, { ...d.checklist[key], status: 'ok' }])) });
   return (
     <Section title={eqaLinked ? 'Rà soát nguyên nhân ngoại kiểm' : 'Kiểm tra nhanh các yếu tố thường gặp'} actions={keys.length ? editor.actions(can.edit) : null}>
+      <MachineEvents events={props.dossier.instrument_events ?? []} />
       {!keys.length && <p className="hint-inline">Nguồn này chưa có checklist định sẵn. Ghi nội dung kiểm tra phù hợp ở phần xử lý tức thời và điều tra nguyên nhân.</p>}
       {keys.length > 0 && (
         <>

@@ -12,6 +12,7 @@ const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handlers.js');
 const { createEntryHandlers } = require('../../app-dist/main/ipc/entry-handlers.js');
 const { createNceHandlers } = require('../../app-dist/main/ipc/nce-handlers.js');
+const { createInstrumentEventHandlers } = require('../../app-dist/main/ipc/instrument-event-handlers.js');
 const { createAuthHandlers } = require('../../app-dist/main/ipc/auth-handlers.js');
 const { nceResolvedPointIds } = require('../../app-dist/main/db/nce-repository.js');
 const { isoLocalDate } = require('../../app-dist/main/domain/local-date.js');
@@ -189,8 +190,14 @@ test('ca 10, 11, 19: nộp duyệt, phân tách nhiệm vụ, đóng hồ sơ v�
   assert.equal(nce.approveNce({ data: ref(dossier) }, releaser).error.code, 'forbidden-approve', 'người cho chạy lại chưa có quyền duyệt');
   assert.match(nce.getNce(dossier.record.id, admin).approve_block, /người báo cáo/);
   assert.equal(nce.getNce(dossier.record.id, approver).can.approve, true);
+  // Danh sách sự kiện máy được chụp lúc duyệt, sổ đổi về sau không làm đổi hồ sơ.
+  const { instrument_id: instrumentId } = db.prepare('SELECT instrument_id FROM tests WHERE id=?').get(testId);
+  const book = createInstrumentEventHandlers(db);
+  const event = must(book.saveEvent({ data: { instrumentId, kind: 'calibration', date: '2026-09-01', performedBy: 'KTV A' } }, admin), 'ghi sự kiện máy');
   dossier = must(nce.approveNce({ data: { ...ref(dossier), note: 'Đủ bằng chứng' } }, approver), 'duyệt');
   assert.equal(dossier.record.status, 'closed');
+  must(book.voidEvent({ id: event.id, expectedVersion: 1, reason: 'Ghi nhầm máy' }, admin), 'huỷ sự kiện sau khi duyệt');
+  assert.deepEqual(nce.getNce(dossier.record.id, admin).instrument_events.map((e) => [e.id, e.voided]), [[event.id, 0]]);
   assert.equal(dossier.record.qc_resolved, 1);
   assert.deepEqual(nceResolvedPointIds(db, testId).sort(), [ids['2026-09-02-1:1'], ids['2026-09-02-1:2'], ids['2026-09-02-3:1'], ids['2026-09-02-3:2']].sort());
   assert.deepEqual(nce.listNceQueue().map((r) => r.run_id), [], 'lần chạy của hồ sơ đã đóng rời hàng chờ');

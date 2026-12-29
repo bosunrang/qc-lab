@@ -22,7 +22,8 @@ Các ngưỡng trong tài liệu là **mặc định của phần mềm**, khôn
 - [14. Người dùng](#14-người-dùng)
 - [15. Nhật ký hoạt động](#15-nhật-ký-hoạt-động)
 - [16. Cài đặt & Kết nối](#16-cài-đặt--kết-nối)
-- [17. Tình huống thường gặp](#17-tình-huống-thường-gặp)
+- [17. Sổ sự kiện máy](#17-sổ-sự-kiện-máy)
+- [18. Tình huống thường gặp](#18-tình-huống-thường-gặp)
 - [Phụ lục A. Bảng tra công thức](#phụ-lục-a-bảng-tra-công-thức)
 - [Phụ lục B. Ngưỡng mặc định](#phụ-lục-b-ngưỡng-mặc-định)
 
@@ -43,8 +44,8 @@ Các ngưỡng trong tài liệu là **mặc định của phần mềm**, khôn
 
 | Vai trò | Thẻ được dùng | Được ghi dữ liệu |
 | --- | --- | --- |
-| **Quản trị** | Cả 13 thẻ | Có, gồm cấu hình và quản trị |
-| **KTV** | 9 thẻ từ Tổng quan tới Báo cáo & Biểu mẫu | Có, trong phạm vi nghiệp vụ |
+| **Quản trị** | Cả 14 thẻ | Có, gồm cấu hình và quản trị |
+| **KTV** | Tổng quan và 9 thẻ thuộc các nhóm Nội kiểm, Chất lượng, Vận hành | Có, trong phạm vi nghiệp vụ |
 | **Chỉ xem** | Như KTV, trừ Khắc phục sự cố | Không |
 
 Quản trị viên có thể thu hẹp thẻ của từng tài khoản, nhưng không mở rộng quá vai trò. Ba quyền nghiệp vụ được cấp riêng cho KTV. Quản trị viên luôn có đủ cả ba.
@@ -126,7 +127,8 @@ Cổng mặc định là 3200. Chỉ dùng trong mạng nội bộ, không mở 
 2. Chạy QC đủ các mức, nhập ở **Nhập QC & Biểu đồ** trước khi trả kết quả bệnh nhân.
 3. Lần chạy đạt: tiếp tục làm việc. Có cảnh báo 1-2s: xem lại biểu đồ, chưa cần lập hồ sơ.
 4. Lần chạy bị loại: làm theo [mục 5.4](#54-khi-lần-chạy-bị-loại).
-5. Ghi phiếu nhập, xuất kho trong ngày.
+5. Khi hiệu chuẩn, đổi lô hoá chất, bảo trì hoặc sửa chữa máy, vào **Vận hành → Sổ sự kiện máy** để ghi nhận.
+6. Ghi phiếu nhập, xuất kho trong ngày.
 
 ### Mỗi tuần
 
@@ -789,7 +791,34 @@ Tra Mean/SD, điểm QC và thống kê của các nhóm lô cũ. Chỉ đọc.
 
 ---
 
-## 17. Tình huống thường gặp
+## 17. Sổ sự kiện máy
+
+Ghi những việc có thể làm lệch kết quả QC, để khi biểu đồ đổi hướng còn biết máy vừa được làm gì.
+
+| Loại sự kiện | Cần ghi |
+| --- | --- |
+| **Hiệu chuẩn** | Lô calibrator nếu có |
+| **Đổi lô hoá chất** | Số lô mới, lô cũ nếu biết |
+| **Bảo trì**, **Sửa chữa** | Nội dung đã làm |
+
+1. Bấm **+ Ghi sự kiện**, chọn loại và máy.
+2. Chọn ngày và **Thời điểm trong ngày**. Ví dụ QC lần 1 bị loại, bạn hiệu chuẩn rồi chạy lại: chọn **Sau lần chạy QC 1**.
+3. Chọn **Phạm vi ảnh hưởng**: toàn máy hoặc một số xét nghiệm.
+4. Kiểm tra **Người thực hiện** rồi lưu.
+
+**Trên biểu đồ.** Nhập QC và Phân tích Westgard vẽ vạch đứt tại đúng chỗ sự kiện xảy ra. Rê chuột vào vạch để xem nội dung. Vạch không đổi kết luận Westgard hay Mean/SD. Bản PDF và Excel của Phân tích Westgard cũng có vạch, kèm nội dung từng sự kiện dưới biểu đồ.
+
+**Trong hồ sơ NCE.** Bước **Kiểm tra nhanh** liệt kê sự kiện từ 30 ngày trước sự cố và nhắc ở mục liên quan nếu sự kiện xảy ra trong 14 ngày trước đó. Việc làm sau lần QC bị loại được ghi **Sau sự cố** và không nhắc như nguyên nhân. Khi hồ sơ được duyệt đóng, danh sách này được lưu cùng hồ sơ và không đổi nữa.
+
+**Tìm lại.** Lọc theo máy, loại sự kiện, trạng thái (còn hiệu lực, đã huỷ) và kỳ xem. Nút biểu đồ trên dòng mở Nhập QC đúng xét nghiệm và ngày.
+
+**Ghi nhầm.** Sửa ngay trên dòng, hoặc huỷ kèm lý do. Sự kiện đã huỷ vẫn còn trong sổ nhưng không hiện trên biểu đồ.
+
+**Tài khoản đã giới hạn thẻ** không tự có thẻ này. Quản trị viên tích thêm **Sổ sự kiện máy** ở trang Người dùng.
+
+---
+
+## 18. Tình huống thường gặp
 
 | Tình huống | Cách xử lý |
 | --- | --- |

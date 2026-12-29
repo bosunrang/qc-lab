@@ -169,7 +169,7 @@ export function useDossier(id: string) {
     if (previousDay.current !== today) session.getState().invalidate();
     previousDay.current = today;
   }, [session, today]);
-  useStoreInvalidation(['nce_records', 'nce_cuts', 'qc_points', 'qc_lots', 'lot_groups', 'lot_transitions', 'test_levels', 'instruments', 'tests', 'qc_panels', 'qc_panel_tests', 'period_locks', 'app_meta', 'eqa_results', 'eqa_rounds', 'eqa_schedule', 'eqa_programs', 'eqa_test_map', 'eqa_decisions'], undefined, () => session.getState().invalidate());
+  useStoreInvalidation(['instrument_events', 'nce_records', 'nce_cuts', 'qc_points', 'qc_lots', 'lot_groups', 'lot_transitions', 'test_levels', 'instruments', 'tests', 'qc_panels', 'qc_panel_tests', 'period_locks', 'app_meta', 'eqa_results', 'eqa_rounds', 'eqa_schedule', 'eqa_programs', 'eqa_test_map', 'eqa_decisions'], undefined, () => session.getState().invalidate());
   const reload = useCallback(() => session.getState().reload(true), [session]);
   // Khoá ghi khi chưa rõ kết quả, nhưng chỉ khoá đóng hộp thoại lúc thực sự
   // đang chờ lệnh. Sau lỗi kết nối, người dùng còn đường ra để đối chiếu.

@@ -705,6 +705,9 @@ export interface NceDossierView {
   /** Lời nhắc theo mục checklist từ dữ liệu sẵn có (lô QC hết hạn, mới đổi
    * lô…), khoá là mã mục — xem `main/domain/nce/checklist-hints.ts`. */
   checklist_hints: Record<string, string>;
+  /** Sự kiện máy gần sự cố, lấy từ Sổ sự kiện máy. Hồ sơ đã đóng hoặc huỷ trả
+   * danh sách đã lưu lúc đó; hồ sơ đóng trước khi có phần này thì rỗng. */
+  instrument_events: NceInstrumentEvent[];
   /** Mốc thời gian dựng từ dữ liệu đã lưu (`main/domain/nce/timeline.ts`),
    * thay việc gõ lại diễn biến; `occurred_note` chỉ để ghi thêm. */
   timeline: NceTimelineEntryView[];
