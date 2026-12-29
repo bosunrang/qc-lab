@@ -56,7 +56,8 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   và các mức liên quan trước khi lọc điểm gửi về, đồng thời tính thống kê
   tích luỹ từ đầu lô tới ngày kết thúc khoảng biểu đồ.
   Các bảng điểm ghép hàng theo ngày và mã lần chạy của các mức, lô đang xem.
-  Dùng chung thanh phân trang, 10 lần chạy mỗi trang, mặc định mở trang mới nhất.
+  Xếp ngày mới nhất trước, cùng ngày xếp lần chạy sau trước. Dùng chung thanh
+  phân trang, 10 lần chạy mỗi trang, mở ở trang 1.
   Mức chưa nhập hiển thị “—”, điểm đã huỷ hiện “Đã huỷ” trừ khi đã nhập lại
   cùng mức, lô và lần chạy. Chuyển trang không đổi biểu đồ hay thống kê tích luỹ.
 - Lần đầu mở Nhập QC từ menu sau khi đăng nhập, danh mục thu gọn tất cả máy.

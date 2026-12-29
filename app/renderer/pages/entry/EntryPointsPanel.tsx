@@ -118,9 +118,9 @@ function alignPointCards(container: HTMLDivElement) {
 
 function PointTables({ cards, rows, ...props }: PointTableProps & Pick<PointRuns, 'cards' | 'rows'>) {
   const grid = useRef<HTMLDivElement>(null);
-  const [selectedPage, setSelectedPage] = useState<number | null>(null);
+  const [selectedPage, setSelectedPage] = useState(1);
   const pageCount = Math.max(1, Math.ceil(rows.length / RUNS_PER_PAGE));
-  const page = Math.min(selectedPage ?? pageCount, pageCount);
+  const page = Math.min(selectedPage, pageCount);
   const bounds = pageBounds(page, RUNS_PER_PAGE, rows.length);
   const visible = rows.slice(bounds.from - 1, bounds.to);
 
@@ -137,7 +137,7 @@ function PointTables({ cards, rows, ...props }: PointTableProps & Pick<PointRuns
       </div>
       {pageCount > 1 && (
         <Pagination footer page={page} pageCount={pageCount} {...bounds} total={rows.length} unit="lần chạy"
-          label="Phân trang các lần chạy QC" onPageChange={next => setSelectedPage(next === pageCount ? null : next)} />
+          label="Phân trang các lần chạy QC" onPageChange={setSelectedPage} />
       )}
     </>
   );

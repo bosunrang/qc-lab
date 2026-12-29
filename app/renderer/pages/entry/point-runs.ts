@@ -35,7 +35,8 @@ export function groupPointRuns(columns: DisplayColumn[], voidedPoints: VoidedQcP
     return { column, points, count };
   });
 
-  const ordered = [...runs.values()].sort(compareQcPointOrder);
+  // Mới nhất trước, để điểm vừa nhập nằm ở dòng đầu trang 1.
+  const ordered = [...runs.values()].sort((a, b) => compareQcPointOrder(b, a));
   const rows = ordered.map(({ key, date, run_id }, i) => {
     const repeated = ordered[i - 1]?.date === date || ordered[i + 1]?.date === date;
     const suffix = run_id.startsWith(date + '-') ? run_id.slice(date.length + 1) : '';

@@ -78,7 +78,7 @@ test('Điểm trong khoảng xem ghép đúng ngày và lần chạy khi thiếu
     const second = cards.nth(1);
     const panel = page.locator('[data-entry-section="points"]');
     const pager = panel.getByRole('navigation');
-    const latest = '11–13 / 13 lần chạy';
+    const latest = '1–10 / 13 lần chạy';
     const checkAligned = async count => {
       const positions = await cards.evaluateAll(items => items.map(card => Array.from(card.querySelectorAll('tbody tr'), row => {
         const rect = row.getBoundingClientRect();
@@ -93,22 +93,26 @@ test('Điểm trong khoảng xem ghép đúng ngày và lần chạy khi thiếu
     // Khi xếp dọc, cả hai bảng vẫn phải có cùng thứ tự ngày và lần chạy.
     assert.deepEqual(await first.locator('tbody td:first-child').allInnerTexts(), await second.locator('tbody td:first-child').allInnerTexts());
     await resizeAndWaitForLayout(page, 1920, 960);
-    await checkAligned(3);
-    assert.deepEqual(await first.locator('.qc-point-run').allTextContents(), ['Lần 1', 'Lần 2', 'Lần 10']);
-    assert.equal(await first.locator('tbody tr').last().locator('td').nth(1).innerText(), '—');
+    await checkAligned(10);
+    // Ngày mới nhất ở dòng đầu trang 1, cùng ngày thì lần chạy sau đứng trước.
+    assert.ok((await first.locator('tbody td:first-child').first().innerText()).startsWith(dateText));
+    assert.deepEqual(await first.locator('.qc-point-run').allTextContents(), ['Lần 10', 'Lần 2', 'Lần 1']);
+    assert.equal(await first.locator('tbody tr').first().locator('td').nth(1).innerText(), '—');
     assert.equal(await second.locator('tbody tr').nth(1).locator('button').count(), 0);
     assert.equal(await second.locator('tbody tr').nth(1).locator('td').nth(3).innerText(), '—');
     const stats = await first.locator('.qc-cumulative').innerText();
     const chartCounts = await charts.locator('.lj-point-count').allTextContents();
     assert.match(chartCounts[0], /12 điểm/);
-    await pager.getByRole('button', { name: 'Trang trước' }).click();
-    await checkAligned(10);
-    assert.equal(await pager.getByRole('status').innerText(), '1–10 / 13 lần chạy');
+    await pager.getByRole('button', { name: 'Trang sau' }).click();
+    await checkAligned(3);
+    assert.equal(await pager.getByRole('status').innerText(), '11–13 / 13 lần chạy');
+    const oldest = new Date(Date.parse(today) - 10 * 86400000).toISOString().slice(0, 10);
+    assert.equal(await first.locator('tbody td:first-child').last().innerText(), oldest.split('-').reverse().join('/'));
     assert.equal(await first.locator('.qc-cumulative').innerText(), stats);
     assert.deepEqual(await charts.locator('.lj-point-count').allTextContents(), chartCounts);
-    await pager.getByRole('button', { name: 'Trang sau' }).click();
-    assert.equal(await pager.getByRole('status').innerText(), latest);
     await pager.getByRole('button', { name: 'Trang trước' }).click();
+    assert.equal(await pager.getByRole('status').innerText(), latest);
+    await pager.getByRole('button', { name: 'Trang sau' }).click();
 
     await charts.getByRole('button', { name: '7 ngày', exact: true }).click();
     await first.getByText('8 điểm trong khoảng', { exact: true }).waitFor();
@@ -129,8 +133,8 @@ test('Điểm trong khoảng xem ghép đúng ngày và lần chạy khi thiếu
     await dialog.getByRole('button', { name: 'Huỷ điểm này' }).click();
     await page.locator('.qc-voided-table').getByText(dateText, { exact: true }).waitFor();
     assert.equal(await page.locator('.qc-sheet-title').count(), 1);
-    await checkAligned(3);
-    const firstRun = first.locator('tbody tr').first();
+    await checkAligned(10);
+    const firstRun = first.locator('tbody tr').nth(2);
     assert.equal(await firstRun.locator('td').nth(3).innerText(), 'Đã huỷ');
     assert.equal(await firstRun.locator('button').count(), 0);
     assert.equal(await first.locator('.qc-table-count').innerText(), '11 điểm trong khoảng');
@@ -158,13 +162,13 @@ test('Điểm trong khoảng xem ghép đúng ngày và lần chạy khi thiếu
     await firstRun.getByRole('button').waitFor();
     assert.equal(await first.getByText('Đã huỷ', { exact: true }).count(), 0);
     assert.equal(await page.locator('.qc-voided-table tbody tr').count(), 1);
-    await checkAligned(3);
+    await checkAligned(10);
     const rejected = await page.evaluate(data => window.qcApi.addPoint({ data }), { testId, date: today, runId: today + '-2', level: 2, val: 17.1 });
     assert.ok(rejected.ok, JSON.stringify(rejected.error));
     await first.locator('.qc-run-excluded').waitFor();
-    await checkAligned(3);
+    await checkAligned(10);
     await resizeAndWaitForLayout(page, 1560, 820);
-    await checkAligned(3);
+    await checkAligned(10);
     assert.deepEqual(errors, []);
   } finally {
     await app.close();
