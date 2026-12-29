@@ -9,6 +9,8 @@ import { ymOfDate } from '../domain/period-lock-validation';
 import { cleanId, cleanText, uid } from '../domain/text-utils';
 import type { InstrumentEventRow } from '../../shared/qc-api';
 import { nowIso, type IpcResult } from './shared';
+import { checkInventoryLot } from './reagent-lot-access';
+import { latestLotComparison } from './reagent-handlers';
 import { checkEditVersion, writeCommand } from './write-command';
 
 const NOT_FOUND = { ok: false, error: { code: 'not-found', message: 'Không tìm thấy sự kiện.' } } as const;
@@ -43,6 +45,40 @@ export function createInstrumentEventHandlers(db: Db) {
     const checked = validateInstrumentEvent(payload.data, isoLocalDate());
     if (!checked.ok) return checked;
     const data = checked.data;
+    const raw = objectInput(payload.data);
+    const lotId = raw.inventoryLotId ?? existing?.inventory_lot_id ?? '';
+    const comparisonId = raw.comparisonId ?? existing?.comparison_id ?? '';
+    const reason = cleanText(raw.exemptionReason ?? existing?.exemption_reason, 500).trim();
+    const invalid = (message: string) => ({ ok: false, error: { code: 'invalid-comparison', message } } as const);
+    if (typeof lotId !== 'string' || typeof comparisonId !== 'string'
+      || (raw.exemptionReason !== undefined && typeof raw.exemptionReason !== 'string') || (!lotId && (comparisonId || reason))) {
+      return invalid('Liên kết lô không hợp lệ.');
+    }
+    // Không gán lại hồ sơ khác cho một lần đổi lô đã ghi. Giữ nguyên căn cứ lịch sử khi sửa ghi chú.
+    if (existing?.inventory_lot_id) {
+      if (lotId !== existing.inventory_lot_id || comparisonId !== existing.comparison_id || reason !== existing.exemption_reason
+        || data.kind !== existing.kind || data.lotNew !== existing.lot_new || data.lotOld !== existing.lot_old) {
+        return invalid('Sự kiện đã liên kết với lô kho. Nếu nhầm lô, hãy huỷ và ghi sự kiện mới.');
+      }
+      if (comparisonId && data.date !== existing.event_date) {
+        const source = db.prepare('SELECT date FROM reagent_tests WHERE id=?').get(comparisonId);
+        if (!source || data.date < source.date) return invalid('Kiểm tra ngày thực hiện so sánh trước khi đổi lô.');
+      }
+    } else if (lotId) {
+      if (data.kind !== 'reagent_lot') return invalid('Chỉ liên kết kho khi đổi lô hoá chất.');
+      const issue = checkInventoryLot(db, w.actor, lotId, data.lotNew, true);
+      if (issue) return invalid(issue);
+      const source = latestLotComparison(db, lotId);
+      if (source) {
+        if (source.id !== comparisonId || source.review?.state !== 'closed' || !source.result?.passScreen
+          || source.lot_old !== data.lotOld || source.lot_new !== data.lotNew || reason) {
+          return invalid('Cần hồ sơ mới nhất đã chốt, đạt sàng lọc và khớp cả hai lô. Hãy kiểm tra lại.');
+        }
+        if (data.date < source.date) return invalid('Ngày đổi lô phải từ ngày thực hiện so sánh.');
+      } else if (comparisonId || w.actor.role !== 'admin' || reason.length < 5) {
+        return invalid('Chưa có hồ sơ so sánh. Quản trị viên có thể ghi rõ lý do nếu SOP không yêu cầu so sánh.');
+      }
+    }
     const instrument = db.prepare('SELECT name FROM instruments WHERE id=?').get(data.instrumentId) as { name: string } | undefined;
     if (!instrument) return { ok: false, error: { code: 'missing-instrument', message: 'Máy xét nghiệm đã chọn không còn tồn tại.' } };
     const testOf = db.prepare("SELECT id, instrument_id, COALESCE(NULLIF(display_name,''),name) AS name FROM tests WHERE id=?");
@@ -58,9 +94,10 @@ export function createInstrumentEventHandlers(db: Db) {
       tests.push({ id: test.id, name: test.name });
     }
     const testsJson = JSON.stringify(tests);
-    const values = [data.instrumentId, data.kind, data.date, data.afterRun, testsJson, data.lotOld, data.lotNew, data.note, data.performedBy];
+    const values = [data.instrumentId, data.kind, data.date, data.afterRun, testsJson, data.lotOld, data.lotNew, data.note, data.performedBy, lotId, comparisonId, reason];
     if (existing && payload.expectedVersion === existing.row_version && JSON.stringify(values) === JSON.stringify([existing.instrument_id, existing.kind,
-      existing.event_date, existing.after_run, JSON.stringify(existing.tests), existing.lot_old, existing.lot_new, existing.note, existing.performed_by])) {
+      existing.event_date, existing.after_run, JSON.stringify(existing.tests), existing.lot_old, existing.lot_new, existing.note, existing.performed_by,
+      existing.inventory_lot_id, existing.comparison_id, existing.exemption_reason])) {
       return w.noChange(existing);
     }
     // Sửa ngày thì cả kỳ cũ lẫn kỳ mới đều phải còn mở.
@@ -71,14 +108,16 @@ export function createInstrumentEventHandlers(db: Db) {
       if (existing) {
         checkEditVersion(String(payload.expectedVersion), String(existing.row_version));
         db.prepare(`UPDATE instrument_events SET instrument_id=?,kind=?,event_date=?,after_run=?,tests_json=?,lot_old=?,lot_new=?,note=?,performed_by=?,
-          updated_at=?,row_version=row_version+1 WHERE id=?`).run(...values, nowIso(), eventId);
+          inventory_lot_id=?,comparison_id=?,exemption_reason=?,updated_at=?,row_version=row_version+1 WHERE id=?`).run(...values, nowIso(), eventId);
       } else {
         const now = nowIso();
         db.prepare(`INSERT INTO instrument_events(id,instrument_id,kind,event_date,after_run,tests_json,lot_old,lot_new,note,performed_by,
-          created_at,created_by_user_id,created_by_name,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          inventory_lot_id,comparison_id,exemption_reason,created_at,created_by_user_id,created_by_name,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
           .run(eventId, ...values, now, w.actor.userId, w.actor.name || w.actor.username, now);
       }
       const after = readInstrumentEvent(db, eventId)!;
+      if (lotId && !existing?.inventory_lot_id) tx.audit('Liên kết sự kiện đổi lô',
+        `Sự kiện ${eventId} · Kho ${lotId} · ${comparisonId ? 'Hồ sơ ' + comparisonId : 'Không yêu cầu so sánh · ' + reason}`, after.instrument_name);
       tx.audit(existing ? 'Sửa sự kiện máy' : 'Ghi sự kiện máy',
         existing ? `Trước: ${existing.instrument_name} · ${eventSummaryText(existing)}. Sau: ${after.instrument_name} · ${eventSummaryText(after)}` : eventSummaryText(after), after.instrument_name);
       tx.changed(['instrument_events']);

@@ -13,7 +13,7 @@ import { eqaRoundNumber } from '../domain/eqa/evaluation';
 import { eqaNceSourceKey, type EqaSourceKeyInput } from '../domain/eqa/source-key';
 
 /** Phiên bản schema hiện tại = `version` của bước cuối trong `MIGRATIONS`. */
-export const SCHEMA_VERSION = 29;
+export const SCHEMA_VERSION = 30;
 
 const LIS_IMPORTS_SQL = `
 CREATE TABLE IF NOT EXISTS lis_imports (
@@ -713,7 +713,8 @@ CREATE TABLE IF NOT EXISTS reagent_tests (
   alpha REAL,
   coverage_confirmed INTEGER NOT NULL DEFAULT 0,
   extra_json TEXT NOT NULL DEFAULT '{}',
-  rows_json TEXT NOT NULL DEFAULT '[]'
+  rows_json TEXT NOT NULL DEFAULT '[]',
+  inventory_lot_id TEXT NOT NULL DEFAULT ''
 );
 
 -- Biên bản xem xét dữ liệu QC theo tháng (GV4 mục 2, ISO 15189:2022 7.3.7.2).
@@ -754,7 +755,10 @@ CREATE TABLE IF NOT EXISTS instrument_events (
   voided INTEGER NOT NULL DEFAULT 0,
   void_reason TEXT NOT NULL DEFAULT '',
   voided_at TEXT NOT NULL DEFAULT '',
-  voided_by_name TEXT NOT NULL DEFAULT ''
+  voided_by_name TEXT NOT NULL DEFAULT '',
+  inventory_lot_id TEXT NOT NULL DEFAULT '',
+  comparison_id TEXT NOT NULL DEFAULT '',
+  exemption_reason TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_instrument_events_machine ON instrument_events(instrument_id, event_date);
 
@@ -1188,6 +1192,17 @@ const MIGRATIONS: Migration[] = [
     version: 29,
     name: 'Sổ sự kiện máy',
     up() { /* Bảng instrument_events được tạo trong SCHEMA_SQL. */ },
+  },
+  {
+    version: 30,
+    name: 'Liên kết lô kho với hồ sơ so sánh và sự kiện đổi lô',
+    up(db) {
+      // Số lô có thể trùng giữa nhiều mặt hàng. Không tự ghép các hồ sơ cũ theo tên hay số lô.
+      addColumnIfMissing(db, 'reagent_tests', 'inventory_lot_id', "TEXT NOT NULL DEFAULT ''");
+      for (const field of ['inventory_lot_id', 'comparison_id', 'exemption_reason']) {
+        addColumnIfMissing(db, 'instrument_events', field, "TEXT NOT NULL DEFAULT ''");
+      }
+    },
   },
 ];
 

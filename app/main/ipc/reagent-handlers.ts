@@ -10,8 +10,10 @@ import { calculateReagentComparison, reagentFiniteCell, RC_MIN_PAIRS, type Reage
 import { nowIso, type IpcResult } from './shared';
 import { sha256Hex } from '../domain/sha256';
 import { checkEditVersion, writeCommand, type WriteSteps } from './write-command';
+import { checkInventoryLot } from './reagent-lot-access';
 
 export interface ReagentComparisonRow {
+  inventory_lot_id: string;
   id: string; reagent: string; lot_old: string; lot_new: string; date: string; operator: string;
   sample_type: string; unit: string; bias_target: number | null; alpha: number | null;
   coverage_confirmed: 0 | 1; extra_json: string; rows_json: string;
@@ -44,7 +46,7 @@ const locked = { ok: false, error: { code: 'locked', message: 'Hồ sơ đã ch�
 
 function comparisonVersion(row: ReagentComparisonRow) {
   return sha256Hex(JSON.stringify([row.id, row.reagent, row.lot_old, row.lot_new, row.date, row.operator,
-    row.sample_type, row.unit, row.bias_target, row.alpha, row.coverage_confirmed, row.rows_json, row.extra_json]));
+    row.sample_type, row.unit, row.bias_target, row.alpha, row.coverage_confirmed, row.rows_json, row.extra_json, row.inventory_lot_id]));
 }
 
 function toView(row: ReagentComparisonRow): ReagentComparisonView {
@@ -61,6 +63,13 @@ function toView(row: ReagentComparisonRow): ReagentComparisonView {
   return { ...row, review: reviewOf(row), coverage_confirmed: confirmed ? 1 : 0, edit_version: comparisonVersion(row), rows, result };
 }
 
+/** Cùng thứ tự với danh sách hồ sơ. Bỏ qua bản huỷ, không quay lại dùng kết quả cũ khi đang đánh giá lại. */
+export function latestLotComparison(db: Db, lotId: string) {
+  const rows = db.prepare('SELECT * FROM reagent_tests WHERE inventory_lot_id=? ORDER BY rowid DESC').all(lotId) as unknown as ReagentComparisonRow[];
+  const current = rows.find(row => reviewOf(row)?.state !== 'cancelled');
+  return current && toView(current);
+}
+
 export function createReagentHandlers(db: Db) {
   /** Chỉ đọc. Dòng so sánh trống cho CSDL mới do `seedInitialRows()` tạo. */
   function listComparisons(): ReagentComparisonView[] {
@@ -74,11 +83,15 @@ export function createReagentHandlers(db: Db) {
     const validated = validateReagentMetadata({ ...data, reagent: data.reagent ?? data.name ?? DEFAULT_REAGENT_NAME, coverageConfirmed: false });
     if (!validated.ok) return validated;
     const { reagent: name, unit, lotOld, lotNew, date, operator, sampleType, biasTarget, alpha } = validated.data;
+    const lotId = data.inventoryLotId ?? '';
+    if (typeof lotId !== 'string') return { ok: false, error: { code: 'invalid-lot', message: 'Mã lô không hợp lệ.' } };
+    const issue = lotId && checkInventoryLot(db, w.actor, lotId, lotNew);
+    if (issue) return { ok: false, error: { code: 'invalid-lot', message: issue } };
     w.commit((tx) => {
-      db.prepare(`INSERT INTO reagent_tests(id,reagent,lot_old,lot_new,date,operator,sample_type,unit,bias_target,alpha,coverage_confirmed,rows_json)
-        VALUES (?,?,?,?,?,?,?,?,?,?,0,?)`)
-        .run(id, name, lotOld, lotNew, date, operator, sampleType, unit, biasTarget, alpha, JSON.stringify(prepareReagentRows(null)));
-      tx.audit('Tạo phép so sánh hoá chất', `Tạo "${name}"`, name);
+      db.prepare(`INSERT INTO reagent_tests(id,reagent,lot_old,lot_new,date,operator,sample_type,unit,bias_target,alpha,coverage_confirmed,rows_json,inventory_lot_id)
+        VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?)`)
+        .run(id, name, lotOld, lotNew, date, operator, sampleType, unit, biasTarget, alpha, JSON.stringify(prepareReagentRows(null)), lotId);
+      tx.audit('Tạo phép so sánh hoá chất', `Tạo "${name}"` + (lotId ? ` · Lô ${lotNew} · Kho ${lotId} · Hồ sơ ${id}` : ''), name);
       tx.changed(['reagent_tests']);
     });
     return { ok: true, data: toView(db.prepare('SELECT * FROM reagent_tests WHERE id=?').get(id) as unknown as ReagentComparisonRow) };
@@ -103,6 +116,16 @@ export function createReagentHandlers(db: Db) {
     });
     if (!validation.ok) return validation;
     const meta = validation.data;
+    const lotId = objectInput(payload.data).inventoryLotId ?? existing.inventory_lot_id;
+    if (typeof lotId !== 'string' || (existing.inventory_lot_id && (lotId !== existing.inventory_lot_id || meta.lotNew !== existing.lot_new))) {
+      return { ok: false, error: { code: 'invalid-lot', message: 'Không thể đổi lô kho của hồ sơ đã liên kết. Hãy lập hồ sơ mới.' } };
+    }
+    const linking = lotId !== existing.inventory_lot_id;
+    if (linking && existing.lot_new && existing.lot_new !== meta.lotNew) {
+      return { ok: false, error: { code: 'invalid-lot', message: 'Lô kho phải khớp số lô mới đã nhập. Hãy lập hồ sơ riêng cho lô khác.' } };
+    }
+    const stockIssue = linking && checkInventoryLot(db, w.actor, lotId, meta.lotNew);
+    if (stockIssue) return { ok: false, error: { code: 'invalid-lot', message: stockIssue } };
     const scopeChanged = meta.reagent !== existing.reagent || meta.lotOld !== existing.lot_old || meta.lotNew !== existing.lot_new
       || meta.sampleType !== existing.sample_type || meta.unit !== existing.unit;
     const issue = reagentLotIssue(meta.lotOld, meta.lotNew);
@@ -110,16 +133,17 @@ export function createReagentHandlers(db: Db) {
       checkEditVersion(payload.expectedVersion, comparisonVersion(existing));
       return { ok: false, error: { code: 'invalid-comparison-lots', message: issue } };
     }
-    if (scopeChanged || issue) meta.coverageConfirmed = false;
-    const unchanged = meta.reagent === existing.reagent && meta.lotOld === existing.lot_old && meta.lotNew === existing.lot_new
+    if (linking || scopeChanged || issue) meta.coverageConfirmed = false;
+    const unchanged = !linking && meta.reagent === existing.reagent && meta.lotOld === existing.lot_old && meta.lotNew === existing.lot_new
       && meta.date === existing.date && meta.operator === existing.operator && meta.sampleType === existing.sample_type
       && meta.unit === existing.unit && meta.biasTarget === (existing.bias_target ?? 6) && meta.alpha === (existing.alpha ?? 0.05)
       && meta.coverageConfirmed === !!existing.coverage_confirmed;
     if (unchanged && payload.expectedVersion === comparisonVersion(existing)) return w.noChange(toView(existing));
     w.commit((tx) => {
       checkComparison(id, payload.expectedVersion);
-      db.prepare(`UPDATE reagent_tests SET reagent=?,lot_old=?,lot_new=?,date=?,operator=?,sample_type=?,unit=?,bias_target=?,alpha=?,coverage_confirmed=? WHERE id=?`)
-        .run(meta.reagent, meta.lotOld, meta.lotNew, meta.date, meta.operator, meta.sampleType, meta.unit, meta.biasTarget, meta.alpha, meta.coverageConfirmed ? 1 : 0, id);
+      db.prepare(`UPDATE reagent_tests SET reagent=?,lot_old=?,lot_new=?,date=?,operator=?,sample_type=?,unit=?,bias_target=?,alpha=?,coverage_confirmed=?,inventory_lot_id=? WHERE id=?`)
+        .run(meta.reagent, meta.lotOld, meta.lotNew, meta.date, meta.operator, meta.sampleType, meta.unit, meta.biasTarget, meta.alpha, meta.coverageConfirmed ? 1 : 0, lotId, id);
+      if (linking) tx.audit('Liên kết lô kho', `Lô ${meta.lotNew} · Kho ${lotId} · Hồ sơ ${id}`, meta.reagent);
       tx.audit('Sửa thông tin so sánh hoá chất', `Cập nhật "${meta.reagent}"${existing.coverage_confirmed !== Number(meta.coverageConfirmed) ? (meta.coverageConfirmed ? ` · Xác nhận độ bao phủ mẫu cho lô ${meta.lotOld || "—"}/${meta.lotNew || "—"} · Phiên bản ${comparisonVersion(existing)}` : " · Bỏ xác nhận độ bao phủ mẫu") : ""}`, meta.reagent);
       tx.changed(['reagent_tests']);
     });

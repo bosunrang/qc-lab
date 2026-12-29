@@ -17,6 +17,15 @@ Trong **Danh mục**, bấm biểu tượng **Chi tiết** ở cuối dòng. Qu�
 
 Mặt hàng đã có phiếu được giữ lại kể cả khi hết tồn. Để ngừng dùng, vào **Chi tiết → Sửa mặt hàng → Thiết lập nâng cao**, bỏ chọn **Đang dùng** rồi lưu. Vẫn có thể đổi tên và tìm theo tên cũ. Đơn vị, độ chính xác và quy tắc theo dõi lô, hạn được giữ cố định.
 
+## Theo dõi lô hoá chất mới
+
+1. Trong **Tồn kho**, xem trạng thái so sánh dưới tên mặt hàng. Dòng này hiện khi có quyền xem **So sánh hoá chất** và nhóm hàng chứa “Hoá chất”, “Thuốc thử”, “Reagent” hoặc lô đã liên kết. Trạng thái phản ánh hồ sơ tạo gần nhất chưa huỷ, kể cả khi đang xem tồn của một kỳ cũ.
+2. Bấm **Chưa so sánh** để lập hồ sơ hoặc bấm trạng thái để mở hồ sơ hiện có. Nếu nhóm hàng có tên khác, mở **Thẻ kho**, chọn lô cụ thể rồi bấm **Lập so sánh**.
+3. Khi xuất để so sánh, đánh dấu **Xuất để đánh giá lô** nếu có. Phiếu trừ tồn như bình thường và ghi mục đích vào ghi chú. Cảnh báo trên phiếu không chặn xuất kho. Phiếu xuất không tự ghi nhận việc đổi lô trên máy.
+4. Khi hồ sơ đã chốt và đạt sàng lọc, mở hồ sơ và bấm **Ghi đổi lô**. Kiểm tra máy, ngày, thời điểm và phạm vi xét nghiệm rồi lưu. Từ dòng sự kiện, bấm **Xem hồ sơ so sánh** để tra cứu.
+
+Nếu SOP không yêu cầu so sánh và chưa có hồ sơ còn hiệu lực, quản trị viên chọn lô từ kho trong **Sổ sự kiện máy → Ghi sự kiện → Đổi lô hoá chất** và ghi rõ căn cứ. Việc miễn so sánh chỉ áp dụng cho sự kiện đó.
+
 ## Nhập và xuất danh mục Excel
 
 Để xuất tất cả mặt hàng sau lọc, kể cả các trang sau, chọn **Danh mục → ⋯ → Xuất Excel**.

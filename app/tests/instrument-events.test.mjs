@@ -15,6 +15,7 @@ const { createReportHandlers } = require('../../app-dist/main/ipc/report-handler
 const { createNceHandlers } = require('../../app-dist/main/ipc/nce-handlers.js');
 const { runOrdinalInDay } = require('../../app-dist/main/db/instrument-events.js');
 const { createInstrumentEventHandlers } = require('../../app-dist/main/ipc/instrument-event-handlers.js');
+const { createReagentHandlers } = require('../../app-dist/main/ipc/reagent-handlers.js');
 const { addChangeListener } = require('../../app-dist/main/ipc/shared.js');
 
 const admin = { userId: 'u-admin', username: 'admin', name: 'Quản trị', role: 'admin', clientId: 't' };
@@ -86,6 +87,64 @@ function fixture() {
   const lastAudit = () => db.prepare('SELECT type, detail, target FROM activity ORDER BY rowid DESC LIMIT 1').get();
   return { db, config, machine, other, glucose, urea, save, lastAudit, ...handlers };
 }
+
+function linkedLot(t) {
+  const f = fixture();
+  t.after(() => f.db.close());
+  for (const id of ['A','B']) {
+    f.db.prepare(`INSERT INTO inventory_items(id,code,name,source_code,category,unit,track_lot,track_expiry,decimals,active)
+      VALUES (?,?,?,'','Hoá chất','Hộp',1,0,0,1)`).run(id,id,'Hàng ' + id);
+    f.db.prepare("INSERT INTO inventory_lots(id,item_id,lot,expiry) VALUES (?,?,'L2','')").run('lot-' + id,id);
+  }
+  const reagent = createReagentHandlers(f.db);
+  const data = { inventoryLotId:'lot-A', reagent:'Glucose', lotOld:'L1', lotNew:'L2', date:'2026-09-01', unit:'mmol/L', operator:'KTV' };
+  const make = (over = {}) => reagent.createComparison({data:{...data,...over}}, tech);
+  function close(row, delta) {
+    const version = () => ({id:row.id, expectedVersion:row.edit_version});
+    row = must(reagent.saveRows({...version(),rows:Array.from({length:20}, (_,i) => [String(i+10),String(i+10+delta)])}, tech));
+    row = must(reagent.saveMetadata({...version(),data:{coverageConfirmed:true}}, tech));
+    return must(reagent.closeComparison(version(), tech));
+  }
+  const change = { ...DRAFT, instrumentId:f.machine.id, kind:'reagent_lot', lotOld:'L1', lotNew:'L2', inventoryLotId:'lot-A' };
+  return { ...f, reagent, make, close, change };
+}
+
+test('Đổi lô đối chiếu đúng mã kho, cặp lô và hồ sơ đã chốt dù trùng số lô', t => {
+  const f = linkedLot(t);
+  assert.equal(f.make({lotNew:'L3'}).ok, false);
+  const draft = must(f.make());
+  const change = {...f.change, comparisonId:draft.id};
+  assert.equal(f.save(change).ok, false);
+  assert.equal(f.reagent.saveMetadata({id:draft.id, expectedVersion:draft.edit_version, data:{inventoryLotId:'lot-B'}}, tech).ok, false);
+  f.close(draft, 0.1);
+  for (const over of [{lotOld:'khác'}, {date:'2026-08-30'}, {inventoryLotId:'lot-B'}, {comparisonId:''}]) {
+    assert.equal(f.save({...change,...over}).ok, false);
+  }
+  const event = must(f.save(change));
+  const later = must(f.make());
+  assert.equal(f.save(change).ok, false, 'hồ sơ mới đã thay thế lựa chọn trên máy trạm');
+  const edit = {id:event.id,expectedVersion:event.row_version};
+  assert.equal(f.save({...change, lotNew:'sai'},edit).ok, false);
+  assert.equal(must(f.save({...change,note:'Ghi chú'},edit)).comparison_id, draft.id);
+  must(f.reagent.removeComparison({id:later.id,expectedVersion:later.edit_version,reason:'Tạo nhầm'},admin));
+  assert.equal(must(f.save(change)).inventory_lot_id,'lot-A');
+  const fail = f.close(must(f.make()), 12);
+  assert.equal(f.save({...change,comparisonId:fail.id}).ok,false);
+  assert.equal(f.saveEvent({data:{...f.change, exemptionReason:'Không cần theo SOP'}},admin).ok,false);
+});
+
+test('Miễn so sánh cần căn cứ, quyền quản trị và truy cập kho. Dòng nhập tay vẫn độc lập', t => {
+  const f = linkedLot(t);
+  const data = {...f.change,exemptionReason:'Theo SOP nội bộ'};
+  assert.equal(f.save(data).ok,false);
+  assert.equal(f.saveEvent({data:f.change},admin).ok,false);
+  const event = must(f.saveEvent({data},admin));
+  assert.equal(event.exemption_reason,data.exemptionReason);
+  f.db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(['events','reagent']), tech.userId);
+  assert.equal(f.make().ok,false);
+  assert.equal(must(f.make({inventoryLotId:''})).inventory_lot_id,'');
+  assert.equal(must(f.save({...f.change,inventoryLotId:''})).comparison_id,'');
+});
 
 test('Ghi, sửa, huỷ sự kiện: có nhật ký, chặn bản cũ và không xoá dòng nào', () => {
   const f = fixture();

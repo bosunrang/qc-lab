@@ -1,4 +1,7 @@
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { canUserAccessPage, canWrite } from '../../lib/permissions';
+import { useAuthStore } from '../../store/auth-store';
 import type { InventoryData, InventoryItem, InventoryVoucher } from '../../../shared/qc-api';
 import { availableStock, countLocks, isStockAdjustment, stockKinds, stockLedger } from '../../../main/domain/inventory';
 import { uid } from '../../../main/domain/text-utils';
@@ -20,6 +23,8 @@ export function StockCard({ data, item, initialLotId, initial, close, detail }: 
   data: InventoryData; item: InventoryItem; initialLotId: string; initial: Period; close: () => void; detail: (id: string, lineId: string) => void;
 }) {
   const [lotId,choose] = useState(initialLotId);
+  const navigate = useNavigate();
+  const canCompare = useAuthStore(s => canUserAccessPage('reagent', s.user) && canWrite(s.user?.role));
   const [period,set] = useState(initial);
   const p = period.mode === 'all' ? { ...period,to:data.today } : period;
   const valid = periodValid(p,data.today);
@@ -70,6 +75,8 @@ export function StockCard({ data, item, initialLotId, initial, close, detail }: 
   return <Modal size="xl" placement="right" className="rcfg-history-detail-modal stock-card" title={title} guardUnsaved={false} onClose={close}>
     <div className="stock-meta">{lotId && lot && <><Status lot={lot} day={p.to} /><span>Hạn dùng {date(lot.expiry)}</span></>}
       <span className="hint">Đơn vị tính</span><b>{item.unit}</b>
+      {canCompare && !!item.active && lotId && lot?.lot &&
+        <button type="button" className="btn ghost sm" onClick={() => navigate('/reagent?lot=' + encodeURIComponent(lotId))}>Lập so sánh</button>}
       {disposed && <span className="hint">Huỷ trong kỳ {qty(sum.disposed)} {item.unit}</span>}
       {adjusted && <span className="hint">Điều chỉnh trong kỳ {qty(sum.adjustment)} {item.unit}</span>}
       <span className="hint">Có thể xuất {qty(lots.reduce((s,l) => s + availableStock(l,p.to),0))} {item.unit}</span></div>

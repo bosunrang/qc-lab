@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { InventoryData, InventoryLineDraft } from '../../../shared/qc-api';
 import { countLocks, expiryDependencies, movementBalances, outgoingLots, selectedLotOnDay, stockAmount, stockKinds, stockLedger, validDay } from '../../../main/domain/inventory';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
+import { isReagentGroup, lotStatus, useReagentLots } from '../../lib/useReagentLots';
 import { formError, type FormError } from '../../lib/field-error';
 import type { indexCatalog } from './catalog';
 import { useInventoryForm } from './useInventoryForm';
@@ -35,6 +36,8 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
   const [expiry,setExpiry] = useState<string | null>(null);
   const [quantity,setQuantity] = useState(initial.line?.quantity || '');
   const [note,setNote] = useState(initial.note || '');
+  const [evaluationLot, setEvaluationLot] = useState('');
+  const comparisons = useReagentLots(kind === 'out' ? 'stock' : null);
   const { form, report, stale, review, requestId, revision } = useInventoryForm(data.revision);
   const lotInput = useRef<HTMLInputElement>(null);
   const qtyInput = useRef<HTMLInputElement>(null);
@@ -57,6 +60,12 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
   // null là chưa chọn lô. Chuỗi rỗng là lô thực của mặt hàng không quản lý theo lô.
   const code = item?.track_lot ? (lot?.trim() ?? (outgoing ? available[0]?.lot : '')) || '' : '';
   const existing = data.lots.find(l => l.item_id === itemId && l.lot === code);
+  const comparison = existing && comparisons.data?.byLot.get(existing.id);
+  const exempt = existing && comparisons.data?.exemptions.has(existing.id);
+  const showComparison = kind === 'out' && comparisons.enabled && existing && code && item
+    && (comparison || exempt || isReagentGroup(item.category));
+  const evaluation = existing?.id === evaluationLot;
+  const savedNote = evaluation && kind === 'out' ? '[Xuất đánh giá] ' + note : note;
   const lock = existing && locks.get(existing.id);
   const originalBalance = edit && !outgoing ? balances?.get(edit.lotId) : undefined;
   const balance = existing && balances?.get(existing.id);
@@ -92,7 +101,7 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
         (available.length > 1 ? '. Hãy giảm số lượng hoặc chọn lô khác.' : '.'), 'quantity');
   }
   function choose(id: string) {
-    setItemId(id); setLot(null); setExpiry(null); setQuantity(''); form.clear();
+    setItemId(id); setLot(null); setExpiry(null); setQuantity(''); setEvaluationLot(''); form.clear();
     if (!id) return;
     const enterLot = !outgoing && data.items.find(i => i.id === id)?.track_lot;
     requestAnimationFrame(() => (enterLot ? lotInput : qtyInput).current?.focus());
@@ -102,6 +111,7 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
     if (!item) return form.set(formError('Hãy chọn mặt hàng từ danh sách.', 'stock-move-item'));
     if (!valid) return form.set(formError('Chọn ngày giao dịch hợp lệ, không sau hôm nay.', 'day'));
     if (problem) return form.set(problem);
+    if (savedNote.length > 1000) return form.set(formError('Rút gọn ghi chú để lưu được mục đích xuất.', 'note'));
     if (item.track_lot && !code) return form.set(formError('Hãy nhập số lô.', 'lot'));
     if (item.track_expiry && !due) return form.set(formError('Hãy chọn hạn dùng của lô.', 'expiry'));
     if (!amount) return form.set(formError('Hãy nhập số lượng.', 'quantity'));
@@ -137,7 +147,7 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
       const result = edit ? await window.qcApi.saveInventoryAdmin({requestId,revision,
         draft:{kind:'editMovement',voucherId:edit.voucherId,lineId:edit.lineId,day,note,line},
       }) : await (disposal ? window.qcApi.saveInventoryAdmin : window.qcApi.saveInventory)({requestId,revision,expectedToday,
-        draft:{kind,day,number:'',recipient:'',note,lines:[line]},
+        draft:{kind,day,number:'',recipient:'',note:savedNote,lines:[line]},
       });
       if (!result.ok) return report(result.error);
       if (edit) return saved(result.data,day,false,'Đã sửa giao dịch trên phiếu ' + edit.number + '.',expectedToday);
@@ -196,6 +206,12 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
           }} />
       </div>
       <label className="field">Số lượng tồn<input disabled value={showStock ? qty(onHand) : '—'} /></label>
+      {showComparison && <div className="stock-wide">
+        <div className="hint" role="status">{comparisons.error || (comparisons.data
+          ? lotStatus(comparison, exempt) + (comparison?.review?.state === 'closed' && comparison.result?.passScreen
+            ? ' · ' + comparison.reagent : ' · Kiểm tra căn cứ trước khi dùng thường quy.') : 'Đang kiểm tra hồ sơ…')}</div>
+        {!edit && <label><input type="checkbox" checked={evaluation} onChange={e => setEvaluationLot(e.target.checked ? existing.id : '')} /> Xuất để đánh giá lô</label>}
+      </div>}
       <label className="field stock-wide">{disposal ? 'Lý do huỷ' : 'Ghi chú'}<input name="note" value={note} disabled={edit?.multiple} maxLength={1000} placeholder={disposal ? 'Bắt buộc' : 'Không bắt buộc'} onKeyDown={continueOnEnter} onChange={e => setNote(e.target.value)} /></label>
     </div>
     {!!dependencies.length && edit && <div className="hint">Hạn dùng đã khoá. Cần đối chiếu {dependencies.join(', ')}.</div>}

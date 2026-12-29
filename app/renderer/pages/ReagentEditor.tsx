@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { normalizeTeaKey, teaReferenceRows } from '../lib/tea-reference-rows';
 import { useStoreInvalidation } from '../lib/useStoreInvalidation';
-import { SearchSelect } from '../components/SearchSelect';
+import { SearchSelect, SuggestionField } from '../components/SearchSelect';
+import { useReagentLots } from '../lib/useReagentLots';
+import { useReagentStore } from '../store/reagent-store';
 import { filterSearchOptions, normalizeSearchText } from '../lib/search-options';
 import { reagentLotIssue } from '../../main/domain/reagent-validation';
 import type { ReagentComparisonView, ReagentDetails } from '../../shared/qc-api';
@@ -32,7 +34,8 @@ function useOperatorNames() {
 
 export type ReagentEditorMode = 'new' | 'edit' | 'copy';
 
-export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove }: {
+export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, initialLot }: {
+  initialLot?: string;
   mode: ReagentEditorMode;
   source?: ReagentComparisonView;
   today: string;
@@ -41,6 +44,11 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove }
   onRemove?: () => Promise<void>;
 }) {
   const editing = mode === 'edit';
+  const stock = useReagentLots('comparison');
+  const lockedLot = editing && !!source?.inventory_lot_id;
+  const [lotId, setLotId] = useState((editing && source?.inventory_lot_id) || initialLot || '');
+  const lots = stock.data?.lots ?? [];
+  const stockLot = lots.find(item => item.value === lotId);
   const user = useAuthStore(s => s.user);
   const [draft, setDraft] = useState(() => ({
     reagent: source?.reagent ?? '', unit: source?.unit ?? '',
@@ -50,6 +58,8 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove }
     biasTarget: String(source?.bias_target ?? 6), alpha: String(source?.alpha ?? 0.05),
   }));
   const operators = useOperatorNames();
+  const previous = useReagentStore(s => s.comparisons.find(row => row.review?.state === 'closed'
+    && row.reagent === draft.reagent && row.unit === draft.unit && row.bias_target != null));
   const catalog = useCatalog(['teaRefs']);
   const refs = useManageStore(s => s.teaRefs);
   const options = useMemo(() => {
@@ -100,8 +110,10 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove }
       if (remove) return await onRemove?.();
       if (!selected) return setError('Chọn hoá chất trong bảng TEa tham chiếu.');
       if (invalidDate) return setError('Kiểm tra lại ngày thực hiện.');
-      if (draft.lotOld.trim() && draft.lotNew.trim()) {
-        const issue = reagentLotIssue(draft.lotOld, draft.lotNew);
+      if (lotId && !stockLot && !lockedLot) return setError('Chọn lại lô mới trong kho.');
+      const lotNew = stockLot?.code ?? draft.lotNew;
+      if (draft.lotOld.trim() && lotNew.trim()) {
+        const issue = reagentLotIssue(draft.lotOld, lotNew);
         if (issue) return setError(issue);
       }
       const biasTarget = Number(draft.biasTarget), alpha = Number(draft.alpha);
@@ -109,7 +121,7 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove }
         if (criteria.current) criteria.current.open = true;
         return setError('Bias phải lớn hơn 0 và α phải nằm giữa 0 và 0,5.');
       }
-      await onSave({ ...draft, biasTarget, alpha });
+      await onSave({ ...draft, lotNew, inventoryLotId: lotId, biasTarget, alpha });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Không lưu được hồ sơ.');
     }
@@ -144,10 +156,21 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove }
           {textField('unit', 'rc-unit', 'Đơn vị', 'mmol/L', 40)}
         </div>
         {catalog.error && <div className="field-error" role="alert">Chưa tải được bảng TEa. <button className="btn ghost sm" onClick={catalog.retry}>Thử lại</button></div>}
+        {stock.enabled && (lotId || lots.length || stock.error) ? <div className="field rc-field">
+          <label htmlFor="rc-inventory">Lô mới từ kho</label>
+          <SearchSelect id="rc-inventory" ariaLabel="Lô mới từ kho" placeholder="Tìm mặt hàng, mã hàng, số lô…" subject="lô"
+            options={lots} value={lotId} disabled={busy || lockedLot || !stock.data}
+            clearOnEdit onChange={id => { setLotId(id); change({ lotNew: '' }); }} />
+          {stock.error && <span role="alert">{stock.error} <button type="button" className="btn ghost sm" onClick={stock.retry}>Thử lại</button></span>}
+        </div> : null}
         <div className="rc-form-row rc-editor-lots">
-          {textField('lotOld', 'rc-lot-old', 'Số lô cũ', 'Nhập lô cũ', 80)}
+          {stockLot ? <SuggestionField name="lotOld" label="Số lô cũ" value={draft.lotOld} maxLength={80}
+            choices={lots.filter(l => l.itemId === stockLot.itemId && l.value !== lotId).map(l => l.code)}
+            placeholder="Chọn hoặc nhập lô cũ" onChange={lotOld => change({ lotOld })} />
+            : textField('lotOld', 'rc-lot-old', 'Số lô cũ', 'Nhập lô cũ', 80)}
           <span aria-hidden="true">→</span>
-          {textField('lotNew', 'rc-lot-new', 'Số lô mới', 'Nhập lô mới', 80)}
+          {lotId ? <label className="field rc-field">Số lô mới<input readOnly value={stockLot?.code ?? draft.lotNew} /></label>
+            : textField('lotNew', 'rc-lot-new', 'Số lô mới', 'Nhập lô mới', 80)}
         </div>
         <details>
           <summary><span>Thông tin thực hiện<small>{[vnDate(draft.date, ''), draft.operator, draft.sampleType].filter(Boolean).join(' · ') || 'Chưa nhập'}</small></span></summary>
@@ -170,6 +193,10 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove }
         </details>
         <details ref={criteria}>
           <summary><span>Tiêu chí đánh giá<small>Bias &lt; {draft.biasTarget}% · α = {draft.alpha}</small></span></summary>
+          <div className="hint">Đối chiếu ngưỡng Bias với SOP của xét nghiệm trước khi áp dụng.
+            {previous?.bias_target != null && <button type="button" className="btn ghost sm" disabled={busy}
+              onClick={() => change({ biasTarget: String(previous.bias_target) })}>Dùng ngưỡng {previous.bias_target}% của hồ sơ {vnDate(previous.date)}</button>}
+          </div>
           <div className="rc-form-row">
             <div className="field rc-field"><label htmlFor="rc-bias-target">Bias mong muốn (%)</label>
               <input id="rc-bias-target" disabled={busy} type="number" step="any" value={draft.biasTarget} onChange={e => change({ biasTarget: e.target.value })} />

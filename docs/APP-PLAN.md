@@ -644,7 +644,21 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
 | Báo cáo & Biểu mẫu | Nội kiểm theo ngày, biên bản tháng, khoá kỳ và cấu hình biểu mẫu |
 | Cài đặt & Kết nối | Hồ sơ đơn vị, sao lưu thủ công và tự động, tự khoá phiên, đồng bộ và cấu hình tích hợp |
 
-Sổ sự kiện máy (bảng `instrument_events`, lược đồ 29) theo các quy tắc sau:
+Liên kết lô kho, so sánh và đổi lô (lược đồ 30)
+
+- `reagent_tests.inventory_lot_id` và `instrument_events.inventory_lot_id` trỏ đến
+  mã lô trong kho. Dữ liệu cũ và hồ sơ nhập tay để trống, không suy liên kết
+  từ tên hoặc số lô. Khi liên kết hồ sơ nháp, xác nhận độ bao phủ được đặt lại.
+- Với từng mã lô, lấy hồ sơ tạo gần nhất chưa huỷ theo thứ tự danh sách
+  So sánh hoá chất. Hồ sơ đang nhập hoặc không đạt không được thay bằng
+  một kết quả đạt cũ. Khi ghi đổi lô từ kho, máy chính đối chiếu quyền,
+  mã hồ sơ, cả hai số lô, ngày thực hiện, trạng thái chốt và kết quả sàng lọc.
+- `instrument_events.comparison_id` lưu đúng căn cứ lúc ghi. Khi chưa có
+  hồ sơ còn hiệu lực, quản trị viên có thể ghi lý do không yêu cầu so sánh
+  cho riêng sự kiện trong `exemption_reason`. Giữ nguyên căn cứ khi sửa
+  ghi chú. Huỷ và ghi lại nếu chọn sai lô. Xuất kho không tự tạo sự kiện.
+
+Sổ sự kiện máy (bảng `instrument_events`, từ lược đồ 29) theo các quy tắc sau:
 
 - Thanh Danh sách sự kiện đặt ô tìm kiếm, bộ lọc máy, loại sự kiện, trạng thái
   và thời gian cạnh nút Ghi sự kiện. Tiêu đề cột luôn hiện khi sổ trống hoặc

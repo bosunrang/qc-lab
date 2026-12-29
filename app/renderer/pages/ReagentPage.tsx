@@ -1,13 +1,14 @@
 // Toàn bộ phép tính đến từ `calculateReagentComparison()` ở main — trang
 // này chỉ trình bày, không tự tính lại thống kê nào.
 import { reagentLotIssue } from '../../main/domain/reagent-validation';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { isLanStation } from '../lib/runtime';
 import { RC_MIN_PAIRS, RC_SCREENING_PAIRS } from '../../main/domain/reagent-stats';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useReagentStore } from '../store/reagent-store';
 import { useAuthStore } from '../store/auth-store';
-import { canWrite, isAdmin } from '../lib/permissions';
+import { canUserAccessPage, canWrite, isAdmin } from '../lib/permissions';
 import { PageHeader } from '../components/PageHeader';
 import { InfoIcon } from '../components/BtnIcons';
 import { EmptyState } from '../components/EmptyState';
@@ -37,16 +38,26 @@ import { ReagentPairs } from './ReagentPairs';
 let comparisonsLoadedOnce = false;
 
 export function ReagentPage() {
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const canLink = useAuthStore(s => canUserAccessPage('inventory', s.user));
+  const canRecord = useAuthStore(s => canUserAccessPage('events', s.user)) && canLink;
   const store = useReagentStore(useShallow(({ comparisons, create, finish, saveMetadata, saveRows }) =>
     ({ comparisons, create, finish, saveMetadata, saveRows })));
   const role = useAuthStore((s) => s.user)?.role;
   const canEdit = canWrite(role);
   const admin = isAdmin(role) && !isLanStation();
   const [history, setHistory] = useState(false);
-  const [currentId, setCurrentId] = useState('');
+  const [currentId, setCurrentId] = useState(() => params.get('record') || '');
   const { today } = useBusinessDay();
   // Giữ đúng phiên bản lúc mở hộp sửa, kể cả khi máy khác cập nhật trong lúc nhập.
-  const [editor, setEditor] = useState<{ mode: ReagentEditorMode; source?: ReagentComparisonView } | null>(null);
+  const [editor, setEditor] = useState<{ mode: ReagentEditorMode; source?: ReagentComparisonView; initialLot?: string } | null>(() => {
+    const initialLot = params.get('lot');
+    return initialLot && canLink && canEdit ? { mode: 'new', initialLot } : null;
+  });
+  useEffect(() => {
+    if (params.has('lot') || params.has('record')) setParams({}, { replace: true });
+  }, [params, setParams]);
   const [printing, setPrinting] = useState(false);
   const { drafts, setDraft, failDraft, discardDraft, enqueue, savingIds, pendingSave } = useReagentWrites();
 
@@ -142,6 +153,8 @@ export function ReagentPage() {
   const state = reagentState(current);
   const writable = canEdit && !current.review;
   const comparisonId = current.id;
+  const latestForLot = current.inventory_lot_id && store.comparisons.find(row =>
+    row.inventory_lot_id === current.inventory_lot_id && row.review?.state !== 'cancelled');
   const draft = drafts[comparisonId];
   const rowsDraft = draft?.rows ?? current.rows;
   const result = current.result;
@@ -251,6 +264,10 @@ export function ReagentPage() {
             <div className="panel-head">
               <h2>Thông tin so sánh</h2>
               <div className="rc-header-actions">
+                {canEdit && canRecord && latestForLot && latestForLot.id === current.id &&
+                  current.review?.state === 'closed' && current.result?.passScreen &&
+                  <button className="btn ghost" onClick={() => navigate('/events?lot=' + encodeURIComponent(current.inventory_lot_id)
+                    + '&record=' + encodeURIComponent(current.id))}>Ghi đổi lô</button>}
                 {canEdit && <button className="btn ghost rc-edit-btn" disabled={!!draft || savingIds.has(comparisonId)}
                   onClick={() => setEditor({ mode: writable ? 'edit' : 'copy', source: current })}>
                   <RowActionIcon kind="edit" />{writable ? 'Sửa' : 'Dùng lại'}
@@ -267,7 +284,7 @@ export function ReagentPage() {
               <div className="rc-lots">
                 <div>Lô cũ<strong>{current.lot_old || '—'}</strong></div>
                 <span aria-hidden="true">→</span>
-                <div>Lô mới<strong>{current.lot_new || '—'}</strong></div>
+                <div>{current.inventory_lot_id ? 'Lô mới từ kho' : 'Lô mới'}<strong>{current.lot_new || '—'}</strong></div>
               </div>
               <div className="rc-facts">
                 <span><ReagentToolIcon type="date" />{vnDate(current.date, 'Chưa có ngày')}</span>

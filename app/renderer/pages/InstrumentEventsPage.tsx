@@ -1,5 +1,6 @@
 // Sổ sự kiện máy: hiệu chuẩn, đổi lô hoá chất, bảo trì và sửa chữa của từng máy.
 import { useId, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { DateField } from '../components/DateField';
 import { EmptyState } from '../components/EmptyState';
 import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
@@ -46,6 +47,10 @@ function VoidedStatus({ event }: { event: InstrumentEventRow }) {
 }
 
 export function InstrumentEventsPage() {
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const canCompare = useAuthStore(s => canUserAccessPage('reagent', s.user));
+  const canLink = useAuthStore(s => canUserAccessPage('inventory', s.user)) && canCompare;
   const catalog = useCatalog(['instruments', 'tests']);
   const instruments = useManageStore((s) => s.instruments);
   const tests = useManageStore((s) => s.tests);
@@ -110,6 +115,7 @@ export function InstrumentEventsPage() {
   const loadError = catalog.state === 'error' ? catalog.error : error;
   const retry = () => { catalog.retry(); void reload(); };
   const loaded = catalog.state === 'ready' && ready;
+  const incoming = writable && canLink && loaded && today && params.get('lot');
   return <>
     <PageHeader title="Sổ sự kiện máy" />
     {clockError && <div className="alert rej" role="alert">{clockError} <button type="button" className="btn ghost sm" onClick={refreshDay}>Thử lại</button></div>}
@@ -180,6 +186,9 @@ export function InstrumentEventsPage() {
                     </button></td>
                     <td className="events-content">
                       {lot && <b>{lot}</b>}
+                      {event.comparison_id && canCompare && <div><button className="event-scope-link" type="button"
+                        onClick={() => navigate('/reagent?record=' + encodeURIComponent(event.comparison_id))}>Xem hồ sơ so sánh</button></div>}
+                      {event.exemption_reason && <div className="hint">Không yêu cầu so sánh · {event.exemption_reason}</div>}
                       {event.note && <div>{event.note}</div>}
                       {!lot && !event.note && '—'}
                     </td>
@@ -203,7 +212,12 @@ export function InstrumentEventsPage() {
         </section>
       </div>
     </>}
-    {editing && <InstrumentEventModal event={editing === 'new' ? null : editing} machineId={machine} today={today} onClose={() => setEditing(null)} />}
+    {(editing || incoming) && <InstrumentEventModal event={!editing || editing === 'new' ? null : editing}
+      initialLot={incoming || ''} expectedRecord={params.get('record') ?? ''}
+      machineId={machine} today={today} onClose={() => {
+        setEditing(null);
+        if (incoming) setParams({}, { replace: true });
+      }} />}
     {shownEvent && drawer?.mode === 'scope' &&
       <EventScopeDrawer event={shownEvent} tests={testsFor(shownEvent)} onClose={() => setDrawer(null)} />}
     {shownEvent && drawer?.mode === 'chart' && canChart && !shownEvent.voided &&

@@ -7,6 +7,7 @@ import { compareQcRunKey, qcRunKey } from '../domain/sort-order';
 type StoredEvent = Omit<InstrumentEventRow, 'tests'> & { tests_json: string };
 
 const COLUMNS = `e.id, e.instrument_id, i.name AS instrument_name, e.kind, e.event_date, e.after_run, e.tests_json, e.lot_old, e.lot_new,
+  e.inventory_lot_id, e.comparison_id, e.exemption_reason,
   e.note, e.performed_by, e.created_at, e.created_by_name, e.row_version, e.voided, e.void_reason, e.voided_at, e.voided_by_name`;
 
 function testsOf(json: string): InstrumentEventRow['tests'] {

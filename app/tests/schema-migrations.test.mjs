@@ -35,6 +35,29 @@ test('CSDL cũ (phiên bản 1) thiếu cột: được nâng cấp, chạy lạ
   assert.equal(readSchemaVersion(db), SCHEMA_VERSION);
 });
 
+test('Nâng từ 29 giữ hồ sơ và sự kiện nhập tay, không gán lô kho theo số trùng', t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  db.exec(`
+    ALTER TABLE reagent_tests DROP COLUMN inventory_lot_id;
+    ALTER TABLE instrument_events DROP COLUMN inventory_lot_id;
+    ALTER TABLE instrument_events DROP COLUMN comparison_id;
+    ALTER TABLE instrument_events DROP COLUMN exemption_reason;
+    UPDATE app_meta SET value='29' WHERE key='schemaVersion';
+    INSERT INTO instruments(id,name) VALUES ('m1','Máy thử');
+    INSERT INTO reagent_tests(id,lot_new,extra_json) VALUES ('c1','X12','{"test":1}');
+    INSERT INTO instrument_events(id,instrument_id,kind,event_date,lot_new,note)
+      VALUES ('e1','m1','reagent_lot','2026-09-01','X12','Dữ liệu cũ');
+  `);
+  applySchema(db);
+  applySchema(db);
+  const event = db.prepare("SELECT * FROM instrument_events WHERE id='e1'").get();
+  const row = db.prepare("SELECT * FROM reagent_tests WHERE id='c1'").get();
+  assert.deepEqual([event.note, event.lot_new, event.inventory_lot_id, event.comparison_id, event.exemption_reason],
+    ['Dữ liệu cũ','X12','','','']);
+  assert.deepEqual([row.lot_new, row.extra_json, row.inventory_lot_id], ['X12','{"test":1}','']);
+});
+
 test('CSDL từ phiên bản mới hơn app: từ chối mở', () => {
   const db = openDatabase(':memory:');
   db.prepare("UPDATE app_meta SET value=? WHERE key='schemaVersion'").run(String(SCHEMA_VERSION + 1));

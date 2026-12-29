@@ -449,11 +449,16 @@ Số ngày    = Hạn dùng − Ngày chốt
 
 **Dùng để** so lô hoá chất cũ và mới trên cùng mẫu trước khi đổi lô.
 
+Có thể bắt đầu từ [Tồn kho hoặc Thẻ kho](<Kho vật tư và hoá chất.md#theo-dõi-lô-hoá-chất-mới>). Khi tạo hoặc sửa hồ sơ nháp, chọn **Lô mới từ kho** theo tên hàng, mã hàng hoặc số lô. Kiểm tra đúng mặt hàng vì số lô có thể trùng. Lô cũ có thể chọn từ các lô cùng mặt hàng hoặc nhập tay. Khi đã lưu liên kết, muốn đổi lô mới cần lập hồ sơ khác.
+
+Trong **Tiêu chí đánh giá**, có thể dùng lại ngưỡng Bias của hồ sơ đã chốt gần nhất cùng tên xét nghiệm và đơn vị. Hãy kiểm tra với SOP trước khi áp dụng. Chọn tên trong bảng TEa không tự thay đổi ngưỡng Bias.
+
 1. Bấm **+ Thêm**, nhập hoá chất, đơn vị, số lô cũ, số lô mới, người thực hiện, **Bias mong muốn** (mặc định 6%) và α (mặc định 0,05).
 2. Chạy mỗi mẫu trên cả hai lô, nhập từng cặp. App tự lưu.
 3. Từ 5 cặp app hiện thống kê. Cần **20 cặp** để kết luận sàng lọc.
 4. Đánh dấu xác nhận mẫu đã bao phủ khoảng đo hoặc điểm quyết định lâm sàng theo SOP.
 5. Xem kết luận, xuất **Báo cáo** PDF.
+6. Khi thực tế đổi lô, mở hồ sơ liên kết mới nhất đã chốt và đạt sàng lọc, bấm **Ghi đổi lô**. Chọn máy, ngày, thời điểm và xét nghiệm ảnh hưởng rồi bấm **Ghi sự kiện**. Cần quyền truy cập cả ba thẻ trong nhóm Vận hành.
 
 **Đạt sàng lọc** khi có đủ cả ba: từ 20 cặp, đã xác nhận độ bao phủ và Bias nhỏ hơn ngưỡng.
 

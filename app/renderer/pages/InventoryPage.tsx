@@ -1,4 +1,6 @@
 import { expiryBands } from './inventory/lot-expiry';
+import { useNavigate } from 'react-router-dom';
+import { isReagentGroup, lotStatus, useReagentLots } from '../lib/useReagentLots';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { InventoryData, InventoryItem, InventoryJournalQuery, InventoryVoucher } from '../../shared/qc-api';
 import { catalogNames, JOURNAL_PAGE_SIZE, stockLedger } from '../../main/domain/inventory';
@@ -91,6 +93,8 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
   const admin = user?.role === 'admin' && !isLanStation();
   const write = user?.role === 'technician' || user?.role === 'admin';
   const [tab,select] = useState<Tab>(tabs[0].key);
+  const navigate = useNavigate();
+  const comparisons = useReagentLots(tab === 'stock' ? 'stock' : null);
   const [journalPeriod,setJournalPeriod] = useState(() => currentPeriod('today',today));
   const [stockPeriod,setStockPeriod] = useState(() => currentPeriod('all',today));
   const [page,setPage] = useState(1);
@@ -211,6 +215,19 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
     reload();
   }
   const add = <button className="btn teal" onClick={() => edit(itemDraft())}>+ Thêm mặt hàng</button>;
+  function comparisonLink(id: string, category: string, active: number) {
+    const links = comparisons.data;
+    if (!links) return null;
+    const row = links.byLot.get(id);
+    const exempt = links.exemptions.has(id);
+    if (!row && !exempt && !isReagentGroup(category)) return null;
+    const label = lotStatus(row, exempt);
+    const title = row ? 'Mở hồ sơ mới nhất · ' + row.reagent + ' · ' + date(row.date) : 'Lập hồ sơ so sánh';
+    return <div className="hint">{row || (write && !!active)
+      ? <button type="button" className="stock-link" title={title}
+        onClick={() => navigate(row ? '/reagent?record=' + encodeURIComponent(row.id) : '/reagent?lot=' + encodeURIComponent(id))}>{label}</button>
+      : label}</div>;
+  }
   let headers: string[] = [];
   let catalogItems: InventoryItem[] = [];
   let rows: StockRows | undefined;
@@ -220,7 +237,8 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
     const disposed = filtered.some(l => l.disposed !== 0);
     headers = ['Mặt hàng','Số lô','Hạn dùng','ĐVT','Đầu kỳ','Nhập','Xuất',...(disposed ? ['Huỷ'] : []),...(adjusted ? ['Điều chỉnh'] : []),'Cuối kỳ','Trạng thái','Thẻ kho'];
     rows = tableRows(filtered, l => [
-      <><b>{l.item.name}</b><div className="hint">{l.item.category}{!l.item.active && ' · Ngừng dùng'}</div></>,
+      <><b>{l.item.name}</b><div className="hint">{l.item.category}{!l.item.active && ' · Ngừng dùng'}</div>
+        {l.lot && comparisonLink(l.id, l.item.category, l.item.active)}</>,
       l.lot || '—',date(l.expiry),l.item.unit,qty(l.start),qty(l.incoming),qty(l.outgoing),
       ...(disposed ? [qty(l.disposed)] : []),...(adjusted ? [qty(l.adjustment)] : []),<b>{qty(l.end)}</b>,
       <Status lot={l} day={period.to} />,<RowActionButton kind="detail" label={'Thẻ kho ' + l.item.name + ' ' + l.lot}
@@ -273,6 +291,7 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
         detail={detail} /> : <>
       <div className="rcfg-toolbar">
         <TableTitle>{tab === 'stock' ? 'Tồn theo lô' : 'Danh mục mặt hàng'}</TableTitle>
+        {tab === 'stock' && comparisons.error && <button className="btn ghost sm" title={comparisons.error} onClick={comparisons.retry}>Tải lại so sánh</button>}
         {tab === 'catalog' && <select aria-label="Tình trạng mặt hàng" value={itemFilter}
           onChange={e => setItemFilter(e.target.value as ItemFilter)}>
           {Object.entries(itemFilters).map(([value,label]) => <option key={value} value={value}>{label}</option>)}

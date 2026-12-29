@@ -52,6 +52,7 @@ export interface Instrument {
 
 export type InstrumentEventKind = 'calibration' | 'reagent_lot' | 'maintenance' | 'repair';
 export interface InstrumentEventRow {
+  inventory_lot_id: string; comparison_id: string; exemption_reason: string;
   id: string; instrument_id: string; instrument_name: string;
   kind: InstrumentEventKind;
   event_date: string;
@@ -68,6 +69,7 @@ export interface InstrumentEventRow {
 /** Sự kiện máy trong hồ sơ NCE. Sự kiện sau sự cố là việc khắc phục, không phải nguyên nhân. */
 export interface NceInstrumentEvent extends InstrumentEventRow { after_incident: boolean }
 export interface InstrumentEventDraft {
+  inventoryLotId?: string; comparisonId?: string; exemptionReason?: string;
   instrumentId: string; kind: string; date: string; afterRun: number;
   testIds: string[]; lotOld: string; lotNew: string; note: string; performedBy: string;
 }
@@ -812,6 +814,7 @@ export interface ReagentComparisonResult {
   passScreen: boolean; level: 'ok' | 'mid' | 'no';
 }
 export interface ReagentDetails {
+  inventoryLotId?: string;
   reagent: string; lotOld: string; lotNew: string; unit: string; operator: string;
   sampleType: string; date: string; biasTarget: number; alpha: number;
 }
@@ -819,6 +822,7 @@ export interface ReagentReview {
   state: 'closed' | 'cancelled'; at: string; by: string; user_id: string; reason: string;
 }
 export interface ReagentComparisonView {
+  inventory_lot_id: string;
   review: ReagentReview | null;
   edit_version: string;
   id: string; reagent: string; lot_old: string; lot_new: string; date: string; operator: string;
@@ -1486,7 +1490,7 @@ export interface QcApi {
   listReagentComparisons(): Promise<ReagentComparisonView[]>;
   listReagentOperators(): Promise<string[]>;
   createReagentComparison(input: { data: { name?: string } & Partial<ReagentDetails> }): Promise<IpcResult<ReagentComparisonView>>;
-  saveReagentMetadata(input: { id: string; expectedVersion: string; data: { reagent?: string; lotOld?: string; lotNew?: string; date?: string; operator?: string; sampleType?: string; unit?: string; biasTarget?: number; alpha?: number; coverageConfirmed?: boolean } }): Promise<IpcResult<ReagentComparisonView>>;
+  saveReagentMetadata(input: { id: string; expectedVersion: string; data: Partial<ReagentDetails> & { coverageConfirmed?: boolean } }): Promise<IpcResult<ReagentComparisonView>>;
   saveReagentRows(input: { id: string; expectedVersion: string; rows: [string, string][] }): Promise<IpcResult<ReagentComparisonView>>;
   closeReagentComparison(input: { id: string; expectedVersion: string }): Promise<IpcResult<ReagentComparisonView>>;
   removeReagentComparison(input: { id: string; expectedVersion: string; reason: string }): Promise<IpcResult<ReagentComparisonView>>;

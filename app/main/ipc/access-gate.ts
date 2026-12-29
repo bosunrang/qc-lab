@@ -81,7 +81,7 @@ export function isPublicChannel(channel: string): boolean { return PUBLIC_CHANNE
 
 interface AccessRow { id: string; username: string; name: string; role: string; page_perms_json: string | null; active: number; must_change_password: number }
 
-function pagePermsOf(value: string | null): string[] | null {
+export function pagePermsOf(value: string | null): string[] | null {
   if (!value) return null;
   try { const parsed: unknown = JSON.parse(value); return Array.isArray(parsed) ? parsed.map(String) : null; } catch { return null; }
 }

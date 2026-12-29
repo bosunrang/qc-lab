@@ -5,6 +5,9 @@ import { DateField } from '../../components/DateField';
 import { EmptyState } from '../../components/EmptyState';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
 import { Modal } from '../../components/Modal';
+import { SearchSelect } from '../../components/SearchSelect';
+import { lotStatus, useReagentLots } from '../../lib/useReagentLots';
+import { vnDate } from '../../lib/format';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { formError, formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
@@ -25,13 +28,29 @@ type Scope = 'machine' | 'tests';
 // Hiệu chuẩn và lô hoá chất thuộc từng xét nghiệm; bảo trì, sửa chữa thường chạm cả máy.
 const defaultScope = (kind: InstrumentEventKind): Scope => kind === 'calibration' || kind === 'reagent_lot' ? 'tests' : 'machine';
 
-export function InstrumentEventModal({ event, machineId, today, onClose }: { event: InstrumentEventRow | null; machineId: string; today: string; onClose: () => void }) {
+export function InstrumentEventModal({ event, machineId, today, onClose, initialLot, expectedRecord }: {
+  event: InstrumentEventRow | null; machineId: string; today: string; onClose: () => void;
+  initialLot: string; expectedRecord: string;
+}) {
   const instruments = useManageStore((s) => s.instruments);
   const tests = useManageStore((s) => s.tests);
   const user = useAuthStore((s) => s.user);
   const machines = instruments.filter((item) => item.active === 1 || item.id === event?.instrument_id);
   const [instrumentId, setInstrumentId] = useState(event?.instrument_id ?? (machines.find((item) => item.id === machineId) ?? machines[0])?.id ?? '');
-  const [kind, setKind] = useState<InstrumentEventKind>(event?.kind ?? 'calibration');
+  const [kind, setKind] = useState<InstrumentEventKind>(event?.kind ?? (initialLot ? 'reagent_lot' : 'calibration'));
+  const lockedLot = !!event?.inventory_lot_id;
+  const [lotId, setLotId] = useState(event?.inventory_lot_id || initialLot);
+  const [recordId, setRecordId] = useState(expectedRecord);
+  const stock = useReagentLots(kind === 'reagent_lot' && !lockedLot ? 'event' : null);
+  const lot = stock.data?.lots.find(item => item.value === lotId);
+  const comparison = stock.data?.byLot.get(lotId);
+  const linked = kind === 'reagent_lot' && !!lotId;
+  const changedRecord = (comparison?.id ?? '') !== recordId;
+  const canExempt = !comparison && user?.role === 'admin' && !changedRecord;
+  const linkProblem = !linked || lockedLot ? '' : !lot ? 'Chọn lại lô trong kho.'
+    : changedRecord ? 'Hồ sơ mới nhất đã thay đổi. Hãy mở lại từ So sánh hoá chất.'
+    : canExempt || (comparison?.review?.state === 'closed' && comparison.result?.passScreen) ? ''
+    : 'Cần hồ sơ so sánh đã chốt và đạt sàng lọc.';
   const [date, setDate] = useState(event?.event_date ?? today);
   // `null`: người dùng chưa chọn phạm vi, lấy theo loại sự kiện.
   const [chosenScope, setChosenScope] = useState<Scope | null>(event ? event.tests.length ? 'tests' : 'machine' : null);
@@ -67,6 +86,7 @@ export function InstrumentEventModal({ event, machineId, today, onClose }: { eve
   }
 
   async function submit(form: HTMLFormElement) {
+    if (linkProblem) { setErr(formError(linkProblem, 'lotNew')); return; }
     if (scope === 'tests' && !selected.length) { setErr(formError('Chọn ít nhất một xét nghiệm.', 'testIds')); return; }
     const data = new FormData(form);
     const text = (name: string) => String(data.get(name) ?? '');
@@ -75,6 +95,7 @@ export function InstrumentEventModal({ event, machineId, today, onClose }: { eve
       data: {
         instrumentId, kind, date, afterRun: Number(text('afterRun')), testIds: scope === 'tests' ? selected : [],
         lotOld: text('lotOld'), lotNew: text('lotNew'), note: text('note'), performedBy: text('performedBy'),
+        ...(linked && !lockedLot && { inventoryLotId: lotId, comparisonId: comparison?.id, exemptionReason: text('exemptionReason') }),
       },
     });
     if (!result.ok) { await reportFormError(formErrorFrom(result.error, FIELD_ERRORS), setErr); return; }
@@ -90,7 +111,7 @@ export function InstrumentEventModal({ event, machineId, today, onClose }: { eve
         <FormErrorMessage rootRef={formRef} error={err} id={errorId} />
         <FieldRow>
           <div className="field"><label htmlFor="event-kind">Loại sự kiện<RequiredMark /></label>
-            <select id="event-kind" name="kind" autoFocus value={kind} onChange={(e) => setKind(e.target.value as InstrumentEventKind)}>
+            <select id="event-kind" name="kind" autoFocus disabled={lockedLot} value={kind} onChange={(e) => setKind(e.target.value as InstrumentEventKind)}>
               {INSTRUMENT_EVENT_KINDS.map((item) => <option key={item} value={item}>{INSTRUMENT_EVENT_LABEL[item]}</option>)}
             </select>
           </div>
@@ -109,10 +130,35 @@ export function InstrumentEventModal({ event, machineId, today, onClose }: { eve
             </select>
           </div>
         </FieldRow>
-        {kind === 'reagent_lot' && <FieldRow>
-          <div className="field"><label htmlFor="event-lot-old">Lô hoá chất cũ</label><input id="event-lot-old" name="lotOld" defaultValue={event?.lot_old ?? ''} /></div>
-          <div className="field"><label htmlFor="event-lot-new">Lô hoá chất mới<RequiredMark /></label><input id="event-lot-new" name="lotNew" aria-required="true" defaultValue={event?.kind === kind ? event.lot_new : ''} /></div>
-        </FieldRow>}
+        {kind === 'reagent_lot' && <>
+          {stock.enabled && <div className="field">
+            <label htmlFor="event-stock">Lô mới từ kho</label>
+            <SearchSelect id="event-stock" ariaLabel="Lô mới từ kho" placeholder="Tìm mặt hàng, mã hàng, số lô…" subject="lô"
+              options={stock.data?.lots ?? []} value={lotId} disabled={!stock.data} clearOnEdit onChange={id => {
+                setLotId(id);
+                setRecordId(stock.data?.byLot.get(id)?.id ?? '');
+                setErr(null);
+              }} />
+            {!lotId && <div className="hint">Chỉ nhập tay bên dưới khi ghi sự kiện ngoài kho. Số lô nhập tay không liên kết hồ sơ.</div>}
+            {stock.error && <span role="alert">{stock.error} <button type="button" className="btn ghost sm" onClick={stock.retry}>Thử lại</button></span>}
+            {lot && <div className="hint" role="status">{lotStatus(comparison)}
+              {comparison && ' · ' + comparison.reagent + ' · ' + vnDate(comparison.date, 'Chưa có ngày')}
+            </div>}
+            {stock.data && linkProblem && <div className="field-error">{linkProblem}</div>}
+          </div>}
+          {lot && canExempt && <div className="field">
+            <label htmlFor="event-exemption">Lý do SOP không yêu cầu so sánh<RequiredMark /></label>
+            <input key={lotId} id="event-exemption" name="exemptionReason" minLength={5} maxLength={500} required placeholder="Ghi căn cứ nếu được miễn so sánh" />
+          </div>}
+          <FieldRow>
+            <div className="field"><label htmlFor="event-lot-old">Lô hoá chất cũ</label>
+              <input key={lotId + (comparison?.id ?? '')} id="event-lot-old" name="lotOld" readOnly={lockedLot || !!comparison}
+                defaultValue={comparison?.lot_old ?? event?.lot_old ?? ''} /></div>
+            <div className="field"><label htmlFor="event-lot-new">Lô hoá chất mới<RequiredMark /></label>
+              <input key={lot?.value ?? ''} id="event-lot-new" name="lotNew" aria-required="true" readOnly={linked}
+                defaultValue={lot?.code ?? (event?.kind === kind ? event.lot_new : '')} /></div>
+          </FieldRow>
+        </>}
         {kind === 'calibration' && <div className="field"><label htmlFor="event-calibrator">Lô calibrator</label><input id="event-calibrator" name="lotNew" defaultValue={event?.kind === kind ? event.lot_new : ''} /></div>}
         <div className="field"><label htmlFor="event-note">Nội dung{(kind === 'maintenance' || kind === 'repair') && <RequiredMark />}</label>
           <textarea id="event-note" name="note" rows={2} defaultValue={event?.note ?? ''} /></div>
