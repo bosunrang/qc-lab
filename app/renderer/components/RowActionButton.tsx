@@ -2,6 +2,7 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { TrashIcon } from './BtnIcons';
 
 const ICON_PATHS = {
+  chart: <path d="M3 3v18h18M6 15l4-5 4 3 6-8" />,
   previous: <path d="m15 18-6-6 6-6" />,
   next: <path d="m9 6 6 6-6 6" />,
   pause: <><rect x="3" y="3" width="18" height="18" rx="5" /><path d="M9.5 9v6m5-6v6" /></>,

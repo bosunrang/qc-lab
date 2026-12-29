@@ -13,7 +13,7 @@ import { eqaRoundNumber } from '../domain/eqa/evaluation';
 import { eqaNceSourceKey, type EqaSourceKeyInput } from '../domain/eqa/source-key';
 
 /** Phiên bản schema hiện tại = `version` của bước cuối trong `MIGRATIONS`. */
-export const SCHEMA_VERSION = 28;
+export const SCHEMA_VERSION = 29;
 
 const LIS_IMPORTS_SQL = `
 CREATE TABLE IF NOT EXISTS lis_imports (
@@ -732,6 +732,32 @@ CREATE TABLE IF NOT EXISTS qc_month_reviews (
 );
 CREATE INDEX IF NOT EXISTS idx_qc_month_reviews_ym ON qc_month_reviews(ym);
 
+-- Sổ sự kiện máy. tests_json là [{id,name}] tại lúc ghi, rỗng nghĩa là toàn
+-- máy. after_run: 0 là trước lần chạy QC đầu tiên trong ngày, n là sau lần thứ
+-- n (điểm QC không lưu giờ đo). Sự kiện ghi nhầm được huỷ, không xoá.
+CREATE TABLE IF NOT EXISTS instrument_events (
+  id TEXT PRIMARY KEY,
+  instrument_id TEXT NOT NULL REFERENCES instruments(id),
+  kind TEXT NOT NULL CHECK(kind IN ('calibration','reagent_lot','maintenance','repair')),
+  event_date TEXT NOT NULL,
+  after_run INTEGER NOT NULL DEFAULT 0,
+  tests_json TEXT NOT NULL DEFAULT '[]',
+  lot_old TEXT NOT NULL DEFAULT '',
+  lot_new TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  performed_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT '',
+  created_by_user_id TEXT NOT NULL DEFAULT '',
+  created_by_name TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT '',
+  row_version INTEGER NOT NULL DEFAULT 1,
+  voided INTEGER NOT NULL DEFAULT 0,
+  void_reason TEXT NOT NULL DEFAULT '',
+  voided_at TEXT NOT NULL DEFAULT '',
+  voided_by_name TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_instrument_events_machine ON instrument_events(instrument_id, event_date);
+
 CREATE TABLE IF NOT EXISTS period_locks (
   id TEXT PRIMARY KEY,
   ym TEXT NOT NULL UNIQUE,
@@ -1157,6 +1183,11 @@ const MIGRATIONS: Migration[] = [
       addColumnIfMissing(db, 'qc_points', 'tea_snapshot_json', "TEXT NOT NULL DEFAULT ''");
       addColumnIfMissing(db, 'nce_records', 'instrument_scope_json', "TEXT NOT NULL DEFAULT ''");
     },
+  },
+  {
+    version: 29,
+    name: 'Sổ sự kiện máy',
+    up() { /* Bảng instrument_events được tạo trong SCHEMA_SQL. */ },
   },
 ];
 

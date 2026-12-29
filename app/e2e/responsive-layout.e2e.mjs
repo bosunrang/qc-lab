@@ -8,11 +8,12 @@ const pages = {
   'Nhập QC & Biểu đồ': '.tree-tools',
   'Phân tích Westgard': '.wg-setup-panel',
   'Six Sigma & Sai số': '.sg-setup-fields',
-  'Kho vật tư & hoá chất': '.stock-overview',
-  'So sánh hoá chất': '.rc-info-panel .panel-head',
   'Phân tích ngoại kiểm': '.eqa-scope-controls',
   'Khắc phục sự cố': '.nce-list-tools',
   'Báo cáo & Biểu mẫu': '.report-export-bar',
+  'Sổ sự kiện máy': '.events-toolbar',
+  'Kho vật tư & hoá chất': '.stock-overview',
+  'So sánh hoá chất': '.rc-info-panel .panel-head',
   'Cấu hình chung': '.config-shell-main > *',
   'Người dùng': '.users-toolbar',
   'Nhật ký hoạt động': '.audit-log-head',
@@ -29,7 +30,7 @@ function layoutProblems(main) {
   if (Math.abs(side.bottom - header.getBoundingClientRect().bottom) > 1) problems.push('lệch tiêu đề');
   if (!title.clientWidth || title.scrollWidth > title.clientWidth + 1) problems.push('cắt tiêu đề');
   // Bảng rộng được cuộn bên trong vùng riêng. Không cho tràn sang cả trang hoặc thanh công cụ.
-  const bars = main.querySelectorAll('.panel-head,.config-shell-tabs,.nce-workbar,.nce-list-tools,.users-toolbar,.tree-tools,.eqa-scope-controls,.rc-header-actions,.report-export-bar,.audit-log-head');
+  const bars = main.querySelectorAll('.panel-head,.config-shell-tabs,.nce-workbar,.nce-list-tools,.users-toolbar,.tree-tools,.eqa-scope-controls,.rc-header-actions,.report-export-bar,.audit-log-head,.events-toolbar,.events-filters');
   for (const el of [document.documentElement, main, header, ...bars]) {
     if (!el.clientWidth) continue;
     if (el.scrollWidth > el.clientWidth + 1) problems.push([el.className || el.tagName, el.scrollWidth, el.clientWidth]);
@@ -61,7 +62,7 @@ test('Bố cục mọi trang khi đổi độ phân giải và thu gọn menu', 
   await links.first().waitFor();
   assert.deepEqual((await links.allTextContents()).map(s => s.trim()), Object.keys(pages));
   const failures = [];
-  // Cửa sổ thấp vẫn thấy đủ 13 thẻ.
+  // Cửa sổ thấp vẫn thấy đủ 14 thẻ.
   for (const [width, height] of [[1280, 720], [1280, 800], [1366, 768], [1920, 900]]) {
     await resizeAndWaitForLayout(page, width, height);
     assert.ok(await page.locator('#primary-navigation').evaluate(el => el.scrollHeight <= el.clientHeight), `menu phải cuộn ở ${width}×${height}`);

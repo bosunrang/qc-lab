@@ -23,6 +23,8 @@ export const SUMMARY_PER_TEST_TABLES: ReadonlySet<string> = new Set(['qc_points'
 export const SUMMARY_IGNORED_TABLES: ReadonlySet<string> = new Set([
   'activity', 'users', 'lab', 'tea_refs', 'tea_ref_level_defaults', 'tea_ref_versions', 'qc_month_reviews', 'reagent_tests', 'report_templates',
   'period_locks', 'sigma_data', 'planned_targets', 'lot_transitions',
+  // Sự kiện máy chỉ vẽ vạch, không đổi điểm hay kết luận.
+  'instrument_events',
   // Tóm tắt chỉ đọc mốc cắt `nce_cuts`; nội dung hồ sơ NCE không đổi kết quả Westgard.
   'nce_records', 'nce_runs', 'nce_actions', 'nce_decisions', 'nce_revisions',
   // Ngoại kiểm không đổi kết quả Westgard của nội kiểm.

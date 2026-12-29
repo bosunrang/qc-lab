@@ -8,6 +8,7 @@ import { useAuthStore } from '../store/auth-store';
 import { useSettingsStore } from '../store/settings-store';
 import { clearToasts } from '../state/toast-store';
 import { pageById, userPageIds } from '../lib/permissions';
+import { WORK_GROUPS } from '../lib/navigation';
 import { DatePickerPopup } from './DatePickerPopup';
 import { NavIcon } from './NavIcon';
 import { SoftwareLicenseFooter } from './SoftwareLicenseExpiry';
@@ -17,9 +18,7 @@ import { useQcSelectionState } from '../lib/useQcSelection';
 // Chỉ khai báo nhóm và thứ tự. Nhãn và đường dẫn của từng trang lấy từ PAGE_DEFS.
 const NAV_GROUPS = [
   { label: undefined, ids: ['dash'] },
-  { label: 'Nội kiểm', ids: ['entry', 'westgard', 'sigma'] },
-  { label: 'Kho & hoá chất', ids: ['inventory', 'reagent'] },
-  { label: 'Chất lượng', ids: ['eqa', 'actions', 'report'] },
+  ...WORK_GROUPS,
   { label: 'Hệ thống', ids: ['manage', 'users', 'audit', 'settings'] },
 ].map(({ label, ids }) => ({ label, pages: ids.map(pageById).filter(page => page !== undefined) }));
 

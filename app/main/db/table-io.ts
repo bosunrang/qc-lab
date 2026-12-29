@@ -133,6 +133,7 @@ const PROTECTED_RECORD_TABLES: readonly { table: string; label: string; version?
   { table: 'eqa_rounds', label: 'đợt ngoại kiểm', version: 'row_version' },
   { table: 'eqa_results', label: 'kết quả ngoại kiểm' },
   { table: 'eqa_decisions', label: 'quyết định ngoại kiểm' },
+  { table: 'instrument_events', label: 'sự kiện máy', version: 'row_version' },
   { table: 'method_studies', label: 'hồ sơ xác minh phương pháp', version: 'row_version' },
   { table: 'inventory_items', label: 'mặt hàng', version: 'row_version' },
   { table: 'inventory_aliases', label: 'tên đối chiếu' },

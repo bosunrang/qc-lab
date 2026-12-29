@@ -22,6 +22,7 @@ const { createNceHandlers } = require('../../app-dist/main/ipc/nce-handlers.js')
 const { createEntryHandlers } = require('../../app-dist/main/ipc/entry-handlers.js');
 import { ensureUser, must, validTechnicalAssessment } from './helpers/nce-flow.mjs';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
+const { createInstrumentEventHandlers } = require('../../app-dist/main/ipc/instrument-event-handlers.js');
 const { createReagentHandlers } = require('../../app-dist/main/ipc/reagent-handlers.js');
 const { createReportHandlers } = require('../../app-dist/main/ipc/report-handlers.js');
 const { createSettingsHandlers } = require('../../app-dist/main/ipc/settings-handlers.js');
@@ -151,6 +152,13 @@ test('so sánh hoá chất, khoá kỳ, hồ sơ đơn vị, LIS đều nguyên 
   assertAtomic(db, ['reagent_tests'], 'reagent.create', () => reagent.createComparison({ data: { name: 'Mới' } }, admin));
   assertAtomic(db, ['reagent_tests'], 'reagent.saveRows', () => reagent.saveRows({ id: comparison.id, expectedVersion: comparison.edit_version, rows: [['1', '2']] }, admin));
   assertAtomic(db, ['reagent_tests'], 'reagent.remove', () => reagent.removeComparison({ id: comparison.id, expectedVersion: comparison.edit_version, reason: 'Nhập nhầm' }, admin));
+  const machine = createConfigHandlers(db).saveInstrument({ data: { name: 'Máy sổ sự kiện' } }, admin).data;
+  const events = createInstrumentEventHandlers(db);
+  const event = { instrumentId: machine.id, kind: 'calibration', date: '2026-09-01', performedBy: 'KTV A' };
+  const saved = events.saveEvent({ data: event }, admin).data;
+  assertAtomic(db, ['instrument_events'], 'instrumentEvent.create', () => events.saveEvent({ data: event }, admin));
+  assertAtomic(db, ['instrument_events'], 'instrumentEvent.edit', () => events.saveEvent({ id: saved.id, expectedVersion: 1, data: { ...event, note: 'Sửa' } }, admin));
+  assertAtomic(db, ['instrument_events'], 'instrumentEvent.void', () => events.voidEvent({ id: saved.id, expectedVersion: 1, reason: 'Nhập nhầm' }, admin));
   assertAtomic(db, ['app_meta'], 'reagent.addQuickValue', () => reagent.addQuickListValue({ type: 'operator', value: 'KTV A' }, admin));
 
   assertAtomic(db, ['period_locks'], 'report.lockPeriod', () => confirmLock(report, { ym: '2026-03', note: 'chốt kỳ' }, admin));

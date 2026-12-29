@@ -25,6 +25,7 @@ export const standaloneToolbars = ['.users-toolbar', '.eqa-scope-controls', '.co
 export const panelContentSurfaces = {
   'Tổng quan': ['.dash-device'],
   'Nhập QC & Biểu đồ': ['.tree-tools'],
+  'Sổ sự kiện máy': ['.events-filters'],
   'So sánh hoá chất': ['.rc-info-grid', '.rc-pair-wrap'],
   'Khắc phục sự cố': ['.nce-filters'],
   'Báo cáo & Biểu mẫu': ['.report-export-bar', '.monthly-review-controls', '.report-lock-controls'],

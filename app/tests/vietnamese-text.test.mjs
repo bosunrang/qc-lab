@@ -58,7 +58,7 @@ test('chuỗi hiển thị không còn backup / app / dữ liệu test', () => {
 
 test('tiêu đề trang trùng nhãn menu', () => {
   const PAGE_FILES = {
-    dash: 'DashboardPage', entry: 'EntryPage', westgard: 'WestgardPage', sigma: 'SigmaPage', inventory: 'InventoryPage', reagent: 'ReagentPage',
+    dash: 'DashboardPage', entry: 'EntryPage', westgard: 'WestgardPage', sigma: 'SigmaPage', events: 'InstrumentEventsPage', inventory: 'InventoryPage', reagent: 'ReagentPage',
     eqa: 'EqaPage', actions: 'ActionsPage', report: 'ReportPage', manage: 'ManagePage', users: 'UsersPage',
     audit: 'AuditPage', settings: 'SettingsPage',
   };

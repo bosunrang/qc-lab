@@ -20,6 +20,7 @@ const { createReportHandlers } = require('../../app-dist/main/ipc/report-handler
 const { createSigmaHandlers } = require('../../app-dist/main/ipc/sigma-handlers.js');
 const { createNceHandlers } = require('../../app-dist/main/ipc/nce-handlers.js');
 const { createReagentHandlers } = require('../../app-dist/main/ipc/reagent-handlers.js');
+const { createInstrumentEventHandlers } = require('../../app-dist/main/ipc/instrument-event-handlers.js');
 const { createWestgardHandlers } = require('../../app-dist/main/ipc/westgard-handlers.js');
 const { createSettingsHandlers } = require('../../app-dist/main/ipc/settings-handlers.js');
 const { createAuditHandlers } = require('../../app-dist/main/ipc/audit-handlers.js');
@@ -31,6 +32,7 @@ const report = createReportHandlers(db);
 const sigma = createSigmaHandlers(db);
 const nce = createNceHandlers(db);
 const reagent = createReagentHandlers(db);
+const instrumentEvent = createInstrumentEventHandlers(db);
 const westgard = createWestgardHandlers(db);
 const settings = createSettingsHandlers(db, ':memory:');
 const audit = createAuditHandlers(db);
@@ -66,6 +68,8 @@ assertForbidden(westgard.saveRuleAction(test.id, '1-3s', 'inactive', viewer), 'v
 assertForbidden(nce.createNce({ data: { source: 'other', description: 'Hồ sơ đào tạo thiếu chữ ký', correction: 'Bổ sung hồ sơ đào tạo', holdResults: false, detectedAt: '2026-09-01', ownerUserId: 'u-tech' } }, viewer), 'viewer createNce');
 assertForbidden(reagent.saveMetadata({ id: comparison.id, expectedVersion: comparison.edit_version, data: { reagent: 'Doi ten' } }, viewer), 'viewer saveReagentMetadata');
 assertForbidden(reagent.removeComparison({ id: comparison.id }, viewer), 'viewer removeReagentComparison');
+assertForbidden(instrumentEvent.saveEvent({ data: {} }, viewer), 'viewer saveInstrumentEvent');
+assertForbidden(instrumentEvent.voidEvent({ id: 'x', expectedVersion: 1, reason: 'Ly do du dai' }, viewer), 'viewer voidInstrumentEvent');
 assertForbidden(report.lockPeriod({ data: { ym: '2026-09' } }, viewer), 'viewer lockPeriod');
 assertForbidden(report.unlockPeriod({ data: { ym: '2026-09', note: 'Ly do du dai' } }, viewer), 'viewer unlockPeriod');
 assertForbidden(config.saveInstrument({ data: { name: 'May cua viewer' } }, viewer), 'viewer saveInstrument');

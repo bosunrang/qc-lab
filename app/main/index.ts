@@ -20,6 +20,7 @@ import { createNceHandlers } from './ipc/nce-handlers';
 import { createInventoryHandlers } from './ipc/inventory-handlers';
 import { snapshotBeforeUpgrade, writeSafetySnapshot } from './db/sqlite-backup';
 import { createReagentHandlers } from './ipc/reagent-handlers';
+import { createInstrumentEventHandlers } from './ipc/instrument-event-handlers';
 import { createEqaHandlers } from './ipc/eqa-handlers';
 import { createAuthHandlers, type PublicUser } from './ipc/auth-handlers';
 import { createAuditHandlers } from './ipc/audit-handlers';
@@ -243,6 +244,7 @@ async function createWindow(): Promise<void> {
   const nce = createNceHandlers(db);
   const inventory = createInventoryHandlers(db, () => writeSafetySnapshot(db, userDataDir, 'pre-inventory-import'));
   const reagent = createReagentHandlers(db);
+  const instrumentEvent = createInstrumentEventHandlers(db);
   const eqa = createEqaHandlers(db);
   const auth = createAuthHandlers(db);
   const audit = createAuditHandlers(db);
@@ -407,7 +409,7 @@ async function createWindow(): Promise<void> {
     electronVersion: process.versions.electron,
   });
   const operationTables = [
-    createBusinessOperations({ auth, config, audit, entry, westgard, sigma, nce, inventory, reagent, eqa, settings, report, lis }),
+    createBusinessOperations({ auth, config, audit, entry, westgard, sigma, nce, inventory, reagent, instrumentEvent, eqa, settings, report, lis }),
     desktopOperations,
     softwareOperations,
   ];

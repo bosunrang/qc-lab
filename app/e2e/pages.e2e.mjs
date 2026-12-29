@@ -34,14 +34,14 @@ test('mọi trang ở thanh điều hướng mở được không lỗi', { time
 
     const nav = page.getByRole('navigation', { name: 'Điều hướng chính' });
     const labels = await nav.getByRole('link').allInnerTexts();
-    assert.equal(labels.length, 13, `quản trị viên thấy đủ 13 trang: ${labels.join(', ')}`);
+    assert.equal(labels.length, 14, `quản trị viên thấy đủ 14 trang: ${labels.join(', ')}`);
     assert.equal(labels[0], 'Tổng quan');
     assert.deepEqual(await nav.getByRole('group').evaluateAll(groups => groups.map(group => [
       group.getAttribute('aria-label'), ...Array.from(group.querySelectorAll('a'), link => link.innerText),
     ])), [
       ['Nội kiểm', 'Nhập QC & Biểu đồ', 'Phân tích Westgard', 'Six Sigma & Sai số'],
-      ['Kho & hoá chất', 'Kho vật tư & hoá chất', 'So sánh hoá chất'],
       ['Chất lượng', 'Phân tích ngoại kiểm', 'Khắc phục sự cố', 'Báo cáo & Biểu mẫu'],
+      ['Vận hành', 'Sổ sự kiện máy', 'Kho vật tư & hoá chất', 'So sánh hoá chất'],
       ['Hệ thống', 'Cấu hình chung', 'Người dùng', 'Nhật ký hoạt động', 'Cài đặt & Kết nối'],
     ]);
     assert.equal(await page.evaluate(() => 'listMethodStudies' in window.qcApi || 'saveMethodStudy' in window.qcApi), false);

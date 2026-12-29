@@ -107,6 +107,9 @@ export function createCatalogConfigHandlers(db: Db) {
     if (testCount > 0) return { ok: false, error: { code: 'in-use', message: `Máy đang gắn với ${testCount} xét nghiệm. Hãy chuyển các xét nghiệm này sang máy khác trước khi xoá.` } };
     const panelCount = (db.prepare('SELECT COUNT(*) AS n FROM qc_panels WHERE instrument_id=?').get(id) as { n: number }).n;
     if (panelCount > 0) return { ok: false, error: { code: 'in-use', message: `Máy đang gắn với ${panelCount} Panel QC. Hãy gỡ liên kết với các Panel QC này trước khi xoá.` } };
+    if (db.prepare('SELECT 1 FROM instrument_events WHERE instrument_id=? LIMIT 1').get(id)) {
+      return { ok: false, error: { code: 'in-use', message: 'Máy đã có ghi chép trong Sổ sự kiện máy nên không xoá được. Hãy bỏ chọn "Máy đang hoạt động" thay vì xoá.' } };
+    }
     w.commit((tx) => {
       db.prepare('DELETE FROM instruments WHERE id=?').run(id);
       tx.audit('Xoá máy xét nghiệm', `Xoá "${existing.name}"`, existing.name);

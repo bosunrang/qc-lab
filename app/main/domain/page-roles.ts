@@ -33,6 +33,7 @@ export const PAGE_DEFS: readonly PageDef[] = [
   { id: 'entry', path: '/entry', label: 'Nhập QC & Biểu đồ', roles: ALL },
   { id: 'westgard', path: '/westgard', label: 'Phân tích Westgard', roles: ALL },
   { id: 'sigma', path: '/sigma', label: 'Six Sigma & Sai số', roles: ALL },
+  { id: 'events', path: '/events', label: 'Sổ sự kiện máy', roles: ALL },
   { id: 'inventory', path: '/inventory', label: 'Kho vật tư & hoá chất', roles: ALL },
   { id: 'reagent', path: '/reagent', label: 'So sánh hoá chất', roles: ALL },
   { id: 'eqa', path: '/eqa', label: 'Phân tích ngoại kiểm', roles: ALL },

@@ -49,6 +49,8 @@ const CHANNEL_PAGES: Readonly<Record<string, readonly string[]>> = {
   'nce:list': [], 'nce:getConfig': ['settings'], 'nce:saveConfig': ['settings'],
   // Các trang xuất báo cáo được đọc biểu mẫu chung, quyền sửa vẫn thuộc quản trị viên.
   'report:getTemplateSettings': ['report', 'sigma', 'eqa', 'inventory'],
+  // Biểu đồ ở Nhập QC và Phân tích Westgard vẽ vạch sự kiện máy.
+  'instrumentEvent:list': ['events', 'entry', 'westgard'],
   // Tổng quan nhắc hạn nộp ngoại kiểm.
   'eqa:listSchedule': ['eqa', 'dash'],
   'settings:saveLabProfile': ['settings'], 'settings:enableOperationMode': ['settings'], 'settings:saveSessionLock': ['settings'],
@@ -64,7 +66,7 @@ const CHANNEL_PAGES: Readonly<Record<string, readonly string[]>> = {
  * nên không thuộc nhóm; các thao tác `config:` khác là việc của Cấu hình chung. */
 const PREFIX_PAGES: readonly (readonly [string, readonly string[]])[] = [
   ['audit:', ['audit']], ['sigma:', ['sigma']], ['inventory:', ['inventory']], ['reagent:', ['reagent']], ['eqa:', ['eqa']],
-  ['nce:', ['actions']], ['report:', ['report']],
+  ['nce:', ['actions']], ['report:', ['report']], ['instrumentEvent:', ['events']],
 ];
 
 /** Các trang được dùng kênh; `null` = chỉ cần đăng nhập. */

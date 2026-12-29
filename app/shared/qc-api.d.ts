@@ -50,6 +50,28 @@ export interface Instrument {
   active: 0 | 1;
 }
 
+export type InstrumentEventKind = 'calibration' | 'reagent_lot' | 'maintenance' | 'repair';
+export interface InstrumentEventRow {
+  id: string; instrument_id: string; instrument_name: string;
+  kind: InstrumentEventKind;
+  event_date: string;
+  /** 0: trước lần chạy QC đầu tiên trong ngày; n: sau lần chạy thứ n. */
+  after_run: number;
+  /** Xét nghiệm chịu ảnh hưởng, tên tại lúc ghi; rỗng nghĩa là toàn máy. */
+  tests: { id: string; name: string }[];
+  /** `lot_new` là lô hoá chất mới, hoặc lô calibrator khi hiệu chuẩn. */
+  lot_old: string; lot_new: string;
+  note: string; performed_by: string;
+  created_at: string; created_by_name: string; row_version: number;
+  voided: 0 | 1; void_reason: string; voided_at: string; voided_by_name: string;
+}
+/** Sự kiện máy trong hồ sơ NCE. Sự kiện sau sự cố là việc khắc phục, không phải nguyên nhân. */
+export interface NceInstrumentEvent extends InstrumentEventRow { after_incident: boolean }
+export interface InstrumentEventDraft {
+  instrumentId: string; kind: string; date: string; afterRun: number;
+  testIds: string[]; lotOld: string; lotNew: string; note: string; performedBy: string;
+}
+
 export interface Test {
   id: string;
   analyte_id: string;
@@ -1453,6 +1475,11 @@ export interface QcApi {
   saveInventory(input: InventoryRequest & { draft: InventoryDraft; expectedToday?: string }): Promise<IpcResult<string>>;
   previewInventoryImport(input: InventoryImport): Promise<IpcResult<InventoryReview>>;
   commitInventoryImport(input: InventoryRequest & InventoryImport): Promise<IpcResult<InventoryReview>>;
+  /** Sổ sự kiện máy, mới nhất trước. Có `testId` thì chỉ trả sự kiện còn hiệu
+   * lực ảnh hưởng xét nghiệm đó; không có thì trả cả sự kiện đã huỷ. */
+  listInstrumentEvents(input?: { testId?: string; instrumentId?: string; from?: string; to?: string }): Promise<InstrumentEventRow[]>;
+  saveInstrumentEvent(input: { id?: string; expectedVersion?: number; data: InstrumentEventDraft }): Promise<IpcResult<InstrumentEventRow>>;
+  voidInstrumentEvent(input: { id: string; expectedVersion: number; reason: string }): Promise<IpcResult<InstrumentEventRow>>;
   listReagentComparisons(): Promise<ReagentComparisonView[]>;
   listReagentOperators(): Promise<string[]>;
   createReagentComparison(input: { data: { name?: string } & Partial<ReagentDetails> }): Promise<IpcResult<ReagentComparisonView>>;

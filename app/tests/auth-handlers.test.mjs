@@ -121,7 +121,7 @@ const defaultPerms = await auth.createUser({
   data: { username: 'kts5', name: 'Pham Van D', role: 'viewer', password: 'mat-khau-kts5-1' },
 }, secondAdminActor);
 assert.equal(defaultPerms.ok, true);
-assert.deepEqual(defaultPerms.data.pagePerms, ['dash', 'entry', 'westgard', 'sigma', 'inventory', 'reagent', 'eqa', 'report']);
+assert.deepEqual(defaultPerms.data.pagePerms, ['dash', 'entry', 'westgard', 'sigma', 'events', 'inventory', 'reagent', 'eqa', 'report']);
 
 // Mô phỏng tài khoản từ phiên bản cũ, gồm quyền ký và quyền mở trang đã gỡ.
 const legacyAccount = db.prepare('UPDATE users SET page_perms_json=?, capabilities_json=? WHERE id=?');

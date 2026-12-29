@@ -1,12 +1,12 @@
 import type { UserCapability } from '../../../main/domain/capabilities';
 import type { PublicUser } from '../../../shared/qc-api';
 import { PAGE_DEFS, rolePageIds, userPageIds, type Role } from '../../lib/permissions';
+import { WORK_GROUPS } from '../../lib/navigation';
 
-const ACCESS_GROUPS = [
-  { title: 'Nội kiểm', icon: 'westgard', ids: ['entry', 'westgard', 'sigma'] },
-  { title: 'Quản lý chất lượng', icon: 'eqa', ids: ['reagent', 'eqa', 'actions'] },
-  { title: 'Quản lý & báo cáo', icon: 'dash', ids: ['dash', 'inventory', 'report'] },
-];
+// Tổng quan đứng riêng trên menu và là lựa chọn đầu tiên trong lưới ba cột.
+const ACCESS_GROUPS = WORK_GROUPS.map(({ label, icon, ids }, index) => ({
+  title: label, icon, ids: index === 0 ? ['dash', ...ids] : ids,
+}));
 
 /** Nhóm chỉ quyết định bố cục. Thẻ mới chưa xếp nhóm vẫn hiện đúng theo vai trò. */
 export function userPageAccess(role: Role) {

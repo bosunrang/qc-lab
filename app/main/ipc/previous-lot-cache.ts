@@ -21,7 +21,7 @@ import { addChangeListener, type MainChangedPayload } from './shared';
  * đọc `lot_transitions` để dựng chuỗi chuyển tiếp. */
 export const PREVIOUS_LOT_IGNORED_TABLES: ReadonlySet<string> = new Set([
   'activity', 'users', 'lab', 'tea_refs', 'tea_ref_level_defaults', 'tea_ref_versions', 'qc_month_reviews', 'reagent_tests', 'report_templates',
-  'period_locks', 'sigma_data', 'planned_targets',
+  'period_locks', 'sigma_data', 'planned_targets', 'instrument_events',
   'nce_records', 'nce_runs', 'nce_actions', 'nce_decisions', 'nce_revisions',
   'eqa_programs', 'eqa_test_map', 'eqa_rounds', 'eqa_results', 'eqa_decisions', 'eqa_schedule', 'eqa_schedule_instruments',
 ]);

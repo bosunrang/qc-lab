@@ -19,6 +19,7 @@ const { createWestgardHandlers } = require('../../app-dist/main/ipc/westgard-han
 const { createSigmaHandlers } = require('../../app-dist/main/ipc/sigma-handlers.js');
 const { createNceHandlers } = require('../../app-dist/main/ipc/nce-handlers.js');
 const { createReagentHandlers } = require('../../app-dist/main/ipc/reagent-handlers.js');
+const { createInstrumentEventHandlers } = require('../../app-dist/main/ipc/instrument-event-handlers.js');
 const { createAuthHandlers } = require('../../app-dist/main/ipc/auth-handlers.js');
 const { createAuditHandlers } = require('../../app-dist/main/ipc/audit-handlers.js');
 const { createSettingsHandlers } = require('../../app-dist/main/ipc/settings-handlers.js');
@@ -45,7 +46,7 @@ function setup({ backup, pickOpen = async () => null, pickSave = async () => nul
     auth, config: createConfigHandlers(db), audit: createAuditHandlers(db), entry: createEntryHandlers(db),
     westgard: createWestgardHandlers(db), sigma: createSigmaHandlers(db), nce: createNceHandlers(db),
     inventory: require('../../app-dist/main/ipc/inventory-handlers.js').createInventoryHandlers(db),
-    reagent: createReagentHandlers(db), settings: createSettingsHandlers(db, ':memory:'),
+    reagent: createReagentHandlers(db), instrumentEvent: createInstrumentEventHandlers(db), settings: createSettingsHandlers(db, ':memory:'),
     report: createReportHandlers(db), lis: createLisHandlers(db),
   });
   let current = null;
@@ -116,7 +117,7 @@ test('mỗi kênh chỉ đăng ký một lần, và handler IPC chạy bằng ph
   addTech(db);
   const handlers = new Map();
   registerIpcOperations({ handle: (channel, fn) => handlers.set(channel, fn) }, tables, sessionContext(() => session.get()));
-  assert.equal(handlers.size, 198);
+  assert.equal(handlers.size, 201);
   assert.ok(handlers.has('reagent:listOperators'));
   for (const channel of ['clock:businessDay', 'westgard:getLotScope', 'westgard:printForm', 'reagent:printForm', 'report:queryIqcReport', 'config:saveTargetMatrix']) assert.ok(handlers.has(channel), channel);
   assert.ok(![...handlers.keys()].some(channel => channel.startsWith('method:')));
@@ -149,7 +150,9 @@ test('máy trạm LAN chỉ nhập liệu: danh sách mở là tường minh', (
     // Ngoại kiểm (2026-10-28): nhập kết quả là nhập liệu của KTV, cùng nhóm với NCE.
     // Máy trạm được lấy từng mẫu khi có quyền vào đúng trang nghiệp vụ.
     'getReagentPrintForm', 'getReportTemplateSettings', 'getSigmaEqaBias', 'getSoftwareUpdateStatus', 'getStorageInfo', 'getVoidPointAssessment', 'getWestgardLotScope', 'getWestgardPrintForm', 'hasAnyUsers', 'importEqaRound', 'importLisResult',
-    'listArchivedBlocks', 'listArchivedGroupTests', 'listEntryHistoryPoints', 'listEqaAssignees', 'listEqaAttention', 'listEqaCorrective', 'listEqaPrograms', 'listEqaRounds', 'listEqaSchedule', 'listInstruments',
+    'listArchivedBlocks', 'listArchivedGroupTests', 'listEntryHistoryPoints', 'listEqaAssignees', 'listEqaAttention', 'listEqaCorrective', 'listEqaPrograms', 'listEqaRounds', 'listEqaSchedule',
+    // Sổ sự kiện máy (2026-12-29): KTV ghi tại máy trạm cạnh máy xét nghiệm, cùng nhóm nhập liệu.
+    'listInstrumentEvents', 'listInstruments',
     'listIqcReportLotGroups', 'listIqcReportLotGroupsBatch', 'listLotGroups', 'listLotTransitions', 'listLots', 'listNce', 'listNceQueue', 'listNceUsers',
     'listPanels', 'listParallelEntryColumns', 'listPeriodLocks', 'listPlannedTargets',
     'listPreviousEntryLotSeries', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listReagentComparisons',
@@ -160,8 +163,8 @@ test('máy trạm LAN chỉ nhập liệu: danh sách mở là tường minh', (
     'queryReport', 'recordNcePatientImpact', 'recordNceTechnicalAssessment', 'rejectLisResult', 'releaseNce', 'removeEqaSchedule', 'removeReagentQuickValue',
     // Xem xét ngoại kiểm là nghiệp vụ ký có cổng nce.approve ở main, dùng được tại máy trạm.
     'renameSigmaPeriod', 'returnNce', 'revertManufacturerRange', 'reviewEqaReport', 'reviewNceEffectiveness',
-    'saveEqaSchedule', 'saveInventory', 'saveReagentMetadata', 'saveReagentRows', 'saveSigmaPeriod', 'saveSigmaTeaConfig', 'setAvatar',
-    'setDayNote', 'submitNce', 'updateNce', 'updateNceAction', 'verifyOwnPassword', 'voidPoint',
+    'saveEqaSchedule', 'saveInstrumentEvent', 'saveInventory', 'saveReagentMetadata', 'saveReagentRows', 'saveSigmaPeriod', 'saveSigmaTeaConfig', 'setAvatar',
+    'setDayNote', 'submitNce', 'updateNce', 'updateNceAction', 'verifyOwnPassword', 'voidInstrumentEvent', 'voidPoint',
   ]);
 });
 

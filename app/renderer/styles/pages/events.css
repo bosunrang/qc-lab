@@ -1,0 +1,45 @@
+/* Sổ sự kiện máy dùng khung và bảng của Cấu hình chung. Tệp này chỉ khai độ
+   rộng cột, thanh lọc và danh sách xét nghiệm trong hộp ghi sự kiện. */
+.events-page>.config-shell-main{margin-top:0;}
+.events-toolbar{flex-wrap:wrap;}
+.events-toolbar>.search-input{flex:0 1 400px;}
+.events-filters,.events-dates,.event-search{display:flex;align-items:center;flex-wrap:wrap;gap:var(--toolbar-gap);min-width:0;}
+.events-filters{flex:none;background:var(--surface);padding:var(--panel-header-py) var(--panel-header-px);border-bottom:1px solid var(--surface-divider);}
+.events-filters>select{flex:1 1 160px;min-width:0;max-width:240px;}
+.events-filters>select:first-child{flex-basis:190px;max-width:320px;}
+/* Giữ nguyên bề rộng các ô khi bỏ nút cuối hàng, kể cả khi chọn khoảng ngày. */
+.events-filters::after{content:"";flex:0 0 98px;}
+.events-dates .datebox{width:150px;}
+.events-dates .date-text{min-width:0;flex:1;}
+.events-page .rcfg-list{container:qc-table / inline-size;}
+.config-shell-main table.events-table{width:100%;min-width:890px;table-layout:fixed;}
+.events-table :is(th,td){text-align:center;vertical-align:middle;}
+.config-shell-main .rcfg-list>table.events-table tbody td{white-space:normal;overflow-wrap:anywhere;}
+.events-table th:first-child{width:150px;}
+.events-table th:nth-child(2){width:12%;}
+.events-table th:nth-child(3){width:146px;}
+.events-table th:nth-child(4){width:13%;}
+.events-table th:nth-child(6){width:15%;}
+.events-table th:nth-child(7){width:calc(3 * var(--control-h-compact) + 2 * (var(--table-cell-px) + var(--space-1-5)));}
+.events-table :is(th,td):nth-child(5){text-align:left;}
+.events-table .events-content>div{white-space:pre-line;}
+@container qc-table (max-width:1060px){
+  .events-table th:first-child{width:132px;}
+  .events-table th:nth-child(3){width:132px;}
+  .events-table th:nth-child(4){width:12%;}
+}
+.event-drawer>.modal-b{flex:1;min-height:0;}
+.event-drawer>.modal-f{flex:none;flex-wrap:wrap;}
+/* Khoảng cách giữa các hàng do biểu mẫu quản lý, không cộng thêm lề của từng trường. */
+#instrument-event-form{display:grid;row-gap:var(--field-gap);}
+#instrument-event-form>:is(.field,.field-error){margin:0;}
+.event-scope{min-width:0;display:grid;gap:var(--toolbar-gap);}
+.event-search{position:sticky;top:0;z-index:var(--z-sticky);background:var(--surface);padding-block:var(--space-2);margin-block:calc(-1 * var(--space-2));}
+.event-search>label,.event-search>.hint{margin:0;}
+.event-search>input[type="search"]{flex:0 1 260px;min-width:0;margin-inline-start:auto;}
+.event-tests{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(200px,100%),1fr));gap:var(--space-1-5);}
+.event-tests .choice-card{display:flex;align-items:center;gap:var(--space-2);min-width:0;overflow-wrap:anywhere;scroll-margin-top:calc(var(--control-h) + var(--field-gap));}
+@media(max-width:680px){
+  #instrument-event-form>.grid2{grid-template-columns:minmax(0,1fr);}
+  .event-search>input[type="search"],.events-toolbar>.search-input{flex:1 1 100%;}
+}

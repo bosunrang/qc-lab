@@ -41,7 +41,7 @@ const NOT_AVAILABLE_BUDGET = 19;
 test('real-api nối handler thật, không tự cài đặt lại nghiệp vụ', () => {
   // Phải dựng handler thật từ main/ipc — đây là điều làm nên cả đợt này.
   for (const factory of ['createConfigHandlers', 'createEntryHandlers', 'createWestgardHandlers',
-    'createSigmaHandlers', 'createNceHandlers', 'createReagentHandlers', 'createAuthHandlers',
+    'createSigmaHandlers', 'createNceHandlers', 'createReagentHandlers', 'createInstrumentEventHandlers', 'createAuthHandlers',
     'createAuditHandlers', 'createSettingsHandlers', 'createReportHandlers']) {
     assert.ok(realApi.includes(factory), `real-api.ts phải dùng ${factory} của main/ipc`);
   }

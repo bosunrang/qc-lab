@@ -22,6 +22,7 @@ const ReagentPage = lazy(() => import('./pages/ReagentPage').then(module => ({ d
 const EqaPage = lazy(() => import('./pages/EqaPage').then(module => ({ default: module.EqaPage })));
 const UsersPage = lazy(() => import('./pages/UsersPage').then(module => ({ default: module.UsersPage })));
 const InventoryPage = lazy(() => import('./pages/InventoryPage').then(module => ({ default: module.InventoryPage })));
+const InstrumentEventsPage = lazy(() => import('./pages/InstrumentEventsPage').then(module => ({ default: module.InstrumentEventsPage })));
 const AuditPage = lazy(() => import('./pages/AuditPage').then(module => ({ default: module.AuditPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then(module => ({ default: module.SettingsPage })));
 const ReportPage = lazy(() => import('./pages/ReportPage').then(module => ({ default: module.ReportPage })));
@@ -35,6 +36,7 @@ const PAGE_ELEMENTS: Record<string, ReactElement> = {
   entry: <EntryPage />,
   westgard: <WestgardPage />,
   sigma: <SigmaPage />,
+  events: <InstrumentEventsPage />,
   inventory: <InventoryPage />,
   reagent: <ReagentPage />,
   eqa: <EqaPage />,

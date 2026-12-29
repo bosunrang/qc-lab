@@ -13,6 +13,7 @@ const PATHS: Record<string, ReactNode> = {
     <circle cx="20" cy="10" r={0.8} fill="currentColor" stroke="none" />
   </>,
   sigma: <path d="M16.5 5H8l5.2 7-5.2 7h8.5" />,
+  events: <><rect x="3.5" y="4.5" width="17" height="16" rx="2" /><path d="M8 2.5v4M16 2.5v4M3.5 9.5h17" /><path d="m8.5 15 2.3 2.2 4.7-4.7" /></>,
   inventory: <path d="m3 7 9-5 9 5v10l-9 5-9-5ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5" />,
   reagent: <><path d="m17 2 4 4-4 4" /><path d="M3 11v-1a4 4 0 0 1 4-4h14" /><path d="m7 22-4-4 4-4" /><path d="M21 13v1a4 4 0 0 1-4 4H3" /></>,
   eqa: <>

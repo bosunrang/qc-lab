@@ -69,12 +69,17 @@ nav{display:flex;flex:1 1 auto;flex-direction:column;overflow:auto;min-width:0;m
   border-radius:var(--radius-md);color:color-mix(in srgb,var(--sidebar-link-text) 90%,var(--sidebar-bg));
   transition:background var(--motion-fast) ease,color var(--motion-fast) ease;
 }
-/* Cửa sổ thấp: co khoảng cách và chiều cao mục để đủ 13 thẻ không phải cuộn.
+/* Cửa sổ thấp: co khoảng cách và chiều cao mục để đủ 14 thẻ không phải cuộn.
    334px là phần tên phần mềm, nhãn nhóm, khoảng cách và chân thanh điều hướng. */
 @media (max-height:940px){
   #primary-navigation{gap:var(--space-2);}
   #primary-navigation>div{gap:var(--space-0-5);}
-  #primary-navigation a{min-height:clamp(var(--control-h-compact),calc((100vh - 334px) / 13),var(--sidebar-item-h));}
+  #primary-navigation a{min-height:clamp(var(--control-h-compact),calc((100vh - 334px) / 14),var(--sidebar-item-h));}
+}
+/* Mục đã ở mức thấp nhất, chỉ còn khoảng cách giữa các nhóm để co. */
+@media (max-height:760px){
+  #primary-navigation{gap:var(--space-1);margin-top:var(--space-2);}
+  .nav-group{margin-bottom:var(--space-0-5);}
 }
 #primary-navigation a:not(.active):hover{background:var(--sidebar-hover-bg);color:var(--sidebar-active-ink);}
 #primary-navigation a.active{background:var(--sidebar-active-bg);color:var(--sidebar-active-ink);font-weight:var(--weight-semibold);box-shadow:inset 2px 0 0 var(--sidebar-active-bar);}
@@ -565,6 +570,7 @@ td.num,.table-emphasis{font-size:var(--table-body-size);font-weight:var(--table-
 .qc-mark.ok{border-radius:var(--radius-full);background:var(--success-accent);}
 .qc-mark.warn{width:12px;background:var(--warning-accent);clip-path:polygon(50% 0,100% 100%,0 100%);}
 .qc-mark.rej{background:var(--chart-point-reject);}
+.qc-mark.event{width:2px;height:14px;background:repeating-linear-gradient(to bottom,var(--text-primary) 0 4px,transparent 4px 5px);}
 .qc-mark.excluded{border-radius:var(--radius-full);background:var(--surface);box-shadow:inset 0 0 0 2px var(--success-accent);}
 
 
@@ -699,6 +705,8 @@ td .hint{margin-top:var(--space-0-5);color:var(--text-tertiary);}
 td .hint,td.hint{font-size:var(--table-note-size);font-weight:var(--table-note-weight);}
 .pill{margin:var(--space-0-5) var(--space-0-5) var(--space-0-5) 0;border-color:var(--surface-divider);background:var(--surface-subtle);color:var(--text-tertiary);}
 .pill.info{color:var(--info-text);background:var(--info-surface);border-color:var(--info-border);}
+.pill.accent{color:var(--accent-text);background:var(--accent-surface);border-color:var(--accent-border);}
+.pill.amber{color:var(--warning-text);background:var(--warning-surface);border-color:var(--warning-border);}
 
 /* Khoảng cách phía trên ghi chú và nhóm điều khiển. */
 .flow-note{margin-top:var(--space-1-5);}

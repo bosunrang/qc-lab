@@ -32,6 +32,7 @@ import type { createLisHandlers } from './lis-handlers';
 import type { createNceHandlers } from './nce-handlers';
 import type { createInventoryHandlers } from './inventory-handlers';
 import type { createReagentHandlers } from './reagent-handlers';
+import type { createInstrumentEventHandlers } from './instrument-event-handlers';
 import type { createEqaHandlers } from './eqa-handlers';
 import type { createReportHandlers } from './report-handlers';
 import type { createSettingsHandlers } from './settings-handlers';
@@ -87,6 +88,7 @@ export interface BusinessHandlers {
   nce: ReturnType<typeof createNceHandlers>;
   inventory: ReturnType<typeof createInventoryHandlers>;
   reagent: ReturnType<typeof createReagentHandlers>;
+  instrumentEvent: ReturnType<typeof createInstrumentEventHandlers>;
   eqa: ReturnType<typeof createEqaHandlers>;
   settings: ReturnType<typeof createSettingsHandlers>;
   report: ReturnType<typeof createReportHandlers>;
@@ -142,7 +144,7 @@ const DATA_API_NAMES = [
   'listTeaRefs', 'queryPoints', 'getEntryWindow', 'getMachineQcDay', 'listEntryHistoryPoints', 'listVoidedEntryPoints', 'listParallelEntryColumns',
   'listPreviousEntryLotSeries', 'listTestSummaries', 'analyzeLevel', 'listRuleSettings', 'listArchivedBlocks', 'getWestgardLotScope',
   'listArchivedGroupTests', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listSigmaPeriods', 'listSigmaCohorts', 'getSigmaEqaBias', 'listNce', 'listNceQueue', 'getNce', 'listNceUsers', 'getNceConfig',
-  'listReagentComparisons', 'listReagentOperators', 'listEqaRounds', 'listEqaSchedule', 'listEqaPrograms', 'listEqaAssignees', 'getEqaRound', 'getEqaReport', 'getEqaSeries', 'getEqaWorkload', 'getEqaInstrumentGrid', 'listEqaAttention', 'listEqaCorrective', 'getEqaCorrectiveEvidence', 'getLabProfile', 'getLoginBrand', 'getStorageInfo', 'getReportTemplateSettings', 'getWestgardPrintForm', 'getReagentPrintForm',
+  'listInstrumentEvents', 'listReagentComparisons', 'listReagentOperators', 'listEqaRounds', 'listEqaSchedule', 'listEqaPrograms', 'listEqaAssignees', 'getEqaRound', 'getEqaReport', 'getEqaSeries', 'getEqaWorkload', 'getEqaInstrumentGrid', 'listEqaAttention', 'listEqaCorrective', 'getEqaCorrectiveEvidence', 'getLabProfile', 'getLoginBrand', 'getStorageInfo', 'getReportTemplateSettings', 'getWestgardPrintForm', 'getReagentPrintForm',
   'getFirebaseSettings', 'listPeriodLocks', 'listIqcReportLotGroups', 'listIqcReportLotGroupsBatch', 'queryIqcReport', 'queryReport', 'getQcMonthlyReview', 'backupStatus', 'getLisSettings', 'getSessionLock', 'touchSession',
 ] as const satisfies readonly DataApiName[];
 // Trình biên dịch báo tên còn thiếu nếu `QcApi` có thêm hàm trả thẳng dữ liệu
@@ -177,7 +179,7 @@ async function invokeOperation(name: string, operation: AnyOperation, ctx: CallC
 /** Các thao tác nghiệp vụ chỉ gọi handler của `main/ipc`, giống nhau ở mọi
  * môi trường chạy. */
 export function createBusinessOperations(h: BusinessHandlers): OperationTable<BusinessApiName> {
-  const { auth, config, audit, entry, westgard, sigma, nce, inventory, reagent, eqa, settings, report, lis } = h;
+  const { auth, config, audit, entry, westgard, sigma, nce, inventory, reagent, instrumentEvent, eqa, settings, report, lis } = h;
   // Bản tóm tắt phục vụ Tổng quan/Báo cáo vẫn mở cho người chỉ xem đã đăng
   // nhập. Hồ sơ chi tiết, hàng chờ và danh sách nhân sự chỉ dành cho NCE.
   const nceReader = (ctx: CallContext) => {
@@ -340,6 +342,9 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     createReagentComparison: { channel: 'reagent:createComparison', lan: true, run: (ctx, input) => reagent.createComparison(input, ctx.actor()) },
     saveReagentMetadata: { channel: 'reagent:saveMetadata', lan: true, run: (ctx, input) => reagent.saveMetadata(input, ctx.actor()) },
     saveReagentRows: { channel: 'reagent:saveRows', lan: true, run: (ctx, input) => reagent.saveRows(input, ctx.actor()) },
+    listInstrumentEvents: { channel: 'instrumentEvent:list', lan: true, run: (_ctx, input) => instrumentEvent.listEvents(input) },
+    saveInstrumentEvent: { channel: 'instrumentEvent:save', lan: true, run: (ctx, input) => instrumentEvent.saveEvent(input, ctx.actor()) },
+    voidInstrumentEvent: { channel: 'instrumentEvent:void', lan: true, run: (ctx, input) => instrumentEvent.voidEvent(input, ctx.actor()) },
     closeReagentComparison: { channel: 'reagent:closeComparison', lan: true, run: (ctx, input) => reagent.closeComparison(input, ctx.actor()) },
     removeReagentComparison: { channel: 'reagent:removeComparison', lan: false, run: (ctx, input) => reagent.removeComparison(input, ctx.actor()) },
     listReagentQuickValues: { channel: 'reagent:listQuickValues', lan: true, run: (_ctx, input) => reagent.listQuickValues(input) },
