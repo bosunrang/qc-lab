@@ -218,3 +218,29 @@ test('cổng LAN: HTTPS phục vụ app; HTTP thường chỉ có trang hướng
     await server.stop();
   }
 });
+
+test('cổng LAN: địa chỉ hỏng gửi trước khi đăng nhập chỉ nhận 400, máy chủ vẫn chạy', { timeout: 15_000 }, async (t) => {
+  const tls = trustedTestTls();
+  const server = new LanHttpServer({
+    login: () => ({ ok: false, error: { code: 'unused', message: '' } }),
+    actorOf: () => ({}), currentUser: () => null, invoke: async () => null, tls: tls.source,
+  });
+  const port = await server.start(0, '127.0.0.1');
+  t.after(() => server.stop());
+  const secureRequest = (pathname) => new Promise((resolve, reject) => {
+    httpsRequest({ host: '127.0.0.1', port, ca: tls.ca.certPem, path: pathname, agent: false }, (res) => {
+      res.resume();
+      res.on('end', () => resolve({ status: res.statusCode }));
+    }).on('error', reject).end();
+  });
+  // Bản trước để `new URL()` ném lỗi ra ngoài ở HTTP thường: máy chính hiện
+  // hộp thoại lỗi chỉ vì một yêu cầu chưa đăng nhập.
+  for (const pathname of ['//', 'http://[', '//:x/qclab-ca.crt']) {
+    const plain = await plainRequest(port, 'GET', pathname);
+    assert.equal(plain.status, 400, `HTTP ${pathname}`);
+    assert.equal(JSON.parse(plain.body).error.code, 'bad-request');
+    assert.equal((await secureRequest(pathname)).status, 400, `HTTPS ${pathname}`);
+  }
+  assert.equal((await plainRequest(port, 'GET', '/')).status, 200);
+  assert.equal((await secureRequest('/api/health')).status, 200);
+});

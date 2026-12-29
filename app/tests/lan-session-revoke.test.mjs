@@ -25,7 +25,11 @@ async function start() {
     invoke: async (method, _args, actor) => {
       seen.push(actor.role);
       // Handler đổi mật khẩu thật ghi `pass_hash` mới TRONG yêu cầu, sau bước kiểm phiên.
-      if (method === 'changeOwnPassword') { db.prepare("UPDATE users SET pass_hash='hash-3' WHERE id='u1'").run(); return { ok: true, data: { id: 'u1' } }; }
+      if (method === 'changeOwnPassword') {
+        db.prepare("UPDATE users SET pass_hash='hash-3' WHERE id='u1'").run();
+        server.publishChanged({ tables: ['users'], testIds: [] });
+        return { ok: true, data: { id: 'u1' } };
+      }
       return nextResult ?? { ok: true, data: method };
     },
     tls,
@@ -81,7 +85,16 @@ test('tự đổi mật khẩu giữ phiên đang dùng, các phiên khác của
   try {
     const mine = await t.login();
     const other = await t.login();
+    const streams = await Promise.all([mine, other].map(async cookie => {
+      const res = await fetch(`${t.origin}/api/events`, { headers: { cookie }, signal: AbortSignal.timeout(10000) });
+      const reader = res.body.getReader();
+      await reader.read();
+      return reader;
+    }));
     assert.equal((await t.rpc(mine, 'changeOwnPassword')).status, 200);
+    assert.match(new TextDecoder().decode((await streams[0].read()).value), /store-version/);
+    assert.equal((await streams[1].read()).done, true);
+    await streams[0].cancel();
     assert.equal((await t.rpc(mine)).status, 200, 'phiên vừa đổi mật khẩu vẫn dùng tiếp');
     assert.equal((await t.rpc(other)).status, 401, 'phiên khác (máy khác) phải đăng nhập lại');
   } finally { await t.server.stop(); }

@@ -70,6 +70,12 @@ function send(res: ServerResponse, status: number, value: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
   res.end(JSON.stringify(value));
 }
+/** Yêu cầu hỏng từ máy trạm (địa chỉ hay JSON sai, thân quá lớn…) hoặc lỗi của
+ * chính máy chủ: ghi lại để lần được sự cố mạng nội bộ; không ghi nội dung yêu cầu. */
+function sendBadRequest(req: IncomingMessage, res: ServerResponse, error: unknown): void {
+  logEvent({ level: 'warn', source: 'lan', message: `${req.method || '?'} ${(req.url || '').split('?')[0]}: ${describeError(error).message}` });
+  send(res, 400, { ok: false, error: { code: 'bad-request', message: error instanceof Error ? error.message : 'Yêu cầu không hợp lệ.' } });
+}
 function sendCaCertificate(res: ServerResponse, der: Buffer): void {
   res.writeHead(200, { 'content-type': 'application/x-x509-ca-cert', 'content-disposition': 'attachment; filename="QC-Lab-CA.crt"', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
   res.end(der);
@@ -87,8 +93,15 @@ export class LanHttpServer<User> {
   private secure: SecureServer | null = null;
   private plain: Server | null = null;
   private readonly sockets = new Set<Socket>();
-  private readonly eventClients = new Set<ServerResponse>();
-  readonly sessions = new LanSessionStore();
+  private readonly eventClients = new Map<ServerResponse, string>();
+  private readonly changingPassword = new Set<string>();
+  readonly sessions = new LanSessionStore(undefined, undefined, token => {
+    for (const [client, current] of this.eventClients) {
+      if (token !== current) continue;
+      this.eventClients.delete(client);
+      client.end();
+    }
+  });
   readonly loginThrottle: LoginThrottle;
   constructor(private readonly deps: LanServerDeps<User>, throttle: LoginThrottleOptions = DEFAULT_LOGIN_THROTTLE) {
     this.loginThrottle = new LoginThrottle(throttle);
@@ -124,10 +137,27 @@ export class LanHttpServer<User> {
   /** Nạp chứng chỉ máy chủ mới (vd khi IP đổi); kết nối đang mở giữ chứng chỉ cũ. */
   reloadTls(): void { this.secure?.setSecureContext({ ...this.deps.tls.credentials(), ...TLS_OPTIONS }); }
   private revision = randomUUID();
+  private refreshVersion(token: string) {
+    for (const [client, current] of this.eventClients) {
+      if (current === token) client.write(`id: ${this.revision}\nevent: store-version\ndata: ${this.revision}\n\n`);
+    }
+  }
   publishChanged(payload: { tables: string[]; testIds: string[] }): void {
     // Đổi cả khi chưa có máy trạm kết nối. Khởi động lại cũng tạo mốc mới.
     this.revision = randomUUID();
-    for (const client of this.eventClients) client.write(`id: ${this.revision}\nevent: store-changed\ndata: ${JSON.stringify(payload)}\n\n`);
+    const message = `id: ${this.revision}\nevent: store-changed\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const [client, token] of this.eventClients) {
+      if (this.changingPassword.has(token)) continue;
+      // Việc thu hồi một phiên đóng cả các thẻ khác dùng chung phiên.
+      // Sự cố kiểm tra đường truyền không được làm hỏng giao dịch ghi QC.
+      try {
+        const session = this.checkSession(token);
+        if (session && !session.lock?.blocked) client.write(message);
+      } catch {
+        this.eventClients.delete(client);
+        client.destroy();
+      }
+    }
   }
 
   /** Xem byte đầu rồi trả nguyên socket (kèm byte đó) cho đúng máy chủ. Máy
@@ -150,20 +180,28 @@ export class LanHttpServer<User> {
     });
   }
 
-  /** HTTP thường: không đọc thân yêu cầu, không đăng nhập, không API. */
+  /** HTTP thường: không đọc thân yêu cầu, không đăng nhập, không API.
+   * Không để lỗi thoát ra ngoài: máy nào trong mạng cũng gửi được tới đây, và
+   * lỗi không được bắt sẽ hiện hộp thoại lỗi trên máy chính. */
   private handlePlain(req: IncomingMessage, res: ServerResponse): void {
-    const url = new URL(req.url || '/', 'http://lan.local');
-    if (req.method === 'GET' && url.pathname === CA_DOWNLOAD_PATH) return sendCaCertificate(res, this.deps.tls.caCertificate());
-    if (url.pathname.startsWith('/api/')) return send(res, 403, { ok: false, error: { code: 'https-required', message: 'Máy chủ QC Lab chỉ nhận kết nối bảo mật. Mở lại địa chỉ bằng https://.' } });
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
-    res.end(PLAIN_HTTP_PAGE);
+    try {
+      const url = new URL(req.url || '/', 'http://lan.local');
+      if (req.method === 'GET' && url.pathname === CA_DOWNLOAD_PATH) return sendCaCertificate(res, this.deps.tls.caCertificate());
+      if (url.pathname.startsWith('/api/')) return send(res, 403, { ok: false, error: { code: 'https-required', message: 'Máy chủ QC Lab chỉ nhận kết nối bảo mật. Mở lại địa chỉ bằng https://.' } });
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.end(PLAIN_HTTP_PAGE);
+    } catch (error) {
+      return sendBadRequest(req, res, error);
+    }
   }
 
   /** Phiên của yêu cầu sau khi đối chiếu lại với CSDL. Tài khoản đã khoá, bị
    * xoá hoặc đổi mật khẩu (kể cả do phục hồi bản sao lưu) thì thu hồi phiên
    * ngay; còn lại cập nhật vai trò mới nhất vào phiên. */
   private session(req: IncomingMessage) {
-    const token = cookies(req).qclab_session;
+    return this.checkSession(cookies(req).qclab_session);
+  }
+  private checkSession(token: string | undefined) {
     const session = this.sessions.get(token);
     if (!session || !this.deps.sessionCheck) return session;
     const actor = this.deps.sessionCheck.recheck(session.actor, session.stamp);
@@ -186,10 +224,15 @@ export class LanHttpServer<User> {
         return send(res, 200, await this.deps.getLoginBrand());
       }
       if (req.method === 'GET' && url.pathname === '/api/events') {
-        if (!this.session(req)) return send(res, 401, { ok: false, error: { code: 'unauthenticated', message: 'Cần đăng nhập.' } });
+        const session = this.session(req);
+        if (!session) return send(res, 401, { ok: false, error: { code: 'unauthenticated', message: 'Cần đăng nhập.' } });
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
         res.write(`id: ${this.revision}\nevent: store-version\ndata: ${this.revision}\n\n`);
-        this.eventClients.add(res); req.once('close', () => this.eventClients.delete(res)); return;
+        this.eventClients.set(res, session.token);
+        const expiry = setTimeout(() => this.sessions.purge(), Math.max(0, session.expiresAt - Date.now()));
+        expiry.unref();
+        res.once('close', () => { clearTimeout(expiry); this.eventClients.delete(res); });
+        return;
       }
       if (req.method === 'POST' && url.pathname === '/api/auth/login') {
         if (this.deps.licenseAllowed && !this.deps.licenseAllowed()) return send(res, 403, { ok: false, error: { code: 'activation-required', message: 'Máy chủ QC Lab chưa được kích hoạt.' } });
@@ -220,14 +263,26 @@ export class LanHttpServer<User> {
       if (lock && req.method === 'POST' && url.pathname === '/api/session/touch') return send(res, 200, { ok: true, data: lock.touch() });
       if (lock && this.deps.sessionLock && req.method === 'POST' && url.pathname === '/api/session/unlock') {
         const result = await this.deps.sessionLock.unlock(await body(req), session.actor);
-        if (result.ok) lock.open();
+        if (result.ok) { lock.open(); this.refreshVersion(session.token); }
         else if (result.error?.code === 'unauthenticated') { this.sessions.revoke(session.token); return send(res, 401, result); }
         return send(res, 200, result);
       }
       if (req.method === 'POST' && url.pathname === '/api/rpc') {
         const input = await body(req) as { method?: unknown; args?: unknown };
         if (typeof input.method !== 'string' || !Array.isArray(input.args)) return send(res, 400, { ok: false, error: { code: 'invalid-request', message: 'Yêu cầu RPC không hợp lệ.' } });
-        const result = await this.deps.invoke(input.method, input.args, session.actor, () => lock?.blocked ?? false) as { ok?: unknown; error?: { code?: unknown } } | null;
+        // Thông báo users được phát ngay trong lệnh đổi mật khẩu, trước khi
+        // phiên tự đổi kịp cập nhật dấu vân tay. Tạm ngưng riêng phiên này.
+        const changing = input.method === 'changeOwnPassword';
+        if (changing && this.changingPassword.has(session.token)) {
+          return send(res, 409, { ok: false, error: { code: 'busy', message: 'Đang đổi mật khẩu.' } });
+        }
+        if (changing) this.changingPassword.add(session.token);
+        let result: { ok?: unknown; error?: { code?: unknown } } | null;
+        try {
+          result = await this.deps.invoke(input.method, input.args, session.actor, () => lock?.blocked ?? false) as typeof result;
+        } finally {
+          if (changing) this.changingPassword.delete(session.token);
+        }
         // Cổng quyền thấy tài khoản không còn dùng được: thu hồi phiên và trả
         // 401 để máy trạm quay về màn đăng nhập.
         if (result?.ok === false && result.error?.code === 'unauthenticated') {
@@ -239,14 +294,12 @@ export class LanHttpServer<User> {
         if (input.method === 'changeOwnPassword' && result?.ok === true && this.deps.sessionCheck) {
           session.stamp = this.deps.sessionCheck.stampOf(session.actor.userId) ?? undefined;
         }
+        if (changing && this.checkSession(session.token)) this.refreshVersion(session.token);
         return send(res, 200, result);
       }
       return send(res, 404, { ok: false, error: { code: 'not-found', message: 'Không tìm thấy API.' } });
     } catch (error) {
-      // Yêu cầu hỏng từ máy trạm (JSON sai, thân quá lớn…) hoặc lỗi của chính
-      // máy chủ: ghi lại để lần được sự cố mạng nội bộ; không ghi nội dung yêu cầu.
-      logEvent({ level: 'warn', source: 'lan', message: `${req.method || '?'} ${(req.url || '').split('?')[0]}: ${describeError(error).message}` });
-      return send(res, 400, { ok: false, error: { code: 'bad-request', message: error instanceof Error ? error.message : 'Yêu cầu không hợp lệ.' } });
+      return sendBadRequest(req, res, error);
     }
   }
 

@@ -12,7 +12,8 @@ export interface LanSession { token: string; actor: Actor; stamp?: string; expir
 export class LanSessionStore {
   private readonly sessions = new Map<string, LanSession>();
 
-  constructor(private readonly ttlMs = 8 * 60 * 60 * 1000, private readonly now = () => Date.now()) {}
+  constructor(private readonly ttlMs = 8 * 60 * 60 * 1000, private readonly now = () => Date.now(),
+    private readonly onRevoke?: (token: string) => void) {}
 
   create(actor: Actor, stamp?: string, lock?: SessionLock): LanSession {
     this.purge();
@@ -24,12 +25,12 @@ export class LanSessionStore {
   get(token: string | undefined): LanSession | null {
     if (!token) return null;
     const session = this.sessions.get(token);
-    if (!session || session.expiresAt <= this.now()) { this.sessions.delete(token); return null; }
+    if (!session || session.expiresAt <= this.now()) { this.revoke(token); return null; }
     return session;
   }
 
-  revoke(token: string | undefined): void { if (token) this.sessions.delete(token); }
-  purge(): void { for (const [token, session] of this.sessions) if (session.expiresAt <= this.now()) this.sessions.delete(token); }
+  revoke(token: string | undefined): void { if (token && this.sessions.delete(token)) this.onRevoke?.(token); }
+  purge(): void { for (const [token, session] of this.sessions) if (session.expiresAt <= this.now()) this.revoke(token); }
 }
 
 
