@@ -107,12 +107,13 @@ assert.equal(preview.ok, true);
 assert.equal(preview.data.removedCount, 0, 'sau cat khong con dong cu de preview');
 
 const onlyOld = query({}).rows.map((entry, index) => ({ ...entry, id: `all-old-${index}`, seq: index + 1, ts: oldTs.toISOString() }));
-const allOldRelinked = relinkAuditChain(onlyOld, '');
+const allOldRelinked = relinkAuditChain(onlyOld, db.prepare("SELECT value FROM app_meta WHERE key='activityAnchor'").get().value);
 db.exec('DELETE FROM activity');
 for (const e of allOldRelinked) {
   db.prepare(`INSERT INTO activity(id,seq,ts,user,username,user_id,role,type,detail,target,client_id,prev_hash,hash)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(e.id, e.seq, e.ts, e.user, e.username, e.userId || 'u1', e.role, e.type, e.detail, e.target || '', e.clientId || 'test-client', e.prevHash, e.hash);
 }
+assert.equal(verifyChainNow().ok, true);
 const allOldPreview = audit.previewArchive({ data: { months: 12 } }, actor);
 assert.equal(allOldPreview.ok, true);
 assert.equal(allOldPreview.data.removedCount, allOldRelinked.length);

@@ -11,6 +11,7 @@ import { auditInventoryTarget, auditRoleLabel, formatAuditDateTimeVN, formatAudi
 
 type ActivityRow = ActivityEntry;
 import { verifyAuditChain, type ChainVerifyResult } from '../domain/audit-chain';
+import { auditCheckpointProblem } from '../db/transaction';
 
 type AuditQueryInput = { [K in keyof ActivityQuery]?: unknown };
 export interface AuditArchiveInput { data?: { months?: unknown; previewId?: unknown } }
@@ -55,8 +56,13 @@ function getAnchor(db: Db): string {
   return row ? row.value : '';
 }
 
+// Phiên bản 3 thêm đúng một dấu nháy đơn trước ô có nguy cơ được
+// diễn giải thành công thức hoặc đã bắt đầu bằng nháy đơn. Nhờ vậy
+// khi đối chiếu có thể bỏ đúng một dấu và phục hồi văn bản gốc.
+const spreadsheetPrefix = /^[\s\p{Cf}]*[=+@\-＝＋－＠'\t\r\n]/u;
 function toCsvValue(value: unknown): string {
-  const s = String(value ?? '');
+  const raw = String(value ?? '');
+  const s = spreadsheetPrefix.test(raw) ? "'" + raw : raw;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
@@ -69,6 +75,7 @@ function toCsv(rows: ActivityRow[]): string {
   for (const r of rows) {
     const values = [r.seq, formatAuditDateTimeVN(r.ts), r.user, r.username, auditRoleLabel(r), r.type, r.target,
       formatAuditDetailVN(r.detail, r.type), r.prevHash, r.hash, 2, r.id, r.ts, r.userId, r.clientId, r.role, r.detail];
+    if (values.some(value => spreadsheetPrefix.test(String(value ?? '')))) values[10] = 3;
     lines.push(values.map(toCsvValue).join(','));
   }
   return lines.join('\n');
@@ -215,7 +222,9 @@ export function createAuditHandlers(db: Db) {
    * không. Đọc nhầm tầng sẽ báo "audit bị sửa" cho một lỗi phân quyền. */
   function verifyChainNow(actor: Actor): IpcResult<ChainVerifyResult> {
     const denied = requireAdmin(actor); if (denied) return denied;
-    return { ok: true, data: verifyAuditChain(allChronological(), getAnchor(db)) };
+    const data = verifyAuditChain(allChronological(), getAnchor(db));
+    const reason = auditCheckpointProblem(db);
+    return { ok: true, data: data.ok && reason ? { ...data, ok: false, reason } : data };
   }
 
   /** Lưu trữ nhật ký cũ hơn `months` tháng: xoá khỏi bảng sống, cập nhật
@@ -229,13 +238,19 @@ export function createAuditHandlers(db: Db) {
     if (!preview || preview.id !== input.data?.previewId || preview.owner !== w.actor.userId || preview.months !== input.data.months) return stale;
     pending = undefined;
     const { cutoffIso, months } = preview;
+    const unsafe = { ok: false as const, error: {
+      code: 'audit-integrity', message: 'Không thể gỡ nhật ký khi chưa xác nhận được tính toàn vẹn.',
+    } };
+    if (auditCheckpointProblem(db)) return unsafe;
     if (preview.snapshot === '[]') return w.noChange({ removedCount: 0, retainedCount: allChronological().length, cutoffIso });
     const changed = new Error(stale.error.message);
+    const broken = new Error(unsafe.error.message);
     try {
       const data = w.commit(tx => {
         const all = allChronological();
         const segment = archiveSegment(all, cutoffIso);
         if (JSON.stringify(segment) !== preview.snapshot) throw changed;
+        if (auditCheckpointProblem(db) || !verifyAuditChain(all, getAnchor(db)).ok) throw broken;
         const retainedCount = all.length - segment.length;
         const lastRemovedHash = [...segment].reverse().find(a => a.hash)?.hash || getAnchor(db);
         const ids = segment.map(a => a.id);
@@ -253,6 +268,7 @@ export function createAuditHandlers(db: Db) {
       return { ok: true, data };
     } catch (error) {
       if (error === changed) return stale;
+      if (error === broken) return unsafe;
       throw error;
     }
   });

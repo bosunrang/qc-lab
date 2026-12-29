@@ -7,20 +7,26 @@ import { ADMIN, bootstrapAndLogin, launchApp, openPage, todayIn } from './helper
 import { checkExportIcons } from './export-icons.mjs';
 
 const { writeAudit } = createRequire(import.meta.url)('../../app-dist/main/ipc/shared.js');
+const { openDatabase } = createRequire(import.meta.url)('../../app-dist/main/db/open-database.js');
+
+// Dữ liệu lịch sử có trước khi ứng dụng lập mốc đối chiếu đầu tiên.
+function launchWithHistory(seed) {
+  return launchApp({ prepareProfile(dir) {
+    const db = openDatabase(path.join(dir, 'qclab.sqlite'));
+    try { seed(db); } finally { db.close(); }
+  } });
+}
 
 test('Nhật ký dùng một bảng, lọc trước khi phân trang và luôn kiểm tra toàn chuỗi', async () => {
-  const { app, page, errors, userDataDir } = await launchApp();
+  const { app, page, errors, userDataDir } = await launchWithHistory(db => {
+    const actor = { userId: 'extra', username: 'ktv', name: 'Kỹ thuật viên', role: 'technician', clientId: 'test' };
+    for (let i = 0; i < 53; i++) writeAudit(db, actor, 'Nhập QC', 'Điểm QC ' + i, 'Sodium (Na)');
+  });
   const dbPath = path.join(userDataDir, 'qclab.sqlite');
   try {
     await page.setViewportSize({ width: 1680, height: 920 });
     await bootstrapAndLogin(page);
     const today = await todayIn(page);
-    // Ghi thêm một tài khoản chỉ còn trong nhật ký của hồ sơ kiểm thử tạm.
-    const db = new DatabaseSync(dbPath);
-    try {
-      const actor = { userId: 'extra', username: 'ktv', name: 'Kỹ thuật viên', role: 'technician', clientId: 'test' };
-      for (let i = 0; i < 53; i++) writeAudit(db, actor, 'Nhập QC', 'Điểm QC ' + i, 'Sodium (Na)');
-    } finally { db.close(); }
 
     await page.evaluate(async day => {
       const api = window.qcApi;
@@ -119,18 +125,19 @@ test('Nhật ký dùng một bảng, lọc trước khi phân trang và luôn ki
 });
 
 test('Lưu trữ chỉ gỡ nhật ký sau khi đọc đúng CSV đã lưu trên đĩa', { timeout: 90_000 }, async t => {
-  const { app, page, errors, userDataDir } = await launchApp();
-  const filename = path.join(userDataDir, 'Nhật ký tạm.csv');
-  try {
-    await page.locator('#bootstrap-username').waitFor();
-    const db = new DatabaseSync(path.join(userDataDir, 'qclab.sqlite'));
-    t.after(() => db.close());
+  const { app, page, errors, userDataDir } = await launchWithHistory(db => {
     // Đồng hồ giả chỉ ở tiến trình tạo dữ liệu thử, không đổi ngày trong ứng dụng.
     t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2018, 0, 1) });
     try {
       writeAudit(db, { userId: 'old', username: 'old', name: 'Kỹ thuật viên', role: 'technician', clientId: 'test' },
         'Nhập QC', 'Bản ghi thử từ năm 2018', 'Glucose');
     } finally { t.mock.timers.reset(); }
+  });
+  const filename = path.join(userDataDir, 'Nhật ký tạm.csv');
+  try {
+    await page.locator('#bootstrap-username').waitFor();
+    const db = new DatabaseSync(path.join(userDataDir, 'qclab.sqlite'));
+    t.after(() => db.close());
     const exists = () => !!db.prepare("SELECT 1 FROM activity WHERE detail='Bản ghi thử từ năm 2018'").get();
     await bootstrapAndLogin(page);
     await openPage(page, 'Nhật ký hoạt động');

@@ -1,5 +1,6 @@
 // Sao lưu tự động hằng ngày: đọc/ghi lịch, chọn thư mục, chạy ngay và chạy khi
 // đến hạn. Phần tạo tệp nằm ở tiến trình phụ (`db/auto-backup-file.ts`).
+import { protectionOf } from '../db/data-protection';
 import { randomUUID } from 'node:crypto';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -95,7 +96,7 @@ export function createAutoBackupHandlers(db: Db, deps: AutoBackupDeps) {
     const current = config();
     running = true;
     const result = await deps.run({
-      dbPath: deps.dbPath, workDir: join(deps.userDataDir, 'auto-backup-work'), folder: folderOf(current),
+      dbPath: deps.dbPath, protectionKey: protectionOf(db), workDir: join(deps.userDataDir, 'auto-backup-work'), folder: folderOf(current),
       prefix, fileName: autoBackupFileName(prefix, at), keep: current.keep,
     }).finally(() => { running = false; });
     const before = state();

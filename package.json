@@ -34,8 +34,8 @@
     "license:build": "node app/scripts/build-license-issuer.cjs",
     "license:gui": "npm run license:build && electron .cache/license-issuer",
     "license:dist": "npm run license:check && npm run license:build && electron-builder --config app/license-issuer/electron-builder.cjs --win portable --publish never",
-    "dist": "npm run license:check && npm run app:build && node scripts/patch-7za-symlink.js && electron-builder --win nsis --publish never",
-    "dist:publish": "npm run license:check && npm run app:build && node scripts/patch-7za-symlink.js && electron-builder --win nsis --publish always"
+    "dist": "node app/scripts/signed-release.cjs --check && npm run license:check && npm run app:build && node scripts/patch-7za-symlink.js && node app/scripts/signed-release.cjs",
+    "dist:publish": "node app/scripts/signed-release.cjs --check && npm run license:check && npm run app:build && node scripts/patch-7za-symlink.js && node app/scripts/signed-release.cjs --publish"
   },
   "devDependencies": {
     "@types/node": "^26.4.0",
@@ -62,6 +62,8 @@
   },
   "build": {
     "appId": "vn.qclab.desktop",
+    "npmRebuild": false,
+    "asarUnpack": ["node_modules/better-sqlite3-multiple-ciphers/prebuilds/win32-x64.node"],
     "productName": "QC Lab",
     "copyright": "QC Lab",
     "publish": {
@@ -75,6 +77,8 @@
     },
     "files": [
       "app-dist/**/*",
+      "!node_modules/better-sqlite3-multiple-ciphers/{deps,src}/**/*",
+      "!node_modules/better-sqlite3-multiple-ciphers/prebuilds/!(win32-x64.node)",
       "!app-dist/mock/**/*",
       "build/icon.png",
       "!app-dist/renderer/assets/*.wasm",
@@ -107,6 +111,7 @@
     }
   },
   "dependencies": {
+    "better-sqlite3-multiple-ciphers": "13.2.0",
     "electron-updater": "^6.8.12",
     "exceljs": "^4.4.0",
     "jszip": "^3.10.1",

@@ -11,7 +11,8 @@ import { SCHEMA_VERSION } from '../db/schema';
 import { chainWarningNote, listTableNames, recordsLostByRestore, replaceAllTables, withRestoreSource, type RestoreSource } from '../db/table-io';
 import { writeSafetySnapshot } from '../db/sqlite-backup';
 import { validateBackupEnvelope } from '../domain/backup';
-import { buildFirebasePayload, decodeFirebasePayload, formatMb, sizeVerdict, FIREBASE_MAX_WRITE_BYTES, type FirebasePayload } from '../sync/firebase-payload';
+import { protectionOf } from '../db/data-protection';
+import { buildFirebasePayload, encodeFirebasePayload, decodeFirebasePayload, formatMb, sizeVerdict, FIREBASE_MAX_WRITE_BYTES, type FirebasePayload } from '../sync/firebase-payload';
 import { randomUUID } from 'node:crypto';
 import type { PushResponse, PushRunner } from '../sync/firebase-payload';
 import type { FirebaseSecretStore } from '../sync/firebase-secret-store';
@@ -162,11 +163,20 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
     const target = config, code = labCode;
     const uploadToken = upload ? await token() : null;
     if (upload && (!target || !code || !uploadToken)) throw new Error('Chưa kết nối Firebase.');
+    const key = protectionOf(db);
+    // Cả tự đẩy sau khi mở lại cũng phải từ chối gói không đọc được.
+    // Bản cục bộ chưa mã hoá không được ghi đè bản v3 của máy khác.
+    if (target && uploadToken && !ifMatch) {
+      const remote = await client.read(target, code, uploadToken, etag => { ifMatch = etag; });
+      if ((key && !ifMatch) || (remote != null && !parsePayload(remote).ok)) {
+        throw new Error('Không xác minh được phiên bản hoặc khoá của bản sao Firebase. Đã dừng ghi.');
+      }
+    }
     if (options.dbPath && options.pushRunner) {
-      return options.pushRunner({ dbPath: options.dbPath, uploadUrl: target && uploadToken ? client.uploadUrl(target, code, uploadToken) : null, ifMatch });
+      return options.pushRunner({ dbPath: options.dbPath, protectionKey: key, uploadUrl: target && uploadToken ? client.uploadUrl(target, code, uploadToken) : null, ifMatch });
     }
     const payload = buildFirebasePayload(db);
-    const json = client.encode?.(payload) ?? JSON.stringify(payload);
+    const json = key ? encodeFirebasePayload(payload, key) : client.encode?.(payload) ?? JSON.stringify(payload);
     const size = sizeVerdict(Buffer.byteLength(json));
     if (size.kind === 'too-large') return { ok: false, code: 'too-large', message: 'Gói đồng bộ vượt giới hạn một lần ghi của Firebase.', bytes: size.bytes, ratio: size.ratio };
     if (target && uploadToken) await client.writeJson(target, code, uploadToken, json, ifMatch);
@@ -174,7 +184,10 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
   }
   function parsePayload(value: unknown): { ok: true; data: FirebasePayload } | { ok: false; message: string } {
     if (!value) return { ok: false, message: 'empty' };
-    const row = decodeFirebasePayload(value) as Partial<FirebasePayload>;
+    const row = decodeFirebasePayload(value, protectionOf(db)) as Partial<FirebasePayload>;
+    if ((value as { _version?: unknown })._version === 3 && !row.backup) {
+      return { ok: false, message: 'Không mở được bản sao Firebase đã mã hoá. Kiểm tra khoá khôi phục của đơn vị.' };
+    }
     if (row._format !== 'qclab-firebase' || !row.backup) {
       return { ok: false, message: 'Dữ liệu Firebase này không đúng định dạng sao lưu được hỗ trợ.' };
     }

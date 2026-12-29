@@ -30,7 +30,11 @@ function fakeCloud({ expiresIn = HOUR, refreshFails = false } = {}) {
       if (refreshFails) throw new FirebaseSessionExpiredError('TOKEN_EXPIRED');
       return { idToken: `id-${cloud.refreshCalls + 1}`, refreshToken: `${refreshToken}+`, uid: 'uid', expiresAt: Date.now() + HOUR };
     },
-    async read(_config, _code, token) { cloud.tokensUsed.push(token); return cloud.remote; },
+    async read(_config, _code, token, saveVersion) {
+      cloud.tokensUsed.push(token);
+      saveVersion?.('"test-version"');
+      return cloud.remote;
+    },
     async writeJson(_config, _code, token, json) { cloud.tokensUsed.push(token); cloud.remote = JSON.parse(json); },
     uploadUrl: (_config, code, token) => `https://t/${code}.json?auth=${token}`,
   };

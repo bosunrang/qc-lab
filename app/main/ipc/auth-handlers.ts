@@ -17,7 +17,7 @@ import { parseUserCapabilities } from '../domain/capabilities';
 import { type Actor, type IpcResult, type PermissionDenied, writeAudit, withTransaction } from './shared';
 import { sha256Hex } from '../domain/sha256';
 import { checkEditVersion, writeCommand, writeCommandAsync, type WriteTx } from './write-command';
-import { LoginThrottle } from '../lan/login-throttle';
+import { DEFAULT_LOGIN_THROTTLE, LoginThrottle } from '../lan/login-throttle';
 
 /** Hash giả cùng số vòng với hash thật, dùng khi tên đăng nhập không tồn tại
  * (A10). Trước đây trường hợp này bỏ qua bước băm nên trả lời nhanh hơn hẳn
@@ -89,6 +89,7 @@ function forbidden(message = 'Chỉ quản trị viên mới được thực hi�
 }
 
 export function createAuthHandlers(db: Db, now: () => number = () => Date.now()) {
+  const localLogin = new LoginThrottle(DEFAULT_LOGIN_THROTTLE, now);
   const reauthThrottle = new LoginThrottle(REAUTH_THROTTLE, now);
   /** Kiểm mật khẩu của chính tài khoản đang đăng nhập, có đếm lần sai. */
   async function checkOwnPassword(row: UserRow, password: string): Promise<'ok' | 'wrong' | { retryAfterMs: number }> {
@@ -187,6 +188,10 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     const result = validateLoginInput(input.data);
     if (!result.ok) return { ok: false, error: { code: result.code, message: result.message } };
     const { username, password } = result.data;
+    // Máy trạm đã được đếm tại máy chủ HTTP. Máy chính và bản xem
+    // trước giữ bộ đếm riêng, kể cả khi có nhiều yêu cầu cùng lúc.
+    const gate = clientId.startsWith('lan:') ? null : localLogin.begin('desktop', username);
+    if (gate && 'retryAfterMs' in gate) return tooManyAttempts(gate);
     const stored = db.prepare('SELECT pass_hash FROM users WHERE username=?').get(username) as { pass_hash: string } | undefined;
     // Tên không tồn tại vẫn băm đủ vòng để thời gian trả lời như sai mật khẩu.
     const passwordOk = await verifyPasswordAsync(password, stored?.pass_hash ?? MISSING_USER_HASH) && !!stored;
@@ -218,6 +223,7 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     // Đăng nhập chưa có phiên nên không qua writeCommand(); chỉ ghi nhật ký.
     // eslint-disable-next-line no-restricted-syntax -- thao tác trước đăng nhập
     writeAudit(db, { userId: row.id, username: row.username, name: row.name, role: row.role, clientId }, 'Đăng nhập', `Đăng nhập thành công · ${clientLabel(clientId)}`, row.username);
+    gate?.attempt.succeed();
     return { ok: true, data: user };
   }
 

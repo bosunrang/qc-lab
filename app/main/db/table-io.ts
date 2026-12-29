@@ -27,7 +27,7 @@ export type TableData = Record<string, Record<string, unknown>[] | undefined>;
 /** Nguồn phục hồi: dữ liệu đã đọc (bản JSON cũ, gói Firebase) hoặc tệp SQLite
  * đã kiểm tra. Tệp SQLite được chép ngay trong SQLite qua ATTACH, không đi
  * qua bộ nhớ JavaScript. */
-export type RestoreSource = { kind: 'json'; data: TableData } | { kind: 'sqlite'; filePath: string };
+export type RestoreSource = { kind: 'json'; data: TableData } | { kind: 'sqlite'; filePath: string; plainSource?: boolean; attachKey?: Uint8Array };
 
 export interface RestoreOptions {
   /** Bảng giữ nguyên dữ liệu hiện có (không xoá, không chép từ bản sao lưu)
@@ -71,7 +71,10 @@ export function withRestoreSource<T>(db: Db, source: RestoreSource, work: () => 
   let attached = false;
   try {
     if (source.kind === 'sqlite') {
-      db.prepare(`ATTACH DATABASE ? AS backup_src`).run(source.filePath);
+      // Bản sao từ máy khác có salt riêng. Truyền khoá dưới dạng tham số,
+      // để SQLite dẫn xuất khoá theo tệp nguồn thay vì dùng khoá trang của máy này.
+      if (source.attachKey) db.prepare('ATTACH DATABASE ? AS backup_src KEY ?').run(source.filePath, source.attachKey);
+      else db.prepare(source.plainSource ? "ATTACH DATABASE ? AS backup_src KEY ''" : 'ATTACH DATABASE ? AS backup_src').run(source.filePath);
       attached = true;
     }
     return work();

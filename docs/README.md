@@ -8,6 +8,7 @@
 | Quản lý kho | [Nhập xuất, tồn theo lô, kiểm kê và sao lưu](<Vận hành/Kho vật tư và hoá chất.md>) |
 | Kết nối LIS | [Hướng dẫn vận hành Gateway](<Vận hành/LIS Gateway - Hướng dẫn vận hành.md>) · [Phiếu thông tin gửi nhà cung cấp LIS (Word)](<Vận hành/LIS Gateway - Thông tin kết nối.docx>) |
 | Quản lý phiên bản | [Cấp phép, đóng gói và phát hành bản cập nhật](<Vận hành/Cấp phép và phát hành.md>) |
+| Bảo vệ dữ liệu | [Nhật ký, bản sao trước nâng cấp và kế hoạch ký, mã hoá](<Vận hành/Bảo vệ dữ liệu và phát hành QC Lab.md>) |
 
 ## Nghiệp vụ
 

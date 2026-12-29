@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { basename, join } from 'node:path';
 import type { Db } from '../db/sqlite-like';
 import { readSchemaVersion, SCHEMA_VERSION, seedInitialRows } from '../db/schema';
+import { derive, protectionOf, withBackupContent } from '../db/data-protection';
 import { openExistingDatabase } from '../db/open-database';
 import { chainWarningNote, columnsOf, listTableNames, recordsLostByRestore, replaceAllTables, withRestoreSource, type RestoreSource } from '../db/table-io';
 import { writeSafetySnapshot, writeSqliteBackup } from '../db/sqlite-backup';
@@ -77,9 +78,10 @@ function fileDigest(filePath: string): string {
 const changedFile = () => fail<never>('backup-changed', 'Tệp sao lưu đã thay đổi sau khi chọn. Hãy chọn lại tệp và kiểm tra nội dung trước khi phục hồi.');
 
 /** Kiểm tra một tệp sao lưu mà không chạm vào CSDL đang dùng. */
-function inspectBackupFile(filePath: string): Inspected {
+function inspectBackupFile(filePath: string, key?: Buffer): Inspected {
   if (!filePath || !existsSync(filePath)) return { ok: false, code: 'not-found', message: 'Không tìm thấy tệp sao lưu.' };
   const bytes = statSync(filePath).size;
+  if (key) return inspectSqliteBackup(filePath, bytes, key);
   const header = readHeader(filePath);
   if (header === SQLITE_HEADER) return inspectSqliteBackup(filePath, bytes);
   if (header.trimStart().startsWith('{')) return inspectJsonBackup(filePath, bytes);
@@ -103,10 +105,10 @@ function readLegacySafetyInfo(source: Db, filePath: string, tables: string[]): {
   return { schemaVersion, createdAt: new Date(Number(match[1])).toISOString() };
 }
 
-function inspectSqliteBackup(filePath: string, bytes: number): Inspected {
+function inspectSqliteBackup(filePath: string, bytes: number, key?: Buffer): Inspected {
   let source: ReturnType<typeof openExistingDatabase>;
   try {
-    source = openExistingDatabase(filePath, { readOnly: true });
+    source = openExistingDatabase(filePath, { readOnly: true, key });
   } catch {
     return { ok: false, code: 'corrupt', message: 'Không mở được tệp sao lưu — tệp có thể đã hỏng.' };
   }
@@ -194,6 +196,8 @@ export function createBackupHandlers(db: Db, userDataDir: string) {
   // `w.commit()` chỉ ghi mốc sao lưu và nhật ký.
   const exportBackupTo = writeCommand(db, 'exportBackupTo', 'admin', (w, filePath: string): IpcResult<{ path: string; bytes: number; points: number }> => {
     try {
+      if (/^(?:qclab(?:\.protected)?\.sqlite(?:-wal|-shm)?|qc-protection-v1\.bin(?:\.pending)?|audit-checkpoint\.bin(?:\.pending)?)$/i.test(basename(filePath))
+          || /\.qckey$/i.test(filePath)) return fail('reserved-file', 'Hãy chọn tên khác để tránh ghi đè dữ liệu hoặc khoá bảo vệ.');
       writeSqliteBackup(db, filePath);
     } catch (e) {
       return fail('export-failed', `Không ghi được tệp sao lưu: ${e instanceof Error ? e.message : String(e)}`);
@@ -232,22 +236,23 @@ export function createBackupHandlers(db: Db, userDataDir: string) {
     try {
       if (!existsSync(filePath)) return fail('not-found', 'Không tìm thấy tệp sao lưu.');
       const digest = fileDigest(filePath);
-      const inspected = inspectBackupFile(filePath);
+      const inspected = withBackupContent(filePath, userDataDir, protectionOf(db), inspectBackupFile);
       if (!inspected.ok) return fail(inspected.code, inspected.message);
       if (digest !== fileDigest(filePath)) return changedFile();
       return { ok: true, data: { ...inspected.summary, digest } };
-    } catch { return fail('read-failed', 'Không đọc được tệp sao lưu. Hãy kiểm tra và chọn lại.'); }
+    } catch (e) { return fail('read-failed', e instanceof Error && /khôi phục/.test(e.message) ? e.message : 'Không đọc được tệp sao lưu. Hãy kiểm tra và chọn lại.'); }
   }
 
   /** Phục hồi TOÀN BỘ dữ liệu từ tệp sao lưu. Kiểm tra lại tệp ngay trước khi
    * ghi (tệp có thể đã đổi từ lúc người dùng xác nhận) và luôn chốt một bản
    * an toàn của dữ liệu hiện tại trước. */
   const importBackupFrom = writeCommand(db, 'importBackupFrom', (actor) => (actor.role === 'admin' ? null : { ok: false as const, error: { code: 'forbidden', message: 'Chỉ quản trị viên mới được phục hồi từ bản sao lưu.' } }), (w, filePath: string, options: { keepAccounts?: boolean; digest?: string } | undefined): IpcResult<{ preRestoreSnapshotPath: string }> => {
-    if (!options?.digest) return restore(w, filePath, !!options?.keepAccounts);
+    if (!filePath || !existsSync(filePath)) return fail('not-found', 'Không tìm thấy tệp sao lưu.');
     // Cố định nội dung trước khi so dấu. ATTACH chỉ đọc bản chụp này, kể cả
     // khi đường dẫn ban đầu lại bị ghi đè giữa lúc kiểm tra và lúc chép bảng.
     let dir: string | undefined;
     try {
+      if (!options?.digest) return restore(w, filePath, !!options?.keepAccounts);
       dir = mkdtempSync(join(userDataDir, 'restore-'));
       const copy = join(dir, basename(filePath));
       copyFileSync(filePath, copy);
@@ -262,12 +267,16 @@ export function createBackupHandlers(db: Db, userDataDir: string) {
   });
 
   function restore(w: WriteSteps, filePath: string, keepAccounts: boolean): IpcResult<{ preRestoreSnapshotPath: string }> {
-    const inspected = inspectBackupFile(filePath);
+    return withBackupContent(filePath, userDataDir, protectionOf(db), (inner, key) => restoreInner(w, inner, keepAccounts, key));
+  }
+
+  function restoreInner(w: WriteSteps, filePath: string, keepAccounts: boolean, key?: Buffer): IpcResult<{ preRestoreSnapshotPath: string }> {
+    const inspected = inspectBackupFile(filePath, key);
     // Giữ tài khoản: chỉ thay dữ liệu, bảng `users` của máy này giữ nguyên để
     // người đang dùng vẫn đăng nhập bằng mật khẩu hiện tại (như đồng bộ Firebase).
     const keep = keepAccounts ? ['users'] : [];
     if (!inspected.ok) return fail(inspected.code, inspected.message);
-    const source: RestoreSource = inspected.kind === 'sqlite' ? { kind: 'sqlite', filePath } : { kind: 'json', data: inspected.envelope.data };
+    const source: RestoreSource = inspected.kind === 'sqlite' ? { kind: 'sqlite', filePath, plainSource: !!protectionOf(db) && !key, attachKey: key && derive(key, 'database') } : { kind: 'json', data: inspected.envelope.data };
 
     // Chế độ vận hành: phục hồi không được xoá cứng hồ sơ (quy tắc "không
     // xoá cứng điểm QC", ISO 15189:2022 8.4). Bản sao lưu thiếu điểm QC hay hồ

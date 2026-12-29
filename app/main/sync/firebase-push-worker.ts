@@ -7,7 +7,7 @@
 // Mở kết nối SQLite CHỈ ĐỌC riêng và đọc trong một transaction: nhờ chế độ WAL
 // (E.3) đây là một bản chụp nhất quán dù main vẫn ghi trong lúc đó. Dùng
 // `utilityProcess` thay cho `worker_threads` vì nó nạp được mã trong `app.asar`.
-import { DatabaseSync } from 'node:sqlite';
+import { openExistingDatabase } from '../db/open-database';
 import { buildFirebasePayload, encodeFirebasePayload, sizeVerdict, type PushRequest, type PushResponse } from './firebase-payload';
 
 async function handle(request: PushRequest): Promise<PushResponse> {
@@ -15,12 +15,12 @@ async function handle(request: PushRequest): Promise<PushResponse> {
   let ts: number;
   let checksum: string;
   try {
-    const db = new DatabaseSync(request.dbPath, { readOnly: true });
+    const db = openExistingDatabase(request.dbPath, { readOnly: true, key: request.protectionKey });
     try {
       db.exec('BEGIN');
       const payload = buildFirebasePayload(db);
       db.exec('COMMIT');
-      json = encodeFirebasePayload(payload);
+      json = encodeFirebasePayload(payload, request.protectionKey);
       ts = payload._ts;
       checksum = payload.backup.checksum;
     } finally {

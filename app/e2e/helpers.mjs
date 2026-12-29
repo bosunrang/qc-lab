@@ -39,7 +39,8 @@ export function watchErrors(page) {
 }
 
 export async function launchApp(options = {}) {
-  const userDataDir = mkdtempSync(path.join(os.tmpdir(), 'qclab-e2e-'));
+  const userDataDir = options.reopenProfile ?? mkdtempSync(path.join(os.tmpdir(), 'qclab-e2e-'));
+  options.prepareProfile?.(userDataDir);
   const port = await freePort();
   const env = { ...process.env, ...options.env, QCLAB_USER_DATA_DIR: userDataDir, QCLAB_LAN_PORT: String(port) };
   // Bản build phải nạp tệp trong `app-dist/renderer`, không trỏ sang Vite.

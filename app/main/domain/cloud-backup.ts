@@ -9,6 +9,7 @@ type TableData = Record<string, Rows | undefined>;
  * (máy nối LIS, kèm token truy cập LIS), lịch và thư mục sao lưu tự động, và
  * giấy phép gắn với mã máy. */
 export const MACHINE_LOCAL_META_KEYS: readonly string[] = [
+  'auditCheckpointId',
   'firebaseConfig', 'firebaseEmail', 'firebaseLabCode', 'firebaseLastStatus', 'firebaseConflictPending',
   'firebasePendingRevision', 'firebasePendingMerge', 'lastBackupAt', 'lastBackupBytes', 'autoBackup', 'autoBackupState', 'lisGatewaySettings', 'lisGatewayOwner', 'softwareLicense',
 ];

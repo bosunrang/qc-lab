@@ -105,7 +105,7 @@ export function AuditPage() {
   const { labels, codes } = auditActorLabels(actors);
   const sizeWarning = auditSizeWarning(result.total);
   const warning = chain && !chain.ok
-    ? `Nhật ký có dấu hiệu bị sửa ở dòng thứ ${chain.brokenIndex + 1}. ${chain.reason}`
+    ? chain.brokenIndex < 0 ? chain.reason : `Nhật ký có dấu hiệu bị sửa ở dòng thứ ${chain.brokenIndex + 1}. ${chain.reason}`
     : chainError;
   const unchecked = chain?.unhashed ?? 0;
   return <>

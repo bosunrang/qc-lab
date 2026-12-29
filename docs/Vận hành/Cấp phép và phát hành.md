@@ -147,7 +147,9 @@ Bản **1.0.9 trở về trước chưa có bộ cập nhật**: khách hàng c�
 bản 1.1.0 một lần và kích hoạt. Các bản tiếp theo có thể cập nhật trong app.
 Giữ `appId` và đường dẫn dữ liệu hiện tại để tiếp tục dùng CSDL cũ.
 
-Quy trình cho người quản lý repository:
+Trước khi đóng gói, thực hiện [cấu hình ký Windows và bảo vệ dữ liệu](<Bảo vệ dữ liệu và phát hành QC Lab.md>). Quy trình hiện tại dừng khi thiếu cấu hình ký hợp lệ.
+
+Các bước cho người quản lý repository
 
 1. Tăng phiên bản trong `package.json` và `package-lock.json`, ví dụ
    `npm version patch --no-git-tag-version` cho bản kế tiếp.
@@ -156,11 +158,11 @@ Quy trình cho người quản lý repository:
 4. Tạo tag trùng phiên bản, ví dụ `v1.1.0` cho bản hiện tại, rồi đẩy commit
    và tag lên GitHub khi sẵn sàng phát hành.
 5. Workflow `.github/workflows/release.yml` kiểm tra tag, chạy kiểm thử và
-   đóng gói/phát hành bằng `GITHUB_TOKEN` của workflow. Đợi release công khai
+   ký trong môi trường `release` và phát hành bằng `GITHUB_TOKEN` của workflow. Đợi release công khai
    hoàn tất rồi kiểm tra các tệp đính kèm.
 
 Bản phát hành cần có `QC-Lab-Setup-<version>.exe`, tệp `.exe.blockmap` và
-`latest.yml` do electron-builder tạo. Không chỉ tải riêng bộ cài lên release
+`latest.yml` do quy trình tạo từ bộ cài đã ký. Không chỉ tải riêng bộ cài lên release
 mà bỏ tệp metadata. Có thể dùng `npm run dist` để tạo bộ cài tại máy mà không
 phát hành, hoặc `npm run dist:publish` với `GH_TOKEN` riêng khi chủ động
 phát hành từ máy quản trị. Token cần quyền ghi nội dung vào repository đích.

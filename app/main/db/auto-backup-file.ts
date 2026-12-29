@@ -1,5 +1,6 @@
 // Tạo một bản sao lưu tự động trên đĩa. Chạy trong tiến trình phụ
 // (`auto-backup-worker.ts`); tách riêng để test gọi thẳng bằng Node.
+import { withBackupContent } from './data-protection';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
@@ -11,6 +12,7 @@ import { writeSqliteBackup } from './sqlite-backup';
 
 export interface AutoBackupRequest {
   dbPath: string;
+  protectionKey?: Uint8Array;
   /** Thư mục tạm riêng của sao lưu tự động, bị xoá sạch trước và sau khi chạy. */
   workDir: string;
   folder: string;
@@ -41,19 +43,23 @@ export function backupErrorMessage(error: unknown): string {
  * nằm đúng chỗ, nên một lần chạy hỏng không làm giảm số bản đang có. */
 export async function createAutoBackupFile(request: AutoBackupRequest): Promise<AutoBackupResponse> {
   const { dbPath, workDir, folder, prefix, fileName, keep } = request;
+  const key = request.protectionKey && Buffer.from(request.protectionKey);
   const target = join(folder, fileName);
   const partial = `${target}.partial`;
   try {
     await rm(workDir, { recursive: true, force: true });
     await mkdir(workDir, { recursive: true });
     const local = join(workDir, fileName);
-    const source = openExistingDatabase(dbPath, { readOnly: true });
+    const source = openExistingDatabase(dbPath, { readOnly: true, key });
     try { writeSqliteBackup(source, local); } finally { source.close(); }
-    const copy = openExistingDatabase(local, { readOnly: true });
-    try {
-      const rows = copy.prepare('PRAGMA integrity_check').all() as { integrity_check: string }[];
-      if (rows.length !== 1 || rows[0].integrity_check !== 'ok') return { ok: false, message: 'Bản sao không vượt qua kiểm tra toàn vẹn của SQLite.' };
-    } finally { copy.close(); }
+    withBackupContent(local, workDir, key, (inner, innerKey) => {
+      if (key && !innerKey) throw new Error('Bản sao tự động chưa được mã hoá.');
+      const copy = openExistingDatabase(inner, { readOnly: true, key: innerKey });
+      try {
+        const rows = copy.prepare('PRAGMA integrity_check').all() as { integrity_check: string }[];
+        if (rows.length !== 1 || rows[0].integrity_check !== 'ok') throw new Error('Bản sao không vượt qua kiểm tra toàn vẹn của SQLite.');
+      } finally { copy.close(); }
+    });
 
     await mkdir(folder, { recursive: true });
     // Tệp dở dang của lần chạy bị ngắt giữa chừng.

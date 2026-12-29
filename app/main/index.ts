@@ -3,7 +3,10 @@ import { writeFile } from 'node:fs/promises';
 import { hostname, networkInterfaces } from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { prepareProfile } from './db/protected-profile';
+import { protectionDialog } from './profile-dialog';
 import { openDatabase } from './db/open-database';
+import { installAuditCheckpoint } from './db/audit-checkpoint';
 import { type Actor, setBroadcastWindow, setCloudChangeNotifier, setLanChangeNotifier, notifyChanged } from './ipc/shared';
 import { createBusinessOperations, createLanInvoker, errorResult, registerIpcOperations, sessionContext, type CallContext } from './ipc/operations';
 import { createDesktopOperations, desktopActor, type DesktopSession } from './ipc/desktop-operations';
@@ -15,7 +18,7 @@ import { createWestgardHandlers } from './ipc/westgard-handlers';
 import { createSigmaHandlers } from './ipc/sigma-handlers';
 import { createNceHandlers } from './ipc/nce-handlers';
 import { createInventoryHandlers } from './ipc/inventory-handlers';
-import { writeSafetySnapshot } from './db/sqlite-backup';
+import { snapshotBeforeUpgrade, writeSafetySnapshot } from './db/sqlite-backup';
 import { createReagentHandlers } from './ipc/reagent-handlers';
 import { createEqaHandlers } from './ipc/eqa-handlers';
 import { createAuthHandlers, type PublicUser } from './ipc/auth-handlers';
@@ -174,6 +177,7 @@ function showLanAddresses(port: number, ca: LanCa): void {
 function createTray(port: number, ca: LanCa, actions: {
   openLogs(): void;
   exportBackup(): void;
+  protection(): void;
   checkUpdate(): void;
 }): void {
   tray?.destroy();
@@ -193,6 +197,7 @@ function createTray(port: number, ca: LanCa, actions: {
       { label: 'Kiểm tra cập nhật…', enabled: INSTALLED_ON_WINDOWS, click: actions.checkUpdate },
       { label: 'Địa chỉ cho máy nhân viên…', click: () => showLanAddresses(port, ca) },
       { label: 'Xuất bản sao lưu…', click: actions.exportBackup },
+      { label: 'Bảo vệ dữ liệu…', click: actions.protection },
     ];
     if (INSTALLED_ON_WINDOWS) {
       const login = app.getLoginItemSettings(startup);
@@ -219,8 +224,13 @@ function createTray(port: number, ca: LanCa, actions: {
 
 async function createWindow(): Promise<void> {
   const userDataDir = app.getPath('userData');
-  const dbPath = path.join(userDataDir, 'qclab.sqlite');
-  const db = openDatabase(dbPath);
+  const { dbPath, key } = prepareProfile(userDataDir, safeStorage);
+  snapshotBeforeUpgrade(dbPath, key);
+  const db = openDatabase(dbPath, key);
+  installAuditCheckpoint(db, userDataDir, safeStorage, message => {
+    void dialog.showMessageBox({ type: 'warning', title: 'Kiểm tra nhật ký hoạt động', message,
+      detail: 'Đã tạm dừng việc gỡ nhật ký. Hãy giữ lại dữ liệu và liên hệ quản trị viên để đối chiếu bản sao.' });
+  });
   // Đóng kết nối khi thoát để SQLite gộp tệp `-wal` vào `qclab.sqlite`: người
   // dùng chép tay riêng tệp chính sau khi tắt app vẫn có đủ dữ liệu.
   app.once('will-quit', () => {
@@ -453,6 +463,16 @@ async function createWindow(): Promise<void> {
 
   createTray(lanPort, lanTls.ca, {
     openLogs: () => void runTrayOperation('Mở thư mục nhật ký', desktopOperations.openLogFolder),
+    protection: () => {
+      showMainWindow();
+      const channel = desktopOperations.exportBackup.channel;
+      void runTrayOperation<boolean>('Bảo vệ dữ liệu', {
+        channel, run: () => protectionDialog(win, db, userDataDir, () => accessGate.guard(channel, desktopContext).actor()),
+      }, enabled => {
+        if (enabled) return dialog.showMessageBox(win, { type: 'info', title: 'Bảo vệ dữ liệu',
+          message: 'Đã chuẩn bị xong. Hãy thoát hẳn QC Lab từ khay hệ thống và mở lại khi sẵn sàng chuyển đổi.' });
+      });
+    },
     exportBackup: () => {
       showMainWindow();
       void runTrayOperation('Xuất bản sao lưu', desktopOperations.exportBackup, (exported) => {

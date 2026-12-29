@@ -2,6 +2,7 @@
 // (`firebase-push-worker.ts`) và đường chạy tại chỗ (test, CSDL trong bộ nhớ).
 // Firebase chỉ để sao lưu (kế hoạch kiến trúc B): một máy đẩy toàn bộ CSDL
 // thành một backup có checksum, bọc trong vỏ RTDB `_format/_ts/_client`.
+import { protectCloud, readCloud } from '../db/data-protection';
 import type { Db } from '../db/sqlite-like';
 import { SCHEMA_VERSION } from '../db/schema';
 import { dumpAllTables } from '../db/table-io';
@@ -12,8 +13,8 @@ export interface FirebasePayload { _format: 'qclab-firebase'; _ts: number; _clie
 
 /** RTDB có thể lược bỏ null và mảng rỗng. Lưu nguyên JSON theo từng khối
  * nhỏ hơn giới hạn một chuỗi, không để RTDB diễn giải từng cột SQLite. */
-export function encodeFirebasePayload(payload: FirebasePayload): string {
-  const json = JSON.stringify(payload.backup);
+export function encodeFirebasePayload(payload: FirebasePayload, key?: Uint8Array): string {
+  const json = key ? protectCloud(JSON.stringify(payload), key) : JSON.stringify(payload.backup);
   const chunks: string[] = [];
   for (let start = 0; start < json.length;) {
     let end = Math.min(start + 1024 * 1024, json.length);
@@ -22,15 +23,17 @@ export function encodeFirebasePayload(payload: FirebasePayload): string {
     chunks.push(json.slice(start, end));
     start = end;
   }
+  if (key) return JSON.stringify({ _format: payload._format, _version: 3, chunks });
   return JSON.stringify({ _format: payload._format, _ts: payload._ts, _client: payload._client, _version: 2, chunks });
 }
 
-export function decodeFirebasePayload(value: unknown): unknown {
+export function decodeFirebasePayload(value: unknown, key?: Uint8Array): unknown {
   const row = value as { _format?: unknown; _version?: unknown; chunks?: unknown };
   if (row?._format !== 'qclab-firebase' || row._version === undefined) return value;
-  if (row._version !== 2 || !Array.isArray(row.chunks) || !row.chunks.every(chunk => typeof chunk === 'string')) return {};
+  if ((row._version !== 2 && row._version !== 3) || !Array.isArray(row.chunks) || !row.chunks.every(chunk => typeof chunk === 'string')) return {};
   try {
     const { chunks, ...header } = row;
+    if (row._version === 3) return key ? JSON.parse(readCloud(chunks.join(''), key)) : {};
     return { ...header, backup: JSON.parse(chunks.join('')) };
   }
   catch { return {}; }
@@ -59,6 +62,7 @@ export function sizeVerdict(bytes: number): SizeVerdict {
 
 export interface PushRequest {
   dbPath: string;
+  protectionKey?: Uint8Array;
   /** URL ghi của RTDB (đã kèm token), do main dựng; `null` = chỉ dựng và đo. */
   uploadUrl: string | null;
   ifMatch?: string;

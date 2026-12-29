@@ -2,7 +2,8 @@
 // đặt: hộp thoại lưu/mở tệp của hệ thống được giả lập ở main (`dialog`), còn
 // hộp thoại xác nhận, xác thực lại mật khẩu và thông báo kết quả là của app.
 import assert from 'node:assert/strict';
-import { existsSync, statSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, statSync, writeFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { ADMIN, bootstrapAndLogin, launchApp, openPage, seedOperationalTest, selectSeededTest } from './helpers.mjs';
@@ -49,8 +50,21 @@ async function restoreFrom(app, page, filePath) {
   return restoreSnapshot;
 }
 
-test('xuất bản sao lưu, xoá dữ liệu thử và phục hồi từ bản tự động hoặc bản xuất tay', { timeout: 180_000 }, async () => {
-  const { app, page, errors, userDataDir } = await launchApp();
+async function launchProtected() {
+  const first = await launchApp();
+  const recovery = 'QC-LAB-RECOVERY-V1.' + randomBytes(32).toString('base64url');
+  let sealed;
+  try {
+    await first.page.locator('#bootstrap-username').waitFor();
+    sealed = await first.app.evaluate(({ safeStorage }, text) => Array.from(safeStorage.encryptString(text)), recovery);
+  } finally { await first.app.close(); }
+  return launchApp({ reopenProfile: first.userDataDir, prepareProfile(dir) {
+    writeFileSync(path.join(dir, 'qc-protection-v1.bin.pending'), Buffer.from(sealed));
+  } });
+}
+
+for (const protectedMode of [false, true]) test((protectedMode ? 'Đã mã hoá' : 'Tệp cũ') + ' · xuất bản sao lưu, xoá dữ liệu thử và phục hồi từ bản tự động hoặc bản xuất tay', { timeout: 180_000 }, async () => {
+  const { app, page, errors, userDataDir } = await (protectedMode ? launchProtected() : launchApp());
   const backupPath = path.join(userDataDir, 'e2e-backup.sqlite');
   try {
     await bootstrapAndLogin(page);
@@ -88,6 +102,10 @@ test('xuất bản sao lưu, xoá dữ liệu thử và phục hồi từ bản 
     assert.match(exported, new RegExp(backupPath.replace(/[\\.]/g, '\\$&')));
     assert.ok(statSync(backupPath).size > 0, 'tệp sao lưu có nội dung');
     const { save } = await app.evaluate(() => globalThis.__dialogs);
+    if (protectedMode) {
+      assert.ok(existsSync(path.join(userDataDir, 'qclab.protected.sqlite')));
+      assert.ok(readFileSync(backupPath).subarray(0, 16).toString().startsWith('QCLAB-BACKUP-01'));
+    }
     assert.match(save.at(-1), /^qclab-backup-\d{4}-\d{2}-\d{2}\.sqlite$/, 'tên gợi ý của hộp thoại lưu');
 
     await lab.fill('Nháp sắp bỏ');
