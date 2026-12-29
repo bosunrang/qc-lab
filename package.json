@@ -117,6 +117,9 @@
     "jszip": "^3.10.1",
     "pdfjs-dist": "6.4.299"
   },
+  "allowScripts": {
+    "better-sqlite3-multiple-ciphers": false
+  },
   "overrides": {
     "exceljs": {
       "uuid": "11.1.1"
