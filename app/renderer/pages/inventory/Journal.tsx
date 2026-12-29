@@ -67,7 +67,8 @@ function journalView(data: InventoryData, entries: Movement[], archive: Movement
   return { visible, outgoing, journalRow };
 }
 
-export function Journal({ data, pending, page, changePage, setControlOpen, savedLineId, entries, archive, originOf, selectedLine, period, setPeriod, valid, query, setQuery, kind, setKind, actions, detail }: {
+export function Journal({ data, pending, page, changePage, setControlOpen, savedLineId, entries, archive, originOf, selectedLine, period, setPeriod, valid, query, setQuery, kind, setKind, actions, detail, comparisonLink }: {
+  comparisonLink: (lot: Movement['lot']) => ReactNode;
   data: InventoryData; savedLineId?: string; entries: Movement[]; archive: Movement[]; period: Period; setPeriod: (p: Period) => void; valid: boolean;
   originOf: (v: InventoryVoucher) => InventoryVoucher;
   query: string; setQuery: (v: string) => void; kind: JournalKind; setKind: (v: JournalKind) => void;
@@ -146,7 +147,8 @@ export function Journal({ data, pending, page, changePage, setControlOpen, saved
       <MovementTag kind={v.kind} />,
       lot.lot || '—',
       <span className={left === null || left > 30 ? undefined : left < 0 ? 'stock-expired' : 'stock-soon'}>{date(lot.expiry)}</span>,
-      <b>{qty(quantity)}</b>,<MovementNote line={line} note={v.note} />,
+      <b>{qty(quantity)}</b>,
+      <><span><MovementNote line={line} note={v.note} /></span>{line.is_first_out && comparisonLink(lot)}</>,
       <RowActionButton kind="detail" className="stock-inspect" aria-haspopup="dialog" aria-expanded={selectedLine === line.id}
         label={`Chi tiết ${v.number} · ${line.item_name}${lot.lot ? ' · Lô ' + lot.lot : ''}`}
         onClick={e => { e.stopPropagation(); open(index); }} />,

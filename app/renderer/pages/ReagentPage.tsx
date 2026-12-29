@@ -1,6 +1,6 @@
 // Toàn bộ phép tính đến từ `calculateReagentComparison()` ở main — trang
 // này chỉ trình bày, không tự tính lại thống kê nào.
-import { reagentLotIssue } from '../../main/domain/reagent-validation';
+import { reagentCloseIssue, reagentLotIssue } from '../../main/domain/reagent-validation';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { isLanStation } from '../lib/runtime';
 import { RC_MIN_PAIRS, RC_SCREENING_PAIRS } from '../../main/domain/reagent-stats';
@@ -10,6 +10,7 @@ import { useReagentStore } from '../store/reagent-store';
 import { useAuthStore } from '../store/auth-store';
 import { canUserAccessPage, canWrite, isAdmin } from '../lib/permissions';
 import { PageHeader } from '../components/PageHeader';
+import { AsyncButton } from '../components/AsyncButton';
 import { InfoIcon } from '../components/BtnIcons';
 import { EmptyState } from '../components/EmptyState';
 import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
@@ -161,6 +162,28 @@ export function ReagentPage() {
   const lotIssue = reagentLotIssue(current.lot_old, current.lot_new);
   const coverageBlocked = !!lotIssue || !!draft || savingIds.has(comparisonId) || !!listState.error;
   const unsavedRows = !sameRows(rowsDraft, current.rows);
+  const canRecordChange = canEdit && canRecord && latestForLot && latestForLot.id === current.id
+    && current.review?.state === 'closed' && result?.passScreen;
+  const closeIssue = !writable ? '' : listState.error ? 'Tải lại hồ sơ trước khi chốt.'
+    : draft?.error ? 'Kiểm tra lại dữ liệu chưa lưu.'
+    : draft || savingIds.has(comparisonId) ? 'Đang lưu dữ liệu…'
+    : !today ? 'Chưa xác định được ngày làm việc.' : reagentCloseIssue(current, today);
+
+  async function closeCurrent() {
+    if (!writable || closeIssue || result?.bias == null || pendingSave(comparisonId)) return;
+    const outcome = result?.passScreen ? 'Đạt sàng lọc' : 'Không đạt sàng lọc';
+    const message = `${current.reagent} · Lô ${current.lot_old} → ${current.lot_new}\n`
+      + `${outcome} · ${result.N} cặp · Bias ${fmt(result.bias, 3)}%\n\nSau khi chốt, hồ sơ chỉ có thể xem lại.`;
+    if (!await confirmDialog(message, { title: 'Chốt hồ sơ so sánh?', confirmLabel: 'Xác nhận chốt', danger: false })) return;
+    // Chốt đúng bản đã xem trong hộp xác nhận, kể cả khi máy khác vừa lưu.
+    const saved = await enqueue(comparisonId, current.edit_version, version => store.finish(comparisonId, version), true);
+    if (!saved.ok) {
+      if (saved.error.code === 'locked') await loadList();
+      await errorDialog(saved.error.message, { title: 'Chưa chốt được hồ sơ' });
+      return;
+    }
+    showToast('Đã chốt hồ sơ so sánh · ' + outcome);
+  }
 
   const meta = async (data: ReagentDetails | { coverageConfirmed: boolean }, base = current.edit_version) => {
     // Xác nhận phải gắn với bản đã xem. Không nối nó sau một lượt ghi đang
@@ -264,10 +287,6 @@ export function ReagentPage() {
             <div className="panel-head">
               <h2>Thông tin so sánh</h2>
               <div className="rc-header-actions">
-                {canEdit && canRecord && latestForLot && latestForLot.id === current.id &&
-                  current.review?.state === 'closed' && current.result?.passScreen &&
-                  <button className="btn ghost" onClick={() => navigate('/events?lot=' + encodeURIComponent(current.inventory_lot_id)
-                    + '&record=' + encodeURIComponent(current.id))}>Ghi đổi lô</button>}
                 {canEdit && <button className="btn ghost rc-edit-btn" disabled={!!draft || savingIds.has(comparisonId)}
                   onClick={() => setEditor({ mode: writable ? 'edit' : 'copy', source: current })}>
                   <RowActionIcon kind="edit" />{writable ? 'Sửa' : 'Dùng lại'}
@@ -317,6 +336,16 @@ export function ReagentPage() {
                 </label>
                 {lotIssue && (result || (current.lot_old && current.lot_new)) && <span className="field-error">{lotIssue}</span>}
               </div>
+              {writable && <>
+                {closeIssue && !(lotIssue && (result || (current.lot_old && current.lot_new))) && <span className="rc-close-hint">{closeIssue}</span>}
+                <AsyncButton className="btn teal rc-main-action" disabled={!!closeIssue} title={closeIssue || undefined}
+                  busyLabel="Đang chốt…" onClick={closeCurrent}>
+                  <RowActionIcon kind="lock" />Chốt hồ sơ
+                </AsyncButton>
+              </>}
+              {canRecordChange && <button type="button" className="btn teal rc-main-action" disabled={!!listState.error}
+                onClick={() => navigate('/events?lot=' + encodeURIComponent(current.inventory_lot_id)
+                  + '&record=' + encodeURIComponent(current.id))}>Ghi đổi lô<RowActionIcon kind="next" /></button>}
             </div>
           </div>
           <div className="panel rc-pair-panel">

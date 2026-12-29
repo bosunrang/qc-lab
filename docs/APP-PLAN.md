@@ -653,6 +653,17 @@ Liên kết lô kho, so sánh và đổi lô (lược đồ 30)
   So sánh hoá chất. Hồ sơ đang nhập hoặc không đạt không được thay bằng
   một kết quả đạt cũ. Khi ghi đổi lô từ kho, máy chính đối chiếu quyền,
   mã hồ sơ, cả hai số lô, ngày thực hiện, trạng thái chốt và kết quả sàng lọc.
+- Bảng Tồn kho tách cột So sánh lô khỏi trạng thái hạn dùng. Nhãn có mũi tên
+  mở hồ sơ hoặc tạo hồ sơ mới. Khi có quyền xem So sánh hoá chất, cột luôn
+  hiện kể cả khi lọc hết các lô. Phiếu xuất sử dụng hiển thị ô so sánh khi
+  chọn lô có số, không xét tên hoặc nhóm hàng. Sau khi lưu, dùng dấu
+  `is_first_out` để hiện nhãn trên dòng Lô mới và trong bảng tồn. Lô đã
+  liên kết hồ sơ hoặc sự kiện miễn vẫn hiện nhãn dù chưa xuất. Chỉ mã lô
+  xác định liên kết, không tự tạo hồ sơ khi xuất.
+- Nút Chốt hồ sơ ở cuối phần Đánh giá dùng chung điều kiện với máy chính.
+  Hộp xác nhận hiển thị cặp lô, kết quả, số cặp và Bias. Chốt đúng phiên bản
+  đã xem. Nút Ghi đổi lô thay nút Chốt hồ sơ khi hồ sơ đủ điều kiện và người
+  dùng có quyền thao tác ở cả ba thẻ.
 - `instrument_events.comparison_id` lưu đúng căn cứ lúc ghi. Khi chưa có
   hồ sơ còn hiệu lực, quản trị viên có thể ghi lý do không yêu cầu so sánh
   cho riêng sự kiện trong `exemption_reason`. Giữ nguyên căn cứ khi sửa

@@ -6,7 +6,8 @@ import { EmptyState } from '../../components/EmptyState';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
 import { Modal } from '../../components/Modal';
 import { SearchSelect } from '../../components/SearchSelect';
-import { lotStatus, useReagentLots } from '../../lib/useReagentLots';
+import { useReagentLots } from '../../lib/useReagentLots';
+import { lotBadge } from '../../view-models/lot-comparison';
 import { vnDate } from '../../lib/format';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { formError, formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
@@ -141,7 +142,7 @@ export function InstrumentEventModal({ event, machineId, today, onClose, initial
               }} />
             {!lotId && <div className="hint">Chỉ nhập tay bên dưới khi ghi sự kiện ngoài kho. Số lô nhập tay không liên kết hồ sơ.</div>}
             {stock.error && <span role="alert">{stock.error} <button type="button" className="btn ghost sm" onClick={stock.retry}>Thử lại</button></span>}
-            {lot && <div className="hint" role="status">{lotStatus(comparison)}
+            {lot && <div className="hint" role="status">{lotBadge(comparison).label}
               {comparison && ' · ' + comparison.reagent + ' · ' + vnDate(comparison.date, 'Chưa có ngày')}
             </div>}
             {stock.data && linkProblem && <div className="field-error">{linkProblem}</div>}

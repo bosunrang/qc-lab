@@ -2,7 +2,8 @@ import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { InventoryData, InventoryLineDraft } from '../../../shared/qc-api';
 import { countLocks, expiryDependencies, movementBalances, outgoingLots, selectedLotOnDay, stockAmount, stockKinds, stockLedger, validDay } from '../../../main/domain/inventory';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
-import { isReagentGroup, lotStatus, useReagentLots } from '../../lib/useReagentLots';
+import type { useReagentLots } from '../../lib/useReagentLots';
+import { lotBadge } from '../../view-models/lot-comparison';
 import { formError, type FormError } from '../../lib/field-error';
 import type { indexCatalog } from './catalog';
 import { useInventoryForm } from './useInventoryForm';
@@ -18,7 +19,9 @@ export type MovementStart = {
   edit?: {voucherId:string; lineId:string; lotId:string; position:number; number:string; multiple:boolean};
 };
 
-export function MovementEditor({ initial, data, products, close, saved, refreshDay }: {
+export function MovementEditor({ initial, data, products, comparisons, issuedLots, close, saved, refreshDay }: {
+  issuedLots: ReadonlyMap<string, string>;
+  comparisons: ReturnType<typeof useReagentLots>;
   refreshDay: () => Promise<string>;
   initial: MovementStart; data: InventoryData; products: ReturnType<typeof indexCatalog>['products']; close: () => void;
   saved: (id: string, day: string, again: boolean, message: string, serverDay: string) => void;
@@ -37,7 +40,6 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
   const [quantity,setQuantity] = useState(initial.line?.quantity || '');
   const [note,setNote] = useState(initial.note || '');
   const [evaluationLot, setEvaluationLot] = useState('');
-  const comparisons = useReagentLots(kind === 'out' ? 'stock' : null);
   const { form, report, stale, review, requestId, revision } = useInventoryForm(data.revision);
   const lotInput = useRef<HTMLInputElement>(null);
   const qtyInput = useRef<HTMLInputElement>(null);
@@ -62,15 +64,17 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
   const existing = data.lots.find(l => l.item_id === itemId && l.lot === code);
   const comparison = existing && comparisons.data?.byLot.get(existing.id);
   const exempt = existing && comparisons.data?.exemptions.has(existing.id);
-  const showComparison = kind === 'out' && comparisons.enabled && existing && code && item
-    && (comparison || exempt || isReagentGroup(item.category));
-  const evaluation = existing?.id === evaluationLot;
+  const allowed = available.some(l => l.lot === code);
+  const showComparison = kind === 'out' && comparisons.enabled && allowed && existing && code;
+  // Phiếu mới đứng cuối ngày đã chọn. Lần xuất đầu tiên ở ngày sau không làm mất dấu Lô mới.
+  const firstDay = existing && issuedLots.get(existing.id);
+  const firstIssue = !edit && (!firstDay || day < firstDay);
+  const evaluation = !!showComparison && existing.id === evaluationLot;
   const savedNote = evaluation && kind === 'out' ? '[Xuất đánh giá] ' + note : note;
   const lock = existing && locks.get(existing.id);
   const originalBalance = edit && !outgoing ? balances?.get(edit.lotId) : undefined;
   const balance = existing && balances?.get(existing.id);
   const { onHand = 0, before = 0, minimum = 0 } = balance ?? {};
-  const allowed = available.some(l => l.lot === code);
   const dependencies = useMemo(() => !outgoing && existing && item?.track_expiry
     ? expiryDependencies(data,existing.id,edit?.lineId) : [],[outgoing,existing,item,data,edit]);
   const expiryLocked = outgoing || !item?.track_expiry || !!dependencies.length;
@@ -187,7 +191,9 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
         setDay(value); form.clear();
       }} />
       {outgoing ? <label className="field">Số lô
-        <select name="lot" aria-label="Số lô" disabled={!item?.track_lot || !available.length} value={allowed ? code : ''} onChange={e => setLot(e.target.value)}>
+        <select name="lot" aria-label="Số lô" disabled={!item?.track_lot || !available.length} value={allowed ? code : ''} onChange={e => {
+          setLot(e.target.value); setEvaluationLot('');
+        }}>
           {!allowed && <option value="">{!item ? 'Chọn lô' : !item.track_lot ? 'Không chia lô' : available.length ? 'Chọn lại lô' : 'Không có lô'}</option>}
           {available.map(l => <option key={l.id} value={l.lot}>{l.lot || 'Không chia lô'}</option>)}
         </select>
@@ -206,11 +212,14 @@ export function MovementEditor({ initial, data, products, close, saved, refreshD
           }} />
       </div>
       <label className="field">Số lượng tồn<input disabled value={showStock ? qty(onHand) : '—'} /></label>
-      {showComparison && <div className="stock-wide">
-        <div className="hint" role="status">{comparisons.error || (comparisons.data
-          ? lotStatus(comparison, exempt) + (comparison?.review?.state === 'closed' && comparison.result?.passScreen
-            ? ' · ' + comparison.reagent : ' · Kiểm tra căn cứ trước khi dùng thường quy.') : 'Đang kiểm tra hồ sơ…')}</div>
+      {showComparison && <div className="stock-wide stock-issue-comparison" role="group" aria-label="So sánh lô">
+        <strong>So sánh lô</strong>
+        {firstIssue && <span className="pill info">Lô mới</span>}
+        <span role="status">{comparisons.error || (comparisons.data
+          ? lotBadge(comparison, exempt).label : 'Đang kiểm tra hồ sơ…')}</span>
         {!edit && <label><input type="checkbox" checked={evaluation} onChange={e => setEvaluationLot(e.target.checked ? existing.id : '')} /> Xuất để đánh giá lô</label>}
+        {comparisons.data && <div className="hint">{comparison?.review?.state === 'closed' && comparison.result?.passScreen
+          ? comparison.reagent : 'Kiểm tra căn cứ trước khi dùng thường quy.'}</div>}
       </div>}
       <label className="field stock-wide">{disposal ? 'Lý do huỷ' : 'Ghi chú'}<input name="note" value={note} disabled={edit?.multiple} maxLength={1000} placeholder={disposal ? 'Bắt buộc' : 'Không bắt buộc'} onKeyDown={continueOnEnter} onChange={e => setNote(e.target.value)} /></label>
     </div>

@@ -19,10 +19,11 @@ Mặt hàng đã có phiếu được giữ lại kể cả khi hết tồn. Đ�
 
 ## Theo dõi lô hoá chất mới
 
-1. Trong **Tồn kho**, xem trạng thái so sánh dưới tên mặt hàng. Dòng này hiện khi có quyền xem **So sánh hoá chất** và nhóm hàng chứa “Hoá chất”, “Thuốc thử”, “Reagent” hoặc lô đã liên kết. Trạng thái phản ánh hồ sơ tạo gần nhất chưa huỷ, kể cả khi đang xem tồn của một kỳ cũ.
-2. Bấm **Chưa so sánh** để lập hồ sơ hoặc bấm trạng thái để mở hồ sơ hiện có. Nếu nhóm hàng có tên khác, mở **Thẻ kho**, chọn lô cụ thể rồi bấm **Lập so sánh**.
-3. Khi xuất để so sánh, đánh dấu **Xuất để đánh giá lô** nếu có. Phiếu trừ tồn như bình thường và ghi mục đích vào ghi chú. Cảnh báo trên phiếu không chặn xuất kho. Phiếu xuất không tự ghi nhận việc đổi lô trên máy.
-4. Khi hồ sơ đã chốt và đạt sàng lọc, mở hồ sơ và bấm **Ghi đổi lô**. Kiểm tra máy, ngày, thời điểm và phạm vi xét nghiệm rồi lưu. Từ dòng sự kiện, bấm **Xem hồ sơ so sánh** để tra cứu.
+1. Trong **Nhập xuất → Xuất kho**, chọn mặt hàng và số lô. Nếu bạn có quyền xem **So sánh hoá chất**, ô **So sánh lô** hiện ngay, bất kể tên và nhóm hàng. Lần xuất sử dụng đầu tiên có dấu **Lô mới**. Chỉ chọn **Xuất để đánh giá lô** khi cần ghi mục đích đó vào ghi chú. Phiếu vẫn trừ tồn bình thường và không tự tạo hồ sơ hay sự kiện đổi lô.
+2. Sau khi lưu, bấm **Chưa so sánh** trên dòng **Lô mới** để lập hồ sơ hoặc bấm trạng thái để mở hồ sơ hiện có. Các lần xuất tiếp theo của cùng lô không thêm nút vào nhật ký. Hàng không chia lô và phiếu xuất huỷ không kích hoạt gợi ý.
+3. Trong **Tồn kho**, cột **So sánh lô** bên trái **Thẻ kho** hiện trạng thái cho lô đã xuất sử dụng, đã liên kết hồ sơ hoặc đã có sự kiện miễn. Nhãn phản ánh hồ sơ tạo gần nhất chưa huỷ, kể cả khi xem kỳ cũ. Muốn lập hồ sơ trước lần xuất đầu tiên, mở **Thẻ kho**, chọn lô cụ thể rồi bấm **Lập so sánh**.
+4. Trong phần **Đánh giá**, bấm **Chốt hồ sơ**, kiểm tra hai số lô, số cặp, Bias và kết quả trước khi bấm **Xác nhận chốt**. Hồ sơ đã chốt chỉ được xem lại.
+5. Khi hồ sơ mới nhất đã chốt và đạt sàng lọc, bấm **Ghi đổi lô** ở cùng vị trí. Kiểm tra máy, ngày, thời điểm và phạm vi xét nghiệm rồi lưu. Từ dòng sự kiện, bấm **Xem hồ sơ so sánh** để tra cứu.
 
 Nếu SOP không yêu cầu so sánh và chưa có hồ sơ còn hiệu lực, quản trị viên chọn lô từ kho trong **Sổ sự kiện máy → Ghi sự kiện → Đổi lô hoá chất** và ghi rõ căn cứ. Việc miễn so sánh chỉ áp dụng cho sự kiện đó.
 

@@ -92,6 +92,9 @@ main:has(.rc-history-page) { padding-bottom: var(--space-4); }
 .rc-coverage-cell .rc-coverage-check { margin:0; padding:0; font-weight:var(--weight-medium); display:flex; align-items:flex-start; gap:var(--space-2); color:var(--text-secondary); font-size:var(--text-xs); line-height:var(--leading-body); }
 .rc-coverage-check input[type="checkbox"] { flex:none; width:var(--choice-control-size); height:var(--choice-control-size); margin:var(--space-0-5) 0 0; accent-color:var(--accent); }
 .rc-coverage-check:has(input:enabled) { cursor:pointer; }
+.rc-main-action { width:100%; justify-content:center; gap:var(--toolbar-gap); }
+.rc-main-action svg { width:var(--icon); height:var(--icon); }
+.rc-close-hint { color:var(--text-secondary); line-height:var(--leading-body); }
 
 .rc-editor, .rc-form-row { display:grid; gap:var(--field-gap); }
 .rc-form-row:not(.rc-editor-lots,.rc-execution) { grid-template-columns:repeat(2,minmax(0,1fr)); }

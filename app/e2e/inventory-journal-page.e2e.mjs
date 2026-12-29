@@ -36,11 +36,15 @@ test('kho · phân trang phiếu nhiều dòng, xem đúng dòng và xuất đ�
       'Bảng nhập xuất đủ chỗ cho ghi chú và nút chi tiết ở 1366px');
     await click('Xuất');
     await rows.nth(49).waitFor();
-    assert.equal(await rows.first().locator('td').nth(10).textContent(),'Lô mới · Giao ca');
+    const note = rows.first().locator('td').nth(10);
+    assert.equal(await note.locator(':scope > span').textContent(),'Lô mới · Giao ca');
+    await note.getByRole('button',{name:'Chưa so sánh'}).waitFor();
+    assert.equal(await table.locator('.stock-comparison').count(),1);
     assert.equal(await table.locator('.stock-new-lot').count(),1);
     await click('Trang sau');
     await firstQuantity.getByText('51',{exact:true}).waitFor();
     assert.equal(await rows.first().locator('td').nth(10).textContent(),'Giao ca');
+    assert.equal(await table.locator('.stock-comparison').count(),0);
     assert.equal(await rows.count(),50);
     await rows.first().getByRole('button',{name:/Chi tiết/}).click();
     const drawer = page.locator('.stock-voucher');

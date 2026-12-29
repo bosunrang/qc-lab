@@ -457,8 +457,9 @@ Trong **Tiêu chí đánh giá**, có thể dùng lại ngưỡng Bias của h�
 2. Chạy mỗi mẫu trên cả hai lô, nhập từng cặp. App tự lưu.
 3. Từ 5 cặp app hiện thống kê. Cần **20 cặp** để kết luận sàng lọc.
 4. Đánh dấu xác nhận mẫu đã bao phủ khoảng đo hoặc điểm quyết định lâm sàng theo SOP.
-5. Xem kết luận, xuất **Báo cáo** PDF.
-6. Khi thực tế đổi lô, mở hồ sơ liên kết mới nhất đã chốt và đạt sàng lọc, bấm **Ghi đổi lô**. Chọn máy, ngày, thời điểm và xét nghiệm ảnh hưởng rồi bấm **Ghi sự kiện**. Cần quyền truy cập cả ba thẻ trong nhóm Vận hành.
+5. Xem kết luận và xuất **Báo cáo** PDF nếu cần. Bấm **Chốt hồ sơ** ở cuối phần **Đánh giá**. Nếu nút đang mờ, xem thông báo ngay phía trên.
+6. Kiểm tra cặp lô, số mẫu, Bias và kết quả rồi bấm **Xác nhận chốt**. Có thể chốt cả hồ sơ không đạt để lưu kết quả. Sau khi chốt, hồ sơ chỉ được xem lại.
+7. Khi thực tế đổi lô, mở hồ sơ liên kết mới nhất đã chốt và đạt sàng lọc, bấm **Ghi đổi lô** ở cuối phần **Đánh giá**. Chọn máy, ngày, thời điểm và xét nghiệm ảnh hưởng rồi bấm **Ghi sự kiện**. Cần quyền truy cập cả ba thẻ trong nhóm Vận hành.
 
 **Đạt sàng lọc** khi có đủ cả ba: từ 20 cặp, đã xác nhận độ bao phủ và Bias nhỏ hơn ngưỡng.
 

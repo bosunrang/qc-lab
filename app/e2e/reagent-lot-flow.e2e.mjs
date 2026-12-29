@@ -2,24 +2,81 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest } from './helpers.mjs';
 
+async function seedLot(page, name = 'Glucose thử', category = 'Hoá chất', lot = 'GLU-02') {
+  return page.evaluate(async ({name, category, lot}) => {
+    const api = window.qcApi;
+    const must = result => { if (!result.ok) throw Error(result.error.message); return result.data; };
+    const stock = must(await api.getInventory());
+    const itemId = must(await api.saveInventoryAdmin({ requestId:'test-stock-reagent-' + lot, revision:stock.revision,
+      draft: {kind:'item', id:'', name, category, unit:'Hộp', sourceCode:lot,
+        active:true, decimals:0, trackLot:true, trackExpiry:false} }));
+    must(await api.saveInventory({requestId:'test-stock-in-' + lot, revision:stock.revision + 1,
+      draft:{kind:'in', day:stock.today, number:'', note:'', recipient:'', lines:[
+        {itemId, lot, expiry:'', quantity:'3'},
+      ]} }));
+    return must(await api.getInventory()).lots.find(l => l.item_id === itemId).id;
+  }, {name, category, lot});
+}
+
+test('Xuất lần đầu hiện so sánh theo mã lô, không phụ thuộc tên, nhóm hay mục đích xuất', { timeout: 90_000 }, async t => {
+  const { app, page, errors } = await launchApp();
+  t.after(() => app.close());
+  await bootstrapAndLogin(page);
+  await seedLot(page, 'MẪU · Vật liệu QC sinh hóa', 'Chung', 'DEMO-12-3');
+  await seedLot(page, 'Pack 2124', 'Điện giải', '112233');
+  await seedLot(page, 'MẪU · Hóa chất Creatinine', 'Chung', 'DEMO-12-2');
+  await seedLot(page, 'MẪU · Hóa chất Glucose', 'Chung', 'DEMO-12-1');
+  await openPage(page, 'Kho vật tư & hoá chất');
+  await page.getByRole('button', {name:'Nhập xuất', exact:true}).click();
+  const movement = page.locator('.stock-move');
+  const comparison = movement.getByRole('group', {name:'So sánh lô'});
+  const journal = page.locator('.stock-journal');
+  const shortcut = journal.getByRole('button', {name:'Chưa so sánh'});
+  for (const first of [true, false]) {
+    await page.getByRole('button', {name:'Xuất kho', exact:true}).last().click();
+    await movement.locator('#stock-move-item').fill('Pack 2124');
+    await movement.locator('#stock-move-item').press('Enter');
+    await comparison.getByText('Chưa so sánh').waitFor();
+    assert.equal(await comparison.getByText('Lô mới', {exact:true}).isVisible(), first);
+    assert.equal(await comparison.getByRole('checkbox').isChecked(), false);
+    await movement.getByLabel('Số lượng xuất', {exact:true}).fill('1');
+    await movement.getByRole('button', {name:'Lưu', exact:true}).click();
+    await movement.waitFor({state:'detached'});
+    await journal.getByRole('row').filter({hasText:'Pack 2124'}).nth(first ? 1 : 2).waitFor();
+    await shortcut.waitFor();
+    assert.equal(await shortcut.count(), 1);
+  }
+  await shortcut.click();
+  await page.locator('.rc-editor input[value="112233"]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.rc-editor').waitFor({state:'detached'});
+  await openPage(page, 'Kho vật tư & hoá chất');
+  await page.getByRole('button', {name:'Tồn kho', exact:true}).click();
+  const table = page.locator('.stock-lots');
+  const header = table.getByRole('columnheader', {name:'So sánh lô'});
+  const start = table.getByRole('button', {name:'Chưa so sánh'});
+  await start.waitFor();
+  assert.equal(await start.count(), 1);
+  assert.ok(await table.getByRole('row').filter({hasText:'Pack 2124'}).getByRole('button',{name:'Chưa so sánh'}).isVisible());
+  const search = page.getByRole('searchbox', {name:'Tìm trong kho'});
+  await search.fill('Creatinine');
+  assert.equal(await start.count(), 0);
+  assert.ok(await header.isVisible());
+  await search.fill('không có hàng này');
+  assert.equal(await table.locator('tbody tr').count(), 0);
+  assert.ok(await header.isVisible());
+  await search.fill('Pack 2124');
+  await start.click();
+  await page.locator('.rc-editor input[value="112233"]').waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('Từ lô kho lập so sánh, chốt và ghi đổi lô đúng hồ sơ trên máy', { timeout: 120_000 }, async t => {
   const { app, page, errors } = await launchApp();
   t.after(() => app.close());
   await bootstrapAndLogin(page);
   await seedOperationalTest(page);
-  const lotId = await page.evaluate(async () => {
-    const api = window.qcApi;
-    const must = result => { if (!result.ok) throw Error(result.error.message); return result.data; };
-    const stock = must(await api.getInventory());
-    const itemId = must(await api.saveInventoryAdmin({ requestId:'test-stock-reagent', revision:stock.revision,
-      draft: {kind:'item', id:'', name:'Glucose thử', category:'Hoá chất', unit:'Hộp', sourceCode:'GLU-01',
-        active:true, decimals:0, trackLot:true, trackExpiry:false} }));
-    must(await api.saveInventory({requestId:'test-stock-in', revision:stock.revision + 1,
-      draft:{kind:'in', day:stock.today, number:'', note:'', recipient:'', lines:[
-        {itemId, lot:'GLU-02', expiry:'', quantity:'3'},
-      ]} }));
-    return must(await api.getInventory()).lots.find(l => l.item_id === itemId).id;
-  });
+  const lotId = await seedLot(page, 'MẪU · Hóa chất Glucose', 'Chung');
   await openPage(page, 'Kho vật tư & hoá chất');
   await page.getByRole('button', { name:'Nhập xuất', exact:true }).click();
   await page.getByRole('button', { name:'Xuất kho', exact:true }).last().click();
@@ -33,7 +90,13 @@ test('Từ lô kho lập so sánh, chốt và ghi đổi lô đúng hồ sơ tr�
   const note = await page.evaluate(async () => (await window.qcApi.getInventory()).data.vouchers.find(v => v.kind === 'out').note);
   assert.match(note, /Xuất đánh giá/);
   await page.getByRole('button', { name:'Tồn kho', exact:true }).click();
-  await page.getByRole('button', { name:'Chưa so sánh' }).click();
+  const stockTable = page.locator('.stock-lots');
+  const newLot = stockTable.getByRole('button', { name:'Chưa so sánh' });
+  await newLot.waitFor();
+  const column = await stockTable.getByRole('columnheader', { name:'So sánh lô' }).evaluate(th => th.cellIndex);
+  assert.equal(await newLot.evaluate(button => button.closest('td').cellIndex), column);
+  assert.ok(await newLot.evaluate(button => button.classList.contains('warn')));
+  await newLot.click();
   const editor = page.locator('.rc-editor');
   await editor.locator('input[value="GLU-02"]').waitFor();
   await editor.locator('#rc-reagent').fill('glu');
@@ -42,16 +105,34 @@ test('Từ lô kho lập so sánh, chốt và ghi đổi lô đúng hồ sơ tr�
   await editor.locator('#rc-reagent').focus();
   await page.locator('.rc-save-btn').click();
   await editor.waitFor({state:'detached'});
-  const record = await page.evaluate(async id => {
-    const api = window.qcApi;
-    const must = result => { if (!result.ok) throw Error(result.error.message); return result.data; };
-    let row = (await api.listReagentComparisons()).find(r => r.inventory_lot_id === id);
-    const version = () => ({id:row.id, expectedVersion:row.edit_version});
-    row = must(await api.saveReagentRows({...version(),rows:Array.from({length:20},(_,i) => [String(i+10),String(i+10.1)])}));
-    row = must(await api.saveReagentMetadata({...version(),data:{coverageConfirmed:true}}));
-    return must(await api.closeReagentComparison(version())).id;
-  }, lotId);
-  await page.getByRole('button', {name:'Ghi đổi lô'}).click();
+  const record = await page.locator('.rc-entry-grid').getAttribute('data-comparison-id');
+  const close = page.getByRole('button', { name:'Chốt hồ sơ', exact:true });
+  const change = page.getByRole('button', { name:'Ghi đổi lô' });
+  assert.ok(await close.isDisabled());
+  assert.equal(await change.count(), 0);
+  for (let i = 1; i <= 20; i++) {
+    const old = page.getByLabel('Mẫu ' + i + ' – lô cũ', {exact:true});
+    const fresh = page.getByLabel('Mẫu ' + i + ' – lô mới', {exact:true});
+    await old.fill(String(i + 9));
+    await old.press('Enter');
+    await fresh.fill(String(i + 9.1));
+    await fresh.press(i === 20 ? 'Tab' : 'Enter');
+  }
+  await page.locator('.rc-coverage-check input:enabled').waitFor();
+  assert.ok(await close.isDisabled(), 'Cần xác nhận độ bao phủ trước khi chốt.');
+  await page.locator('.rc-coverage-check input').check();
+  await close.click();
+  assert.match(await page.locator('#dialog-message').innerText(), /GLU-01 → GLU-02/);
+  await page.locator('.confirm-modal-actions').getByRole('button', {name:'Huỷ'}).click();
+  assert.equal(await change.count(), 0);
+  await close.click();
+  await page.getByRole('button', {name:'Xác nhận chốt'}).click();
+  await change.waitFor();
+  assert.equal(await close.count(), 0);
+  assert.equal(await page.locator('.rc-info-panel .tag').innerText(), 'Đã chốt');
+  assert.equal(await page.locator('.rc-pair-row input:enabled').count(), 0);
+  assert.ok(await change.evaluate(button => button.classList.contains('teal')));
+  await change.click();
   const form = page.getByRole('dialog', {name:'Ghi sự kiện máy'});
   await form.locator('#event-lot-new[value="GLU-02"]').waitFor();
   assert.equal(await form.locator('#event-lot-old').inputValue(), 'GLU-01');
@@ -66,7 +147,51 @@ test('Từ lô kho lập so sánh, chốt và ghi đổi lô đúng hồ sơ tr�
   await page.locator('.rc-entry-grid[data-comparison-id="' + record + '"]').waitFor();
   await openPage(page, 'Kho vật tư & hoá chất');
   await page.getByRole('button', { name:'Tồn kho', exact:true }).click();
-  await page.getByRole('button', { name:'Đạt sàng lọc' }).click();
+  const passed = stockTable.getByRole('button', { name:'Đạt sàng lọc' });
+  assert.ok(await passed.evaluate(button => button.classList.contains('ok')));
+  await passed.click();
   await page.locator('.rc-entry-grid[data-comparison-id="' + record + '"]').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test('Không chốt nhầm phiên bản và không cho ghi đổi lô từ kết quả không đạt', { timeout: 90_000 }, async t => {
+  const { app, page, errors } = await launchApp();
+  t.after(() => app.close());
+  await bootstrapAndLogin(page);
+  const lotId = await seedLot(page);
+  const id = await page.evaluate(async inventoryLotId => {
+    const api = window.qcApi;
+    const must = result => { if (!result.ok) throw Error(result.error.message); return result.data; };
+    const {today} = await api.getBusinessClock();
+    let row = must(await api.createReagentComparison({data:{
+      inventoryLotId, reagent:'Glucose', unit:'mmol/L', lotOld:'GLU-01', lotNew:'GLU-02', date:today, operator:'KTV A',
+    }}));
+    const rows = Array.from({length:20}, (_,i) => [String(10+i),String(20+i)]);
+    row = must(await api.saveReagentRows({id:row.id,expectedVersion:row.edit_version,rows}));
+    return must(await api.saveReagentMetadata({id:row.id,expectedVersion:row.edit_version,data:{coverageConfirmed:true}})).id;
+  }, lotId);
+  await openPage(page, 'So sánh hoá chất');
+  const close = page.getByRole('button', { name:'Chốt hồ sơ', exact:true });
+  const confirm = page.getByRole('button', { name:'Xác nhận chốt' });
+  await close.click();
+  assert.match(await page.locator('#dialog-message').innerText(), /Không đạt sàng lọc/);
+  await page.evaluate(async id => {
+    const api = window.qcApi;
+    const row = (await api.listReagentComparisons()).find(r => r.id === id);
+    const result = await api.saveReagentMetadata({id, expectedVersion:row.edit_version, data:{operator:'KTV B'}});
+    if (!result.ok) throw Error(result.error.message);
+  }, id);
+  await confirm.click();
+  await page.getByText('Chưa chốt được hồ sơ', {exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.rc-info-panel').getByText('KTV B').waitFor();
+  await close.click();
+  await confirm.click();
+  await page.locator('.rc-info-panel').getByText('Đã chốt').waitFor();
+  assert.equal(await page.getByRole('button', {name:'Ghi đổi lô'}).count(), 0);
+  await openPage(page, 'Kho vật tư & hoá chất');
+  await page.getByRole('button', { name:'Tồn kho', exact:true }).click();
+  const rejected = page.getByRole('button', {name:'Không đạt sàng lọc'});
+  assert.ok(await rejected.evaluate(b => b.classList.contains('rej') && b.scrollWidth <= b.parentElement.clientWidth));
   assert.deepEqual(errors, []);
 });

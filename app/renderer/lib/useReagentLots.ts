@@ -1,19 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { InventoryData, ReagentComparisonView } from '../../shared/qc-api';
+import type { InventoryData } from '../../shared/qc-api';
+import { lotLinks } from '../view-models/lot-comparison';
 import { useAuthStore } from '../store/auth-store';
 import { canUserAccessPage } from './permissions';
 import { useStoreInvalidation } from './useStoreInvalidation';
-import { normalizeSearchText } from './search-options';
-
-export function isReagentGroup(category: string) {
-  return /\b(hoa chat|thuoc thu|reagent)\b/.test(normalizeSearchText(category));
-}
-
-export function lotStatus(row?: ReagentComparisonView, exempt = false) {
-  if (!row) return exempt ? 'Đã có sự kiện miễn so sánh' : 'Chưa so sánh';
-  if (!row.review) return 'Đang so sánh';
-  return row.result?.passScreen ? 'Đạt sàng lọc' : 'Không đạt sàng lọc';
-}
 
 function lotOptions(data: InventoryData) {
   const items = new Map(data.items.filter(i => i.active && i.track_lot).map(i => [i.id, i]));
@@ -26,10 +16,8 @@ function lotOptions(data: InventoryData) {
   });
 }
 
-type Directory = {
+type Directory = ReturnType<typeof lotLinks> & {
   lots: ReturnType<typeof lotOptions>;
-  byLot: Map<string, ReagentComparisonView>;
-  exemptions: Set<string>;
 };
 
 /** Chỉ đọc dữ liệu chéo khi người dùng có quyền và đang mở đúng màn hình. */
@@ -53,15 +41,7 @@ export function useReagentLots(mode: 'stock' | 'event' | 'comparison' | null) {
         events ? window.qcApi.listInstrumentEvents() : [],
       ]);
       if (stock && !stock.ok) throw new Error(stock.error.message);
-      // Cùng thứ tự mới nhất trước với latestLotComparison ở máy chính.
-      const byLot = new Map<string, ReagentComparisonView>();
-      for (const row of rows) {
-        if (row.inventory_lot_id && row.review?.state !== 'cancelled' && !byLot.has(row.inventory_lot_id)) {
-          byLot.set(row.inventory_lot_id, row);
-        }
-      }
-      const exemptions = new Set(changes.filter(event => !event.voided && event.exemption_reason).map(event => event.inventory_lot_id));
-      if (active) setState({ data: { lots: stock ? lotOptions(stock.data) : [], byLot, exemptions } });
+      if (active) setState({ data: { lots: stock ? lotOptions(stock.data) : [], ...lotLinks(rows, changes) } });
     }
     void load().catch(() => { if (active) setState({ error: 'Chưa đọc được dữ liệu liên kết lô.' }); });
     return () => { active = false; };
