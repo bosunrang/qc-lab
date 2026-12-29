@@ -83,13 +83,12 @@ export function evaluateQcSetsWithRules<T extends QcPointLike>(db: Db, testId: s
   // Một lần phân giải cho mỗi điểm. Giữ đường quét nhanh khi cả chuỗi
   // có cùng bộ luật, kể cả lúc xem lại một lô cũ.
   const byPoint = new Map<T, RuleFunctions>();
-  let first: RuleFunctions | undefined, mixed = false;
+  let first: RuleFunctions | undefined;
   for (const set of sets) for (const point of set.pts) {
     const fns = rules.at(point);
     first ??= fns;
-    if (fns !== first) mixed = true;
-    byPoint.set(point, fns);
+    if (fns !== first) byPoint.set(point, fns);
   }
   const fns = first ?? rules.latest;
-  return combinedWestgardByPoint(sets, fns.within, fns.across, fns.actionOf, cuts, mixed ? point => byPoint.get(point)! : undefined);
+  return combinedWestgardByPoint(sets, fns.within, fns.across, fns.actionOf, cuts, byPoint.size ? point => byPoint.get(point) ?? fns : undefined);
 }

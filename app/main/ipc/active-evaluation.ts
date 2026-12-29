@@ -52,19 +52,20 @@ const MAX_AGE_MS = 2000;
 /** Vài xét nghiệm gần nhất là đủ; `listTestSummaries` duyệt mọi xét nghiệm
  * nên không giữ hết để khỏi tốn bộ nhớ. */
 const MAX_ENTRIES = 8;
+const MAX_CACHED_POINTS = 100_000;
 
 function computeActiveEvaluation(db: Db, testId: string, cutoff?: string): ActiveEvaluation {
   // Panel tắt: vẫn liệt kê mức nhưng không mức nào có điểm (lý do ở
   // đầu tệp `db/operational-levels.ts`).
   const inActivePanel = isTestInActivePanel(db, testId);
   const levels: ActiveLevel[] = listOperationalLevels(db, testId).map((config) => {
-    const rows = inActivePanel
-      ? db.prepare(`SELECT * FROM qc_points WHERE test_id=? AND level=? AND voided=0 AND lot=?${cutoff ? ' AND date<=?' : ''}`)
-        .all(testId, config.level, config.lot_no, ...(cutoff ? [cutoff] : [])) as StoredPoint[]
-      : [];
+    if (!inActivePanel) return { ...config, pts: [] };
+    const stmt = db.prepare(`SELECT * FROM qc_points WHERE test_id=? AND level=? AND voided=0 AND lot=?${cutoff ? ' AND date<=?' : ''}`);
+    const args = [testId, config.level, config.lot_no, ...(cutoff ? [cutoff] : [])];
+    const rows = stmt.iterate ? stmt.iterate(...args) : stmt.all(...args);
     // Chuẩn hoá một lượt sang các đối tượng cùng cấu trúc để đọc nhiều lần
     // và tránh sao chép hàng SQLite dạng từ điển trong từng phép phân tích.
-    const pts = rows.map(p => ({
+    const pts = Array.from(rows as Iterable<StoredPoint>, p => ({
       id:p.id, test_id:p.test_id, level:p.level, date:p.date, run_id:p.run_id, val:p.val, lot:p.lot,
       run_context:p.run_context, run_level_count:p.run_level_count,
       qc_mean:p.qc_mean, qc_sd:p.qc_sd, note:p.note, operator_name:p.operator_name, operator_code:p.operator_code,
@@ -80,8 +81,17 @@ function computeActiveEvaluation(db: Db, testId: string, cutoff?: string): Activ
 }
 
 interface Entry { value: ActiveEvaluation; changes: number; version: number; at: number }
-interface DbCache { entries: Map<string, Entry> }
+interface DbCache { entries: Map<string, Entry>; revision: number; timer?: ReturnType<typeof setTimeout> }
 const caches = new WeakMap<Db, DbCache>();
+let revision = 0;
+addChangeListener(() => { revision++; });
+
+// Hết hạn kể cả khi người dùng rời màn hình và không có lượt đọc tiếp.
+function expireLater(cache: DbCache) {
+  if (cache.timer) clearTimeout(cache.timer);
+  cache.timer = setTimeout(() => cache.entries.clear(), MAX_AGE_MS + 1);
+  if (typeof cache.timer === 'object') cache.timer.unref();
+}
 
 function totalChanges(db: Db): number {
   return Number((db.prepare('SELECT total_changes() AS n').get() as { n: number }).n);
@@ -90,30 +100,41 @@ function totalChanges(db: Db): number {
 /** Một phép tổng hợp có thể tự kéo dài hơn thời hạn của bộ nhớ đệm.
  * Chỉ nối tiếp lượt đọc của đúng kết quả vừa dùng. Các mốc ghi vẫn phải khớp. */
 export function finishSummary(db: Db, testId: string, value: ActiveEvaluation) {
-  const entry = caches.get(db)?.entries.get(testId);
-  if (entry && entry.value === value) entry.at = Date.now();
+  const cache = caches.get(db);
+  const entry = cache?.entries.get(testId);
+  if (cache && entry && entry.value === value) {
+    entry.at = Date.now();
+    expireLater(cache);
+  }
 }
 
 /** Kết quả dùng chung, KHÔNG được sửa: nơi gọi chỉ đọc hoặc chép ra đối tượng mới. */
 export function activeEvaluationOf(db: Db, testId: string, cutoff?: string): ActiveEvaluation {
   if (cutoff) return computeActiveEvaluation(db, testId, cutoff);
   let cache = caches.get(db);
-  if (!cache) {
-    const created: DbCache = { entries: new Map() };
-    addChangeListener(() => { created.entries.clear(); });
-    caches.set(db, created);
-    cache = created;
+  if (!cache || cache.revision !== revision) {
+    cache = { entries: new Map(), revision };
+    caches.set(db, cache);
   }
   const changes = totalChanges(db), now = Date.now();
   const version = dataVersion(db);
   const hit = cache.entries.get(testId);
   if (hit && hit.changes === changes && hit.version === version && now >= hit.at && now - hit.at <= MAX_AGE_MS) return hit.value;
   for (const [key, entry] of cache.entries) if (entry.changes !== changes || entry.version !== version || now < entry.at || now - entry.at > MAX_AGE_MS) cache.entries.delete(key);
+  for (const [key, entry] of cache.entries) if (entry.value.byPoint.size > MAX_CACHED_POINTS) cache.entries.delete(key);
   const value = computeActiveEvaluation(db, testId);
   // Chỉ tính tuổi sau khi hoàn tất. Không giữ kết quả nếu kết nối khác vừa ghi trong khi tính.
   if (inTransaction(db) || dataVersion(db) !== version) return value;
   cache.entries.delete(testId);
   cache.entries.set(testId, { value, changes, version, at: Date.now() });
-  while (cache.entries.size > MAX_ENTRIES) cache.entries.delete(cache.entries.keys().next().value!);
+  // Vẫn cho Nhập QC dùng lại một xét nghiệm rất lớn ngay sau Tổng quan.
+  let count = 0;
+  for (const entry of cache.entries.values()) count += entry.value.byPoint.size;
+  while (cache.entries.size > 1 && (cache.entries.size > MAX_ENTRIES || count > MAX_CACHED_POINTS)) {
+    const [key, oldest] = cache.entries.entries().next().value!;
+    count -= oldest.value.byPoint.size;
+    cache.entries.delete(key);
+  }
+  expireLater(cache);
   return value;
 }

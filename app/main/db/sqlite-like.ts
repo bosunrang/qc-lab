@@ -31,6 +31,8 @@ export interface SqliteStatementLike {
   get(...params: any[]): any;
   /** Toàn bộ dòng. */
   all(...params: any[]): any[];
+  /** Đọc từng dòng trên Electron. Bản xem trước vẫn có thể dùng all(). */
+  iterate?(...params: any[]): Iterable<unknown>;
   run(...params: any[]): SqliteRunResult;
 }
 

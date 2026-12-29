@@ -298,24 +298,27 @@ function evaluateAcross<T extends QcPointLike>(
   levelSets: readonly MultiLevelSet<T>[], flags: MultiWestgardResult<T>,
   isOn: (rule: string) => boolean, at?: (point: T) => RuleFunctions,
 ): void {
-  type Item = { p: T; z: number; level: number; run: string; targetKey: string };
+  type Item = { p: T; z: number; level: number; run: string; targetKey: string; material: string; epoch: number };
   const support = flags.support;
   // Key theo material/lô, không chỉ số mức: nhóm lô lịch sử có thể chứa hai
   // lô M1. Đè một điểm bằng điểm sau làm mất bằng chứng liên mức.
-  const runs = new Map<string, Map<string, Item>>();
+  // Mỗi lần chạy thường chỉ có 1–3 mức. Giữ một mảng nhỏ và tái dùng
+  // chính các phần tử này khi quét chuỗi qua nhiều lần chạy.
+  const runs = new Map<string, Item[]>();
   for (const set of levelSets || []) for (const point of set.pts || []) {
     const target = pointTarget(point, set.mean, set.sd), z = target.z; if (!Number.isFinite(z)) continue;
     const run = qcRunKey(point);
-    let byMaterial = runs.get(run);
-    if (!byMaterial) { byMaterial = new Map<string, Item>(); runs.set(run, byMaterial); }
-    byMaterial.set(set.key || String(set.level), { p: point, z, level: set.level, run, targetKey: target.key });
+    let items = runs.get(run);
+    if (!items) { items = []; runs.set(run, items); }
+    const material = set.key || String(set.level);
+    const i = items.findIndex(item => item.material === material);
+    items[i < 0 ? items.length : i] = { p: point, z, level: set.level, run, targetKey: target.key, material, epoch: 0 };
   }
   const addRule = (map: Map<T, string[]>, point: T, rule: string) => { const list = map.get(point) || []; if (!list.includes(rule)) list.push(rule); map.set(point, list); };
   const add = (items: Item[], rule: string) => items.forEach((item) => addRule(flags, item.p, rule));
   const orderedRuns = [...runs.keys()].sort(compareQcRunKey);
-  for (const byMaterial of runs.values()) {
-    if (byMaterial.size < 2) continue;
-    const items = [...byMaterial.values()];
+  for (const items of runs.values()) {
+    if (items.length < 2) continue;
     const enabled = at?.(items[0].p).across ?? isOn;
     const pos2 = items.filter((item) => item.z > 2), neg2 = items.filter((item) => item.z < -2);
     if (enabled('R4s')) {
@@ -323,16 +326,16 @@ function evaluateAcross<T extends QcPointLike>(
       if (hi.z > 2 && lo.z < -2 && hi.z - lo.z > 4) add([lo, hi], 'R4s');
     }
     if (enabled('2-2s')) { if (pos2.length >= 2) add(pos2, '2-2s'); if (neg2.length >= 2) add(neg2, '2-2s'); }
-    if (new Set(items.map(item => item.level)).size >= 3) {
+    if (items.length >= 3 && new Set(items.map(item => item.level)).size >= 3) {
       if (enabled('2of3-2s')) { if (pos2.length >= 2) add(pos2, '2of3-2s'); if (neg2.length >= 2) add(neg2, '2of3-2s'); }
       if (enabled('3-1s')) { const pos1 = items.filter((item) => item.z > 1), neg1 = items.filter((item) => item.z < -1); if (pos1.length >= 3) add(pos1, '3-1s'); if (neg1.length >= 3) add(neg1, '3-1s'); }
     }
   }
   let epoch = 0;
   const targetByLevel = new Map<number, string>();
-  const seq: Array<Item & { epoch: number }> = [];
+  const seq: Item[] = [];
   for (const run of orderedRuns) {
-    const items = [...(runs.get(run)?.values() ?? [])].sort((a, b) => a.level - b.level);
+    const items = runs.get(run)!.sort((a, b) => a.level - b.level);
     let changedTarget = false;
     for (const item of items) {
       const prior = targetByLevel.get(item.level);
@@ -340,13 +343,16 @@ function evaluateAcross<T extends QcPointLike>(
       targetByLevel.set(item.level, item.targetKey);
     }
     if (changedTarget) epoch++;
-    seq.push(...items.map(item => ({ ...item, epoch })));
+    for (const item of items) { item.epoch = epoch; seq.push(item); }
   }
+  runs.clear();
   for (let start = 0; start < seq.length;) {
     const currentEpoch = seq[start].epoch;
     let end = start + 1;
     while (end < seq.length && seq[end].epoch === currentEpoch) end++;
-    wgScanRuns(seq.slice(start, end).map(item => item.z), WG_RUN_RULES.filter(([rule]) => rule !== '2-2s'), isOn, (indices, rule) => {
+    const zs = new Array<number>(end - start);
+    for (let i = start; i < end; i++) zs[i - start] = seq[i].z;
+    wgScanRuns(zs, WG_RUN_RULES.filter(([rule]) => rule !== '2-2s'), isOn, (indices, rule) => {
       const items = indices.map(index => seq[index + start]), trigger = items.at(-1)!;
       for (const item of items) addRule(item.run === trigger.run ? flags : support, item.p, rule);
       // Cửa sổ kế tiếp có thể chỉ trả về chỉ số cuối. Lưu riêng các lần
@@ -415,36 +421,36 @@ export function combinedWestgardByPoint<T extends QcPointLike>(
     for (const sets of epochs.values()) for (const [point, flag] of combinedWestgardByPoint(sets, within, across, actionOf, [], at)) merged.set(point, flag);
     return merged;
   }
-  const singles = levelSets.map((set) => ({
-    set, result: westgardByPoint(set.pts, set.mean, set.sd, within, actionOf, at && (index => at(set.pts[index]))),
-  }));
   const cross = westgardMultiByPoint(levelSets, across, at);
   const out = new Map<T, CombinedPointFlag>();
-  for (const { set, result } of singles) set.pts.forEach((point, index) => {
-    const one = result.F[index] || { level: 'ok' as const, rules: [], supportRules: [] };
-    const crossRules = cross.get(point) || [];
-    // Điểm không có bằng chứng không cần dựng hai tập khử trùng lặp.
-    if (!one.rules.length && !one.supportRules.length && !crossRules.length && !cross.support.has(point)) {
-      out.set(point, { level: 'ok', rules: [], supportRules: [], crossRules, z: result.zs[index] });
-      return;
-    }
-    const rules = [...new Set([...one.rules, ...crossRules])];
-    const supportRules = [...new Set([...one.supportRules, ...(cross.support.get(point) || [])])].filter((rule) => !rules.includes(rule));
-    const level: RuleVerdict = rejectingRules(rules, at?.(point).actionOf ?? actionOf).length ? 'rej' : rules.length ? 'warn' : 'ok';
-    const combined: CombinedPointFlag = { level, rules, supportRules, crossRules: [...crossRules], z: result.zs[index] };
-    if (one.twoOfThreeIndices) combined.twoOfThreeRuns = one.twoOfThreeIndices.map(i => qcRunKey(set.pts[i]));
-    const evidence = cross.evidence.get(point);
-    if (evidence) combined.evidenceRuns = { ...evidence };
-    for (const rule of one.rules) {
-      const count = rule === '7T' ? 7 : WG_RULE_BY_ID[rule]?.run?.[0];
-      const keys = rule === '2of3-2s' ? combined.twoOfThreeRuns
-        : count ? set.pts.slice(index + 1 - count, index).map(p => qcRunKey(p)) : undefined;
-      if (!keys?.length) continue;
-      const byRule = combined.evidenceRuns ??= {};
-      byRule[rule] = [...new Set([...(byRule[rule] ?? []), ...keys])];
-    }
-    out.set(point, combined);
-  });
+  for (const set of levelSets) {
+    const result = westgardByPoint(set.pts, set.mean, set.sd, within, actionOf, at && (index => at(set.pts[index])));
+    set.pts.forEach((point, index) => {
+      const one = result.F[index] || { level: 'ok' as const, rules: [], supportRules: [] };
+      const crossRules = cross.get(point) || [];
+      // Điểm không có bằng chứng không cần dựng hai tập khử trùng lặp.
+      if (!one.rules.length && !one.supportRules.length && !crossRules.length && !cross.support.has(point)) {
+        out.set(point, { level: 'ok', rules: [], supportRules: [], crossRules, z: result.zs[index] });
+        return;
+      }
+      const rules = [...new Set([...one.rules, ...crossRules])];
+      const supportRules = [...new Set([...one.supportRules, ...(cross.support.get(point) || [])])].filter((rule) => !rules.includes(rule));
+      const level: RuleVerdict = rejectingRules(rules, at?.(point).actionOf ?? actionOf).length ? 'rej' : rules.length ? 'warn' : 'ok';
+      const combined: CombinedPointFlag = { level, rules, supportRules, crossRules: [...crossRules], z: result.zs[index] };
+      if (one.twoOfThreeIndices) combined.twoOfThreeRuns = one.twoOfThreeIndices.map(i => qcRunKey(set.pts[i]));
+      const evidence = cross.evidence.get(point);
+      if (evidence) combined.evidenceRuns = { ...evidence };
+      for (const rule of one.rules) {
+        const count = rule === '7T' ? 7 : WG_RULE_BY_ID[rule]?.run?.[0];
+        const keys = rule === '2of3-2s' ? combined.twoOfThreeRuns
+          : count ? set.pts.slice(index + 1 - count, index).map(p => qcRunKey(p)) : undefined;
+        if (!keys?.length) continue;
+        const byRule = combined.evidenceRuns ??= {};
+        byRule[rule] = [...new Set([...(byRule[rule] ?? []), ...keys])];
+      }
+      out.set(point, combined);
+    });
+  }
   return out;
 }
 
