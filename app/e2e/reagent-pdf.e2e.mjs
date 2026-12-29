@@ -1,5 +1,5 @@
 import { openComparison } from './reagent-helpers.mjs';
-import { checkColors, checkPanelSpacing, checkRoles } from './ui-roles.mjs';
+import { checkColors, checkDeleteButton, checkPanelSpacing, checkRoles } from './ui-roles.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile, mkdir, copyFile } from 'node:fs/promises';
@@ -52,6 +52,7 @@ test('In PDF hoá chất đang chọn: đủ nội dung, hai biểu đồ và d�
     await checkColors(page, '.rc-stat-kpis .stat-card:nth-child(2) .stat-value', { color: '--accent-text' });
     await checkColors(page, '.rc-stat-kpis .stat-card:first-child .stat-value', { color: '--accent' });
     const pair = page.locator('.rc-pair-row').first(), old = pair.locator('input').first();
+    await checkDeleteButton(page, '.rc-pair-row');
     const originalSize = await page.evaluate(() => [innerWidth, innerHeight]);
     for (const width of [1024, 1366]) {
       await resizeAndWaitForLayout(page, width, 768);

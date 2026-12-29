@@ -19,7 +19,6 @@ export const date = (day: string) => day ? day.split('-').reverse().join('/') : 
 export const movementIcons = {
   in: 'M12 2v14m-5-5 5 5 5-5M4 16v4h16v-4',
   out: 'M12 16V2m-5 5 5-5 5 5M4 16v4h16v-4',
-  dispose: 'M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3',
 };
 export function Icon({ path }: { path: string }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>;

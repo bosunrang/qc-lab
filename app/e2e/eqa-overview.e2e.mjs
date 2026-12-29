@@ -91,6 +91,11 @@ test('ngoại kiểm: tổng quan gọn, lọc đúng xét nghiệm và chi ti�
       const program = await toolbar.locator('#eqa-scope-program').boundingBox();
       const machine = await toolbar.locator('#eqa-scope-machine').boundingBox();
       const importBox = await importButton.boundingBox();
+      const bottomGap = await toolbar.evaluate(el => {
+        const style = getComputedStyle(el);
+        return parseFloat(style.getPropertyValue('--panel-content-gap')) + parseFloat(style.borderBottomWidth);
+      });
+      assert.ok(Math.abs(bar.y + bar.height - importBox.y - importBox.height - bottomGap) <= 1, 'nút nhập PDF cách viền dưới theo khoảng cách nội dung của bảng');
       assert.ok(year.x < program.x && program.x < machine.x && machine.x < importBox.x);
       for (const field of [year, program, machine]) {
         assert.ok(Math.abs(field.y + field.height - importBox.y - importBox.height) <= 1, 'năm, chương trình, máy và nút nhập PDF cùng hàng');

@@ -185,8 +185,8 @@
 .stock-item-detail .rcfg-toolbar .tag{flex:none;}
 :is(.stock-item-detail,.stock-voucher) .modal-f{flex:none;flex-wrap:wrap;}
 :is(.stock-item-detail,.stock-voucher) .modal-f svg{width:var(--icon);height:var(--icon);}
-.modal-f .btn.stock-item-remove{margin-right:auto;border-color:var(--danger-border);color:var(--danger-text);}
-.modal-f .btn.stock-item-remove:hover:not(:disabled){background:var(--danger-surface);border-color:var(--danger-border);color:var(--danger-text);}
+.modal-f .btn.stock-item-remove{margin-right:auto;border-color:var(--danger-border-soft);color:var(--danger-text);}
+.modal-f .btn.stock-item-remove:hover:not(:disabled){background:var(--danger-surface);border-color:var(--danger-accent);color:var(--danger-text);}
 .stock-item-info{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-3) var(--space-5);padding:var(--space-4);margin:0;}
 .stock-voucher-authors{grid-template-columns:repeat(auto-fit,minmax(180px,1fr));padding:0;flex:none;}
 .stock-item-info dt{color:var(--text-tertiary);font-size:var(--text-xs);}

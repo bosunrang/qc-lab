@@ -3,7 +3,6 @@ import { normalizeTeaKey, teaReferenceRows } from '../lib/tea-reference-rows';
 import { useStoreInvalidation } from '../lib/useStoreInvalidation';
 import { SearchSelect } from '../components/SearchSelect';
 import { filterSearchOptions, normalizeSearchText } from '../lib/search-options';
-import { ReagentToolIcon } from '../components/ReagentToolIcon';
 import { reagentLotIssue } from '../../main/domain/reagent-validation';
 import type { ReagentComparisonView, ReagentDetails } from '../../shared/qc-api';
 import { useCatalog } from '../lib/useCatalog';
@@ -151,7 +150,7 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove }
           {textField('lotNew', 'rc-lot-new', 'Số lô mới', 'Nhập lô mới', 80)}
         </div>
         <details>
-          <summary><ReagentToolIcon type="sample" /><span>Thông tin thực hiện<small>{[vnDate(draft.date, ''), draft.operator, draft.sampleType].filter(Boolean).join(' · ') || 'Chưa nhập'}</small></span></summary>
+          <summary><span>Thông tin thực hiện<small>{[vnDate(draft.date, ''), draft.operator, draft.sampleType].filter(Boolean).join(' · ') || 'Chưa nhập'}</small></span></summary>
           <div className="rc-form-row rc-execution">
             <div className="field rc-field"><label htmlFor="rc-date">Ngày thực hiện</label>
               <DateField id="rc-date" disabled={busy} value={draft.date} onChange={date => change({ date })}
@@ -170,7 +169,7 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove }
           {operators.failed && <div className="field-error" role="alert">Chưa tải được danh sách người dùng. <button className="btn ghost sm" onClick={operators.reload}>Thử lại</button></div>}
         </details>
         <details ref={criteria}>
-          <summary><ReagentToolIcon type="criteria" /><span>Tiêu chí đánh giá<small>Bias &lt; {draft.biasTarget}% · α = {draft.alpha}</small></span></summary>
+          <summary><span>Tiêu chí đánh giá<small>Bias &lt; {draft.biasTarget}% · α = {draft.alpha}</small></span></summary>
           <div className="rc-form-row">
             <div className="field rc-field"><label htmlFor="rc-bias-target">Bias mong muốn (%)</label>
               <input id="rc-bias-target" disabled={busy} type="number" step="any" value={draft.biasTarget} onChange={e => change({ biasTarget: e.target.value })} />

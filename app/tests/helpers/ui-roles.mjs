@@ -102,8 +102,12 @@ export const headerMetrics = [
   header(['.nce-queue-tools'], '--toolbar-h', '--panel-header-px'),
   header(['.rcfg-toolbar'], '--toolbar-h', '--panel-header-px', '.rcfg-toolbar:not(.stock-item-detail *)'),
   header(['.lj-toolbar', '.wg-lj-heading', '.wg-cusum-heading', '.sg-data-head', '.audit-log-head',
-    '.users-toolbar', '.target-selector', '.target-level-toolbar', '.eqa-scope-controls'],
+    '.users-toolbar', '.target-selector', '.target-level-toolbar'],
     '--toolbar-h', '--panel-header-px'),
+  role(['.eqa-scope-controls'], {
+    'min-height': '--toolbar-h', 'padding-left': '--panel-header-px', 'padding-right': '--panel-header-px',
+    'padding-top': '--panel-header-py', 'padding-bottom': '--panel-content-gap',
+  }),
   header(['.qc-sheet-heading'], '--toolbar-h', '--panel-header-px', '.qc-sheet-heading:not(.tree-collapsed *)'),
   header(['.lot-panel-head'], '--toolbar-h', '--split-header-px'),
   header(['.history-detail-heading', '.qc-table-card h4', '.lj-mini-h', '.sg-chart-box>h3', '.rc-stat-section h4',

@@ -9,6 +9,7 @@ import { useReagentStore } from '../store/reagent-store';
 import { useAuthStore } from '../store/auth-store';
 import { canWrite, isAdmin } from '../lib/permissions';
 import { PageHeader } from '../components/PageHeader';
+import { InfoIcon } from '../components/BtnIcons';
 import { EmptyState } from '../components/EmptyState';
 import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
 import { RowActionIcon } from '../components/RowActionButton';
@@ -233,7 +234,9 @@ export function ReagentPage() {
   const ready = !draft?.error && !unsavedRows;
   const shown = ready ? result : null;
   const valid = validPairCount(rowsDraft, shown);
-  const status = draft?.error ? 'Chưa lưu' : !ready ? 'Đang nhập' : valid < RC_SCREENING_PAIRS ? `Còn ${RC_SCREENING_PAIRS - valid} cặp`
+  const missingPairs = RC_MIN_PAIRS - valid;
+  const status = draft?.error ? 'Chưa lưu' : !ready || missingPairs > 0 ? 'Đang nhập'
+    : valid < RC_SCREENING_PAIRS ? `Còn ${RC_SCREENING_PAIRS - valid} cặp`
     : shown?.bias == null ? 'Chưa có Bias' : !shown.passBias ? 'Bias ngoài ngưỡng'
     : shown.passScreen ? 'Đạt sàng lọc' : 'Chờ xác nhận';
   const tone = shown?.passScreen ? 'ok' : shown?.enoughN && shown.bias != null && !shown.passBias ? 'rej' : 'warn';
@@ -278,6 +281,9 @@ export function ReagentPage() {
               <div className="rc-progress">
                 <span>Cặp hợp lệ</span><span><b>{valid}</b> / {RC_SCREENING_PAIRS}</span>
                 <progress max={RC_SCREENING_PAIRS} value={Math.min(valid, RC_SCREENING_PAIRS)} aria-label="Cặp hợp lệ" />
+                {missingPairs > 0 && <span className="rc-pair-hint" role="status">
+                  <InfoIcon />Cần thêm {missingPairs} cặp để hiển thị thống kê và biểu đồ.
+                </span>}
               </div>
               <div className="rc-metrics">
                 <div>Bias hiện tại<b className={shown?.bias == null ? '' : shown.passBias ? 'rc-bias-pass' : 'rc-bias-fail'}>
@@ -313,11 +319,11 @@ export function ReagentPage() {
               updateCell={updateCell} commitRows={commitRows} removePair={removePair} />
           </div>
         </div>
-        {ready && (result ? <>
+        {shown && <>
           <ReagentCharts comparison={current} compact />
-          <CriteriaPanel result={result} />
-          <StatsPanel result={result} />
-        </> : <div className="panel"><EmptyState size="compact">Cần ít nhất {RC_MIN_PAIRS} cặp hợp lệ để hiển thị thống kê và biểu đồ.</EmptyState></div>)}
+          <CriteriaPanel result={shown} />
+          <StatsPanel result={shown} />
+        </>}
       </div>
       {editorModal}
     </div>

@@ -145,13 +145,33 @@ test('Nhập bằng Enter qua trang, tính đủ cặp và sửa hồ sơ mà kh
   await page.locator('.rc-editor').waitFor({ state: 'detached' });
   const id = await page.locator('.rc-entry-grid').getAttribute('data-comparison-id');
   const cell = (i, lot) => page.getByLabel(`Mẫu ${i} – lô ${lot}`, { exact: true });
+  const hint = page.locator('.rc-progress progress + .rc-pair-hint');
+  const assessment = page.locator('.rc-assessment .panel-head .tag');
+  const checkMissing = async count => {
+    assert.equal(await assessment.innerText(), 'Đang nhập');
+    assert.equal(await hint.innerText(), `Cần thêm ${count} cặp để hiển thị thống kê và biểu đồ.`);
+    assert.equal(await page.locator('.rc-chart-svg').count(), 0);
+  };
+  await checkMissing(5);
   await cell(1, 'cũ').focus();
   for (let i = 1; i <= 6; i++) {
     for (const lot of ['cũ', 'mới']) {
       const input = cell(i, lot);
       assert.ok(await input.evaluate(el => el === document.activeElement));
       await input.fill(String(lot === 'cũ' ? i : i * 1.02));
+      if (i === 5 && lot === 'mới') {
+        assert.equal(await hint.count(), 0);
+        await input.fill('');
+        await checkMissing(1);
+        await input.fill('5.1');
+      }
       await input.press('Enter');
+    }
+    if (i === 3) await checkMissing(2);
+    if (i === 5) {
+      await page.locator('.rc-chart-svg').first().waitFor();
+      assert.equal(await hint.count(), 0);
+      assert.equal(await assessment.innerText(), 'Còn 15 cặp');
     }
   }
   await page.waitForFunction(() => document.querySelector('.rc-progress b')?.textContent === '6' &&

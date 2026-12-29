@@ -8,6 +8,7 @@ import { useAsyncAction } from '../components/AsyncButton';
 import { PageHeader } from '../components/PageHeader';
 import { StatCard } from '../components/StatCard';
 import { RowActionButton } from '../components/RowActionButton';
+import { TrashIcon } from '../components/BtnIcons';
 import { useBusinessDay } from '../lib/useBusinessDay';
 import { useStoreInvalidation } from '../lib/useStoreInvalidation';
 import { normalizeSearchText } from '../lib/search-options';
@@ -243,7 +244,7 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
   const canPost = products.length > 0;
   const savedLineId = latest && data.lines.find(l => l.voucher_id === latest.voucherId && l.position === latest.position)?.id;
   const actions = write && <>
-    {admin && <button className="btn ghost" disabled={opening || !data.lots.length} onClick={() => openMovement({kind:'dispose',day:data.today})}><Icon path={movementIcons.dispose} />Xuất huỷ</button>}
+    {admin && <button className="btn ghost" disabled={opening || !data.lots.length} onClick={() => openMovement({kind:'dispose',day:data.today})}><TrashIcon />Xuất huỷ</button>}
     <button className="btn ghost" disabled={opening || !canPost} onClick={() => openMovement({kind:'in',day:data.today})}><Icon path={movementIcons.in} />Nhập kho</button>
     <button className="btn teal" disabled={opening || !canPost || !data.lots.length} onClick={() => openMovement({kind:'out',day:data.today})}><Icon path={movementIcons.out} />Xuất kho</button>
   </>;
