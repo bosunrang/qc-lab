@@ -18,6 +18,7 @@ import type { LisQueueRecord } from '../../shared/qc-api';
 import { NceConfigPanel } from './settings/NceConfigPanel';
 import { AutoBackupPanel } from './settings/AutoBackupPanel';
 import { SessionLockPanel } from './settings/SessionLockPanel';
+import { ReminderPanel } from './settings/ReminderPanel';
 import { isLanStation } from '../lib/runtime';
 import { auditSizeWarning } from '../../main/domain/audit-filter';
 import { formatAuditDateTimeVN } from '../../main/domain/audit-format';
@@ -502,7 +503,13 @@ export function SettingsPage() {
         </div>
       </div>
 
-      {!isLanStation() && <div className="settings-profile-grid" inert={restoring || fbBusy}><SessionLockPanel /><AutoBackupPanel /></div>}
+      {!isLanStation() && <div className="settings-operations" inert={restoring || fbBusy}>
+        <div className="settings-operations-grid">
+          <SessionLockPanel />
+          <AutoBackupPanel />
+          {!restoring && <ReminderPanel />}
+        </div>
+      </div>}
 
       <NceConfigPanel />
 

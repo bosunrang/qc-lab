@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import { useBusinessDay } from '../lib/useBusinessDay';
 import { useWestgardStore } from '../store/westgard-store';
@@ -38,7 +39,13 @@ function ReportWorkspace({ today }: { today: string }) {
   })));
   const admin = isAdmin(useAuthStore(s => s.user)?.role) && !isLanStation();
 
-  const [lockYm, setLockYm] = useState(thisMonth);
+  const { state } = useLocation();
+  const [lockYm, setLockYm] = useState<string>(state?.ym || thisMonth);
+  useEffect(() => {
+    if (state?.focus === 'review' || state?.focus === 'lock') {
+      document.getElementById('report-' + state.focus)?.scrollIntoView({block:'start'});
+    }
+  }, [state]);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [unlocking, setUnlocking] = useState<string | null>(null);
 
@@ -71,9 +78,9 @@ function ReportWorkspace({ today }: { today: string }) {
 
       <DailyReportPanel today={today} summaries={summaries} admin={admin} />
 
-      <MonthlyReviewPanel thisMonth={thisMonth} ym={lockYm} onChange={setLockYm} busy={reviewBusy} setBusy={setReviewBusy} />
+      <MonthlyReviewPanel initialOpen={state?.focus === 'review'} thisMonth={thisMonth} ym={lockYm} onChange={setLockYm} busy={reviewBusy} setBusy={setReviewBusy} />
 
-      <div className="panel">
+      <div className="panel" id="report-lock">
         <h2 className="panel-title">Khoá kỳ báo cáo</h2>
         <div className="report-panel-body">
           <div className="report-lock-description">Khoá tháng đang xem sẽ chặn thêm, sửa và huỷ điểm QC của <b>mọi xét nghiệm</b> trong kỳ. Nên xuất báo cáo trước khi khoá.</div>

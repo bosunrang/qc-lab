@@ -5,6 +5,7 @@ import type { Db } from '../db/sqlite-like';
 import { prepareLabProfile, type LabProfileInput } from '../domain/settings-validation';
 import { type IpcResult, nowIso } from './shared';
 import { writeCommand } from './write-command';
+import { createReminderHandlers } from './shift-reminders';
 import { DEFAULT_SESSION_LOCK_MINUTES, validLockMinutes } from '../domain/session-lock';
 import { readOperationMode, writeOperationMode, type OperationModeState } from '../db/operation-mode';
 
@@ -108,7 +109,7 @@ export function createSettingsHandlers(db: Db, dbPath: string) {
     return { ok: true, data: { minutes } };
   });
 
-  return { getLabProfile, getLoginBrand, saveLabProfile, getStorageInfo, enableOperationMode, getSessionLockMinutes, saveSessionLock };
+  return { ...createReminderHandlers(db), getLabProfile, getLoginBrand, saveLabProfile, getStorageInfo, enableOperationMode, getSessionLockMinutes, saveSessionLock };
 }
 
 export type SettingsHandlers = ReturnType<typeof createSettingsHandlers>;

@@ -1,27 +1,18 @@
-
-
-.settings-profile-grid{
+.settings-profile-grid,
+.settings-cloud-grid,
+.settings-operations-grid{
   display:grid;
-  grid-template-columns:minmax(320px,.8fr) minmax(0,1.2fr);
   gap:var(--panel-stack-gap) var(--space-4);
   align-items:stretch;
   margin-bottom:var(--panel-stack-gap);
 }
 
-.settings-profile-grid > .panel{
-  min-width:0;
-  margin-bottom:0;
-}
+.settings-profile-grid{grid-template-columns:minmax(320px,.8fr) minmax(0,1.2fr);}
+.settings-cloud-grid{grid-template-columns:1fr 1fr;}
 
-.settings-cloud-grid{
-  display:grid;
-  grid-template-columns:1fr 1fr;
-  gap:var(--panel-stack-gap) var(--space-4);
-  align-items:stretch;
-  margin-bottom:var(--panel-stack-gap);
-}
-
-.settings-cloud-grid > .panel{
+.settings-profile-grid > .panel,
+.settings-cloud-grid > .panel,
+.settings-operations-grid > .panel{
   min-width:0;
   margin-bottom:0;
 }
@@ -125,26 +116,53 @@ td.lis-measurement{white-space:pre-line;overflow-wrap:anywhere;line-height:var(-
 /* Tiêu đề Cài đặt dùng chung kiểu chữ của khung trong app.css. */
 .settings-profile-grid > .panel > h2.panel-title:first-child,
 .settings-cloud-grid > .panel > h2.panel-title:first-child,
+.settings-operations-grid > .panel > h2.panel-title:first-child,
 .settings-admin-panel > h2.panel-title:first-child{
   background:var(--surface-section-header);
 }
 
 @media(max-width:1150px){
-.settings-profile-grid, .settings-cloud-grid{
-  grid-template-columns:1fr;
-}
+  .settings-profile-grid, .settings-cloud-grid{grid-template-columns:1fr;}
 }
 
-
+.settings-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--field-gap);margin:var(--panel-content-gap) var(--panel-padding) 0;}
+.settings-wide{grid-column:1 / -1;}
+.settings-wide>label{display:flex;align-items:center;gap:var(--space-2);}
+@media (max-width:900px){.settings-fields{grid-template-columns:1fr;}}
 
 /* Cấu hình hồ sơ NCE: ba ô số trên một hàng, ngoại lệ phân tách xuống dòng. */
 .settings-nce-note{margin:var(--panel-content-gap) var(--panel-padding) 0;color:var(--text-tertiary);font-size:var(--text-xs);}
-.settings-nce-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--field-gap);margin:var(--panel-content-gap) var(--panel-padding) 0;}
-.settings-nce-wide{grid-column:1 / -1;}
 .settings-nce-matrix{min-width:0;overflow-x:auto;}
 .settings-nce-matrix table{width:100%;border-collapse:collapse;}
 .settings-nce-matrix th,.settings-nce-matrix td{text-align:center;}
 .settings-nce-matrix th[scope="row"]{position:static;}
 .settings-nce-matrix select{width:100%;min-width:9rem;}
-.settings-nce-wide>label{display:flex;align-items:center;gap:var(--space-2);}
-@media (max-width:900px){.settings-nce-fields{grid-template-columns:1fr;}}
+
+/* Đo chỗ còn lại sau thanh điều hướng để các nút sao lưu không bị ép khi mở rộng menu. */
+.settings-operations{container:settings-operations / inline-size;}
+.settings-operations-grid{
+  grid-template-columns:minmax(220px,.5fr) minmax(440px,1.05fr) minmax(0,1fr);
+}
+.settings-operations .panel{display:flex;flex-direction:column;}
+.settings-operations .settings-fields{flex:1;align-content:start;}
+.settings-operations .field{min-width:0;}
+.settings-operations .alert{overflow-wrap:anywhere;}
+.settings-reminder-value > :is(.datebox,input){max-width:180px;}
+@container settings-operations (width >= 1060px){
+  .settings-reminder-fields{grid-template-columns:minmax(138px,2fr) minmax(0,3fr);}
+  .settings-reminder-value{grid-column:1/-1;}
+}
+@container settings-operations (860px <= width < 1060px){
+  .settings-operations-grid{grid-template-columns:minmax(210px,.6fr) minmax(336px,1.1fr) minmax(0,1fr);}
+  .settings-backup-fields{grid-template-columns:repeat(2,minmax(0,1fr));}
+  .settings-backup-keep{grid-column:1/-1;}
+  .settings-reminder-fields{grid-template-columns:minmax(0,1fr);}
+}
+@container settings-operations (690px <= width < 860px){
+  .settings-operations-grid{grid-template-columns:minmax(220px,1fr) minmax(440px,2fr);}
+  .settings-reminder-panel{grid-column:1/-1;}
+  .settings-reminder-fields{grid-template-columns:repeat(3,minmax(0,1fr));}
+}
+@container settings-operations (width < 690px){
+  .settings-operations-grid,.settings-reminder-fields{grid-template-columns:minmax(0,1fr);}
+}

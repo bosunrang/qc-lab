@@ -1,6 +1,6 @@
 // Sổ sự kiện máy: hiệu chuẩn, đổi lô hoá chất, bảo trì và sửa chữa của từng máy.
 import { useId, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { DateField } from '../components/DateField';
 import { EmptyState } from '../components/EmptyState';
 import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
@@ -58,8 +58,9 @@ export function InstrumentEventsPage() {
   const canChart = useAuthStore((s) => canUserAccessPage('entry', s.user));
   const { today, clockError, refreshDay } = useBusinessDay();
   const { events, ready, error, reload } = useInstrumentEvents();
-  const [machineId, setMachineId] = useState('');
-  const [kind, setKind] = useState('');
+  const { state } = useLocation();
+  const [machineId, setMachineId] = useState<string>(state?.maintenance || '');
+  const [kind, setKind] = useState(state?.maintenance ? 'maintenance' : '');
   const [status, setStatus] = useState('');
   const [query, setQuery] = useState('');
   const [period, setPeriod] = useState('all');

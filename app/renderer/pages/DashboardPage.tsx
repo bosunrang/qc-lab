@@ -10,44 +10,64 @@ import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
 import { DeviceOverview } from './dashboard/DeviceOverview';
 import { DailyPassChart } from './dashboard/DailyPassChart';
-import { buildDashboardViewModel, dashboardWork } from '../view-models/dashboard-view-model';
+import { backupReminder, buildDashboardViewModel, dashboardWork } from '../view-models/dashboard-view-model';
 import { useAuthStore } from '../store/auth-store';
 import { isAdmin } from '../lib/permissions';
 import { ShiftWork, WorkBell } from './dashboard/ShiftWork';
-import type { EqaScheduleRow } from '../../shared/qc-api';
+import { isLanStation } from '../lib/runtime';
+import type { ShiftReminder } from '../../shared/qc-api';
 
 // Hồ sơ có thể đổi hạn hoặc khép vòng mà không tác động đến kết luận Westgard.
 const DASHBOARD_TABLES = [...SUMMARY_TABLES, 'nce_records'];
 const SCHEDULE_TABLES = ['eqa_schedule', 'eqa_rounds', 'eqa_programs', 'instruments'];
+const REMINDER_TABLES = ['app_meta','inventory_commands','instrument_events','instruments','reagent_tests',
+  'qc_points','qc_month_reviews','period_locks','nce_records'];
+const readSchedule = () => window.qcApi.listEqaSchedule();
+const readReminders = () => window.qcApi.getShiftReminders();
 
-/** Đọc riêng lịch ngoại kiểm để thay đổi hạn/nộp không chạy lại toàn bộ QC.
+/** Tải từng nguồn độc lập để lỗi một nguồn không che công việc từ các nguồn khác.
  * Phản hồi cũ hoặc phản hồi sau khi rời trang không được thay dữ liệu mới. */
-function useEqaFollowup() {
-  const [state, setState] = useState<{ rows: EqaScheduleRow[]; loading: boolean; error: string }>({ rows: [], loading: true, error: '' });
+function useFollowup<T>(read: () => Promise<T[]>, tables: string[], errorMessage: string) {
+  const [state, setState] = useState<{ rows: T[]; loading: boolean; error: string }>({ rows: [], loading: true, error: '' });
   const revision = useRef(0);
   const reload = useCallback(() => {
     const request = ++revision.current;
     setState((previous) => ({ ...previous, loading: true, error: '' }));
-    void window.qcApi.listEqaSchedule().then((rows) => {
+    void read().then((rows) => {
       if (request === revision.current) setState({ rows, loading: false, error: '' });
-    }).catch((error: unknown) => {
-      if (request === revision.current) setState((previous) => ({ ...previous, loading: false, error: error instanceof Error ? error.message : 'Không đọc được lịch ngoại kiểm.' }));
+    }).catch(() => {
+      if (request === revision.current) setState({ rows: [], loading: false, error: errorMessage });
     });
-  }, []);
+  }, [read, errorMessage]);
   const cancelPending = useCallback(() => { revision.current++; }, []);
   useEffect(() => { reload(); return cancelPending; }, [reload, cancelPending]);
-  useStoreInvalidation(SCHEDULE_TABLES, undefined, reload);
+  useStoreInvalidation(tables, undefined, reload);
   return { ...state, reload };
 }
 
 function ShiftSummary({ model, subtitle }: {
   model: ReturnType<typeof buildDashboardViewModel>; subtitle: string;
 }) {
-  const eqa = useEqaFollowup();
+  const eqa = useFollowup(readSchedule, SCHEDULE_TABLES, 'Không tải được lịch ngoại kiểm');
+  const canBackup = useAuthStore(s => isAdmin(s.user?.role)) && !isLanStation();
+  const readBackup = useCallback(async (): Promise<ShiftReminder[]> => {
+    if (!canBackup) return [];
+    const status = await window.qcApi.getAutoBackup();
+    if (!status.ok) throw new Error(status.error.message);
+    const reminder = backupReminder(status.data, new Date());
+    return reminder ? [reminder] : [];
+  }, [canBackup]);
+  const reminders = useFollowup(readReminders, REMINDER_TABLES, 'Không tải được nhắc việc');
+  const backup = useFollowup(readBackup, ['app_meta'], 'Không đọc được trạng thái sao lưu');
+  const sources = [eqa, reminders, backup];
+  const loading = sources.some(source => source.loading);
+  const failed = sources.filter(source => source.error);
+  const error = failed.map(source => source.error).join(' · ');
+  const retry = () => failed.forEach(source => source.reload());
   const updatedAt = useDashboardStore(s => s.updatedAt);
   const updated = updatedAt === null ? null : new Date(updatedAt);
   const [open, setOpen] = useState(false);
-  const work = dashboardWork(model, eqa.rows);
+  const work = dashboardWork(model, eqa.rows, [...reminders.rows, ...backup.rows]);
   const show = () => setOpen(true);
   return <>
     <PageHeader title="Tổng quan" subtitle={subtitle}
@@ -56,11 +76,11 @@ function ShiftSummary({ model, subtitle }: {
           title={'Lần tải thành công dữ liệu QC và hồ sơ NCE ngày ' + updated.toLocaleDateString('vi-VN') + '. Lịch ngoại kiểm cập nhật riêng.'}>
           Cập nhật lúc {updated.toLocaleTimeString('vi-VN', { hourCycle: 'h23' })}
         </time>}
-        <WorkBell work={work} onOpen={show} loading={eqa.loading} error={!!eqa.error} />
+        <WorkBell work={work} onOpen={show} loading={loading} error={!!error} />
       </>} />
-    <div className="dash-main" data-empty={!work.count && !eqa.error && !eqa.loading}>
+    <div className="dash-main" data-empty={!work.count && !error && !loading}>
       <ShiftWork work={work} open={open} onOpen={show} onClose={() => setOpen(false)}
-        loading={eqa.loading} error={eqa.error} retry={eqa.reload} />
+        loading={loading} error={error} retry={retry} />
       <DailyPassChart daily={model.daily} />
     </div>
   </>;
@@ -96,7 +116,7 @@ export function DashboardPage() {
   if (error) return <><PageHeader title="Tổng quan" subtitle={subtitle} /><div className="panel"><EmptyState title="Không tải được Tổng quan" action={<button type="button" className="btn teal" onClick={() => { if (clockError) void refreshDay(); else reload(); }}>Thử lại</button>}>Dữ liệu đã lưu không bị ảnh hưởng. Nội dung lỗi: {error}</EmptyState></div></>;
   if (!model) return <LoadingView subtitle={subtitle} />;
   return <>
-    <ShiftSummary model={model} subtitle={subtitle} />
+    <ShiftSummary key={today} model={model} subtitle={subtitle} />
     {model.devices.length ? <DeviceOverview model={model} today={today} /> : (
       <div className="panel">
         <EmptyState title="Chưa có xét nghiệm đang vận hành"

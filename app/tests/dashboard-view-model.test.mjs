@@ -14,6 +14,27 @@ const {
   dashboardNceOverdue, dashboardTestRank, operationalDashboardSummaries,
 } = model;
 
+test('Nhắc sao lưu theo giờ hẹn của máy chính, không báo quá hạn giả trên máy vừa cài', () => {
+  const now = new Date(2026,8,10,18);
+  const backup = {enabled:true, hour:17, lastAt:null, failure:''};
+  assert.equal(model.backupReminder(backup,now),undefined);
+  assert.equal(model.backupReminder({...backup, failure:'Hết chỗ'},now).failed,true);
+  assert.equal(model.backupReminder({...backup, lastAt:new Date(2026,8,9,18).toISOString()},now).failed,false);
+  assert.equal(model.backupReminder({...backup, lastAt:now.toISOString()},now),undefined);
+  assert.equal(model.backupReminder({...backup, enabled:false, failure:'Lỗi cũ'},now),undefined);
+});
+
+test('Nhắc việc dùng chung thứ tự và số lượng cho chuông, danh sách và ba dòng đầu', () => {
+  const work = dashboardWork(buildDashboardViewModel([], []), [], [
+    {kind:'maintenance',id:'m',days:6}, {kind:'comparison',id:'x'}, {kind:'expiry',id:'x',days:-1},
+    {kind:'minimum',id:'i'}, {kind:'backup',failed:true,hour:17}, {kind:'review',ym:'2026-10'},
+  ]);
+  assert.equal(work.count,6);
+  assert.deepEqual(work.preview,work.urgent);
+  assert.deepEqual(work.urgent.map(x => x.item.kind),['minimum','backup','expiry']);
+  assert.equal(new Set([...work.urgent,...work.watch].map(x => x.key)).size,6);
+});
+
 function level(over = {}) {
   return {
     level: 1, mean: 100, sd: 2, qcLotId: 'L1', lot: 'LOT-1', exp: '2026-09-20',

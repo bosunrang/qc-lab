@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
 import { readSigmaPageSources } from './helpers/page-source.mjs';
 import { createSigmaEditQueue } from '../renderer/pages/sigma/sigma-edit-queue.ts';
+import { checkSigmaRules } from '../renderer/view-models/sigma-rule-check.ts';
 const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { applySchema } = require('../../app-dist/main/db/schema.js');
@@ -265,6 +266,16 @@ test('SG07: missing targets cannot be approved by client, shifted series needs e
   const c = sigma.listCohorts(assay.id, '2026-08', [1])[0];
   assert.equal(c.status, 'unstable');
   assert.ok(c.issues.some(issue => issue.includes('Thiếu snapshot')));
+});
+
+test('Đối chiếu Sigma phân biệt luật tắt, chỉ cảnh báo và luật chưa đọc được', () => {
+  const actions = [
+    {id:'1-2s',action:'alert'}, {id:'1-3s',action:'reject'},
+    {id:'2of3-2s',action:'alert'}, {id:'6x',action:'inactive'},
+  ];
+  const result = checkSigmaRules(['1-3s','2of3-2s','6x','R4s'],actions);
+  assert.deepEqual(result,{reject:['1-3s'],alert:['1-2s','2of3-2s'],missing:['6x'],unknown:['R4s'],warnOnly:['2of3-2s']});
+  assert.deepEqual(checkSigmaRules(['1-3s'],actions).missing,[]);
 });
 
 test('SG08: common design requires ALL levels; choose worst only after every level passes', () => {

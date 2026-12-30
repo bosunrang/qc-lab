@@ -20,12 +20,13 @@ export function WorkBell({ work, onOpen, loading, error }: WorkProps & { error: 
     Công việc
     <span className={'tag ' + (work.urgent.length || error ? 'rej' : work.count ? 'warn' : 'none')} aria-live="polite">
       {!work.count && (loading || error) ? '…' : work.count}
-      {error && <span className="sr-only">Chưa cập nhật được lịch ngoại kiểm</span>}
+      {error && <span className="sr-only">Chưa cập nhật đủ công việc</span>}
     </span>
   </button>;
 }
 
 const paths = {
+  reminder: 'M4 5h16v16H4zM8 3v4m8-4v4M4 10h16M9 15l2 2 4-4',
   lot: 'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5M12 12v10M8 4.5l9 5',
   eqa: 'M3 5h18v16H3zM3 10h18M7 3v4m10-4v4M12 13v3m0 2v.2',
   nce: 'M11 21H5V3h10l4 4v3M8 9h6M8 13h2M22 16a5 5 0 1 1-10 0 5 5 0 1 1 10 0M17 13v3l2 1',
@@ -35,6 +36,36 @@ const paths = {
 
 function workDetails(row: DashboardWorkItem) {
   switch (row.kind) {
+    case 'reminder': {
+      const r = row.item;
+      if (r.kind === 'review' || r.kind === 'lock') {
+        const month = r.ym.slice(5) + '/' + r.ym.slice(0,4);
+        return {
+          title: (r.kind === 'review' ? 'Biên bản QC tháng ' : 'Kỳ QC tháng ') + month,
+          status: r.kind === 'lock' ? 'Đã ký, chưa khoá kỳ' : r.stale ? 'Dữ liệu đã thay đổi, cần ký lại' : 'Chưa ký xem xét',
+          page:'report', to:'/report', state:{ym:r.ym, focus:r.kind}, label:r.kind === 'lock' ? 'Xem kỳ' : 'Xem biên bản',
+        };
+      }
+      if (r.kind === 'backup') return {
+        title:'Sao lưu tự động', status:r.failed ? 'Lần sao lưu gần nhất bị lỗi' : 'Quá giờ sao lưu',
+        meta:'Lịch hằng ngày lúc ' + String(r.hour).padStart(2,'0') + ':00', page:'settings', to:'/settings',
+        state:{focus:'backup'}, label:'Kiểm tra',
+      };
+      if (r.kind === 'maintenance') return {
+        title:'Bảo trì · ' + r.name, status:r.days < 0 ? 'Quá hạn ' + -r.days + ' ngày' : r.days ? 'Còn ' + r.days + ' ngày' : 'Đến hạn hôm nay',
+        meta:viDate(r.due), page:'events', to:'/events', state:{maintenance:r.id}, label:'Xem sổ máy',
+      };
+      if (r.kind === 'minimum') return {
+        title:r.name, status:'Dưới mức tồn tối thiểu', meta:'Còn dùng được ' + r.amount + ' / ' + r.minimum + ' ' + r.unit,
+        page:'inventory', to:'/inventory', state:{catalog:r.name}, label:'Xem mặt hàng',
+      };
+      if (r.kind === 'expiry' || r.kind === 'comparison') return {
+        title:r.name + ' · Lô ' + r.lot, status:r.kind === 'comparison' ? 'Đã xuất, chưa so sánh'
+          : r.days < 0 ? 'Đã hết hạn' : r.days ? 'Còn ' + r.days + ' ngày' : 'Hết hạn hôm nay',
+        meta:r.expiry && 'Hạn dùng ' + viDate(r.expiry), page:'inventory', to:'/inventory', state:{stock:[r.name,r.lot].join(' ').trim()}, label:'Xem lô kho',
+      };
+      throw new Error('Loại nhắc việc không hợp lệ.');
+    }
     case 'qc': {
       const { test, point, level, rules } = row.item;
       return {
@@ -109,9 +140,9 @@ interface ShiftWorkProps extends WorkProps {
 
 export function ShiftWork({ work, open, onOpen, onClose, loading, error, retry }: ShiftWorkProps) {
   const notice = error ? <div className="dash-split dash-work-error" role="alert">
-    <b>Không tải được lịch ngoại kiểm</b>
+    <b>{error}</b>
     <button type="button" className="btn ghost sm" disabled={loading} onClick={retry}>Thử lại</button>
-  </div> : loading ? <div className="hint" role="status">Đang cập nhật lịch ngoại kiểm…</div> : null;
+  </div> : loading ? <div className="hint" role="status">Đang cập nhật công việc…</div> : null;
   const empty = !work.count && !notice;
   const emptyMessage = <EmptyState size="compact">
     <span className="dash-work-message">Không có công việc cần xử lý hoặc theo dõi.</span>

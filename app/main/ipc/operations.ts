@@ -138,6 +138,7 @@ export function sessionContext(current: () => Actor | null, locked?: () => boole
 
 type DataApiName = { [K in ApiName]: Result<K> extends { ok: boolean } ? never : K }[ApiName];
 const DATA_API_NAMES = [
+  'getShiftReminders', 'getReminderOptions',
   'getConnectionInfo', 'getLicenseStatus', 'getSoftwareUpdateStatus', 'getBusinessClock',
   'hasAnyUsers', 'currentUser', 'listInstruments', 'listTests', 'listTestLevels', 'listPlannedTargets',
   'listRuleScopes', 'listLots', 'listLotGroups', 'listPanels', 'listLotTransitions',
@@ -352,6 +353,9 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     removeReagentQuickValue: { channel: 'reagent:removeQuickValue', lan: true, run: (ctx, input) => reagent.removeQuickListValue(input, ctx.actor()) },
 
     getLabProfile: { channel: 'settings:getLabProfile', lan: true, run: () => settings.getLabProfile() },
+    getShiftReminders: { channel: 'dashboard:reminders', lan: true, run: ctx => settings.getShiftReminders(ctx.actor(), report.getQcMonthlyReview) },
+    getReminderOptions: { channel: 'settings:reminderOptions', lan: false, run: ctx => settings.getReminderOptions(ctx.actor()) },
+    saveReminderOption: { channel: 'settings:saveReminderOption', lan: false, run: (ctx, input) => settings.saveReminderOption(input, ctx.actor()) },
     getLoginBrand: { channel: 'settings:getLoginBrand', lan: true, run: () => settings.getLoginBrand() },
     saveLabProfile: { channel: 'settings:saveLabProfile', lan: false, run: (ctx, input) => settings.saveLabProfile(input, ctx.actor()) },
     getStorageInfo: { channel: 'settings:getStorageInfo', lan: true, run: () => settings.getStorageInfo() },

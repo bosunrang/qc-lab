@@ -258,6 +258,11 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   vẫn theo quy trình đếm và xác nhận các điểm bị ảnh hưởng.
 - Kết luận Westgard, Sigma, TEa, Bias, CV và độ không đảm bảo đo phải do main
   process tính hoặc xác thực; renderer chỉ trình bày kết quả.
+  Khi mở Thiết kế QC, chỉ đối chiếu nếu `governingSigmaLevel` đã chọn được
+  mức quyết định. Dùng hành động hiệu lực từ `listRuleScopes(testId)` cho
+  từng mã trong danh sách gợi ý chính, tách luật tắt, chỉ cảnh báo và chưa
+  xác định. So sánh với cấu hình hiện hành, không thay đổi cấu hình hay
+  đánh giá lại điểm QC. Không suy diễn phạm vi hoặc tần suất từ tên luật.
   Khi sửa, đổi tháng hoặc xoá kỳ Sigma, thao tác mang dấu phiên bản của dữ
   liệu lúc mở. Nếu kỳ đã thay đổi, main từ chối thao tác và trang nạp lại số
   liệu để người dùng đối chiếu trước khi sửa tiếp. Quy tắc áp dụng cho cả
@@ -397,6 +402,23 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   để phân loại thì chỉ hiển thị tỷ lệ và số điểm đạt trên tổng số điểm.
   Không nối qua ngày thiếu dữ liệu. Các bộ đếm theo ngày lấy từ lượt
   đánh giá có sẵn, không truy vấn từng máy hoặc từng mức từ giao diện.
+- Khung Công việc trong ca nhận thêm nhắc việc từ `dashboard:reminders`.
+  Máy chính lọc theo quyền từng trang trước khi trả kết quả. Với tháng liền
+  trước có điểm QC và chưa khoá, nhắc ký hoặc ký lại khi bản đã ký không còn
+  khớp. Khi bản ký còn khớp, nhắc quản trị viên khoá kỳ. Chỉ máy chính của
+  quản trị viên đọc lịch sao lưu tự động. Dùng lại `autoBackupDue` và trạng
+  thái lỗi của lần chạy, không suy từ thời gian xuất bản sao lưu thủ công.
+- Tồn kho tính tới ngày máy chính, loại giao dịch đã huỷ, tính phiếu đảo
+  từ ngày đảo. Nhắc từng lô còn tồn đã hết hạn hoặc còn tối đa 30 ngày.
+  Tổng tồn tối thiểu cộng các lô còn dùng được theo mã mặt hàng. Lô còn
+  dùng được đã xuất lần đầu, chưa có hồ sơ hoặc sự kiện miễn còn hiệu lực
+  được nhắc so sánh theo mã lô, không xét tên. Chỉ đọc khi có quyền tương ứng.
+- Quản trị viên đặt số lượng tối thiểu và ngày bảo trì tiếp theo trong
+  Cài đặt trên máy chính. Lưu từng mốc trong `app_meta` theo loại và mã,
+  kiểm tra giá trị cũ khi ghi. Mốc tồn chung `shiftReminder:minimum:*` là
+  số nguyên theo đơn vị từng mặt hàng, kể cả hàng mới. Ưu tiên mốc riêng,
+  bỏ mốc riêng thì dùng lại mốc chung. Không có mốc thì không nhắc. Bảo trì nhắc
+  trước 7 ngày, ẩn khi có sự kiện bảo trì còn hiệu lực từ ngày hẹn trở đi.
 - Đầu trang Tổng quan đặt Công việc trong ca cạnh tỷ lệ điểm QC đạt, tiếp
   đến là Giám sát theo máy. Số máy đã chạy và số xét nghiệm đủ mức hôm nay
   nằm cạnh tiêu đề, luôn tính trên toàn bộ máy dù đang lọc. Chuông trên tiêu đề và
@@ -405,7 +427,9 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   Chuông đếm tổng, tiêu đề công việc tách số cần xử lý và số theo dõi, trang
   chính hiện tối đa ba dòng. Cần xử lý gồm các mức QC bị loại trước, rồi
   các hồ sơ NCE, lịch ngoại kiểm và lô đã quá hạn theo hạn sớm nhất.
-  Theo dõi gồm mức thiếu Mean/SD, cảnh báo QC và hạn sắp tới theo ngày.
+  Theo dõi gồm mức thiếu Mean/SD, cảnh báo QC, biên bản, khoá kỳ, so sánh lô
+  và hạn sắp tới. Tồn dưới mức tối thiểu, sao lưu lỗi hoặc quá hạn, vật tư
+  hết hạn và bảo trì quá hạn thuộc Cần xử lý.
   Nút Xem QC trên trang chính và trong khung Công việc trong ca mở bảng
   nhập đúng tháng, cuộn tới và đánh dấu điểm QC của dòng đã chọn.
   Danh sách và chuông cập nhật khi hồ sơ NCE thay đổi. Lịch ngoại kiểm

@@ -21,6 +21,9 @@ export function catalogNames(data: Pick<InventoryData, 'items' | 'aliases'>) {
 
 export const JOURNAL_PAGE_SIZE = 50;
 
+// Dấu * nằm ngoài tập ký tự hợp lệ của mã mặt hàng.
+export const ALL_MINIMUM_ITEMS = '*';
+
 export const stockKinds: Record<StockKind, string> = {
   in: 'Nhập kho', out: 'Xuất kho', dispose: 'Xuất huỷ', opening: 'Tồn đầu', count: 'Kiểm kê', reverse: 'Đảo phiếu', void: 'Huỷ phiếu',
 };

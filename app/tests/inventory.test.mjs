@@ -51,6 +51,63 @@ test('kho · kiểm ngày máy chủ khi ghi nhưng vẫn cho nhập bù và th�
   assert.equal(data().vouchers.length,1);
 });
 
+test('nhắc kho theo mã lô, cộng tồn còn hạn theo mặt hàng, bỏ lần xuất đã đảo và tôn trọng quyền', t => {
+  const { db, save } = setup(t);
+  const { createReminderHandlers } = require('../../app-dist/main/ipc/shift-reminders.js');
+  const { saveReminderOption, getShiftReminders } = createReminderHandlers(db);
+  db.prepare("INSERT INTO users(id,username,name,role,active) VALUES ('admin','admin','Quản trị','admin',1)").run();
+  const id = save(product);
+  const settings = (value, expectedValue='') => ({data:{id,kind:'minimum',value,expectedValue}});
+  assert.equal(saveReminderOption(settings('5'),tech).error.code,'forbidden');
+  assert.equal(saveReminderOption(settings('3.5'),admin).ok,false);
+  assert.equal(saveReminderOption(settings('5'),admin).data,'5');
+  assert.equal(saveReminderOption(settings('6'),admin).ok,false);
+  const list = () => getShiftReminders(admin, assert.fail);
+  const near = new Date(Date.now()+10*86400000).toISOString().slice(0,10);
+  assert.equal(list()[0].amount,0);
+  save(voucher('in',[row(id,3,'A',near),row(id,2,'B'),row(id,9,'C','2025-01-05')]));
+  assert.deepEqual(list().map(r => r.kind), ['expiry','expiry']);
+  const out = save(voucher('out',[row(id,1,'A',near)]));
+  assert.equal(list().find(r => r.kind === 'comparison').lot,'A');
+  assert.equal(list().find(r => r.kind === 'minimum').amount,4);
+  save({kind:'reverse',voucherId:out,reason:'Hoàn lại hàng'});
+  assert.deepEqual(list().map(r => r.kind), ['expiry','expiry']);
+  assert.equal(saveReminderOption(settings('','5'),admin).ok,true);
+  db.prepare("UPDATE users SET role='technician',page_perms_json=? WHERE id='admin'").run('["dash"]');
+  assert.deepEqual(list(),[]);
+});
+
+test('nhắc kho · mốc chung áp dụng cho hàng mới, mốc riêng được ưu tiên và giữ nguyên', t => {
+  const { db, save } = setup(t);
+  const { createReminderHandlers } = require('../../app-dist/main/ipc/shift-reminders.js');
+  const { saveReminderOption, getReminderOptions, getShiftReminders } = createReminderHandlers(db);
+  db.prepare("INSERT INTO users(id,username,name,role,active) VALUES ('admin','admin','Quản trị','admin',1)").run();
+  const a = save(product);
+  const put = (id, value, expectedValue='', actor=admin) =>
+    saveReminderOption({data:{id,kind:'minimum',value,expectedValue}},actor);
+  const minima = () => getShiftReminders(admin,assert.fail).filter(r => r.kind === 'minimum')
+    .map(r => [r.id,r.minimum,r.unit]);
+  const all = getReminderOptions(admin).filter(r => r.kind === 'minimum')[0];
+  assert.equal(all.name,'Tất cả mặt hàng');
+  assert.equal(put(all.id,'4','',tech).error.code,'forbidden');
+  assert.equal(put(all.id,'1.5').ok,false);
+  assert.equal(saveReminderOption({data:{...all,kind:'maintenance',value:'2028-01-01',expectedValue:''}},admin).ok,false);
+  assert.ok(put(a,'2').ok);
+  assert.ok(put(all.id,'4').ok);
+  assert.equal(put(all.id,'8').ok,false);
+  assert.equal(getReminderOptions(admin).find(r => r.id === all.id).value,'4');
+  const b = save({...product,code:'002',name:'Vật tư B',unit:'Chai'});
+  assert.deepEqual(minima(),[[a,2,'Hộp'],[b,4,'Chai']]);
+  save(voucher('in',[row(a,2),row(b,3)]));
+  assert.deepEqual(minima(),[[b,4,'Chai']]);
+  assert.ok(put(all.id,'','4').ok);
+  assert.deepEqual(minima(),[]);
+  assert.equal(getReminderOptions(admin).find(r => r.id === a).value,'2');
+  assert.ok(put(all.id,'3').ok);
+  assert.ok(put(a,'','2').ok);
+  assert.deepEqual(minima(),[[a,3,'Hộp']]);
+});
+
 test('kho · Lô mới theo từng mặt hàng và số lô, chỉ ở dòng xuất sử dụng đầu tiên', t => {
   const { data, save } = setup(t);
   const a = save(product);

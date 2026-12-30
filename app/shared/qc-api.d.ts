@@ -1189,6 +1189,17 @@ export interface SoftwareUpdateStatus {
   percent: number; transferred: number; total: number; message: string;
 }
 
+export type ReminderKind = 'minimum' | 'maintenance';
+export interface ReminderOption {
+  kind: ReminderKind; id: string; name: string; unit: string; value: string;
+}
+export type ShiftReminder =
+  | { kind: 'review' | 'lock'; ym: string; stale: boolean }
+  | { kind: 'backup'; failed: boolean; hour: number }
+  | { kind: 'expiry' | 'comparison'; id: string; name: string; lot: string; expiry: string; days: number }
+  | { kind: 'minimum'; id: string; name: string; unit: string; amount: number; minimum: number }
+  | { kind: 'maintenance'; id: string; name: string; due: string; days: number };
+
 export interface InventoryItem {
   id: string; code: string; name: string; source_code: string; category: string; unit: string; supplier: string;
   track_lot: number; track_expiry: number; decimals: number; active: number; row_version: number;
@@ -1500,6 +1511,9 @@ export interface QcApi {
   addReagentQuickValue(input: { type: 'operator' | 'sampleType'; value: string }): Promise<IpcResult<{ items: string[]; value: string }>>;
   removeReagentQuickValue(input: { type: 'operator' | 'sampleType'; index: number; value: string }): Promise<IpcResult<{ items: string[] }>>;
   getLabProfile(): Promise<LabProfile>;
+  getShiftReminders(): Promise<ShiftReminder[]>;
+  getReminderOptions(): Promise<ReminderOption[]>;
+  saveReminderOption(input: { data: { kind: ReminderKind; id: string; value: string; expectedValue: string } }): Promise<IpcResult<string>>;
   getLoginBrand(): Promise<LoginBrand>;
   saveLabProfile(input: { data: { name?: string; dept?: string; address?: string; brandTitle?: string; brandSub?: string; logoText?: string; logoData?: string; clearLogo?: boolean } }): Promise<IpcResult<LabProfile>>;
   getStorageInfo(): Promise<StorageInfo>;

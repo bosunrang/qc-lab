@@ -1,5 +1,5 @@
 import { expiryBands } from './inventory/lot-expiry';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useReagentLots } from '../lib/useReagentLots';
 import { firstIssueDays, lotBadge } from '../view-models/lot-comparison';
 import { canWrite } from '../lib/permissions';
@@ -94,7 +94,8 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
   const user = useAuthStore(s => s.user);
   const admin = user?.role === 'admin' && !isLanStation();
   const write = canWrite(user?.role);
-  const [tab,select] = useState<Tab>(tabs[0].key);
+  const { state } = useLocation();
+  const [tab,select] = useState<Tab>(state?.stock ? 'stock' : state?.catalog ? 'catalog' : tabs[0].key);
   const navigate = useNavigate();
   const [journalPeriod,setJournalPeriod] = useState(() => currentPeriod('today',today));
   const [stockPeriod,setStockPeriod] = useState(() => currentPeriod('all',today));
@@ -106,7 +107,7 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
   const period = tab !== 'journal' && tab !== 'stock' ? currentPeriod('all',today)
     : selected.mode === 'today' || selected.mode === 'all' ? currentPeriod(selected.mode,today) : selected;
   const [selectedGroup,setGroup] = useState('');
-  const [query,setQuery] = useState('');
+  const [query,setQuery] = useState<string>(state?.stock || state?.catalog || '');
   const [alert,filter] = useState(0);
   const [lotFilter,setLotFilter] = useState<LotFilter>('inStock');
   const [itemFilter,setItemFilter] = useState<ItemFilter>('all');

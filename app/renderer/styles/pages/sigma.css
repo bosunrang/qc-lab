@@ -208,7 +208,16 @@
 /* Đặt lại margin/padding mặc định của `ul` để dấu đầu dòng dùng indent 24px,
    cùng nhịp với nội dung cảnh báo khác trong app. */
 .sg-improvement-card .sg-improvement-list{margin:var(--space-1) 0 0;padding-left:var(--space-6);list-style-position:outside;}
-.sg-governing-rule{display:block;margin:var(--space-3) 0 0;}
+.sg-governing-rule{display:block;width:100%;margin:var(--space-3) 0 0;}
+.sg-rule-check{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--surface-divider);border-radius:var(--radius-md);overflow:hidden;margin-top:var(--space-3);}
+.sg-rule-check>div+div{border-left:1px solid var(--surface-divider);}
+@media(max-width:900px){
+  .sg-rule-check{grid-template-columns:1fr;}
+  .sg-rule-check>div+div{border-left:none;border-top:1px solid var(--surface-divider);}
+}
+.sg-rule-check>div{background:var(--surface-subtle);padding:var(--space-3);overflow-wrap:anywhere;}
+.sg-rule-check b{display:block;margin-bottom:var(--space-1);}
+.sg-rule-check .sg-rule-review{background:var(--warning-surface);color:var(--warning-text);}
 .sg-governing-rule > div{margin-top:var(--space-1);}
 .sg-mu-summary-table{min-width:1200px;margin:0;table-layout:fixed;}
 .sg-mu-summary-table th:nth-child(11){width:calc(120px + 2 * var(--table-cell-px));}

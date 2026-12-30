@@ -147,6 +147,23 @@ function scenario() {
   return { db, report, testId: t.id, lot };
 }
 
+test('Tổng quan nhắc tháng trước theo lần ký cuối, mở lại khi số liệu đổi, bỏ kỳ đã khoá', t => {
+  const { db, report } = scenario();
+  t.after(() => db.close());
+  db.prepare("INSERT INTO users(id,username,name,role,active) VALUES ('u1','admin','Quản trị','admin',1)").run();
+  const { createReminderHandlers } = require('../../app-dist/main/ipc/shift-reminders.js');
+  const { getShiftReminders } = createReminderHandlers(db);
+  const list = () => getShiftReminders(admin, report.getQcMonthlyReview, new Date(2026,10,1));
+  const ym = '2026-10';
+  assert.deepEqual(list(),[{kind:'review',ym,stale:false}]);
+  must(report.signQcMonthlyReview({data:{ym, expectedReview:currentReviewKey(report,ym), conclusion:'ok'}},admin),'ký');
+  assert.equal(list()[0].kind,'lock');
+  db.prepare("UPDATE qc_points SET val=5.2 WHERE id='a'").run();
+  assert.deepEqual(list(),[{kind:'review',ym,stale:true}]);
+  db.prepare("INSERT INTO period_locks(id,ym,locked_at,locked_by,note) VALUES ('L',?,'2026-11-01','admin','')").run(ym);
+  assert.deepEqual(list(),[]);
+});
+
 test('danh sách thiếu hồ sơ NCE giữ đủ các lần chạy, tách riêng hồ sơ đã lập', () => {
   const { db, report, testId, lot } = scenario();
   try {

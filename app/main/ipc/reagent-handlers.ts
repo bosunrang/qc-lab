@@ -31,14 +31,14 @@ function objectInput(value: unknown): Record<string, unknown> {
 }
 
 // Dùng phần mở rộng có sẵn để bản sao lưu và dữ liệu cũ giữ nguyên cấu trúc.
-function extra(row: ReagentComparisonRow) {
+function extra(row: Pick<ReagentComparisonRow, 'extra_json'>) {
   try {
     const data = JSON.parse(row.extra_json);
     if (data && typeof data === 'object' && !Array.isArray(data)) return objectInput(data);
   } catch { /* Không ghi đè phần mở rộng cũ nếu không đọc được. */ }
   return null;
 }
-function reviewOf(row: ReagentComparisonRow): ReagentReview | null {
+export function reviewOf(row: Pick<ReagentComparisonRow, 'extra_json'>): ReagentReview | null {
   const review = extra(row)?.reagentReview as ReagentReview | undefined;
   return review?.state === 'closed' || review?.state === 'cancelled' ? review : null;
 }

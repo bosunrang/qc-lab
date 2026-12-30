@@ -62,7 +62,8 @@ function MonthlyReviewFollowup({ review }: { review: QcMonthlyReview }) {
   </details>;
 }
 
-export function MonthlyReviewPanel({ thisMonth, ym, onChange, busy, setBusy }: {
+export function MonthlyReviewPanel({ initialOpen, thisMonth, ym, onChange, busy, setBusy }: {
+  initialOpen?: boolean;
   thisMonth: string; ym: string; onChange: (ym: string) => void;
   busy: boolean; setBusy: (busy: boolean) => void;
 }) {
@@ -71,7 +72,7 @@ export function MonthlyReviewPanel({ thisMonth, ym, onChange, busy, setBusy }: {
     loadReview: s.loadReview, signReview: s.signReview,
   })));
   const user = useAuthStore((s) => s.user);
-  const [opened, setOpened] = useState(false);
+  const [opened, setOpened] = useState(initialOpen ?? false);
   const canSign = hasUserCapability(user, 'qc.config') && !isLanStation();
   const validation = useFormError({ 'note-required': 'review-note' });
   // Giữ riêng nhận xét chưa ký của từng kỳ khi chuyển tháng để đối chiếu.
@@ -220,7 +221,7 @@ export function MonthlyReviewPanel({ thisMonth, ym, onChange, busy, setBusy }: {
   );
 
   return (
-    <div className="panel">
+    <div className="panel" id="report-review">
       <div className="panel-head table-title monthly-review-heading">
         <h2>Biên bản xem xét QC tháng</h2>
         {shown && <span className={shown.signature_stale ? 'tag warn' : latest ? 'tag ok' : 'tag none'} role="status">

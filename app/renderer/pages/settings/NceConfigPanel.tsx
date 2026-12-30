@@ -35,22 +35,22 @@ export function NceConfigPanel() {
     <div className="panel">
       <h2 className="panel-title">Hồ sơ sự không phù hợp (NCE)</h2>
       <p className="settings-nce-note">Giá trị mặc định là tạm thời; hãy đặt theo SOP đã được phòng xét nghiệm phê duyệt.</p>
-      <div className="settings-nce-fields">
+      <div className="settings-fields">
         <div className="field"><label htmlFor="nceDueLow">Hạn xử lý nhanh (ngày)</label><input id="nceDueLow" type="number" min={1} max={365} value={config.dueDays.low} onChange={(e) => set({ dueDays: { ...config.dueDays, low: Number(e.target.value) } })} /></div>
         <div className="field"><label htmlFor="nceDueCapa">Hạn CAPA đầy đủ (ngày)</label><input id="nceDueCapa" type="number" min={1} max={365} value={config.dueDays.capa} onChange={(e) => set({ dueDays: { ...config.dueDays, capa: Number(e.target.value) } })} /></div>
         <div className="field"><label htmlFor="nceRecurrence">Cửa sổ phát hiện tái diễn (ngày)</label><input id="nceRecurrence" type="number" min={1} max={365} value={config.recurrenceWindowDays} onChange={(e) => set({ recurrenceWindowDays: Number(e.target.value) })} /></div>
-        <div className="field settings-nce-wide">
+        <div className="field settings-wide">
           <label htmlFor="nceMatrix"><input id="nceMatrix" type="checkbox" checked={!!matrix}
             onChange={e => set({ riskMatrix: e.target.checked ? { sopRef: '', levels: Array(25).fill('') } : null })} />
             Phân loại nguy cơ ban đầu và còn lại theo ma trận SOP</label>
         </div>
         {matrix && <>
-          <div className="field settings-nce-wide">
+          <div className="field settings-wide">
             <label htmlFor="nceMatrixRef">Mã và phiên bản SOP của ma trận</label>
             <input id="nceMatrixRef" value={matrix.sopRef} maxLength={120} aria-required="true"
               onChange={e => set({ riskMatrix: { ...matrix, sopRef: e.target.value } })} />
           </div>
-          <div className="settings-nce-wide settings-nce-matrix">
+          <div className="settings-wide settings-nce-matrix">
             <table aria-label="Ma trận phân loại nguy cơ">
               <thead><tr><th scope="col">Mức độ</th>{AXES.map(p => <th key={p} scope="col">Khả năng {p}</th>)}</tr></thead>
               <tbody>{AXES.map(s => <tr key={s}>
@@ -71,11 +71,11 @@ export function NceConfigPanel() {
             </table>
           </div>
         </>}
-        <div className="field settings-nce-wide">
+        <div className="field settings-wide">
           <label htmlFor="nceSep"><input id="nceSep" type="checkbox" checked={config.separationException.enabled} onChange={(e) => set({ separationException: { ...config.separationException, enabled: e.target.checked } })} /> Cho phép người đã tham gia hồ sơ tự duyệt (đơn vị ít người, phải có SOP)</label>
         </div>
         {config.separationException.enabled && (
-          <div className="field settings-nce-wide"><label htmlFor="nceSop">Mã SOP cho phép ngoại lệ</label><input id="nceSop" value={config.separationException.sopRef} onChange={(e) => set({ separationException: { ...config.separationException, sopRef: e.target.value } })} /></div>
+          <div className="field settings-wide"><label htmlFor="nceSop">Mã SOP cho phép ngoại lệ</label><input id="nceSop" value={config.separationException.sopRef} onChange={(e) => set({ separationException: { ...config.separationException, sopRef: e.target.value } })} /></div>
         )}
       </div>
       <div className="settings-panel-actions"><button type="button" className="btn teal" disabled={saving} onClick={() => void save()}>Lưu cấu hình NCE</button></div>

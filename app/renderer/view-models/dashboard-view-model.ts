@@ -1,4 +1,5 @@
-import type { EqaScheduleRow, NceRecordRow, QcPanel, Test, TestSummary } from '../../shared/qc-api';
+import type { AutoBackupStatus, EqaScheduleRow, NceRecordRow, QcPanel, ShiftReminder, Test, TestSummary } from '../../shared/qc-api';
+import { autoBackupDue } from '../../main/domain/auto-backup';
 import { needsAction } from '../../main/domain/eqa/schedule';
 import { compareIsoDate, compareRunId } from '../../main/domain/sort-order';
 import { isoLocalDate, isoLocalDateAfter, validLocalDate } from '../../main/domain/local-date';
@@ -309,7 +310,15 @@ export function buildDashboardViewModel(
   };
 }
 
+// Máy mới chưa chạy lần nào sẽ tự chạy bù sau khi khởi động.
+export function backupReminder(backup: AutoBackupStatus, now: Date): ShiftReminder | undefined {
+  if (backup.enabled && (backup.failure || (backup.lastAt && autoBackupDue(backup, backup.lastAt, now)))) {
+    return {kind:'backup', failed:!!backup.failure, hour:backup.hour};
+  }
+}
+
 type WorkItem = { key: string } & (
+  | { kind: 'reminder'; item: ShiftReminder }
   | { kind: 'qc'; item: DashboardAlertItem }
   | { kind: 'target'; item: DashboardMissingTargetItem }
   | { kind: 'lot'; item: DashboardExpiringLot }
@@ -319,7 +328,7 @@ type WorkItem = { key: string } & (
 
 /** Một nguồn cho chuông, ba dòng đầu trang và toàn bộ khung trượt.
  * Không giới hạn từng nhóm trước khi xếp thứ tự. */
-export function dashboardWork(model: ReturnType<typeof buildDashboardViewModel>, schedules: EqaScheduleRow[]) {
+export function dashboardWork(model: ReturnType<typeof buildDashboardViewModel>, schedules: EqaScheduleRow[], reminders: ShiftReminder[] = []) {
   const urgent: WorkItem[] = model.urgent.map(item => ({ kind: 'qc', key: 'qc-' + item.key, item }));
   const watch: WorkItem[] = model.noTarget.map(item => ({ kind: 'target', key: 'target-' + item.key, item }));
   const deadlines: { days: number; row: WorkItem }[] = [];
@@ -331,6 +340,13 @@ export function dashboardWork(model: ReturnType<typeof buildDashboardViewModel>,
   }
   for (const item of model.expiringLots) {
     deadlines.push({ days: item.days, row: { kind: 'lot', key: 'lot-' + item.key, item } });
+  }
+  for (const item of reminders) {
+    const key = item.kind + '-' + ('id' in item ? item.id : 'ym' in item ? item.ym : 'daily');
+    const row: WorkItem = { kind:'reminder', key, item };
+    if (item.kind === 'maintenance' || item.kind === 'expiry') deadlines.push({days:item.days, row});
+    else if (item.kind === 'backup' || item.kind === 'minimum') urgent.push(row);
+    else watch.push(row);
   }
   for (const item of model.watch) watch.push({ kind: 'qc', key: 'qc-' + item.key, item });
   for (const { days, row } of deadlines.sort((a, b) => a.days - b.days)) {

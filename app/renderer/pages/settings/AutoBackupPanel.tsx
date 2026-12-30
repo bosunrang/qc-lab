@@ -1,6 +1,7 @@
 // Lịch sao lưu tự động hằng ngày trên máy chính. Main tạo tệp và mở hộp thoại
 // chọn thư mục; ở đây chỉ sửa lịch và xem lần chạy gần nhất.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { AUTO_BACKUP_KEEP } from '../../../main/domain/auto-backup';
 import type { AutoBackupStatus } from '../../../shared/qc-api';
 import { backupStatusText } from '../../lib/backup-status';
@@ -16,6 +17,11 @@ export function AutoBackupPanel() {
   // Phần đang sửa giữ riêng, để lần sao lưu vừa xong không ghi đè.
   const [draft, setDraft] = useState<Partial<Schedule>>({});
   const [running, setRunning] = useState(false);
+  const { state } = useLocation();
+  const ready = !!status;
+  useEffect(() => {
+    if (ready && state?.focus === 'backup') document.getElementById('autoBackupEnabled')?.scrollIntoView({block:'center'});
+  }, [ready, state]);
   if (!status) return null;
   const { enabled, hour, keep } = { ...status, ...draft };
   const change = (patch: Partial<Schedule>) => setDraft((current) => ({ ...current, ...patch }));
@@ -41,7 +47,7 @@ export function AutoBackupPanel() {
   return (
     <div className="panel">
       <h2 className="panel-title">Sao lưu tự động</h2>
-      <div className="settings-nce-fields">
+      <div className="settings-fields settings-backup-fields">
         <div className="field">
           <label htmlFor="autoBackupEnabled">Lịch chạy</label>
           <select id="autoBackupEnabled" value={enabled ? 'daily' : 'off'} onChange={(e) => change({ enabled: e.target.value === 'daily' })}>
@@ -55,17 +61,17 @@ export function AutoBackupPanel() {
             {Array.from({ length: 24 }, (_, value) => <option key={value} value={value}>{`${String(value).padStart(2, '0')}:00`}</option>)}
           </select>
         </div>
-        <div className="field">
+        <div className="field settings-backup-keep">
           <label htmlFor="autoBackupKeep">Số bản giữ lại</label>
           <select id="autoBackupKeep" value={keep} disabled={!enabled} onChange={(e) => change({ keep: Number(e.target.value) })}>
             {AUTO_BACKUP_KEEP.map((value) => <option key={value} value={value}>{value} bản</option>)}
           </select>
         </div>
-        <div className="field settings-nce-wide">
+        <div className="field settings-wide">
           <label htmlFor="autoBackupFolder">Thư mục lưu</label>
           <input id="autoBackupFolder" readOnly value={status.folder} title={status.folder} />
         </div>
-        <div className={`alert settings-nce-wide${status.failure ? ' rej' : status.lastAt ? ' ok' : ''}`} role="status">
+        <div className={`alert settings-wide${status.failure ? ' rej' : status.lastAt ? ' ok' : ''}`} role="status">
           {status.failure ? `Lần sao lưu gần nhất bị lỗi: ${status.failure} ` : ''}{backupStatusText(status.lastAt)}
         </div>
       </div>

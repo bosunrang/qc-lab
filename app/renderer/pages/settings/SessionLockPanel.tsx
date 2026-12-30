@@ -23,8 +23,8 @@ export function SessionLockPanel() {
   return (
     <div className="panel">
       <h2 className="panel-title">Tự khoá phiên</h2>
-      <div className="settings-nce-fields">
-        <div className="field settings-nce-wide">
+      <div className="settings-fields">
+        <div className="field settings-wide">
           <label htmlFor="lockMinutes">Khoá khi không thao tác</label>
           <select id="lockMinutes" value={minutes} onChange={(e) => setDraft(Number(e.target.value))}>
             {SESSION_LOCK_MINUTES.map((value) => <option key={value} value={value}>{value ? `Sau ${value} phút` : 'Không tự khoá'}</option>)}

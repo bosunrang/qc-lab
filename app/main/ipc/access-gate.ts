@@ -37,6 +37,8 @@ const LOCKED_CHANNELS: ReadonlySet<string> = new Set(['clock:businessDay']);
  * là dữ liệu dùng chung nhiều trang (danh mục, điểm QC, tóm tắt Westgard, hồ
  * sơ đơn vị…), chặn theo trang sẽ làm vỡ trang khác đang đọc nó. */
 const CHANNEL_PAGES: Readonly<Record<string, readonly string[]>> = {
+  'dashboard:reminders': ['dash'],
+  'settings:reminderOptions': ['settings'], 'settings:saveReminderOption': ['settings'],
   'auth:listUsers': ['users'], 'auth:createUser': ['users'], 'auth:updateUser': ['users'], 'auth:deleteUser': ['users'],
   'auth:resetPassword': ['users'], 'auth:setNceCapabilities': ['users'],
   'entry:addPoint': ['entry'], 'entry:voidPoint': ['entry'], 'entry:setDayNote': ['entry'],

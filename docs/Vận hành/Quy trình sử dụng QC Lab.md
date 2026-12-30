@@ -163,9 +163,13 @@ Thêm lịch → chạy mẫu → ghi nhận nộp → nhập báo cáo PDF → 
 
 **Dùng để** xem việc cần làm trong ca. **Người dùng:** mọi vai trò.
 
-1. **Công việc trong ca** chia hai nhóm:
-   - *Cần xử lý*: lần chạy bị loại hoặc cảnh báo, hồ sơ NCE.
-   - *Theo dõi*: mức thiếu Mean/SD, lịch ngoại kiểm, lô sắp hết hạn.
+1. **Công việc trong ca** chia hai nhóm. Bấm **Xem tất cả** hoặc chuông **Công việc** để mở danh sách và đi tới từng việc.
+   - **Cần xử lý** gồm điểm bị loại, hồ sơ NCE và lịch ngoại kiểm quá hạn, lô hết hạn, tồn dưới mức tối thiểu, bảo trì quá hạn và lỗi hoặc trễ sao lưu tự động.
+   - **Theo dõi** gồm mức thiếu Mean/SD, cảnh báo QC, hạn sắp tới, lô đã xuất chưa so sánh và công việc cuối tháng.
+   - **Xem biên bản** mở tháng liền trước có dữ liệu QC chưa khoá khi chưa ký hoặc cần ký lại. Khi bản ký đã khớp, quản trị viên thấy **Xem kỳ** để kiểm tra trước khi khoá.
+   - Trong **Cài đặt & Kết nối → Nhắc việc trên Tổng quan**, quản trị viên trên máy chính chọn máy và ngày bảo trì hoặc mặt hàng và số lượng tối thiểu. Bấm **Lưu mốc nhắc**. Để xoá mốc đã đặt, chọn lại rồi bấm **Bỏ mốc**.
+   - Với **Tồn tối thiểu**, chọn **Tất cả mặt hàng** để đặt một số nguyên theo đơn vị của từng mặt hàng, kể cả hàng mới. Ví dụ, mốc 3 tương ứng với 3 hộp hoặc 3 chai tuỳ mặt hàng. Mốc riêng luôn được ưu tiên. Bỏ mốc riêng thì mặt hàng dùng lại mốc chung. Bỏ mốc chung vẫn giữ các mốc riêng.
+   - Hệ thống nhắc trước 7 ngày bảo trì và 30 ngày hết hạn hàng còn tồn. Sự kiện bảo trì từ ngày hẹn sẽ ẩn lời nhắc. Đặt ngày mới cho lần kế tiếp. Không cộng lô hết hạn vào số lượng còn dùng được.
 2. **Tỷ lệ điểm QC đạt**: chọn Hôm nay, 7, 14 hoặc 30 ngày.
 3. **Giám sát theo máy**: lọc theo Vi phạm, Cảnh báo, Chưa đủ mức, Chưa chạy, Đạt hoặc Thiếu Mean/SD.
 4. Biểu đồ Z-score theo máy: chọn ngày và lần chạy để so các xét nghiệm trên cùng một thang.
@@ -396,6 +400,8 @@ N là tổng số kết quả QC, R là số lần chạy dùng để xét luậ
 | Dưới 3 | Phải khắc phục phương pháp | Phải khắc phục phương pháp |
 
 Bảng chỉ là gợi ý. App không tự đổi luật đang chạy. Xét nghiệm chỉ có 1 mức không có gợi ý. Từ 4 mức, app dùng bảng 3 mức.
+
+Mở **Thiết kế QC theo Westgard Sigma Rules** để đối chiếu. Khi kỳ đã đủ điều kiện đề xuất chung, bảng hiển thị các luật loại lần chạy, các luật cảnh báo và những luật gợi ý chưa bật hoặc mới chỉ cảnh báo. Gợi ý lấy theo mức quyết định của kỳ đang xem. Cấu hình đối chiếu là cấu hình hiện tại của xét nghiệm, kể cả khi xem kỳ cũ. Dòng “Đã bật đủ” chỉ đối chiếu danh sách luật, không đánh giá tần suất chạy, phạm vi áp dụng hoặc hiệu năng phương pháp.
 
 ### 7.7. Độ không đảm bảo đo
 

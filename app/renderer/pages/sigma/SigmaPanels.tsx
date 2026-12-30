@@ -1,4 +1,6 @@
 import { formatMuRatio, formatSigma } from '../../lib/sigma-scale';
+import { useState } from 'react';
+import { SigmaRuleCheck } from './SigmaRuleCheck';
 // Các khối chỉ hiển thị của trang Six Sigma: tình trạng kỳ đang xem, thiết kế
 // QC theo Westgard Sigma Rules, độ không đảm bảo đo và biểu đồ. Tách khỏi
 // `SigmaPage.tsx` ngày 2026-09-26 (kế hoạch kiến trúc D.7); dữ liệu và kết luận
@@ -53,8 +55,9 @@ export function SigmaStatusPanel({ period, testName, teaText, writable, filtered
 export function SigmaQcDesignPanel({ period, governingLevel, hasSingleOperationalLevel }: {
   period: SigmaPeriodView; governingLevel: SigmaLevelResult | null | undefined; hasSingleOperationalLevel: boolean;
 }) {
+  const [open, setOpen] = useState(false);
   return (
-    <details className="panel sg-collapse-panel">
+    <details className="panel sg-collapse-panel" onToggle={e => setOpen(e.currentTarget.open)}>
       <summary className="sg-collapse-summary"><span role="heading" aria-level={2}>Thiết kế QC theo Westgard Sigma Rules</span></summary>
       <div className="sg-collapse-body">
         <div className="hint sg-selected-period-hint">Kỳ đang xem: <b>{vnPeriod(period.period)}</b>. Gợi ý không tự thay đổi luật Westgard đang áp dụng.</div>
@@ -77,6 +80,7 @@ export function SigmaQcDesignPanel({ period, governingLevel, hasSingleOperationa
             <div>Mức quyết định: Mức {governingLevel.level} · Sigma {formatSigma(governingLevel.sigma?.sigma)}. Áp dụng tham khảo: <b>{governingLevel.qualityDesign.rules.join(' / ')}</b> · {designRunText(governingLevel.qualityDesign)} · theo bảng Westgard Sigma Rules cho <b>{governingLevel.qualityDesign.levels} mức QC</b> (xét nghiệm đang có {governingLevel.qualityDesign.levelCount} mức).</div>
           </div>
         ) : <div className="hint sg-governing-rule">{hasSingleOperationalLevel ? 'Chưa đề xuất QC dùng chung: cần tối thiểu 2 mức QC đang vận hành để áp dụng bảng Westgard Sigma Rules.' : 'Chưa đề xuất QC dùng chung: kỳ phải khớp các mức đang vận hành, có đủ đầu vào và được xác nhận rà soát IQC ở từng mức.'}</div>}
+        {open && governingLevel?.qualityDesign && <SigmaRuleCheck key={period.testId} testId={period.testId} suggested={governingLevel.qualityDesign.rules} />}
         <div className="alert info sg-design-note">Gợi ý theo <b>Westgard Sigma Rules</b> chỉ là điểm khởi đầu. Người phụ trách phải rà soát nguy cơ, độ ổn định hệ thống, khối lượng mẫu và hậu quả lâm sàng trước khi tự cấu hình luật Westgard.</div>
       </div>
     </details>

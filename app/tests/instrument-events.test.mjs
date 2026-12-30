@@ -88,6 +88,26 @@ function fixture() {
   return { db, config, machine, other, glucose, urea, save, lastAudit, ...handlers };
 }
 
+test('Tổng quan nhắc đúng máy trong bảy ngày, bỏ khi bảo trì và hiện lại khi huỷ sự kiện', t => {
+  const {db, machine, other, save, voidEvent} = fixture();
+  t.after(() => db.close());
+  const {createReminderHandlers} = require('../../app-dist/main/ipc/shift-reminders.js');
+  const {saveReminderOption, getShiftReminders, getReminderOptions} = createReminderHandlers(db);
+  const set = value => saveReminderOption({data:{id:machine.id,kind:'maintenance',value,expectedValue:''}},admin);
+  assert.equal(set('2026-02-30').ok, false);
+  assert.equal(set('2026-09-02').ok, true);
+  assert.equal(getReminderOptions(admin).find(r => r.id === machine.id).value,'2026-09-02');
+  const list = date => getShiftReminders(admin,assert.fail,new Date(date + 'T10:00:00'));
+  assert.deepEqual(list('2026-08-25'), []);
+  assert.equal(list('2026-08-26')[0].days,7);
+  must(save({kind:'maintenance',instrumentId:other.id,note:'Bảo trì máy khác'}));
+  assert.equal(list('2026-09-03')[0].days,-1);
+  const event = must(save({kind:'maintenance',note:'Đã bảo trì'}));
+  assert.deepEqual(list('2026-09-03'),[]);
+  must(voidEvent({id:event.id,expectedVersion:1,reason:'Ghi nhầm ngày'},admin));
+  assert.equal(list('2026-09-03')[0].id,machine.id);
+});
+
 function linkedLot(t) {
   const f = fixture();
   t.after(() => f.db.close());
