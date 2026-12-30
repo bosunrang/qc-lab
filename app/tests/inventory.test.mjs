@@ -51,6 +51,74 @@ test('kho · kiểm ngày máy chủ khi ghi nhưng vẫn cho nhập bù và th�
   assert.equal(data().vouchers.length,1);
 });
 
+test('kho · lưu lựa chọn riêng từng lô trong lần xuất đầu, giữ khi sửa và đặt lại sau khi đảo hết', t => {
+  const { db, save, api, request, data } = setup(t);
+  const { getShiftReminders } = require('../../app-dist/main/ipc/shift-reminders.js').createReminderHandlers(db);
+  db.prepare("INSERT INTO users(id,username,name,role,active) VALUES ('admin','admin','Quản trị','admin',1)").run();
+  const reminders = () => getShiftReminders(admin, assert.fail).filter(r => r.kind === 'comparison').map(r => r.lot);
+  const id = save(product);
+  save(voucher('in',[row(id,5,'A'), row(id,4,'B')]));
+  const lot = () => data().lots.find(l => l.lot === 'A');
+  const skip = { ...row(id,1,'A'), comparisonNotRequired:true };
+  const issue = line => api.post(request(voucher('out',[line])),admin);
+  const choices = () => db.prepare("SELECT detail FROM activity WHERE type='inventory.comparison' ORDER BY seq").all().map(r => r.detail);
+  assert.equal(api.post(request(voucher('in',[skip])),admin).ok,false);
+  assert.equal(issue({ ...skip, comparisonNotRequired:'true' }).ok,false);
+  assert.equal(issue({ ...skip, quantity:'10' }).ok,false);
+  assert.equal(lot().comparison_not_required,0);
+  assert.deepEqual(choices(), []);
+  const out = save(voucher('out',[skip]));
+  assert.equal(lot().comparison_not_required,1);
+  assert.equal(issue(skip).ok,false);
+  assert.deepEqual(reminders(),[]);
+  const next = save(voucher('out',[row(id,1,'A'),row(id,1,'B')]));
+  assert.deepEqual(reminders(),['B']);
+  const line = data().lines.find(l => l.voucher_id === out);
+  const changed = save({kind:'editMovement',voucherId:out,lineId:line.id,day:'2025-01-02',note:'Sửa số lượng',line:row(id,2,'A')});
+  assert.equal(lot().comparison_not_required,1);
+  save({kind:'reverse',voucherId:changed,reason:'Trả hàng'});
+  assert.equal(lot().comparison_not_required,1);
+  save({kind:'reverse',voucherId:next,reason:'Trả hàng'});
+  assert.equal(lot().comparison_not_required,0);
+  assert.deepEqual(choices(), ['Không yêu cầu so sánh · Vật tư A · lô A', 'Đặt lại yêu cầu so sánh · Vật tư A · lô A']);
+  save(voucher('out',[row(id,1,'A')]));
+  assert.deepEqual(reminders(),['A']);
+});
+
+test('kho · kiểm tra lại quyền và hồ sơ vừa tạo trước khi lưu lựa chọn trên phiếu xuất', t => {
+  const { db, api, save, request, data } = setup(t);
+  db.prepare("INSERT INTO users(id,username,name,role,active,page_perms_json) VALUES ('ktv','ktv','KTV','technician',1,?)")
+    .run('["inventory"]');
+  const id = save(product);
+  save(voucher('in', [row(id, 4)]));
+  const lot = data().lots[0];
+  const cmd = request(voucher('out', [{ ...row(id, 1), comparisonNotRequired: true }]));
+  assert.match(api.post(cmd, tech).error.message, /quyền truy cập/);
+  db.prepare("UPDATE users SET page_perms_json=? WHERE id='ktv'").run('["inventory","reagent"]');
+  db.prepare("INSERT INTO reagent_tests(id,inventory_lot_id) VALUES ('draft',?)").run(lot.id);
+  assert.match(api.post(cmd, tech).error.message, /đã có hồ sơ/);
+  assert.equal(data().lots[0].comparison_not_required, 0);
+  assert.equal(data().revision, cmd.revision);
+  db.prepare("UPDATE reagent_tests SET extra_json=? WHERE id='draft'").run(JSON.stringify({ reagentReview:{ state:'cancelled' } }));
+  const result = api.post(cmd, tech);
+  assert.ok(result.ok, result.error?.message);
+  assert.deepEqual(api.post(cmd, tech), result);
+  assert.equal(data().lots[0].comparison_not_required, 1);
+  assert.equal(data().vouchers.filter(v => v.kind === 'out').length, 1);
+});
+
+test('kho · nâng từ lược đồ 30 giữ nguyên lô và không tự miễn so sánh cho phiếu cũ', t => {
+  const { db, save, data, total } = setup(t);
+  const id = save(product);
+  save(voucher('in',[row(id,3)]));
+  save(voucher('out',[row(id,1)]));
+  const before = data();
+  db.exec("ALTER TABLE inventory_lots DROP COLUMN comparison_not_required; UPDATE app_meta SET value='30' WHERE key='schemaVersion'");
+  applySchema(db);
+  assert.deepEqual(data(),before);
+  assert.deepEqual(total(),[2000]);
+});
+
 test('nhắc kho theo mã lô, cộng tồn còn hạn theo mặt hàng, bỏ lần xuất đã đảo và tôn trọng quyền', t => {
   const { db, save } = setup(t);
   const { createReminderHandlers } = require('../../app-dist/main/ipc/shift-reminders.js');

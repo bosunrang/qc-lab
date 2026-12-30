@@ -1,4 +1,4 @@
-import type { InstrumentEventRow, InventoryData, ReagentComparisonView } from '../../shared/qc-api';
+import type { InstrumentEventRow, InventoryData, InventoryLot, ReagentComparisonView } from '../../shared/qc-api';
 
 // Dùng dấu của máy chính để loại đúng phiếu huỷ, đảo và thay thế, kể cả khi phân trang.
 export function firstIssueDays(data?: InventoryData) {
@@ -23,6 +23,15 @@ export function lotLinks(rows: ReagentComparisonView[], events: InstrumentEventR
   }
   const exemptions = new Set(events.filter(e => !e.voided && e.inventory_lot_id && e.exemption_reason).map(e => e.inventory_lot_id));
   return { byLot, exemptions };
+}
+
+// Phiếu xuất, nhật ký và bảng tồn cùng ưu tiên hồ sơ chưa huỷ hơn lựa chọn của kho.
+export function stockLotStatus(lot: InventoryLot, links: ReturnType<typeof lotLinks>) {
+  const row = links.byLot.get(lot.id);
+  const eventExempt = links.exemptions.has(lot.id);
+  const notRequired = !row && lot.comparison_not_required === 1;
+  const badge = notRequired ? { label: 'Không yêu cầu so sánh', style: 'tag none' } : lotBadge(row, eventExempt);
+  return { row, eventExempt, notRequired, ...badge };
 }
 
 export function lotBadge(row?: ReagentComparisonView, exempt = false) {

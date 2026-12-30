@@ -5,10 +5,10 @@ import { pagePermsOf } from './access-gate';
 import type { Actor } from './shared';
 
 /** Liên kết giữa các thẻ cần cả quyền nguồn và quyền ghi của thẻ đang mở. */
-export function checkInventoryLot(db: Db, actor: Actor, id: string, lot: string, forEvent = false) {
+export function checkInventoryLot(db: Db, actor: Actor, id: string, lot: string, requireReagent = false) {
   const user = db.prepare('SELECT role,page_perms_json FROM users WHERE id=? AND active=1').get(actor.userId);
   const account = user && { role: user.role, pagePerms: pagePermsOf(user.page_perms_json) };
-  if (!account || !canUserAccessPage('inventory', account) || (forEvent && !canUserAccessPage('reagent', account))) {
+  if (!account || !canUserAccessPage('inventory', account) || (requireReagent && !canUserAccessPage('reagent', account))) {
     return 'Cần quyền truy cập Kho và So sánh hoá chất để liên kết lô.';
   }
   if (!id || cleanId(id) !== id || !lot) return 'Chọn lại lô trong kho.';

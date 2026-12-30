@@ -89,13 +89,17 @@ export function checkRequest(r: InventoryRequest) {
     && Number.isSafeInteger(r.revision) && r.revision >= 0, 'Thiếu mã lệnh hoặc phiên bản kho.');
 }
 
-function validateLine(line: InventoryLineDraft, allowZero = false) {
+function validateLine(line: InventoryLineDraft, kind?: StockKind) {
   checkStock(line && typeof line === 'object', 'Thiếu dòng phiếu.');
   stockText(line.itemId, 'Mặt hàng', true, 250, 'itemId');
   stockText(line.lot, 'Số lô', false, 250, 'lot');
   if (line.expiryReason !== undefined) stockText(line.expiryReason,'Lý do sửa hạn dùng',true,1000,'expiry');
   checkStock(line.expiry === '' || validDay(line.expiry), 'Hạn dùng không hợp lệ.', 'expiry');
-  stockAmount(line.quantity, 3, allowZero);
+  if (line.comparisonNotRequired !== undefined) {
+    checkStock(kind === 'out' && !!line.lot.trim() && typeof line.comparisonNotRequired === 'boolean',
+      'Chỉ chọn yêu cầu so sánh trên phiếu xuất sử dụng có số lô.', 'lot');
+  }
+  stockAmount(line.quantity, 3, kind === 'count');
 }
 
 export function validateDraft(d: InventoryAdminDraft, today: string) {
@@ -169,7 +173,7 @@ export function validateDraft(d: InventoryAdminDraft, today: string) {
       else stockText(d.note, 'Ghi chú hoặc lý do', d.kind === 'count' || d.kind === 'opening', 1000, 'note');
       checkStock(Array.isArray(d.lines) && d.lines.length && d.lines.length <= 200, 'Mỗi phiếu cần từ 1 đến 200 dòng.');
       d.lines.forEach((line, i) => {
-        try { validateLine(line, d.kind === 'count'); }
+        try { validateLine(line, d.kind); }
         catch (error) {
           if (error instanceof InventoryError) throw new InventoryError(`Dòng ${i + 1} · ${error.message}`, error.field);
           throw error;

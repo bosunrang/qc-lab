@@ -6,11 +6,58 @@ import type { Db } from '../db/sqlite-like';
 import { checkRequest, checkStock, InventoryError, stockDay, validateDraft } from '../domain/inventory';
 import { readCatalogWorkbook } from '../domain/inventory-workbook';
 import { type Actor, type IpcResult, requireAdmin } from './shared';
+import { checkInventoryLot } from './reagent-lot-access';
+import { reviewOf } from './reagent-handlers';
 import { type WriteSteps, type WriteTx, writeCommand, writeCommandAsync } from './write-command';
 
 function failure(error: unknown) {
   const code = error instanceof InventoryError && error.field ? 'inventory.' + error.field : 'inventory';
   return { ok: false as const, error: { code, message: error instanceof Error ? error.message : 'Không thể xử lý dữ liệu kho.' } };
+}
+
+// Chỉ xét phiếu xuất sử dụng còn hiệu lực, kể cả khi nhập bù vào ngày trước đó.
+function hasActiveIssue(db: Db, lotId: string) {
+  return !!db.prepare(`SELECT 1 FROM inventory_lines l JOIN inventory_vouchers v ON v.id=l.voucher_id
+    WHERE l.lot_id=? AND v.kind='out'
+      AND NOT EXISTS (SELECT 1 FROM inventory_vouchers r WHERE r.reverse_of=v.id) LIMIT 1`).get(lotId);
+}
+
+function setComparisonNotRequired(db: Db, tx: WriteTx, id: string, name: string, code: string, skip: boolean) {
+  db.prepare('UPDATE inventory_lots SET comparison_not_required=? WHERE id=?').run(skip ? 1 : 0, id);
+  const action = skip ? 'Không yêu cầu so sánh' : 'Đặt lại yêu cầu so sánh';
+  tx.audit('inventory.comparison', `${action} · ${name} · lô ${code}`, id);
+}
+
+function recordComparisonChoice(db: Db, actor: Actor, tx: WriteTx, draft: InventoryAdminDraft) {
+  if (draft.kind !== 'out') return;
+  const recorded = new Set<string>();
+  for (const line of draft.lines) {
+    if (!line.comparisonNotRequired) continue;
+    const code = line.lot.trim();
+    const lot = db.prepare(`SELECT l.id,i.name FROM inventory_lots l JOIN inventory_items i ON i.id=l.item_id
+      WHERE l.item_id=? AND l.lot=?`).get(line.itemId, code);
+    checkStock(lot, 'Không có lô này trong kho.', 'lot');
+    if (recorded.has(lot.id)) continue;
+    const issue = checkInventoryLot(db, actor, lot.id, code, true);
+    if (issue) throw new InventoryError(issue, 'lot');
+    checkStock(!hasActiveIssue(db, lot.id), 'Chỉ chọn yêu cầu so sánh ở lần xuất đầu tiên của lô.', 'lot');
+    // Chỉ cần trạng thái hồ sơ, không tính lại kết quả so sánh trên phiếu xuất.
+    const records = db.prepare('SELECT extra_json FROM reagent_tests WHERE inventory_lot_id=?').all(lot.id);
+    checkStock(records.every(row => reviewOf({ extra_json: row.extra_json })?.state === 'cancelled'),
+      'Lô đã có hồ sơ so sánh. Hãy kiểm tra lại.', 'lot');
+    setComparisonNotRequired(db, tx, lot.id, lot.name, code, true);
+    recorded.add(lot.id);
+  }
+}
+
+// Sửa, xoá hoặc đảo phiếu chỉ đặt lại lựa chọn nếu lô đã hết lần xuất còn hiệu lực.
+function resetUnusedLotChoices(db: Db, tx: WriteTx, voucherId: string) {
+  const affected = db.prepare(`SELECT DISTINCT l.id,l.lot,i.name FROM inventory_lines line
+    JOIN inventory_lots l ON l.id=line.lot_id JOIN inventory_items i ON i.id=l.item_id
+    WHERE line.voucher_id=? AND l.comparison_not_required=1`).all(voucherId);
+  for (const lot of affected) {
+    if (!hasActiveIssue(db, lot.id)) setComparisonNotRequired(db, tx, lot.id, lot.name, lot.lot, false);
+  }
 }
 
 export function createInventoryHandlers(db: Db, backup?: () => string) {
@@ -45,6 +92,7 @@ export function createInventoryHandlers(db: Db, backup?: () => string) {
         const labels = { in: 'Nhập kho', out: 'Xuất kho', dispose: 'Xuất huỷ', opening: 'Chốt tồn đầu', count: 'Kiểm kê', item: 'Lưu mặt hàng',
           editMovement:'Sửa giao dịch',deleteMovement:'Xoá giao dịch',
           deleteItem: 'Xoá mặt hàng', request: 'Đề nghị sửa phiếu', reverse: 'Đảo phiếu', usage: 'Ghi sổ sử dụng' };
+        recordComparisonChoice(db, w.actor, tx, d);
         const movement = appendLastMovement(db, d, w.actor.name);
         if (movement) {
           tx.audit('inventory.' + movement.kind, (movement.kind === 'in' ? labels.in : labels.out) + ' · ' + movement.number, movement.id);
@@ -56,6 +104,9 @@ export function createInventoryHandlers(db: Db, backup?: () => string) {
         const pending = original?.correction;
         const previousHistory = original?.correction_result ?? '';
         const id = applyInventory(db, data, d, w.actor.name);
+        if (original?.kind === 'out' && (d.kind === 'reverse' || d.kind === 'deleteMovement' || d.kind === 'editMovement')) {
+          resetUnusedLotChoices(db, tx, original.id);
+        }
         if (expiries) for (const lot of data.lots) {
           const previous = expiries.get(lot.id);
           if (previous !== undefined && previous !== lot.expiry && (d.kind === 'in' || d.kind === 'editMovement')) {

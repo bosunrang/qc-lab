@@ -63,6 +63,7 @@ const inventoryActions: Record<string, string> = {
   'inventory.resolveRequest': 'Xử lý đề nghị sửa phiếu', 'inventory.correctExpiry': 'Sửa hạn dùng', 'inventory.cancelCountDraft': 'Huỷ nháp kiểm kê',
   'inventory.countDraft': 'Lưu nháp kiểm kê', 'inventory.closeCount': 'Chốt kiểm kê', 'inventory.cancelCount': 'Huỷ chốt kiểm kê',
   'inventory.cancelDispose': 'Huỷ phiếu xuất huỷ',
+  'inventory.comparison': 'Yêu cầu so sánh lô',
   'inventory.usage': 'Ghi sổ sử dụng', 'inventory.request': 'Đề nghị sửa phiếu', 'inventory.reverse': 'Đảo phiếu',
 };
 
@@ -77,6 +78,7 @@ export function auditInventoryTarget(type: string, detail: string, reference: st
   }
   if (reference) return reference;
   if (type === 'inventory.import') return 'Sổ kho Excel';
+  if (type === 'inventory.comparison') return detail.replace(/^[^·]+ · /, '').trim();
   if (type === 'inventory.correctExpiry') {
     const match = /^Sửa hạn dùng · (.+? · lô .+?) · [^·]* → /.exec(detail);
     return match?.[1] || '';

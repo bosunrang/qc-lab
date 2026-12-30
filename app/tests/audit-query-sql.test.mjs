@@ -221,6 +221,16 @@ test('sửa hạn dùng và huỷ nháp kiểm kê hiện mặt hàng, lô và n
   } finally { db.close(); }
 });
 
+test('nhật ký yêu cầu so sánh hiện tên vật tư và số lô lúc ghi', () => {
+  const db = seed(1);
+  try {
+    db.exec("UPDATE activity SET type='inventory.comparison',target='lot-id',detail='Không yêu cầu so sánh · Điện cực Ca++ · lô 25189' WHERE seq=1");
+    const audit = createAuditHandlers(db);
+    assert.deepEqual(audit.query({}, admin).data.targetLabels, { a1: 'Điện cực Ca++ · lô 25189' });
+    assert.equal(audit.query({query:'dien cuc'}, admin).data.filteredCount, 1);
+  } finally { db.close(); }
+});
+
 test('không phải admin thì không đọc được nhật ký', () => {
   const audit = createAuditHandlers(seed(3));
   assert.equal(audit.query({}, { ...admin, role: 'technician' }).ok, false);

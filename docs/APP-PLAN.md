@@ -668,7 +668,7 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
 | Báo cáo & Biểu mẫu | Nội kiểm theo ngày, biên bản tháng, khoá kỳ và cấu hình biểu mẫu |
 | Cài đặt & Kết nối | Hồ sơ đơn vị, sao lưu thủ công và tự động, tự khoá phiên, đồng bộ và cấu hình tích hợp |
 
-Liên kết lô kho, so sánh và đổi lô (lược đồ 30)
+Liên kết lô kho, so sánh và đổi lô (lược đồ 30–31)
 
 - `reagent_tests.inventory_lot_id` và `instrument_events.inventory_lot_id` trỏ đến
   mã lô trong kho. Dữ liệu cũ và hồ sơ nhập tay để trống, không suy liên kết
@@ -684,6 +684,14 @@ Liên kết lô kho, so sánh và đổi lô (lược đồ 30)
   `is_first_out` để hiện nhãn trên dòng Lô mới và trong bảng tồn. Lô đã
   liên kết hồ sơ hoặc sự kiện miễn vẫn hiện nhãn dù chưa xuất. Chỉ mã lô
   xác định liên kết, không tự tạo hồ sơ khi xuất.
+- Khi chưa có phiếu xuất sử dụng còn hiệu lực và chưa có hồ sơ so sánh,
+  phiếu xuất cho chọn **So sánh** (mặc định) hoặc **Không yêu cầu so sánh**.
+  Lưu `inventory_lots.comparison_not_required` cùng giao dịch xuất, theo mã lô.
+  Các lần sau chỉ hiện trạng thái, kể cả khi nhập bù. Lô không yêu cầu
+  so sánh không phát sinh nhắc so sánh trên Tổng quan. Hồ sơ chưa huỷ
+  luôn được ưu tiên hiển thị. Khi không còn phiếu xuất có hiệu lực sau sửa,
+  xoá hoặc đảo, đặt lại lựa chọn. Không suy trạng thái từ ghi chú phiếu cũ
+  và không dùng lựa chọn của kho để miễn căn cứ đổi lô trên máy.
 - Nút Chốt hồ sơ ở cuối phần Đánh giá dùng chung điều kiện với máy chính.
   Hộp xác nhận hiển thị cặp lô, kết quả, số cặp và Bias. Chốt đúng phiên bản
   đã xem. Nút Ghi đổi lô thay nút Chốt hồ sơ khi hồ sơ đủ điều kiện và người

@@ -1,4 +1,5 @@
 import { lotExpiry } from './lot-expiry';
+import type { InventoryLot } from '../../../shared/qc-api';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { JOURNAL_PAGE_SIZE, daysLeft, stockDay, stockKinds, stockLedger, stockTotals, validDay } from '../../../main/domain/inventory';
 import { DateField } from '../../components/DateField';
@@ -13,7 +14,7 @@ import { movementNote, newLotLabel } from './movement-note';
 
 export type LotBalance = ReturnType<typeof stockLedger>['lots'][number];
 type LedgerEntry = ReturnType<typeof stockLedger>['movements'][number];
-export type Movement = Pick<LedgerEntry, 'voucher' | 'line'> & { lot: Pick<LotBalance,'id'|'item_id'|'lot'|'expiry'|'item'> };
+export type Movement = Pick<LedgerEntry, 'voucher' | 'line'> & { lot: InventoryLot & Pick<LotBalance, 'item'> };
 export const qty = (n: number) => (n / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 3 });
 export const date = (day: string) => day ? day.split('-').reverse().join('/') : '—';
 export const movementIcons = {

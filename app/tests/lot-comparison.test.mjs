@@ -7,7 +7,7 @@ const server = await createServer({
   configFile: false, root: fileURLToPath(new URL('../renderer', import.meta.url)), logLevel: 'error',
   appType: 'custom', server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true, include: [] },
 });
-const { firstIssueDays, lotLinks, lotBadge } = await server.ssrLoadModule('/view-models/lot-comparison.ts')
+const { firstIssueDays, lotLinks, lotBadge, stockLotStatus } = await server.ssrLoadModule('/view-models/lot-comparison.ts')
   .finally(() => server.close());
 
 test('Lô mới chỉ theo dấu xuất còn hiệu lực, tách riêng các mã lô dù trùng số in trên hộp', () => {
@@ -39,4 +39,13 @@ test('So sánh lô bỏ hồ sơ huỷ và sự kiện huỷ, ưu tiên nháp m�
   assert.equal(lotBadge(closed).label, 'Đạt sàng lọc');
   assert.equal(lotBadge(undefined, true).label, 'Miễn theo sự kiện');
   assert.equal(lotBadge(undefined).label, 'Chưa so sánh');
+});
+
+test('Trạng thái kho ưu tiên hồ sơ còn hiệu lực, chỉ dùng lại lựa chọn của lô khi hồ sơ đã huỷ', () => {
+  const lot = { id: 'A', comparison_not_required: 1 };
+  const status = review => stockLotStatus(lot, lotLinks([{ inventory_lot_id: 'A', review }], []));
+  assert.equal(status(null).label, 'Đang so sánh');
+  assert.equal(status({ state: 'closed' }).label, 'Không đạt sàng lọc');
+  assert.equal(status({ state: 'cancelled' }).label, 'Không yêu cầu so sánh');
+  assert.equal(stockLotStatus({ id:'B' }, lotLinks([], [])).label, 'Chưa so sánh');
 });

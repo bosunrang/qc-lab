@@ -1,7 +1,7 @@
 import { expiryBands } from './inventory/lot-expiry';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useReagentLots } from '../lib/useReagentLots';
-import { firstIssueDays, lotBadge } from '../view-models/lot-comparison';
+import { firstIssueDays, stockLotStatus } from '../view-models/lot-comparison';
 import { canWrite } from '../lib/permissions';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { InventoryData, InventoryItem, InventoryJournalQuery, InventoryVoucher } from '../../shared/qc-api';
@@ -32,7 +32,7 @@ import { InventoryOverview } from './inventory/Overview';
 import { StockExports } from './inventory/StockExports';
 import { MovementEditor, type MovementStart } from './inventory/MovementEditor';
 import { TableTitle } from '../components/TableTitle';
-import { currentPeriod, date, groupStockLots, Icon, movementIcons, PeriodPicker, periodValid, qty, Status, type StockRows, StockTable, tableRows } from './inventory/Shared';
+import { currentPeriod, date, groupStockLots, Icon, type Movement, movementIcons, PeriodPicker, periodValid, qty, Status, type StockRows, StockTable, tableRows } from './inventory/Shared';
 
 const tabs = [
   { key: 'overview', label: 'Tổng quan' },
@@ -222,14 +222,13 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
   }
   const add = <button className="btn teal" onClick={() => edit(itemDraft())}>+ Thêm mặt hàng</button>;
   const showComparisons = tab === 'stock' && comparisons.enabled;
-  function comparisonLink(lot: Pick<typeof filtered[number], 'id' | 'lot' | 'item'>) {
+  function comparisonLink(lot: Movement['lot']) {
     const links = comparisons.data;
     if (!comparisons.enabled || !lot.lot || !links) return null;
     const { id } = lot;
-    const row = links.byLot.get(id);
-    const exempt = links.exemptions.has(id);
-    if (!row && !exempt && !issuedLots.has(id)) return null;
-    const { label, style } = lotBadge(row, exempt);
+    const { row, eventExempt, notRequired, label, style } = stockLotStatus(lot, links);
+    if (!row && !eventExempt && !issuedLots.has(id)) return null;
+    if (notRequired) return <span className={style + ' stock-not-required'}>{label}</span>;
     if (!row && (!write || !lot.item.active)) return <span className={style}>{label}</span>;
     const title = row ? 'Mở hồ sơ mới nhất · ' + row.reagent + ' · ' + date(row.date) : 'Lập hồ sơ so sánh';
     return <button type="button" className={style + ' stock-comparison'} title={title}

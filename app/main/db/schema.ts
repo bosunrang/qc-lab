@@ -13,7 +13,7 @@ import { eqaRoundNumber } from '../domain/eqa/evaluation';
 import { eqaNceSourceKey, type EqaSourceKeyInput } from '../domain/eqa/source-key';
 
 /** Phiên bản schema hiện tại = `version` của bước cuối trong `MIGRATIONS`. */
-export const SCHEMA_VERSION = 30;
+export const SCHEMA_VERSION = 31;
 
 const LIS_IMPORTS_SQL = `
 CREATE TABLE IF NOT EXISTS lis_imports (
@@ -663,6 +663,7 @@ CREATE TABLE IF NOT EXISTS inventory_aliases (
 );
 CREATE TABLE IF NOT EXISTS inventory_lots (
   id TEXT PRIMARY KEY, item_id TEXT NOT NULL REFERENCES inventory_items(id), lot TEXT NOT NULL, expiry TEXT NOT NULL,
+  comparison_not_required INTEGER NOT NULL DEFAULT 0 CHECK(comparison_not_required IN (0,1)),
   UNIQUE(item_id, lot)
 );
 CREATE TABLE IF NOT EXISTS inventory_vouchers (
@@ -1202,6 +1203,14 @@ const MIGRATIONS: Migration[] = [
       for (const field of ['inventory_lot_id', 'comparison_id', 'exemption_reason']) {
         addColumnIfMissing(db, 'instrument_events', field, "TEXT NOT NULL DEFAULT ''");
       }
+    },
+  },
+  {
+    version: 31,
+    name: 'Ghi nhận lô không yêu cầu so sánh khi xuất lần đầu',
+    up(db) {
+      addColumnIfMissing(db, 'inventory_lots', 'comparison_not_required',
+        'INTEGER NOT NULL DEFAULT 0 CHECK(comparison_not_required IN (0,1))');
     },
   },
 ];

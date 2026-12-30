@@ -1206,7 +1206,10 @@ export interface InventoryItem {
   id: string; code: string; name: string; source_code: string; category: string; unit: string; supplier: string;
   track_lot: number; track_expiry: number; decimals: number; active: number; row_version: number;
 }
-export interface InventoryLot { id: string; item_id: string; lot: string; expiry: string }
+export interface InventoryLot {
+  id: string; item_id: string; lot: string; expiry: string;
+  comparison_not_required?: 0 | 1;
+}
 export type StockKind = 'in' | 'out' | 'dispose' | 'opening' | 'count' | 'reverse' | 'void';
 export interface InventoryVoucher {
   correction_result: string;
@@ -1248,7 +1251,10 @@ export interface InventoryData {
   revision: number; today: string; items: InventoryItem[]; lots: InventoryLot[]; vouchers: InventoryVoucher[];
   lines: InventoryLine[]; usages: InventoryUsage[]; aliases: { name: string; item_id: string }[];
 }
-export interface InventoryLineDraft { itemId: string; lot: string; expiry: string; quantity: string; expiryReason?: string }
+export interface InventoryLineDraft {
+  itemId: string; lot: string; expiry: string; quantity: string; expiryReason?: string;
+  comparisonNotRequired?: boolean;
+}
 export type InventoryDraft =
   | CountDraft
   | { kind: 'cancelCountDraft'; id: string; reason: string }
