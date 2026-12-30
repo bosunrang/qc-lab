@@ -32,6 +32,7 @@ jobs:
       - run: npm run dist:publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          QCLAB_REQUIRE_SIGNING: ${{ vars.QCLAB_REQUIRE_SIGNING }}
           QCLAB_PUBLISHER: ${{ vars.QCLAB_PUBLISHER }}
           QCLAB_SIGNING_ENDPOINT: ${{ vars.QCLAB_SIGNING_ENDPOINT }}
           QCLAB_SIGNING_ACCOUNT: ${{ vars.QCLAB_SIGNING_ACCOUNT }}

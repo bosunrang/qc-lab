@@ -147,7 +147,7 @@ Bản **1.0.9 trở về trước chưa có bộ cập nhật**: khách hàng c�
 bản 1.1.0 một lần và kích hoạt. Các bản tiếp theo có thể cập nhật trong app.
 Giữ `appId` và đường dẫn dữ liệu hiện tại để tiếp tục dùng CSDL cũ.
 
-Trước khi đóng gói, thực hiện [cấu hình ký Windows và bảo vệ dữ liệu](<Bảo vệ dữ liệu và phát hành QC Lab.md>). Quy trình hiện tại dừng khi thiếu cấu hình ký hợp lệ.
+Từ bản 1.2.2, ký bộ cài Windows là tuỳ chọn. Khi chưa thiết lập ký, cả lệnh đóng gói tại máy và quy trình GitHub đều cho phép tạo bộ cài chưa ký. Windows có thể cảnh báo về nhà phát hành. Nếu đã bật ký, quy trình sẽ dừng khi cấu hình thiếu hoặc không xác minh được chữ ký. Xem [cấu hình ký Windows và bảo vệ dữ liệu](<Bảo vệ dữ liệu và phát hành QC Lab.md>).
 
 Các bước cho người quản lý repository
 
@@ -155,14 +155,14 @@ Các bước cho người quản lý repository
    `npm version patch --no-git-tag-version` cho bản kế tiếp.
 2. Chạy `npm run license:check` và `npm run verify-release`.
 3. Commit mã nguồn, khoá **công khai**, lockfile và thay đổi phiên bản.
-4. Tạo tag trùng phiên bản, ví dụ `v1.1.0` cho bản hiện tại, rồi đẩy commit
+4. Tạo tag trùng phiên bản, ví dụ `v1.2.2`, rồi đẩy commit
    và tag lên GitHub khi sẵn sàng phát hành.
-5. Workflow `.github/workflows/release.yml` kiểm tra tag, chạy kiểm thử và
-   ký trong môi trường `release` và phát hành bằng `GITHUB_TOKEN` của workflow. Đợi release công khai
+5. Workflow `.github/workflows/release.yml` kiểm tra tag, chạy kiểm thử,
+   ký nếu có cấu hình trong môi trường `release` và phát hành bằng `GITHUB_TOKEN` của workflow. Đợi release công khai
    hoàn tất rồi kiểm tra các tệp đính kèm.
 
 Bản phát hành cần có `QC-Lab-Setup-<version>.exe`, tệp `.exe.blockmap` và
-`latest.yml` do quy trình tạo từ bộ cài đã ký. Không chỉ tải riêng bộ cài lên release
+`latest.yml` do quy trình tạo từ chính bộ cài cuối cùng. Không chỉ tải riêng bộ cài lên release
 mà bỏ tệp metadata. Có thể dùng `npm run dist` để tạo bộ cài tại máy mà không
 phát hành, hoặc `npm run dist:publish` với `GH_TOKEN` riêng khi chủ động
 phát hành từ máy quản trị. Token cần quyền ghi nội dung vào repository đích.
@@ -170,8 +170,7 @@ phát hành từ máy quản trị. Token cần quyền ghi nội dung vào repo
 Cấu hình đang dùng `electron-updater` 6.x với NSIS và GitHub provider. Tham
 khảo [tài liệu cập nhật của electron-builder](https://www.electron.build/docs/features/auto-update/);
 đối chiếu API của phiên bản đã khoá trong dự án khi nâng thư viện.
-Chữ ký Ed25519 cho mã kích hoạt độc lập với chứng thư ký bộ cài Windows;
-dự án chưa cấu hình chứng thư ký Windows.
+Chữ ký Ed25519 cho mã kích hoạt độc lập với chứng thư ký bộ cài Windows.
 
 ## 5. Kiểm chứng
 

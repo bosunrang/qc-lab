@@ -7,15 +7,22 @@ const pkg = require('../../package.json');
 
 function signingOptions(env) {
   const publisherName = env.QCLAB_PUBLISHER?.trim();
-  if (!publisherName) throw new Error('Chưa cấu hình nhà phát hành QCLAB_PUBLISHER.');
   const fingerprint = env.QCLAB_SIGNING_THUMBPRINT?.trim();
+  const endpoint = env.QCLAB_SIGNING_ENDPOINT?.trim();
+  const codeSigningAccountName = env.QCLAB_SIGNING_ACCOUNT?.trim();
+  const certificateProfileName = env.QCLAB_SIGNING_PROFILE?.trim();
+  // GitHub Actions truyền chuỗi rỗng khi chưa đặt biến. Cấu hình dở dang phải báo lỗi.
+  const azure = endpoint || codeSigningAccountName || certificateProfileName;
+  const required = env.QCLAB_REQUIRE_SIGNING?.trim();
+  if (required && required !== '1' && required !== '0') throw new Error('QCLAB_REQUIRE_SIGNING chỉ nhận 0 hoặc 1.');
+  if (required !== '1' && !publisherName && !fingerprint && !azure && !env.WIN_CSC_LINK && !env.CSC_LINK) return null;
+  if (!publisherName) throw new Error('Chưa cấu hình nhà phát hành QCLAB_PUBLISHER.');
   if (fingerprint) {
+    if (azure) throw new Error('Chỉ chọn một phương thức ký Windows hoặc Microsoft Artifact Signing.');
     if (!/^[0-9a-f]{40}$/i.test(fingerprint)) throw new Error('Mã nhận diện chứng thư ký mã không hợp lệ.');
     return { signtoolOptions: { certificateSha1: fingerprint, publisherName, signingHashAlgorithms: ['sha256'],
       rfc3161TimeStampServer: 'http://timestamp.digicert.com' } };
   }
-  const { QCLAB_SIGNING_ENDPOINT: endpoint, QCLAB_SIGNING_ACCOUNT: codeSigningAccountName,
-    QCLAB_SIGNING_PROFILE: certificateProfileName } = env;
   if (!endpoint || !/^https:\/\/[a-z0-9-]+\.codesigning\.azure\.net\/?$/i.test(endpoint) || !codeSigningAccountName || !certificateProfileName) {
     throw new Error('Thiếu chứng thư ký mã Windows hoặc cấu hình ký Microsoft Artifact Signing.');
   }
@@ -32,7 +39,8 @@ function verify(file, env = process.env) {
     "if ($s.SignerCertificate.GetNameInfo('SimpleName', $false) -cne $env:QCLAB_PUBLISHER) { throw 'Unexpected publisher' }",
     "if ($env:QCLAB_SIGNING_THUMBPRINT -and $s.SignerCertificate.Thumbprint -ne $env:QCLAB_SIGNING_THUMBPRINT) { throw 'Unexpected signer' }",
   ].join('; ');
-  const child = { ...env, QC_SIGNED_FILE: file };
+  const child = { ...env, QC_SIGNED_FILE: file, QCLAB_PUBLISHER: env.QCLAB_PUBLISHER.trim(),
+    QCLAB_SIGNING_THUMBPRINT: env.QCLAB_SIGNING_THUMBPRINT?.trim() || '' };
   // Windows PowerShell phải dùng kho mô-đun hệ thống, kể cả khi gọi từ pwsh.
   delete child.PSModulePath;
   execFileSync(join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', script],
@@ -41,15 +49,17 @@ function verify(file, env = process.env) {
 
 async function release(publish) {
   const win = signingOptions(process.env);
-  if (process.platform !== 'win32') throw new Error('Cần Windows để xác minh chữ ký bản phát hành.');
+  if (process.platform !== 'win32') throw new Error('Cần Windows để đóng gói bản phát hành.');
+  if (!win) console.warn('Chưa cấu hình ký số. Bộ cài Windows sẽ không có chữ ký nhà phát hành.');
   const { build, Platform } = require('electron-builder');
-  const output = join(process.cwd(), 'dist', 'signed-' + pkg.version + '-' + Date.now());
+  const output = join(process.cwd(), 'dist', (win ? 'signed-' : 'unsigned-') + pkg.version + '-' + Date.now());
   let uninstallerVerified = false;
   await build({
     targets: Platform.WINDOWS.createTarget('nsis'), publish: 'never',
     config: {
-      forceCodeSigning: true, win, directories: { output },
+      forceCodeSigning: !!win, win: win ?? {}, directories: { output },
       afterPack({ packager }) {
+        if (!win) return;
         // NSIS xoá bộ gỡ ngay sau khi nhúng. Kiểm tra nó ngay sau bước ký
         // của electron-builder và dừng nếu phiên bản builder đổi quy trình.
         const sign = packager.signIf.bind(packager);
@@ -64,12 +74,17 @@ async function release(publish) {
       },
     },
   });
-  if (!uninstallerVerified) throw new Error('Chưa xác minh được chữ ký bộ gỡ cài đặt.');
   const installer = join(output, 'QC-Lab-Setup-' + pkg.version + '.exe');
   const blockmap = installer + '.blockmap';
-  verify(join(output, 'win-unpacked', 'QC Lab.exe'));
-  verify(installer);
-  if (!existsSync(blockmap) || !statSync(blockmap).size) throw new Error('Thiếu blockmap của bộ cài vừa ký.');
+  const app = join(output, 'win-unpacked', 'QC Lab.exe');
+  for (const file of [app, installer, blockmap]) {
+    if (!existsSync(file) || !statSync(file).size) throw new Error('Thiếu hoặc rỗng tệp ' + basename(file));
+  }
+  if (win) {
+    if (!uninstallerVerified) throw new Error('Chưa xác minh được chữ ký bộ gỡ cài đặt.');
+    verify(app);
+    verify(installer);
+  }
   const sha512 = createHash('sha512').update(readFileSync(installer)).digest('base64');
   const metadata = join(output, 'latest.yml');
   const path = basename(installer);

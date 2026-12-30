@@ -71,7 +71,11 @@ npm run verify-release
 npm run dist
 ```
 
-`npm run dist:publish` phát hành installer Windows lên GitHub Releases và cần
+`npm run dist` đóng gói Windows tại máy. Khi chưa cấu hình ký số, bộ cài
+nằm trong `dist/unsigned-…`. Khi đã [cấu hình ký Windows](<docs/Vận hành/Bảo vệ dữ liệu và phát hành QC Lab.md>),
+quy trình kiểm tra chữ ký và dừng nếu ký thất bại.
+
+`npm run dist:publish` phát hành bộ cài Windows lên GitHub Releases và cần
 biến môi trường `GH_TOKEN` có quyền ghi nội dung vào repository đích. Không
 ghi token vào repository.
 

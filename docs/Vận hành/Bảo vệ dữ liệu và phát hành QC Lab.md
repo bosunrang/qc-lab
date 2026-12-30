@@ -39,13 +39,19 @@ Bản sao v1 dùng lớp AES-256-GCM bên ngoài tệp SQLite đã mã hoá. M�
 
 ### Cấu hình ký và phát hành
 
+Ký số là tuỳ chọn cho cả `npm run dist` và `npm run dist:publish`. Khi chưa cấu hình ký, quy trình thông báo và ghi bộ cài vào `dist/unsigned-…`. Windows có thể cảnh báo về nhà phát hành. Đối chiếu bộ cài với mã băm lấy qua kênh tin cậy trước khi cài đặt.
+
+Khi có cấu hình ký, quy trình bắt buộc ký thành công và xác minh chữ ký. Thiếu thông tin hoặc lỗi ký sẽ dừng quá trình. Nếu muốn bắt buộc ký ngay cả khi thiếu toàn bộ thông tin, đặt `QCLAB_REQUIRE_SIGNING=1` ở máy đóng gói hoặc trong môi trường GitHub `release`. Để trống hoặc đặt `0` cho phép đóng gói chưa ký khi chưa có cấu hình.
+
 Chỉ cấu hình tên pháp nhân thực tế trùng tên đơn trên chứng thư ở `QCLAB_PUBLISHER`. Máy quản trị Windows dùng `QCLAB_SIGNING_THUMBPRINT` trỏ đến chứng thư có quyền ký trong kho Windows. Hoặc thiết lập Microsoft Artifact Signing bằng `QCLAB_SIGNING_ENDPOINT`, `QCLAB_SIGNING_ACCOUNT`, `QCLAB_SIGNING_PROFILE` và bí mật xác thực Azure trong môi trường GitHub `release`. Bảo vệ môi trường bằng phê duyệt phát hành và giới hạn tag được phép chạy. Không đưa khoá riêng vào dự án.
 
-`npm run dist` tạo thư mục riêng `dist/signed-…`. Quy trình yêu cầu ký, kiểm tra chữ ký Authenticode của tệp chính, bộ gỡ và NSIS, tên nhà phát hành và dấu thời gian, sau đó tạo metadata từ chính tệp cuối. `npm run dist:publish` còn cần GitHub CLI đã xác thực, tag có sẵn và quyền phát hành. Lệnh này tạo bản nháp kèm bộ cài, blockmap và latest.yml rồi mới công bố. Không dùng lệnh phát hành để kiểm thử. Đối chiếu với [hướng dẫn ký Electron](https://www.electronjs.org/docs/latest/tutorial/code-signing) và [Get-AuthenticodeSignature](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature).
+Với bản có ký, quy trình ghi vào `dist/signed-…`, kiểm tra chữ ký Authenticode của tệp chính, bộ gỡ và NSIS, tên nhà phát hành và dấu thời gian. Cả hai chế độ đều kiểm tra tệp ứng dụng, bộ cài và blockmap, rồi tạo `latest.yml` từ chính bộ cài cuối cùng.
+
+`npm run dist:publish` còn cần GitHub CLI đã xác thực, tag có sẵn và quyền phát hành. Lệnh này tạo bản nháp kèm bộ cài, blockmap và latest.yml rồi mới công bố. Không dùng lệnh phát hành để kiểm thử. Đối chiếu với [hướng dẫn ký Electron](https://www.electronjs.org/docs/latest/tutorial/code-signing) và [Get-AuthenticodeSignature](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature).
 
 ## Tiêu chí nghiệm thu trước triển khai thực tế
 
-### 2A. Ký bản phát hành Windows
+### 2A. Nghiệm thu khi chọn ký bản phát hành Windows
 
 1. Xác định tên pháp nhân phát hành, người được phép ký và dịch vụ chứng thư hỗ trợ pháp nhân đó. Dùng dịch vụ ký được Windows tin cậy hoặc chứng thư ký mã có khoá riêng trên thiết bị bảo mật. Giới hạn quyền ký cho công việc phát hành đã phê duyệt. Không đưa khoá vào mã nguồn, bản cài hoặc nhật ký.
 2. Cấu hình electron-builder bắt buộc ký khi phát hành. Ký tệp thực thi, bộ gỡ và bộ cài NSIS kèm dấu thời gian. Kiểm tra chuỗi chứng thư, tên nhà phát hành và dấu thời gian bằng [SignTool của Microsoft](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool). Chỉ công bố thông tin cập nhật sau khi kiểm tra chữ ký và đối chiếu tệp cuối cùng. Tham khảo [hướng dẫn ký của Electron](https://www.electronjs.org/docs/latest/tutorial/code-signing).

@@ -178,12 +178,30 @@ test('Firebase tự đẩy có đối chiếu phiên bản, dừng khi khoá má
   firebase.disconnect(actor);
 });
 
-test('Bản phát hành yêu cầu nhà phát hành, chứng thư hoặc cấu hình ký hợp lệ', () => {
-  assert.throws(() => signingOptions({}));
+test('Đóng gói không ký khi chưa cấu hình, kể cả biến rỗng của GitHub Actions', () => {
+  assert.equal(signingOptions({}), null);
+  assert.equal(signingOptions({ QCLAB_PUBLISHER: '', QCLAB_SIGNING_ENDPOINT: '', QCLAB_SIGNING_ACCOUNT: '',
+    QCLAB_SIGNING_PROFILE: '', QCLAB_REQUIRE_SIGNING: '' }), null);
+  assert.equal(signingOptions({ QCLAB_REQUIRE_SIGNING: '0' }), null);
+});
+
+test('Không tự chuyển sang bản chưa ký khi cấu hình ký thiếu, sai hoặc yêu cầu bắt buộc ký', () => {
+  for (const options of [
+    { QCLAB_REQUIRE_SIGNING: '1' }, { QCLAB_SIGNING_THUMBPRINT: 'A'.repeat(40) },
+    { QCLAB_SIGNING_PROFILE: 'profile' }, { QCLAB_SIGNING_ACCOUNT: 'account' },
+    { QCLAB_SIGNING_ENDPOINT: 'https://eus.codesigning.azure.net' }, { WIN_CSC_LINK: 'test' }, { CSC_LINK: 'test' },
+  ]) assert.throws(() => signingOptions(options), /QCLAB_PUBLISHER/);
+  assert.throws(() => signingOptions({ QCLAB_REQUIRE_SIGNING: 'invalid' }), /QCLAB_REQUIRE_SIGNING/);
   const env = { QCLAB_PUBLISHER: 'QC Lab' };
   assert.throws(() => signingOptions(env));
+  assert.throws(() => signingOptions({ ...env, QCLAB_REQUIRE_SIGNING: '0', QCLAB_SIGNING_ACCOUNT: 'account' }));
+  assert.throws(() => signingOptions({ ...env, QCLAB_SIGNING_PROFILE: 'profile', QCLAB_SIGNING_THUMBPRINT: 'A'.repeat(40) }));
   assert.throws(() => signingOptions({ ...env, QCLAB_SIGNING_THUMBPRINT: 'abc' }));
-  const local = signingOptions({ ...env, QCLAB_SIGNING_THUMBPRINT: 'A'.repeat(40) });
+});
+
+test('Khi bật ký vẫn kiểm tra chứng thư Windows và hỗ trợ Microsoft Artifact Signing', () => {
+  const env = { QCLAB_PUBLISHER: 'QC Lab' };
+  const local = signingOptions({ ...env, QCLAB_REQUIRE_SIGNING: '1', QCLAB_SIGNING_THUMBPRINT: 'A'.repeat(40) });
   assert.deepEqual(local.signtoolOptions.signingHashAlgorithms, ['sha256']);
   const remote = signingOptions({ ...env, QCLAB_SIGNING_ENDPOINT: 'https://eus.codesigning.azure.net',
     QCLAB_SIGNING_ACCOUNT: 'account', QCLAB_SIGNING_PROFILE: 'profile' });
