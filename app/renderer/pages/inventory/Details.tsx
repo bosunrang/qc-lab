@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { canUserAccessPage, canWrite } from '../../lib/permissions';
 import { useAuthStore } from '../../store/auth-store';
+import { stockLotStatus, type lotLinks } from '../../view-models/lot-comparison';
 import type { InventoryData, InventoryItem, InventoryVoucher } from '../../../shared/qc-api';
 import { availableStock, countLocks, isStockAdjustment, stockKinds, stockLedger } from '../../../main/domain/inventory';
 import { uid } from '../../../main/domain/text-utils';
@@ -19,7 +20,8 @@ import { movementNote } from './movement-note';
 import { TableTitle } from '../../components/TableTitle';
 import { date, Exports, type LotBalance, MovementNote, MovementTag, type Period, periodLabel, PeriodPicker, periodValid, qty, Status, StockTable, tableRows, totals } from './Shared';
 
-export function StockCard({ data, item, initialLotId, initial, close, detail }: {
+export function StockCard({ data, item, initialLotId, initial, close, detail, admin, links, reload }: {
+  admin: boolean; links?: ReturnType<typeof lotLinks>; reload: () => void;
   data: InventoryData; item: InventoryItem; initialLotId: string; initial: Period; close: () => void; detail: (id: string, lineId: string) => void;
 }) {
   const [lotId,choose] = useState(initialLotId);
@@ -32,6 +34,28 @@ export function StockCard({ data, item, initialLotId, initial, close, detail }: 
   const filter = (l: LotBalance) => l.item_id === item.id && (!lotId || l.id === lotId);
   const lots = ledger.lots.filter(filter);
   const lot = lots[0];
+  const status = lotId && lot && links ? stockLotStatus(lot, links) : undefined;
+  // Miễn theo số tồn hiện tại, kể cả khi thẻ kho đang lọc một kỳ cũ.
+  const canExempt = admin && canCompare && !!item.active && !!lot?.legacy_issue && status &&
+    !status.row && !status.eventExempt && !status.notRequired &&
+    data.lines.reduce((sum, line) => line.lot_id === lotId ? sum + line.delta : sum, 0) > 0;
+  const {busy: savingExemption, run: exempt} = useAsyncAction(async () => {
+    if (!canExempt) return;
+    const reason = await reasonDialog({
+      title: 'Không yêu cầu so sánh', label: 'Lý do miễn so sánh', minLength: 5, confirmLabel: 'Xác nhận',
+      message: `${item.name} · Lô ${lot.lot} đã xuất trước khi nâng cấp. Tổng quan sẽ ngừng nhắc so sánh riêng lô này. Lý do sẽ được ghi vào nhật ký.`,
+    });
+    if (!reason) return;
+    try {
+      const result = await window.qcApi.saveInventoryAdmin({requestId: uid() + uid(), revision: data.revision,
+        draft: {kind: 'exemptLegacyLot', lotId, reason}});
+      if (!result.ok) throw Error(result.error.message);
+      showToast(`Đã ghi nhận lô ${lot.lot} không yêu cầu so sánh.`);
+      reload();
+    } catch (error) {
+      await errorDialog((error as Error).message, {title: 'Chưa ghi nhận được miễn so sánh'});
+    }
+  });
   const sum = totals(lots);
   // Tính tồn liên tục qua các trang. Chỉ dựng đủ các dòng báo cáo khi bấm xuất.
   let balance = sum.start;
@@ -77,6 +101,9 @@ export function StockCard({ data, item, initialLotId, initial, close, detail }: 
       <span className="hint">Đơn vị tính</span><b>{item.unit}</b>
       {canCompare && !!item.active && lotId && lot?.lot &&
         <button type="button" className="btn ghost sm" onClick={() => navigate('/reagent?lot=' + encodeURIComponent(lotId))}>Lập so sánh</button>}
+      {canExempt && <button type="button" className="btn ghost sm" disabled={savingExemption}
+        onClick={() => exempt()}>Không yêu cầu so sánh</button>}
+      {status?.notRequired && <span className={status.style}>{status.label}</span>}
       {disposed && <span className="hint">Huỷ trong kỳ {qty(sum.disposed)} {item.unit}</span>}
       {adjusted && <span className="hint">Điều chỉnh trong kỳ {qty(sum.adjustment)} {item.unit}</span>}
       <span className="hint">Có thể xuất {qty(lots.reduce((s,l) => s + availableStock(l,p.to),0))} {item.unit}</span></div>

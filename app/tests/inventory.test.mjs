@@ -113,10 +113,67 @@ test('kho · nâng từ lược đồ 30 giữ nguyên lô và không tự miễ
   save(voucher('in',[row(id,3)]));
   save(voucher('out',[row(id,1)]));
   const before = data();
-  db.exec("ALTER TABLE inventory_lots DROP COLUMN comparison_not_required; UPDATE app_meta SET value='30' WHERE key='schemaVersion'");
+  db.exec("ALTER TABLE inventory_lots DROP COLUMN legacy_issue; ALTER TABLE inventory_lots DROP COLUMN comparison_not_required; UPDATE app_meta SET value='30' WHERE key='schemaVersion'");
   applySchema(db);
+  before.lots[0].legacy_issue = 1;
   assert.deepEqual(data(),before);
   assert.deepEqual(total(),[2000]);
+});
+
+test('kho · quản trị rà soát lô cũ một lần, ghi lý do, không thay phiếu hoặc tự miễn lô cùng số', t => {
+  const { db, save, data, api, request, total } = setup(t);
+  db.exec("INSERT INTO users(id,username,name,role) VALUES ('admin','admin','Thủ kho','admin')");
+  const { getShiftReminders } = require('../../app-dist/main/ipc/shift-reminders.js').createReminderHandlers(db);
+  const reminders = () => getShiftReminders(admin, assert.fail).filter(r => r.kind === 'comparison').map(r => r.name);
+  const a = save(product), b = save({...product, name:'Vật tư B',code:'002',sourceCode:'M'});
+  save(voucher('in',[row(a,4),row(b,4)]));
+  save(voucher('out',[row(a,1)]));
+  db.exec("ALTER TABLE inventory_lots DROP COLUMN legacy_issue; UPDATE app_meta SET value='31' WHERE key='schemaVersion'");
+  applySchema(db);
+  save(voucher('out',[row(b,1)]));
+  applySchema(db);
+  const before = data();
+  const id = item => before.lots.find(l => l.item_id === item).id;
+  const draft = {kind:'exemptLegacyLot',lotId:id(a),reason:'Vật tư tiêu hao'};
+  const cmd = request(draft);
+  assert.deepEqual(reminders().sort(),['Vật tư A','Vật tư B']);
+  assert.equal(api.save(cmd,tech).ok,false);
+  assert.equal(api.post(cmd,admin).ok,false);
+  assert.equal(api.save(request({...draft,reason:'   '}),admin).ok,false);
+  assert.equal(api.save(request({...draft,lotId:id(b)}),admin).ok,false);
+  assert.equal(api.save({...cmd,revision:cmd.revision-1},admin).ok,false);
+  db.prepare("INSERT INTO reagent_tests(id,inventory_lot_id) VALUES ('draft',?)").run(id(a));
+  assert.match(api.save(cmd,admin).error.message,/đã có hồ sơ/);
+  db.prepare("UPDATE reagent_tests SET extra_json=? WHERE id='draft'").run(JSON.stringify({reagentReview:{state:'cancelled'}}));
+  const result = api.save(cmd,admin);
+  assert.ok(result.ok,result.error?.message);
+  assert.deepEqual(api.save(cmd,admin),result);
+  assert.equal(api.save(request(draft),admin).ok,false);
+  const after = data();
+  assert.equal(after.revision,before.revision+1);
+  assert.deepEqual(after.lines,before.lines);
+  assert.deepEqual(after.vouchers,before.vouchers);
+  assert.deepEqual(total(),[3000,3000]);
+  assert.deepEqual(reminders(),['Vật tư B']);
+  const log = db.prepare("SELECT detail FROM activity WHERE type='inventory.comparison'").all();
+  assert.equal(log.length,1);
+  assert.match(log[0].detail,/Vật tư A · lô 0001.*Vật tư tiêu hao/);
+});
+
+test('kho · lô cũ hết tồn hoặc đã đảo hết lần xuất không được miễn hồi tố', t => {
+  const { db, save, api, data, request } = setup(t);
+  db.exec("INSERT INTO users(id,username,name,role) VALUES ('admin','admin','Thủ kho','admin')");
+  const id = save(product);
+  save(voucher('in',[row(id,2)]));
+  const out = save(voucher('out',[row(id,2)]));
+  db.exec("UPDATE app_meta SET value='31' WHERE key='schemaVersion'");
+  applySchema(db);
+  const draft = {kind:'exemptLegacyLot',lotId:data().lots[0].id,reason:'Vật tư tiêu hao'};
+  assert.match(api.save(request(draft),admin).error.message,/hết tồn/);
+  save({kind:'reverse',voucherId:out,reason:'Trả hàng'});
+  save(voucher('out',[row(id,1)],data().today));
+  assert.equal(data().lots[0].legacy_issue,0);
+  assert.equal(api.save(request(draft),admin).ok,false);
 });
 
 test('nhắc kho theo mã lô, cộng tồn còn hạn theo mặt hàng, bỏ lần xuất đã đảo và tôn trọng quyền', t => {

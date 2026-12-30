@@ -1,6 +1,51 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import test from 'node:test';
 import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest } from './helpers.mjs';
+
+test('Thẻ kho · quản trị miễn so sánh lô cũ sau nâng cấp và giữ nguyên lịch sử xuất', {timeout: 60_000}, async t => {
+  const require = createRequire(import.meta.url);
+  const {openDatabase} = require('../../app-dist/main/db/open-database.js');
+  const {createInventoryHandlers} = require('../../app-dist/main/ipc/inventory-handlers.js');
+  const {app, page, errors} = await launchApp({prepareProfile(dir) {
+    const db = openDatabase(join(dir, 'qclab.sqlite'));
+    try {
+      const api = createInventoryHandlers(db);
+      const save = draft => {
+        const {revision} = api.read().data;
+        const result = api.save({requestId:'old-stock-' + revision, revision, draft},
+          {userId:'old',username:'old',name:'Thủ kho cũ',role:'admin',clientId:'master'});
+        assert.ok(result.ok, result.error?.message);
+        return result.data;
+      };
+      const itemId = save({kind:'item',id:'',name:'Điện cực',category:'Vật tư',unit:'Hộp',sourceCode:'DC',
+        active:true,decimals:0,trackLot:true,trackExpiry:false});
+      for (const kind of ['in','out']) save({kind,day:'2025-01-01',number:'',recipient:'',note:'',
+        lines:[{itemId,lot:'S123',expiry:'',quantity:kind==='in'?'10':'1'}]});
+      db.exec("ALTER TABLE inventory_lots DROP COLUMN legacy_issue; UPDATE app_meta SET value='31' WHERE key='schemaVersion'");
+    } finally { db.close(); }
+  }});
+  t.after(() => app.close());
+  await bootstrapAndLogin(page);
+  await openPage(page, 'Kho vật tư & hoá chất');
+  await page.getByRole('button', {name:'Tồn kho',exact:true}).click();
+  await page.getByRole('button', {name:'Thẻ kho Điện cực S123'}).click();
+  const card = page.locator('.stock-card');
+  const exempt = card.getByRole('button', {name:'Không yêu cầu so sánh'});
+  await exempt.click();
+  await page.getByLabel('Lý do miễn so sánh').fill('Vật tư tiêu hao');
+  await page.getByRole('button', {name:'Xác nhận',exact:true}).click();
+  await exempt.waitFor({state:'detached'});
+  await card.getByText('Không yêu cầu so sánh', {exact:true}).waitFor();
+  await card.getByRole('button',{name:'Đóng hộp thoại'}).click();
+  await page.locator('.stock-lots').getByText('Không yêu cầu so sánh').waitFor();
+  const stock = await page.evaluate(async () => (await window.qcApi.getInventory()).data);
+  assert.equal(stock.lots[0].comparison_not_required,1);
+  assert.equal(stock.vouchers.length,2);
+  assert.equal(stock.lines.reduce((sum,l) => sum+l.delta,0),9000);
+  assert.deepEqual(errors, []);
+});
 
 async function seedLot(page, name = 'Glucose thử', category = 'Hoá chất', lot = 'GLU-02') {
   return page.evaluate(async ({name, category, lot}) => {

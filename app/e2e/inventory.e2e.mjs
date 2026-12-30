@@ -278,7 +278,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     await modal.locator('.field').filter({has:page.locator('input[name="quantity"]')}).getByRole('alert').waitFor();
     await outQty.fill('2');
     await modal.getByRole('alert').waitFor({state:'detached'});
-    assert.match(await modal.getByRole('status').innerText(),/Tồn sau xuất 3 Hộp/);
+    assert.match(await modal.getByRole('status').filter({hasText:'Tồn sau xuất'}).innerText(),/Tồn sau xuất 3 Hộp/);
     await click('Lưu');
     await modal.waitFor({state:'detached'});
     await click('Tồn kho');
@@ -454,7 +454,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     await exportButton.hover();
     await checkDropdownColors(exportButton, '--surface', '--text-disabled');
     await search.fill('lo moi');
-    assert.deepEqual(await table.locator('tbody td:nth-child(11)').allInnerTexts(),['Lô mới']);
+    assert.deepEqual(await table.locator('tbody td:nth-child(11)').allInnerTexts(),['Lô mới\nChưa so sánh']);
     await search.fill('quan tri e2e 00101');
     assert.equal(await options.count(),0);
     assert.deepEqual(await table.locator('tbody td:nth-child(2)').allInnerTexts(),[ADMIN.name,ADMIN.name]);
@@ -587,7 +587,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     const compactJournal = await table.locator('.stock-journal-meta').isVisible();
     const itemFields = compactJournal ? ['Vật tư thử\nVT-00001 · Tiêu hao','Hộp'] : ['Vật tư thử','Hộp','VT-00001','Tiêu hao'];
     assert.deepEqual((await table.locator('tbody td:visible').allInnerTexts()).slice(1),
-      [ADMIN.name,...itemFields,'Xuất','00101','31/12/2098','2','Lô mới','']);
+      [ADMIN.name,...itemFields,'Xuất','00101','31/12/2098','2','Lô mới\nChưa so sánh','']);
     await table.getByRole('button',{name:/Chi tiết .*00101/}).click();
     await page.getByText('Phiếu đã ghi sổ sử dụng nên không thể sửa hoặc xoá.').waitFor();
     assert.equal(await page.locator('.stock-voucher .stock-new-lot').innerText(),'Lô mới');

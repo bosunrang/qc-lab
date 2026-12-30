@@ -22,10 +22,31 @@ function hasActiveIssue(db: Db, lotId: string) {
       AND NOT EXISTS (SELECT 1 FROM inventory_vouchers r WHERE r.reverse_of=v.id) LIMIT 1`).get(lotId);
 }
 
-function setComparisonNotRequired(db: Db, tx: WriteTx, id: string, name: string, code: string, skip: boolean) {
-  db.prepare('UPDATE inventory_lots SET comparison_not_required=? WHERE id=?').run(skip ? 1 : 0, id);
+function setComparisonNotRequired(db: Db, tx: WriteTx, id: string, name: string, code: string, skip: boolean, reason = '') {
+  db.prepare('UPDATE inventory_lots SET comparison_not_required=?,legacy_issue=0 WHERE id=?').run(skip ? 1 : 0, id);
   const action = skip ? 'Không yêu cầu so sánh' : 'Đặt lại yêu cầu so sánh';
-  tx.audit('inventory.comparison', `${action} · ${name} · lô ${code}`, id);
+  tx.audit('inventory.comparison', `${action} · ${name} · lô ${code}` + (reason ? ' · Rà soát lô cũ · ' + reason : ''), id);
+}
+
+function checkComparisonChoice(db: Db, actor: Actor, id: string, code: string) {
+  const issue = checkInventoryLot(db, actor, id, code, true);
+  if (issue) throw new InventoryError(issue, 'lot');
+  const records = db.prepare('SELECT extra_json FROM reagent_tests WHERE inventory_lot_id=?').all(id);
+  checkStock(records.every(row => reviewOf({ extra_json: row.extra_json })?.state === 'cancelled'),
+    'Lô đã có hồ sơ so sánh. Hãy kiểm tra lại.', 'lot');
+}
+
+function exemptLegacyLot(db: Db, actor: Actor, tx: WriteTx, lotId: string, reason: string) {
+  const lot = db.prepare(`SELECT l.lot,i.name FROM inventory_lots l JOIN inventory_items i ON i.id=l.item_id
+    WHERE l.id=? AND l.legacy_issue=1 AND l.comparison_not_required=0`).get(lotId);
+  checkStock(lot && hasActiveIssue(db, lotId), 'Chỉ áp dụng cho lô đã xuất trước nâng cấp và chưa được miễn.');
+  checkComparisonChoice(db, actor, lotId, lot.lot);
+  checkStock(!db.prepare("SELECT 1 FROM instrument_events WHERE inventory_lot_id=? AND voided=0 AND exemption_reason<>''").get(lotId),
+    'Lô đã có sự kiện miễn so sánh. Hãy kiểm tra lại.');
+  const balance = db.prepare('SELECT SUM(delta) AS amount FROM inventory_lines WHERE lot_id=?').get(lotId);
+  checkStock(balance.amount > 0, 'Lô đã hết tồn.');
+  setComparisonNotRequired(db, tx, lotId, lot.name, lot.lot, true, reason.trim());
+  return lotId;
 }
 
 function recordComparisonChoice(db: Db, actor: Actor, tx: WriteTx, draft: InventoryAdminDraft) {
@@ -38,13 +59,8 @@ function recordComparisonChoice(db: Db, actor: Actor, tx: WriteTx, draft: Invent
       WHERE l.item_id=? AND l.lot=?`).get(line.itemId, code);
     checkStock(lot, 'Không có lô này trong kho.', 'lot');
     if (recorded.has(lot.id)) continue;
-    const issue = checkInventoryLot(db, actor, lot.id, code, true);
-    if (issue) throw new InventoryError(issue, 'lot');
+    checkComparisonChoice(db, actor, lot.id, code);
     checkStock(!hasActiveIssue(db, lot.id), 'Chỉ chọn yêu cầu so sánh ở lần xuất đầu tiên của lô.', 'lot');
-    // Chỉ cần trạng thái hồ sơ, không tính lại kết quả so sánh trên phiếu xuất.
-    const records = db.prepare('SELECT extra_json FROM reagent_tests WHERE inventory_lot_id=?').all(lot.id);
-    checkStock(records.every(row => reviewOf({ extra_json: row.extra_json })?.state === 'cancelled'),
-      'Lô đã có hồ sơ so sánh. Hãy kiểm tra lại.', 'lot');
     setComparisonNotRequired(db, tx, lot.id, lot.name, code, true);
     recorded.add(lot.id);
   }
@@ -52,11 +68,13 @@ function recordComparisonChoice(db: Db, actor: Actor, tx: WriteTx, draft: Invent
 
 // Sửa, xoá hoặc đảo phiếu chỉ đặt lại lựa chọn nếu lô đã hết lần xuất còn hiệu lực.
 function resetUnusedLotChoices(db: Db, tx: WriteTx, voucherId: string) {
-  const affected = db.prepare(`SELECT DISTINCT l.id,l.lot,i.name FROM inventory_lines line
+  const affected = db.prepare(`SELECT DISTINCT l.id,l.lot,i.name,l.comparison_not_required FROM inventory_lines line
     JOIN inventory_lots l ON l.id=line.lot_id JOIN inventory_items i ON i.id=l.item_id
-    WHERE line.voucher_id=? AND l.comparison_not_required=1`).all(voucherId);
+    WHERE line.voucher_id=? AND (l.comparison_not_required=1 OR l.legacy_issue=1)`).all(voucherId);
   for (const lot of affected) {
-    if (!hasActiveIssue(db, lot.id)) setComparisonNotRequired(db, tx, lot.id, lot.name, lot.lot, false);
+    if (hasActiveIssue(db, lot.id)) continue;
+    if (lot.comparison_not_required) setComparisonNotRequired(db, tx, lot.id, lot.name, lot.lot, false);
+    else db.prepare('UPDATE inventory_lots SET legacy_issue=0 WHERE id=?').run(lot.id);
   }
 }
 
@@ -89,6 +107,7 @@ export function createInventoryHandlers(db: Db, backup?: () => string) {
         // Kiểm tra trong giao dịch sau khi nhận diện lệnh thử lại. Ngày nhập bù vẫn được giữ.
         checkStock(input.expectedToday === undefined || input.expectedToday === today,
           'Máy chủ đã sang ngày mới. Vui lòng kiểm tra lại ngày giao dịch.', 'day');
+        if (d.kind === 'exemptLegacyLot') return exemptLegacyLot(db, w.actor, tx, d.lotId, d.reason);
         const labels = { in: 'Nhập kho', out: 'Xuất kho', dispose: 'Xuất huỷ', opening: 'Chốt tồn đầu', count: 'Kiểm kê', item: 'Lưu mặt hàng',
           editMovement:'Sửa giao dịch',deleteMovement:'Xoá giao dịch',
           deleteItem: 'Xoá mặt hàng', request: 'Đề nghị sửa phiếu', reverse: 'Đảo phiếu', usage: 'Ghi sổ sử dụng' };

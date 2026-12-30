@@ -137,7 +137,7 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
   const data = useMemo(() => snapshot && today !== snapshot.today ? { ...snapshot, today } : snapshot, [snapshot, today]);
   // Dùng cùng dấu Lô mới với nhật ký. Bảng tồn đọc đủ lịch sử, kể cả các lần xuất trước kỳ lọc.
   const issuedLots = useMemo(() => firstIssueDays(data), [data]);
-  const comparisons = useReagentLots(tab === 'stock' || movement?.kind === 'out' ||
+  const comparisons = useReagentLots(tab === 'stock' || card || movement?.kind === 'out' ||
     (tab === 'journal' && issuedLots.size > 0) ? 'stock' : null);
   const ledger = useMemo(() => data && (data.journal ? journalEntries(data) : stockLedger(data,from,to)),[data,from,to]);
   const duplicateNames = useMemo(() => data && tab === 'catalog'
@@ -333,6 +333,7 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
       actions={admin ? {edit:() => edit(itemDraft(catalogItem)),remove:() => removeItem(catalogItem),deleting} : undefined}
       openCard={lotId => show({itemId:catalogItem.id,lotId})} detail={detail} />}
     {card && cardItem && <StockCard data={data} item={cardItem} initialLotId={card.lotId}
+      admin={admin} links={comparisons.enabled ? comparisons.data : undefined} reload={reload}
       initial={period} detail={detail} close={() => show(undefined)} />}
     {current && <VoucherDetail data={data} voucher={current} origin={originOf(current)} admin={admin} write={write} edit={edit} detail={detail}
       lineId={lineId} repeat={openMovement} revise={start}

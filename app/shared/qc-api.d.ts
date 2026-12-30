@@ -1209,6 +1209,7 @@ export interface InventoryItem {
 export interface InventoryLot {
   id: string; item_id: string; lot: string; expiry: string;
   comparison_not_required?: 0 | 1;
+  legacy_issue?: 0 | 1;
 }
 export type StockKind = 'in' | 'out' | 'dispose' | 'opening' | 'count' | 'reverse' | 'void';
 export interface InventoryVoucher {
@@ -1264,6 +1265,7 @@ export type InventoryDraft =
   | { kind: 'reverse' | 'request'; voucherId: string; reason: string }
   | { kind: 'usage'; id: string; lineId: string; quantity: string; opened: string; ended: string; operator: string; result: string; evidence: string; note: string };
 export type InventoryAdminDraft = InventoryDraft | { kind: 'deleteItem'; id: string }
+  | { kind: 'exemptLegacyLot'; lotId: string; reason: string }
   | { kind: 'resolveRequest'; voucherId: string; outcome: 'rejected' | 'adjustment'; reason: string }
   | { kind: 'closeCount'; id: string }
   | { kind: 'editMovement'; voucherId: string; lineId: string; day: string; note: string; line: InventoryLineDraft }

@@ -13,7 +13,7 @@ import { eqaRoundNumber } from '../domain/eqa/evaluation';
 import { eqaNceSourceKey, type EqaSourceKeyInput } from '../domain/eqa/source-key';
 
 /** Phiên bản schema hiện tại = `version` của bước cuối trong `MIGRATIONS`. */
-export const SCHEMA_VERSION = 31;
+export const SCHEMA_VERSION = 32;
 
 const LIS_IMPORTS_SQL = `
 CREATE TABLE IF NOT EXISTS lis_imports (
@@ -664,6 +664,7 @@ CREATE TABLE IF NOT EXISTS inventory_aliases (
 CREATE TABLE IF NOT EXISTS inventory_lots (
   id TEXT PRIMARY KEY, item_id TEXT NOT NULL REFERENCES inventory_items(id), lot TEXT NOT NULL, expiry TEXT NOT NULL,
   comparison_not_required INTEGER NOT NULL DEFAULT 0 CHECK(comparison_not_required IN (0,1)),
+  legacy_issue INTEGER NOT NULL DEFAULT 0 CHECK(legacy_issue IN (0,1)),
   UNIQUE(item_id, lot)
 );
 CREATE TABLE IF NOT EXISTS inventory_vouchers (
@@ -1211,6 +1212,20 @@ const MIGRATIONS: Migration[] = [
     up(db) {
       addColumnIfMissing(db, 'inventory_lots', 'comparison_not_required',
         'INTEGER NOT NULL DEFAULT 0 CHECK(comparison_not_required IN (0,1))');
+    },
+  },
+  {
+    version: 32,
+    name: 'Đánh dấu lô đã xuất trước nâng cấp để quản trị viên rà soát',
+    up(db) {
+      addColumnIfMissing(db, 'inventory_lots', 'legacy_issue',
+        'INTEGER NOT NULL DEFAULT 0 CHECK(legacy_issue IN (0,1))');
+      // Chỉ đánh dấu một lần. Phiếu xuất nhập bù sau nâng cấp vẫn theo quy trình mới.
+      db.exec(`UPDATE inventory_lots SET legacy_issue=1
+        WHERE lot<>'' AND comparison_not_required=0 AND id IN (
+          SELECT l.lot_id FROM inventory_lines l JOIN inventory_vouchers v ON v.id=l.voucher_id
+          WHERE v.kind='out' AND NOT EXISTS (SELECT 1 FROM inventory_vouchers r WHERE r.reverse_of=v.id)
+        )`);
     },
   },
 ];

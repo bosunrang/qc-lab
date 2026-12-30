@@ -243,7 +243,7 @@ function resolveCorrection(db: Db, original: InventoryVoucher, actor: string, de
   original.correction = '';
 }
 
-export function applyInventory(db: Db, data: InventoryData, d: InventoryAdminDraft, actor: string) {
+export function applyInventory(db: Db, data: InventoryData, d: Exclude<InventoryAdminDraft, {kind: 'exemptLegacyLot'}>, actor: string) {
   if (d.kind === 'countDraft') return saveCountDraft(db,data,d,actor);
   if (d.kind === 'cancelCountDraft') {
     const count = data.counts.find(c => c.id === d.id);

@@ -105,6 +105,11 @@ function validateLine(line: InventoryLineDraft, kind?: StockKind) {
 export function validateDraft(d: InventoryAdminDraft, today: string) {
   checkStock(d && typeof d === 'object', 'Thiếu dữ liệu kho.');
   switch (d.kind) {
+    case 'exemptLegacyLot':
+      stockText(d.lotId, 'Mã lô', true);
+      checkStock(stockText(d.reason, 'Lý do miễn so sánh', true, 500, 'reason').length >= 5,
+        'Nhập ít nhất 5 ký tự cho lý do miễn so sánh.', 'reason');
+      break;
     case 'countDraft': {
       stockText(d.id, 'Mã phiếu kiểm kê');
       checkStock(validDay(d.day) && d.day <= today, 'Ngày kiểm kê không hợp lệ hoặc ở tương lai.', 'day');

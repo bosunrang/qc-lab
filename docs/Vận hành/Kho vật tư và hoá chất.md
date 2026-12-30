@@ -27,6 +27,8 @@ Mặt hàng đã có phiếu được giữ lại kể cả khi hết tồn. Đ�
 4. Trong phần **Đánh giá**, bấm **Chốt hồ sơ**, kiểm tra hai số lô, số cặp, Bias và kết quả trước khi bấm **Xác nhận chốt**. Hồ sơ đã chốt chỉ được xem lại.
 5. Khi hồ sơ mới nhất đã chốt và đạt sàng lọc, bấm **Ghi đổi lô** ở cùng vị trí. Kiểm tra máy, ngày, thời điểm và phạm vi xét nghiệm rồi lưu. Từ dòng sự kiện, bấm **Xem hồ sơ so sánh** để tra cứu.
 
+**Lô đã xuất trước khi nâng cấp lên 1.2.2**. Nếu vật tư không cần so sánh, quản trị viên trên máy chính mở **Tồn kho → Thẻ kho**, chọn đúng lô còn tồn, bấm **Không yêu cầu so sánh**, nhập lý do và xác nhận. Nút này chỉ hiện khi lô còn phiếu xuất sử dụng và chưa có hồ sơ so sánh hoặc sự kiện miễn còn hiệu lực. Nhật ký lưu người xác nhận và lý do. Tổng quan ngừng nhắc so sánh riêng lô đó. Phiếu xuất và số tồn giữ nguyên.
+
 Khi ghi đổi lô trên máy, lựa chọn trên phiếu xuất không thay thế căn cứ đổi lô. Nếu SOP không yêu cầu so sánh và chưa có hồ sơ còn hiệu lực, quản trị viên chọn lô từ kho trong **Sổ sự kiện máy → Ghi sự kiện → Đổi lô hoá chất** và ghi rõ căn cứ. Việc miễn so sánh này chỉ áp dụng cho sự kiện đó.
 
 ## Nhập và xuất danh mục Excel

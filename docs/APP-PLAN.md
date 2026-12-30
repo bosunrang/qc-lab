@@ -692,6 +692,11 @@ Liên kết lô kho, so sánh và đổi lô (lược đồ 30–31)
   luôn được ưu tiên hiển thị. Khi không còn phiếu xuất có hiệu lực sau sửa,
   xoá hoặc đảo, đặt lại lựa chọn. Không suy trạng thái từ ghi chú phiếu cũ
   và không dùng lựa chọn của kho để miễn căn cứ đổi lô trên máy.
+- Lược đồ 32 đánh dấu `inventory_lots.legacy_issue` cho lô có số đã xuất sử dụng
+  còn hiệu lực trước nâng cấp và chưa được miễn. Quản trị viên máy chính
+  có thể miễn một lần trong Thẻ kho cho lô còn tồn, chưa có hồ sơ so sánh
+  hoặc sự kiện miễn còn hiệu lực. Ghi lý do và người thao tác vào nhật ký.
+  Xoá dấu khi đã miễn hoặc đã đảo hết phiếu xuất. Không dựa vào ngày nhập bù.
 - Nút Chốt hồ sơ ở cuối phần Đánh giá dùng chung điều kiện với máy chính.
   Hộp xác nhận hiển thị cặp lô, kết quả, số cặp và Bias. Chốt đúng phiên bản
   đã xem. Nút Ghi đổi lô thay nút Chốt hồ sơ khi hồ sơ đủ điều kiện và người
