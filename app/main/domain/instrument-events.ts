@@ -98,23 +98,29 @@ export function eventsWithin<T extends EventMarkSource>(runs: readonly { date: s
   return events.filter((event) => event.event_date >= first && event.event_date <= last);
 }
 
+/** Tách chuỗi đã xếp thứ tự tại sự kiện, kể cả khi chỉ có điểm ở một phía.
+ * Mã nhập tay cho biết thứ tự kể cả khi thiếu lần 1. Mã LIS đếm theo lần
+ * chạy khác nhau trong ngày, không đếm lặp giữa các mức hoặc lô song song. */
+export function eventSplitIndex(runs: readonly { date: string; runId: string }[], event: EventMarkSource): number {
+  const seen = new Set<string>();
+  for (let index = 0; index < runs.length; index++) {
+    const run = runs[index];
+    if (run.date < event.event_date) continue;
+    if (run.date > event.event_date) return index;
+    seen.add(run.runId);
+    if ((runNumber(run) ?? seen.size) > event.after_run) return index;
+  }
+  return runs.length;
+}
+
 /** Vị trí vạch trên trục X của một chuỗi lần chạy đã xếp theo thứ tự. `index`
  * nằm trong 0..runs.length: vạch đứng ngay trước lần chạy thứ `index`, hoặc
  * sau lần cuối khi bằng `runs.length`. Sự kiện ngoài khoảng ngày của chuỗi
- * không có chỗ đứng đúng nên không vẽ. Sự kiện cùng vị trí gộp một vạch.
- *
- * Mã lần chạy nhập tay là `ngày-số`: đọc thẳng số đó, vì chuỗi của một mức có
- * thể thiếu lần 1. Mã LIS không mang số thứ tự thì đếm theo thứ tự trong ngày. */
+ * không có chỗ đứng đúng nên không vẽ. Sự kiện cùng vị trí gộp một vạch. */
 export function eventMarks<T extends EventMarkSource>(runs: readonly { date: string; runId: string }[], events: readonly T[]): { index: number; events: T[] }[] {
   const byIndex = new Map<number, T[]>();
   for (const event of eventsWithin(runs, events)) {
-    let index = runs.findIndex((run) => run.date >= event.event_date);
-    const seen = new Set<string>();
-    while (index < runs.length && runs[index].date === event.event_date) {
-      seen.add(runs[index].runId);
-      if ((runNumber(runs[index]) ?? seen.size) > event.after_run) break;
-      index++;
-    }
+    const index = eventSplitIndex(runs, event);
     byIndex.set(index, [...(byIndex.get(index) ?? []), event]);
   }
   return [...byIndex].sort(([a], [b]) => a - b).map(([index, items]) => ({ index, events: items }));

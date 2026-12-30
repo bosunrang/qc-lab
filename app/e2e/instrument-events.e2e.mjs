@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { downloadReportExcel } from './report-excel-helper.mjs';
 import { bootstrapAndLogin, launchApp, openPage, resizeAndWaitForLayout, seedOperationalTest, selectSeededTest } from './helpers.mjs';
 
 test('Sổ trống vẫn hiện tiêu đề cột, bộ lọc và nút ghi nằm trong thanh Danh sách sự kiện', { timeout: 90_000 }, async t => {
@@ -12,6 +14,15 @@ test('Sổ trống vẫn hiện tiêu đề cột, bộ lọc và nút ghi nằm
   await openPage(page, 'Sổ sự kiện máy');
   await page.getByText('Chưa có sự kiện máy', { exact: true }).waitFor();
   const bar = page.locator('.events-toolbar');
+  const more = bar.getByRole('button', { name: 'Thêm thao tác' });
+  const exports = bar.getByRole('group', { name: 'Xuất sổ sự kiện máy' });
+  await more.click();
+  for (const name of ['In PDF', 'Xuất Excel']) assert.ok(await exports.getByRole('button',{name,exact:true}).isDisabled());
+  await more.press('Escape');
+  await exports.waitFor({ state: 'hidden' });
+  // Tránh hiệu ứng nhấc nút khi đổi kích thước cửa sổ dưới con trỏ.
+  await page.mouse.move(0, 0);
+  for (const name of ['In PDF', 'Xuất Excel']) assert.equal(await page.getByRole('button',{name,exact:true}).count(), 0);
   const columns = page.locator('.events-table').getByRole('columnheader');
   assert.deepEqual(await columns.allTextContents(), [
     'Ngày', 'Thời điểm', 'Máy', 'Loại sự kiện', 'Phạm vi', 'Nội dung', 'Người thực hiện', 'Trạng thái', 'Thao tác',
@@ -29,7 +40,8 @@ test('Sổ trống vẫn hiện tiêu đề cột, bộ lọc và nút ghi nằm
     const box = await bar.boundingBox();
     const controls = await bar.locator('input, select, button').evaluateAll(items =>
       items.map(el => el.getBoundingClientRect().toJSON()));
-    assert.equal(controls.length, 6);
+    assert.equal(controls.length, 7);
+    assert.ok(controls[6].left > controls[5].right && controls[6].top === controls[5].top);
     assert.ok(controls.every(c => c.left >= box.x && c.right <= box.x + box.width));
     if (width === 1920) {
       assert.deepEqual(controls.slice(0, 5).map(c => c.width), [300, 220, 190, 170, 160]);
@@ -42,14 +54,143 @@ test('Sổ trống vẫn hiện tiêu đề cột, bộ lọc và nút ghi nằm
     await period.selectOption('range');
     const range = await bar.locator('.events-period-actions select, .events-dates .datebox, .events-period-actions button')
       .evaluateAll(items => items.map(el => el.getBoundingClientRect().toJSON()));
-    assert.equal(range.length, 4);
+    assert.equal(range.length, 5);
     assert.ok(range.every(c => c.top === range[0].top && c.height === range[0].height),
-      'Kỳ xem, hai mốc ngày và nút ghi nằm cùng hàng');
+      'Kỳ xem, hai mốc ngày, nút ghi và nút thêm thao tác nằm cùng hàng');
     assert.ok(range.slice(1).every((c, i) => c.left > range[i].right && c.right <= box.x + box.width));
     if (width === 1920) assert.equal((await bar.boundingBox()).height, box.height);
     await period.selectOption('all');
     assert.equal(await bar.locator('.datebox').count(), 0);
   }
+});
+
+test('Sổ sự kiện máy xuất cùng bộ lọc ra Excel và PDF, gồm cả trang sau và lý do huỷ', {timeout:120_000}, async t => {
+  const { app, page, errors, userDataDir } = await launchApp();
+  t.after(() => app.close());
+  await bootstrapAndLogin(page);
+  const seed = await seedOperationalTest(page);
+  await openPage(page,'Sổ sự kiện máy');
+  await page.evaluate(async ({instrumentId, testId}) => {
+    const api = window.qcApi;
+    const { today } = await api.getBusinessClock();
+    const must = result => { if (!result.ok) throw Error(result.error.message); return result.data; };
+    for (let i=0; i<55; i++) {
+      const event = must(await api.saveInstrumentEvent({ data:{ instrumentId, kind:i === 54 ? 'repair' : 'maintenance',
+        date:today, afterRun:0, testIds:[testId], lotOld:'', lotNew:'',
+        note:i === 53 ? 'Bỏ qua' : 'Vệ sinh ' + String(i).padStart(2,'0'), performedBy:'KTV E2E' } }));
+      if (!i) must(await api.voidInstrumentEvent({id:event.id,expectedVersion:event.row_version,reason:'Nhập trùng hồ sơ'}));
+    }
+  }, seed);
+  await page.getByLabel('Lọc theo loại sự kiện').selectOption('maintenance');
+  await page.getByRole('searchbox',{ name:'Tìm sự kiện máy' }).fill('ve sinh');
+  await page.getByLabel('Kỳ xem').selectOption('today');
+  await page.locator('.events-table tbody tr').first().waitFor();
+  assert.ok(await page.locator('.events-table tbody tr').count() < 53);
+  const more = page.locator('.events-toolbar').getByRole('button', { name: 'Thêm thao tác' });
+  const exports = page.getByRole('group', { name: 'Xuất sổ sự kiện máy' });
+  await more.click();
+  const {workbook,name} = await downloadReportExcel(app,exports.getByRole('button',{name:'Xuất Excel',exact:true}),
+    path.join(userDataDir,'events.xlsx'));
+  assert.match(name,/^Sổ sự kiện máy/);
+  const sheet = workbook.worksheets[0];
+  const notes = sheet.getColumn(7).values.filter(v => String(v).startsWith('Vệ sinh '));
+  assert.equal(new Set(notes).size,53);
+  assert.ok(!notes.includes('Vệ sinh 54'));
+  assert.ok(sheet.getColumn(9).values.some(value => String(value).includes('Nhập trùng hồ sơ')));
+
+  const file = path.join(userDataDir,'events.pdf');
+  await app.evaluate(({dialog}, filePath) => {
+    dialog.showSaveDialog = async () => ({canceled:false,filePath});
+  },file);
+  await more.click();
+  await exports.getByRole('button',{name:'In PDF',exact:true}).click();
+  for (let i=0; i<150; i++) {
+    if (existsSync(file) && readFileSync(file).subarray(-16).toString().includes('%%EOF')) break;
+    await page.waitForTimeout(100);
+  }
+  const {getDocument} = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const task = getDocument({data:new Uint8Array(readFileSync(file)),useSystemFonts:true});
+  try {
+    const pdf = await task.promise;
+    assert.ok(pdf.numPages > 1);
+    let text = '';
+    for (let i=1; i<=pdf.numPages; i++) {
+      const paper = await pdf.getPage(i);
+      assert.ok(paper.view[2] > paper.view[3]);
+      text += (await paper.getTextContent()).items.map(item => item.str).join('');
+    }
+    const compact = text.replace(/\s+/g,'');
+    for (const note of notes) assert.ok(compact.includes(note.replace(/\s+/g,'')), note);
+    assert.match(compact,/Nhậptrùnghồsơ/);
+    assert.doesNotMatch(compact,/Bỏqua|Vệsinh54/);
+  } finally { await task.destroy(); }
+  assert.deepEqual(errors, []);
+});
+
+test('Đối chiếu QC lọc mức trước khi phân trang, giữ tiêu đề và chân bảng lúc cuộn', {timeout:90_000}, async t => {
+  const { app, page, errors } = await launchApp();
+  t.after(() => app.close());
+  await bootstrapAndLogin(page);
+  const seed = await seedOperationalTest(page);
+  await openPage(page, 'Sổ sự kiện máy');
+  await resizeAndWaitForLayout(page,1366,768);
+  const today = await page.evaluate(async ({testId,instrumentId}) => {
+    const api = window.qcApi;
+    const {today} = await api.getBusinessClock();
+    const must = result => { if (!result.ok) throw Error(result.error.message); };
+    for (let i=11; i>=0; i--) {
+      const date = new Date(Date.parse(today) - i * 86400000).toISOString().slice(0,10);
+      for (const level of [1,2]) must(await api.addPoint({data:{testId,date,runId:date+'-1',level,val:level===1 ? 5 : 15}}));
+    }
+    must(await api.saveInstrumentEvent({data:{instrumentId,kind:'maintenance',date:today,afterRun:0,
+      testIds:[],lotOld:'',lotNew:'',note:'Vệ sinh máy',performedBy:'KTV E2E'}}));
+    return today.split('-').reverse().join('/');
+  },seed);
+  await page.getByRole('button',{name:/^Đối chiếu QC trước và sau/}).click();
+  const drawer = page.getByRole('dialog',{name:'Đối chiếu QC trước và sau sự kiện'});
+  await checkDrawer(drawer);
+  const pager = drawer.getByRole('navigation',{name:'Phân trang điểm QC'});
+  const summary = drawer.getByRole('table',{name:'Thay đổi Mean và Z-score'});
+  const table = drawer.getByRole('table',{name:'Điểm QC trước và sau sự kiện'});
+  const level = drawer.getByLabel('Lọc mức QC');
+  await table.waitFor();
+  const original = await summary.innerText();
+  assert.equal(await drawer.locator('.event-qc-overview>.hint').count(),0);
+  assert.match(await summary.getByText('Δ Mean',{exact:true}).getAttribute('title'),/Mean sau trừ Mean trước/);
+  const search = drawer.getByRole('combobox',{name:'Tìm xét nghiệm'});
+  const title = drawer.getByRole('heading',{name:/^Thay đổi theo mức và lô QC/});
+  const [field, heading, grid] = await Promise.all([search.boundingBox(), title.boundingBox(), summary.boundingBox()]);
+  assert.ok(field.x > heading.x + heading.width && field.y < heading.y + heading.height && field.y + field.height > heading.y);
+  assert.ok(Math.abs(field.x + field.width - grid.x - grid.width) <= 2);
+  assert.match(await drawer.locator('.event-qc-view>.event-chart-summary').innerText(), /\d{2}\/\d{2}\/\d{4} – \d{2}\/\d{2}\/\d{4} · 1 xét nghiệm/);
+  assert.equal(await pager.count(),0);
+  assert.equal(await table.locator('tbody tr').count(),4);
+  await drawer.getByRole('button',{name:'Tất cả',exact:true}).click();
+  assert.equal(await pager.getByRole('status').innerText(),'1–10 / 24 điểm');
+  assert.equal(await table.locator('tbody tr').count(),10);
+  assert.ok((await table.locator('tbody tr').first().innerText()).includes(today));
+  const scroller = drawer.locator('.event-qc-frame .event-qc-table');
+  const head = table.locator('th').first();
+  const y = (locator) => locator.evaluate(el => el.getBoundingClientRect().top);
+  const positions = await Promise.all([y(head),y(pager)]);
+  assert.ok(await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0; }));
+  assert.deepEqual(await Promise.all([y(head),y(pager)]),positions);
+  const next = pager.getByRole('button',{name:'Trang sau'});
+  await next.click();
+  assert.equal(await pager.getByRole('status').innerText(),'11–20 / 24 điểm');
+  assert.equal(await scroller.evaluate(el => el.scrollTop),0);
+  await level.selectOption('2');
+  assert.equal(await pager.getByRole('status').innerText(),'1–10 / 12 điểm');
+  assert.equal(await table.getByText('Mức 2',{exact:true}).count(),10);
+  await next.click();
+  assert.equal(await pager.getByRole('status').innerText(),'11–12 / 12 điểm');
+  assert.equal(await table.locator('tbody tr').count(),2);
+  assert.ok(await next.isDisabled());
+  await drawer.getByRole('button',{name:'Gần sự kiện nhất'}).click();
+  assert.equal(await pager.count(),0);
+  assert.equal(await table.locator('tbody tr').count(),2);
+  assert.equal(await summary.innerText(),original);
+  assert.deepEqual(errors,[]);
 });
 
 async function checkDrawer(dialog) {
@@ -130,7 +271,8 @@ test('Khung xem biểu đồ hiện đủ xét nghiệm toàn máy, tìm không 
     const must = result => { if (!result.ok) throw new Error(result.error.message); return result.data; };
     const second = must(await api.saveTest({ data: { name: 'Điện giải đồ', instrumentId, unit: 'mmol/L' } }));
     must(await api.saveTest({ data: { name: 'Ure', instrumentId } }));
-    for (let i = 1; i <= 8; i++) must(await api.saveTest({ data: { name: 'Xét nghiệm phụ ' + i, instrumentId } }));
+    must(await api.saveTest({ data: { name: 'Sodium', teaRefKey: 'qclab-sodium', instrumentId } }));
+    for (let i = 1; i <= 7; i++) must(await api.saveTest({ data: { name: 'Xét nghiệm phụ ' + i, instrumentId } }));
     const [panel] = await api.listPanels();
     must(await api.savePanel({ id: panel.id, data: { name: panel.name, instrumentId, testIds: [testId, second.id] } }));
     for (const lot of await api.listLots()) {
@@ -153,6 +295,25 @@ test('Khung xem biểu đồ hiện đủ xét nghiệm toàn máy, tìm không 
   await page.keyboard.press('Escape');
   await scope.waitFor({ state: 'hidden' });
   await eventSearch.clear();
+  await page.getByRole('button', { name: /^Đối chiếu QC trước và sau/ }).click();
+  const comparison = page.getByRole('dialog', { name: 'Đối chiếu QC trước và sau sự kiện' });
+  const lookup = comparison.getByRole('combobox', { name: 'Tìm xét nghiệm' });
+  await lookup.click();
+  const choices = page.getByRole('listbox', { name: 'Tìm xét nghiệm' }).getByRole('option');
+  await choices.first().waitFor();
+  assert.equal(await choices.count(), 11);
+  await lookup.fill('Na');
+  assert.deepEqual(await choices.allTextContents(), ['Sodium']);
+  await lookup.fill('dien giai');
+  assert.deepEqual(await choices.allTextContents(), ['Điện giải đồ']);
+  await lookup.press('Enter');
+  assert.equal(await lookup.inputValue(), 'Điện giải đồ');
+  await lookup.fill('không khớp');
+  await page.getByText('Không tìm thấy xét nghiệm phù hợp', { exact: true }).waitFor();
+  await lookup.press('Escape');
+  assert.equal(await lookup.inputValue(), 'Điện giải đồ');
+  await comparison.locator('.modal-f button').click();
+  await comparison.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: /^Xem biểu đồ QC/ }).click();
   const chart = page.getByRole('dialog', { name: 'Xem biểu đồ QC' });
   await checkDrawer(chart);
@@ -241,6 +402,19 @@ test('Ghi sự kiện máy, hiện vạch trên biểu đồ và trong hồ sơ 
     assert.equal(await row.getByRole('cell').nth(1).innerText(), 'Sau lần chạy QC 1');
     const statusCell = row.getByRole('cell').nth(7);
     assert.equal(await statusCell.innerText(), 'Còn hiệu lực');
+    await row.getByRole('button',{name:/^Đối chiếu QC trước và sau/}).click();
+    const comparison = page.getByRole('dialog',{name:'Đối chiếu QC trước và sau sự kiện'});
+    await checkDrawer(comparison);
+    const summary = comparison.getByRole('table',{name:'Thay đổi Mean và Z-score'});
+    const detail = comparison.getByRole('table',{name:'Điểm QC trước và sau sự kiện'});
+    await detail.waitFor();
+    assert.equal(await detail.locator('tbody tr').count(),4);
+    assert.equal(await detail.getByText('Loại',{exact:true}).count(),2);
+    assert.deepEqual(await summary.locator('tbody tr td:nth-child(2)').allInnerTexts(),['0 / 1','0 / 1']);
+    await comparison.getByRole('button',{name:'Tất cả',exact:true}).click();
+    assert.equal(await detail.locator('tbody tr').count(),4);
+    await comparison.locator('.modal-f button').click();
+    await comparison.waitFor({state:'hidden'});
     const scopeLink = row.getByRole('button', { name: '1 xét nghiệm' });
     await scopeLink.click();
     const scope = page.getByRole('dialog', { name: 'Phạm vi sự kiện' });

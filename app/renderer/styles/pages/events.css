@@ -5,6 +5,7 @@
 .events-toolbar>.search-input{flex:0 1 300px;}
 .events-filters,.events-period-actions,.events-dates{display:flex;align-items:center;flex-wrap:wrap;gap:var(--toolbar-gap);min-width:0;}
 .events-filters,.events-period-actions{justify-content:flex-end;}
+.events-actions{display:flex;align-items:center;gap:var(--toolbar-gap);}
 .events-filters>select{min-width:0;max-width:100%;}
 .events-filters>select:first-child{width:220px;flex:1 1 200px;max-width:220px;}
 .events-filters>select:nth-child(2){width:190px;}
@@ -29,7 +30,7 @@
 .events-table th:nth-child(2){width:calc(128px + 2 * var(--table-cell-px));}
 .events-table th:nth-child(4){width:calc(116px + 2 * var(--table-cell-px));}
 .events-table th:nth-child(8){width:calc(104px + 2 * var(--table-cell-px));}
-.events-table th:nth-child(9){width:calc(3 * var(--control-h-compact) + 2 * (var(--table-cell-px) + var(--space-1-5)));}
+.events-table th:nth-child(9){width:calc(4 * var(--control-h-compact) + 2 * var(--table-cell-px) + 3 * var(--space-1-5));}
 /* Cột Phạm vi chỉ chứa số lượng. Nội dung nhận phần còn lại của bảng. */
 .events-table th:nth-child(3){width:clamp(88px,16cqi - 64px,220px);}
 .events-table th:nth-child(5){width:calc(114px + 2 * var(--table-cell-px));}
@@ -50,9 +51,18 @@
 }
 .event-void-tip>span{display:block;margin-top:var(--space-1);color:var(--text-on-dark-muted);}
 .events-table .events-content>div{white-space:pre-line;}
-@container qc-wide-table (max-width:1020px){
+@container qc-wide-table (max-width:1190px){
+  .events-table th:nth-child(2){width:110px;}
+  .events-table th:nth-child(4){width:116px;}
+  .events-table th:nth-child(5){width:108px;}
+  .events-table th:nth-child(8){width:112px;}
+}
+@container qc-wide-table (max-width:1040px){
+  .events-table th:nth-child(9){width:calc(2 * (var(--control-h-compact) + var(--table-cell-px)) + var(--space-1-5));}
+  .events-table .manage-actions{flex-wrap:wrap;}
+  .events-table th:first-child{width:90px;}
   .events-table th:nth-child(2){width:92px;}
-  .events-table th:nth-child(5){width:96px;}
+  .events-table th:nth-child(5){width:100px;}
 }
 .event-drawer>.modal-b{flex:1;min-height:0;}
 .event-drawer>.modal-f{flex:none;flex-wrap:wrap;}
@@ -91,6 +101,32 @@
 .event-scope-table td{overflow-wrap:anywhere;}
 .event-chart-table :is(th,td):last-child{width:184px;text-align:center;}
 .event-chart-table .btn svg{width:var(--icon-sm);height:var(--icon-sm);}
+
+.event-qc-view,.event-qc-block,.event-qc-frame{display:flex;flex-direction:column;min-width:0;}
+.event-qc-view{height:100%;gap:var(--toolbar-gap);}
+.event-qc-view>.event-chart-summary{flex:none;}
+.event-qc-view>.event-chart-summary>.search-select{flex:0 1 300px;min-width:0;margin-left:auto;}
+.event-qc-view .hint{margin:0;}
+.event-qc-block{gap:var(--toolbar-gap);}
+.event-qc-view h3{margin:0;font-size:var(--text-base);font-weight:var(--weight-semibold);}
+.event-qc-overview>.event-qc-table,.event-qc-frame{border:1px solid var(--surface-divider);border-radius:var(--table-radius);}
+.event-qc-overview{overflow:auto;}
+.event-qc-overview>.event-qc-table{min-height:calc(var(--table-header-h) + var(--table-row-h) + 2px);}
+.event-qc-points{flex:1 0 244px;min-height:0;}
+.event-qc-points .event-chart-summary{flex:none;}
+.event-qc-points select{width:148px;margin-left:auto;}
+.event-qc-points .dayseg{height:var(--control-h);}
+.event-qc-frame{min-height:0;overflow:hidden;}
+.event-qc-frame:has(.table-pagination){flex:1;}
+.event-qc-frame>.event-qc-table{flex:1 1 auto;min-height:0;}
+.event-qc-table{container:qc-table / inline-size;overflow:auto;overscroll-behavior:contain;}
+.event-qc-table table{width:100%;min-width:690px;font-variant-numeric:tabular-nums;overflow:visible;border:0;border-radius:0;}
+.event-qc-table :is(th,td){text-align:center;vertical-align:middle;}
+.event-qc-table th{white-space:nowrap;}
+.event-qc-table td{white-space:normal;overflow-wrap:anywhere;}
+@media(min-height:831px){
+  .event-qc-points{margin-top:var(--toolbar-gap);}
+}
 @media(max-width:680px){
   #instrument-event-form>.grid2{grid-template-columns:minmax(0,1fr);}
   .events-toolbar>.search-input{flex:1 1 100%;}

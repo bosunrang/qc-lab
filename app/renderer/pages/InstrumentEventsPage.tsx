@@ -9,7 +9,6 @@ import { RowActionButton } from '../components/RowActionButton';
 import { TableTitle } from '../components/TableTitle';
 import { vnDate } from '../lib/format';
 import { canUserAccessPage, canWrite } from '../lib/permissions';
-import { normalizeSearch } from '../lib/useTestSelection';
 import { useBusinessDay } from '../lib/useBusinessDay';
 import { useCatalog } from '../lib/useCatalog';
 import { useInstrumentEvents } from '../lib/useInstrumentEvents';
@@ -17,13 +16,16 @@ import { errorDialog, reasonDialog } from '../state/dialog-store';
 import { showToast } from '../state/toast-store';
 import { useAuthStore } from '../store/auth-store';
 import { useManageStore } from '../store/manage-store';
-import { afterRunText, eventLotText, eventScopeText, INSTRUMENT_EVENT_KINDS, INSTRUMENT_EVENT_LABEL } from '../../main/domain/instrument-events';
+import { afterRunText, eventLotText, INSTRUMENT_EVENT_KINDS, INSTRUMENT_EVENT_LABEL } from '../../main/domain/instrument-events';
 import type { InstrumentEventRow } from '../../shared/qc-api';
 import { updateAuditDateRange } from '../../main/domain/audit-filter';
 import { useConfigPagination } from './manage/shared';
 import { InstrumentEventModal } from './events/InstrumentEventModal';
 import { EventChartPicker } from './events/EventChartPicker';
 import { EventScopeDrawer } from './events/EventScopeDrawer';
+import { EventQcDrawer } from './events/EventQcDrawer';
+import { EventExports } from './events/EventExports';
+import { eventScope, filterEvents } from './events/event-list';
 
 const KIND_STYLE = { calibration: 'pill info', reagent_lot: 'pill accent', maintenance: 'pill', repair: 'pill amber' };
 const ALL_DATES = { from: '', to: '' };
@@ -65,41 +67,19 @@ export function InstrumentEventsPage() {
   const [query, setQuery] = useState('');
   const [period, setPeriod] = useState('all');
   const [range, setRange] = useState(ALL_DATES);
-  const [drawer, setDrawer] = useState<{ mode: 'scope' | 'chart'; id: string } | null>(null);
+  const [drawer, setDrawer] = useState<{ mode: 'scope' | 'chart' | 'qc'; id: string } | null>(null);
   const [editing, setEditing] = useState<InstrumentEventRow | 'new' | null>(null);
 
-  // Sự kiện toàn máy không lưu danh sách riêng. Sự kiện đích danh giữ tên lúc ghi.
-  const machineTests = useMemo(() => {
-    const byMachine = new Map<string, InstrumentEventRow['tests']>();
-    for (const test of tests) {
-      const group = byMachine.get(test.instrument_id) ?? [];
-      group.push(test);
-      byMachine.set(test.instrument_id, group);
-    }
-    return byMachine;
-  }, [tests]);
-  const machineScopeText = useMemo(() => new Map(
-    Array.from(machineTests, ([id, items]) => [id, `Toàn máy · ${eventScopeText(items)}`]),
-  ), [machineTests]);
+  const testsFor = useMemo(() => eventScope(tests), [tests]);
   const shownEvent = drawer && events.find(event => event.id === drawer.id);
-  const testsFor = (event: InstrumentEventRow) => event.tests.length ? event.tests : machineTests.get(event.instrument_id) ?? [];
 
   // Máy vừa bị gỡ khỏi danh mục thì bộ lọc trở về tất cả máy.
   const machine = instruments.some((item) => item.id === machineId) ? machineId : '';
   const { from, to } = period === 'range' ? range : period === 'today' ? { from: today, to: today }
     : period === 'month' ? { from: today.slice(0, 7) + '-01', to: today } : ALL_DATES;
-  const needle = normalizeSearch(query).replace(/\s+/g, ' ');
-  const filtered = useMemo(() => events.filter(event => {
-    if ((machine && event.instrument_id !== machine) || (kind && event.kind !== kind)) return false;
-    if ((from && event.event_date < from) || (to && event.event_date > to)) return false;
-    if (status && Boolean(event.voided) !== (status === 'voided')) return false;
-    if (!needle) return true;
-    const scope = event.tests.length ? eventScopeText(event.tests) : machineScopeText.get(event.instrument_id) ?? 'Toàn máy';
-    const text = [event.instrument_name, INSTRUMENT_EVENT_LABEL[event.kind], vnDate(event.event_date), scope,
-      event.lot_old, event.lot_new, event.note, event.performed_by, event.void_reason].join(' ');
-    return normalizeSearch(text).replace(/\s+/g, ' ').includes(needle);
-  }), [events, machine, machineScopeText, kind, from, to, status, needle]);
-  const list = useConfigPagination(filtered, 'sự kiện', 'Phân trang sự kiện máy', JSON.stringify([machine, kind, status, from, to, needle]));
+  const filters = useMemo(() => ({ machine, kind, status, from, to, query }), [machine, kind, status, from, to, query]);
+  const filtered = useMemo(() => filterEvents(events, testsFor, filters), [events, testsFor, filters]);
+  const list = useConfigPagination(filtered, 'sự kiện', 'Phân trang sự kiện máy', JSON.stringify(filters));
 
   async function voidEvent(event: InstrumentEventRow) {
     const title = `${INSTRUMENT_EVENT_LABEL[event.kind]} · ${event.instrument_name}`;
@@ -159,7 +139,10 @@ export function InstrumentEventsPage() {
                   <span className="hint">đến</span>
                   <DateField ariaLabel="Đến ngày" value={to} onChange={value => setRange(prev => updateAuditDateRange(prev, 'to', value))} />
                 </div>}
-                {writable && <button type="button" className="btn teal" disabled={!today} onClick={() => setEditing('new')}>+ Ghi sự kiện</button>}
+                <div className="events-actions">
+                  {writable && <button type="button" className="btn teal" disabled={!today} onClick={() => setEditing('new')}>+ Ghi sự kiện</button>}
+                  <EventExports filters={filters} disabled={!!loadError || !filtered.length || (period !== 'all' && !today)} />
+                </div>
               </div>
             </div>
           </div>
@@ -196,6 +179,8 @@ export function InstrumentEventsPage() {
                     <td>{event.performed_by}{event.created_by_name !== event.performed_by && <div className="hint">Người ghi: {event.created_by_name}</div>}</td>
                     <td>{event.voided ? <VoidedStatus event={event} /> : <span className="tag ok">Còn hiệu lực</span>}</td>
                     {(writable || canChart) && <td>{event.voided ? '—' : <div className="manage-actions">
+                      {canChart && <RowActionButton kind="compare" label={'Đối chiếu QC trước và sau · ' + name}
+                        disabled={!today} aria-haspopup="dialog" onClick={() => setDrawer({ mode: 'qc', id: event.id })} />}
                       {canChart && <RowActionButton kind="chart" label={`Xem biểu đồ QC · ${name}`} disabled={!today} onClick={() => setDrawer({ mode: 'chart', id: event.id })} />}
                       {writable && <>
                         <RowActionButton kind="edit" label={`Sửa ${name}`} disabled={!today} onClick={() => setEditing(event)} />
@@ -223,5 +208,7 @@ export function InstrumentEventsPage() {
       <EventScopeDrawer event={shownEvent} tests={testsFor(shownEvent)} onClose={() => setDrawer(null)} />}
     {shownEvent && drawer?.mode === 'chart' && canChart && !shownEvent.voided &&
       <EventChartPicker event={shownEvent} scope={testsFor(shownEvent)} today={today} onClose={() => setDrawer(null)} />}
+    {shownEvent && drawer?.mode === 'qc' && canChart && !shownEvent.voided &&
+      <EventQcDrawer event={shownEvent} scope={testsFor(shownEvent)} tests={tests} today={today} onClose={() => setDrawer(null)} />}
   </>;
 }

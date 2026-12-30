@@ -725,6 +725,23 @@ Sổ sự kiện máy (bảng `instrument_events`, từ lược đồ 29) theo c
   lý do thay cho nút. Bảng có ô tìm kiếm khi có hơn 10 xét nghiệm.
   Biểu đồ hiển thị 30 ngày, kết thúc hai tuần sau sự kiện và
   không quá hôm nay (`eventChartEnd()`), để thấy QC trước và sau can thiệp.
+- Nút Đối chiếu QC trước và sau mở khung bên phải cho người có quyền
+  Nhập QC. Dùng cùng cửa sổ 30 ngày và `eventSplitIndex()` như vạch biểu đồ.
+  Ô tìm theo tên hoặc mã viết tắt chỉ liệt kê xét nghiệm trong phạm vi sự kiện.
+  Tra mã riêng của xét nghiệm rồi đến mã trong danh mục tham chiếu.
+  Đọc lịch sử của xét nghiệm đang chọn, tách theo mức và lô QC. Bảng chi
+  tiết giữ điểm bị loại, mặc định hiện điểm gần nhất ở mỗi phía. Thống kê
+  chỉ dùng điểm được chấp nhận. Z lấy theo Mean/SD lưu cùng từng điểm,
+  để trống khi thiếu dải. Không tính chênh lệch Z khi đổi dải. Không ghi
+  lại kết quả hay đánh giá lại luật từ bảng này. Bộ lọc mức chỉ áp dụng cho
+  bảng Điểm QC, không làm đổi số liệu tổng hợp. Chế độ Tất cả xếp ngày và
+  lần chạy mới nhất trước, lọc trước khi chia 10 điểm mỗi trang. Đổi mức
+  hoặc chế độ thì quay lại trang đầu. Chế độ gần nhất không phân trang.
+- Menu **…** cuối thanh Danh sách sự kiện chứa In PDF và Xuất Excel.
+  Cả hai lấy toàn bộ sự kiện khớp bộ lọc tại lúc bấm, dùng
+  chung `filterEvents()` với danh sách trước khi phân trang. Giữ tên xét
+  nghiệm lúc ghi với phạm vi đích danh, lý do và người huỷ nếu có. Dùng
+  tên tệp theo máy và khoảng ngày, tiêu đề đơn vị, bố cục A4 ngang.
 - Hồ sơ NCE liệt kê sự kiện từ 30 ngày trước sự cố ở bước Kiểm tra nhanh.
   Sự kiện trong 14 ngày trước sự cố thành lời nhắc ở mục tương ứng, nên nút
   đánh dấu Đạt hàng loạt bỏ qua mục đó. Cùng ngày thì so với thứ tự lần QC bị

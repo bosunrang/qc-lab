@@ -830,6 +830,14 @@ Chọn **Toàn máy** để áp dụng theo danh mục hiện tại của máy. 
 
 **Tìm lại.** Lọc theo máy, loại sự kiện, trạng thái và kỳ xem. Bấm số xét nghiệm ở cột **Phạm vi** để xem danh sách. Bấm nút biểu đồ trên dòng và chọn xét nghiệm để xem các điểm QC trước và sau sự kiện trong **Nhập QC & Biểu đồ**. Để xem lý do huỷ, rê chuột đến nhãn **Đã huỷ** hoặc dùng phím Tab để đưa tiêu điểm đến nhãn.
 
+**Đối chiếu trước và sau.** Bấm nút hai mũi tên ngược chiều cạnh nút biểu đồ trên một sự kiện còn hiệu lực. Ở góc trên bên phải bảng, gõ tên xét nghiệm (có thể bỏ dấu) hoặc mã viết tắt rồi chọn kết quả. Nhấn Esc khi đang tìm để giữ xét nghiệm cũ. Bạn cần quyền **Nhập QC & Biểu đồ** để xem. Khoảng đối chiếu dài 30 ngày, kết thúc 14 ngày sau sự kiện hoặc hôm nay nếu sớm hơn.
+
+- Bảng trên tách riêng từng mức và lô QC. Rê chuột lên tiêu đề cột để xem giải thích. **n** là số điểm được chấp nhận. **Mean** là trung bình giá trị đo, **Z-score TB** là trung bình Z theo dải đích đã lưu ở từng điểm. Chênh lệch **Δ** lấy sau trừ trước. Dấu **—** cho biết chưa đủ số liệu để tính. Khi thay đổi Mean đích hay SD, bảng ghi **Đổi dải** và bỏ trống chênh lệch Z.
+- Bảng dưới hiện điểm gần nhất mỗi bên, kể cả lần chạy bị loại. Nếu ghi **Sau lần chạy QC 1**, lần 1 thuộc phía trước và lần 2 thuộc phía sau. Đối chiếu chỉ mô tả thay đổi quan sát được.
+- Chọn **Tất cả** để xem điểm chưa huỷ theo thứ tự mới nhất trước, mỗi trang 10 điểm. Dùng ô **Tất cả mức** để xem riêng một mức QC ở cả hai chế độ. Khi đổi mức, danh sách trở về trang đầu và bảng tổng hợp phía trên vẫn giữ nguyên.
+
+**Xuất sổ.** Chọn máy, loại sự kiện, trạng thái, kỳ xem và từ khoá nếu cần. Bấm nút **…** ở cuối thanh công cụ **Danh sách sự kiện**, rồi chọn **In PDF** hoặc **Xuất Excel**. Tệp gồm tất cả các trang khớp bộ lọc. Sự kiện đã huỷ có lý do và người huỷ. Trên trình duyệt, chọn **Lưu dưới dạng PDF** trong hộp thoại in để lưu tệp.
+
 **Ghi nhầm.** Sửa ngay trên dòng, hoặc huỷ kèm lý do. Sự kiện đã huỷ vẫn còn trong sổ nhưng không hiện trên biểu đồ.
 
 **Tài khoản đã giới hạn thẻ** không tự có thẻ này. Quản trị viên tích thêm **Sổ sự kiện máy** ở trang Người dùng.

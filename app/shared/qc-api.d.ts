@@ -77,6 +77,8 @@ export interface InstrumentEventDraft {
 export interface Test {
   id: string;
   analyte_id: string;
+  /** Mã riêng của xét nghiệm trong danh mục, trước khi tra mã tham chiếu. */
+  abbreviation?: string;
   /** Danh sách cấu hình xét nghiệm–máy cùng một danh mục, chỉ có trên kết
    * quả saveTest khi form lưu nhiều máy. */
   assignment_ids?: string[];
