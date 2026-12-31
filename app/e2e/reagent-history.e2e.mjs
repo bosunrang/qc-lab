@@ -40,6 +40,8 @@ test('Lịch sử cố định phân trang khi cuộn, đổi trang và lọc v�
   await history.getByLabel('Tìm hồ sơ').fill('không trùng');
   assert.match(await footer.innerText(), /0–0 \/ 0/);
   assert.equal(await bottom(), edge);
+  await footer.getByRole('button', { name: 'Xoá bộ lọc' }).click();
+  assert.match(await footer.innerText(), /1–10 \/ 20/);
   assert.deepEqual(errors, []);
 });
 
@@ -87,7 +89,8 @@ test('Hồ sơ gọn phân trang đủ mẫu và bảo vệ hồ sơ đã chốt
   await checkColors(page, '.rc-pair-head', column);
   await checkRowColors(page, '.rc-pair-row');
   await checkColors(page, '.rc-calc.dif', { color: '--accent-text' });
-  assert.equal(await page.locator('.rc-info-panel .tag').innerText(), 'Đã chốt');
+  assert.equal(await page.locator('.rc-record-state').innerText(), 'Đã chốt');
+  assert.match(await page.locator('.rc-change-hint').innerText(), /Chưa thể ghi đổi lô.*chưa liên kết kho/);
   assert.equal(await page.locator('.rc-edit-btn').innerText(), 'Dùng lại');
   assert.equal(await page.locator('.rc-pair-row input:enabled').count(), 0);
   await page.locator('.rc-edit-btn').click();
@@ -112,7 +115,8 @@ test('Hồ sơ gọn phân trang đủ mẫu và bảo vệ hồ sơ đã chốt
   await page.getByLabel('Tháng thực hiện').selectOption('');
   await page.getByLabel('Trạng thái hồ sơ').selectOption('cancelled');
   await page.locator('.rc-history tbody button').click();
-  assert.equal(await page.locator('.rc-info-panel .tag').innerText(), 'Đã huỷ');
+  assert.equal(await page.locator('.rc-record-state').innerText(), 'Đã huỷ');
+  assert.equal(await page.locator('.rc-change-hint').count(), 0);
   assert.equal(await page.locator('.rc-pair-row input:enabled').count(), 0);
   assert.equal(await page.locator('.rc-edit-btn').innerText(), 'Dùng lại');
   assert.equal(await page.evaluate(async id =>
@@ -187,8 +191,11 @@ test('Nhập bằng Enter qua trang, tính đủ cặp và sửa hồ sơ mà kh
   const cell = (i, lot) => page.getByLabel(`Mẫu ${i} – lô ${lot}`, { exact: true });
   const hint = page.locator('.rc-progress progress + .rc-pair-hint');
   const assessment = page.locator('.rc-assessment .panel-head .tag');
+  const laterSteps = page.locator('.rc-assessment :is(.rc-coverage-cell,.rc-change-hint,.rc-close-hint)');
   const checkMissing = async count => {
     assert.equal(await assessment.innerText(), 'Đang nhập');
+    assert.equal(await laterSteps.count(), 0);
+    assert.ok(await page.locator('.rc-assessment .rc-main-action').isDisabled());
     assert.equal(await hint.innerText(), `Cần thêm ${count} cặp để hiển thị thống kê và biểu đồ.`);
     assert.equal(await page.locator('.rc-chart-svg').count(), 0);
   };
@@ -211,7 +218,8 @@ test('Nhập bằng Enter qua trang, tính đủ cặp và sửa hồ sơ mà kh
     if (i === 5) {
       await page.locator('.rc-chart-svg').first().waitFor();
       assert.equal(await hint.count(), 0);
-      assert.equal(await assessment.innerText(), 'Còn 15 cặp');
+      assert.equal(await assessment.innerText(), 'Đang nhập');
+      assert.equal(await laterSteps.count(), 0);
     }
   }
   await page.waitForFunction(() => document.querySelector('.rc-progress b')?.textContent === '6' &&

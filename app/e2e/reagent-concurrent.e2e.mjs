@@ -64,6 +64,10 @@ test('Hai người sửa bảng đo, giữ nháp cũ và tải lại đúng số
       if (!row.ok) throw Error(row.error.message);
       const lots = await window.qcApi.saveReagentMetadata({ id: row.data.id, expectedVersion: row.data.edit_version, data: { lotOld: 'A', lotNew: 'B' } });
       if (!lots.ok) throw Error(lots.error.message);
+      // Giữ đủ 20 cặp khi một trong hai phiên đang sửa dòng đầu.
+      const rows = [['', ''], ...Array.from({length:20}, (_, i) => [String(20 + i), String(20.1 + i)])];
+      const saved = await window.qcApi.saveReagentRows({id:row.data.id, expectedVersion:lots.data.edit_version, rows});
+      if (!saved.ok) throw Error(saved.error.message);
       return row.data.id;
     });
     await openPage(page, 'So sánh hoá chất');
@@ -150,6 +154,7 @@ test('Xoá mẫu cuối khi đang chờ lưu, mất kết nối rồi thử lạ
   await openPage(page, 'So sánh hoá chất');
   await openComparison(page, id);
   const coverage = page.locator('.rc-coverage-check input');
+  const edit = page.locator('.rc-edit-btn');
   const remove = page.getByRole('button', { name: 'Xoá dòng mẫu 1', exact: true });
   const readRows = () => page.evaluate(async id =>
     (await window.qcApi.listReagentComparisons()).find(row => row.id === id).rows, id);
@@ -166,25 +171,27 @@ test('Xoá mẫu cuối khi đang chờ lưu, mất kết nối rồi thử lạ
     });
   });
   await remove.click();
-  assert.ok(await coverage.isDisabled());
+  assert.ok(await coverage.isHidden());
+  assert.ok(await edit.isDisabled());
   assert.equal(await page.locator('.rc-pair-row').count(), 1);
   assert.deepEqual(await page.locator('.rc-pair-row input').evaluateAll(inputs => inputs.map(input => input.value)), ['', '']);
   await app.evaluate(() => globalThis.endReagentSave());
   const retry = page.getByRole('button', { name: 'Thử lưu lại' });
   await retry.waitFor();
-  assert.ok(await coverage.isDisabled());
+  assert.ok(await coverage.isHidden());
+  assert.ok(await edit.isDisabled());
   assert.deepEqual(await readRows(), [['5.36', '5.42']]);
   await retry.click();
-  await page.locator('.rc-coverage-check input:enabled').waitFor();
+  await page.locator('.rc-edit-btn:enabled').waitFor();
   assert.deepEqual(await readRows(), [['', '']]);
   assert.equal(await retry.count(), 0);
   assert.ok(await remove.isDisabled());
   await page.getByLabel('Mẫu 1 – lô cũ', { exact: true }).fill('8');
   await page.getByLabel('Mẫu 1 – lô cũ', { exact: true }).blur();
-  await page.locator('.rc-coverage-check input:enabled').waitFor();
+  await page.locator('.rc-edit-btn:enabled').waitFor();
   assert.deepEqual(await readRows(), [['8', '']]);
   await remove.click();
-  await page.locator('.rc-coverage-check input:enabled').waitFor();
+  await page.locator('.rc-edit-btn:enabled').waitFor();
   assert.deepEqual(await readRows(), [['', '']]);
   assert.deepEqual(errors, []);
 });

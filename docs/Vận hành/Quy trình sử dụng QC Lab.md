@@ -466,10 +466,13 @@ Trong **Tiêu chí đánh giá**, có thể dùng lại ngưỡng Bias của h�
 1. Bấm **+ Thêm**, nhập hoá chất, đơn vị, số lô cũ, số lô mới, người thực hiện, **Bias mong muốn** (mặc định 6%) và α (mặc định 0,05). Mở **Xét nghiệm áp dụng** rồi chọn đúng xét nghiệm trên từng máy sẽ dùng lô này. Hồ sơ chọn lô từ kho cần có mục này mới chốt được.
    - Bạn có thể tìm theo tên xét nghiệm và lọc theo máy. Ô tích ở tiêu đề chỉ chọn hoặc bỏ chọn các dòng khớp với bộ lọc, kể cả những dòng cần cuộn để xem. Các lựa chọn ngoài bộ lọc được giữ nguyên.
    - Để rà lại toàn bộ lựa chọn, xoá từ khoá, chọn **Tất cả máy** và bật **Chỉ hiện đã chọn**. Bấm **Áp dụng** để đưa lựa chọn về biểu mẫu hoặc **Huỷ** để giữ nguyên lựa chọn trước khi mở. Bấm **Thay đổi** để mở lại danh sách.
+   - Nếu đã có hồ sơ cùng số lô mới, bấm **Xem hồ sơ** để kiểm tra mặt hàng, cặp lô, người thực hiện và phạm vi xét nghiệm. Chọn **Tiếp tục nhập** để mở bản đang nhập hoặc **Tạo hồ sơ riêng** khi cần so sánh độc lập. Chỉ chọn **Liên kết lô** sau khi đối chiếu đúng mặt hàng và số lô.
+   - Với hồ sơ đã nhập tay, bấm **Đối chiếu lô** trong **Thông tin so sánh** trước khi chốt. Nếu nhiều mặt hàng trùng số lô, chọn đúng mặt hàng rồi kiểm tra hồ sơ và xác nhận liên kết. Liên kết giữ nguyên các cặp đo và yêu cầu xác nhận lại độ bao phủ.
+   - Bấm **Chọn** hoặc **Thay đổi** ngay trên hồ sơ đang nhập để chỉnh xét nghiệm. **Áp dụng** ở đây lưu lựa chọn vào hồ sơ. Khi thay đổi phạm vi đã xác nhận độ bao phủ, ứng dụng hỏi lại trước khi lưu.
 2. Chạy mỗi mẫu trên cả hai lô, nhập từng cặp. App tự lưu.
-3. Từ 5 cặp app hiện thống kê. Cần **20 cặp** để kết luận sàng lọc.
-4. Đánh dấu xác nhận mẫu đã bao phủ khoảng đo hoặc điểm quyết định lâm sàng theo SOP.
-5. Xem kết luận và xuất **Báo cáo** PDF nếu cần. Bấm **Chốt hồ sơ** ở cuối phần **Đánh giá**. Nếu nút đang mờ, xem thông báo ngay phía trên.
+3. Theo dõi số cặp hợp lệ trên thanh tiến độ trong phần **Đánh giá**. Từ 5 cặp, ứng dụng hiển thị thống kê và biểu đồ.
+4. Khi đủ **20 cặp hợp lệ**, ô xác nhận độ bao phủ xuất hiện. Chỉ đánh dấu khi mẫu đã bao phủ khoảng đo hoặc điểm quyết định lâm sàng theo SOP.
+5. Xem kết luận và xuất **Báo cáo** PDF nếu cần. Bấm **Chốt hồ sơ** ở cuối phần **Đánh giá**. Nếu nút đang mờ, đưa chuột lên nút để xem điều kiện còn thiếu.
 6. Kiểm tra cặp lô, số mẫu, Bias và kết quả rồi bấm **Xác nhận chốt**. Có thể chốt cả hồ sơ không đạt để lưu kết quả. Sau khi chốt, hồ sơ chỉ được xem lại.
 7. Khi thực tế đổi lô, mở hồ sơ liên kết mới nhất đã chốt và đạt sàng lọc, bấm **Ghi đổi lô** ở cuối phần **Đánh giá**. Chọn máy, ngày, thời điểm và xét nghiệm ảnh hưởng rồi bấm **Ghi sự kiện**. Danh sách chỉ gồm máy và xét nghiệm đã khai trong hồ sơ. Hồ sơ chốt trước khi có mục **Xét nghiệm áp dụng** không dùng để ghi đổi lô, cần lập hồ sơ mới. Cần quyền truy cập cả ba thẻ trong nhóm Vận hành.
 

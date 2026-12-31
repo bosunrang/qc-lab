@@ -2,7 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { normalizeTeaKey, teaReferenceRows } from '../lib/tea-reference-rows';
 import { useStoreInvalidation } from '../lib/useStoreInvalidation';
 import { SearchSelect, SuggestionField } from '../components/SearchSelect';
-import { ReagentScopeField, ReagentScopePicker } from './ReagentScopePicker';
+import { confirmScopeChange, ReagentScopeField, ReagentScopePicker, useTestChoices } from './ReagentScopePicker';
+import { ReagentLotReview, reviewKey, type OpenComparison } from './ReagentLotReview';
+import { matchingComparisons } from '../lib/reagent-view';
+import { confirmDialog } from '../state/dialog-store';
 import { useReagentLots } from '../lib/useReagentLots';
 import { useReagentStore } from '../store/reagent-store';
 import { filterSearchOptions, normalizeSearchText } from '../lib/search-options';
@@ -35,8 +38,10 @@ function useOperatorNames() {
 
 export type ReagentEditorMode = 'new' | 'edit' | 'copy';
 
-export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, initialLot }: {
+export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, initialLot, reviewedKey, onOpen }: {
   initialLot?: string;
+  reviewedKey?: string;
+  onOpen: OpenComparison;
   mode: ReagentEditorMode;
   source?: ReagentComparisonView;
   today: string;
@@ -59,25 +64,20 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, 
     biasTarget: String(source?.bias_target ?? 6), alpha: String(source?.alpha ?? 0.05),
   }));
   const operators = useOperatorNames();
+  const records = useReagentStore(s => s.comparisons);
+  const [acknowledged, setAcknowledged] = useState(reviewedKey);
+  const [reviewing, setReviewing] = useState(!!initialLot && !reviewedKey);
+  const matches = useMemo(() => editing ? [] : matchingComparisons(records, stockLot?.code ?? draft.lotNew,
+    lotId, draft.reagent), [records, editing, stockLot, draft.lotNew, lotId, draft.reagent]);
+  const showReview = reviewing && matches.length > 0 && (!lotId || !!stockLot);
+  const changed = useRef(false);
   const previous = useReagentStore(s => s.comparisons.find(row => row.review?.state === 'closed'
     && row.reagent === draft.reagent && row.unit === draft.unit && row.bias_target != null));
   // "Dùng lại" lấy cả phạm vi của hồ sơ trước, như tên hoá chất và ngưỡng.
   const [testIds, setTestIds] = useState<ReadonlySet<string>>(() => new Set(source?.scope.map(item => item.id)));
   const [pickingTests, setPickingTests] = useState(false);
   const catalog = useCatalog(['teaRefs', 'tests', 'instruments']);
-  const tests = useManageStore(s => s.tests);
-  const instruments = useManageStore(s => s.instruments);
-  const testChoices = useMemo(() => {
-    const machines = new Map(instruments.map(item => [item.id, item.name]));
-    const choices = tests.flatMap(({ id, name, instrument_id }) => {
-      const instrument_name = machines.get(instrument_id);
-      return instrument_name === undefined ? [] : [{ id, name, instrument_id, instrument_name }];
-    });
-    // Xét nghiệm đã chọn mà nay bị gỡ vẫn hiện để người dùng bỏ chọn được.
-    const known = new Set(choices.map(item => item.id));
-    if (editing) choices.push(...(source?.scope ?? []).filter(item => !known.has(item.id)));
-    return choices.sort((a, b) => a.name.localeCompare(b.name, 'vi') || a.instrument_name.localeCompare(b.instrument_name, 'vi'));
-  }, [tests, instruments, source, editing]);
+  const testChoices = useTestChoices(editing ? source : undefined);
   const refs = useManageStore(s => s.teaRefs);
   const options = useMemo(() => {
     const choices = teaReferenceRows(refs).map(row => {
@@ -113,11 +113,12 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, 
   const [invalidDate, setInvalidDate] = useState(false);
   const editor = useRef<HTMLDivElement>(null);
   const criteria = useRef<HTMLDetailsElement>(null);
-  const change = (values: Partial<typeof draft>) => {
+  const change = (values: Partial<typeof draft>, pickingLot = false) => {
     if (values.date !== undefined) {
       setInvalidDate(false);
       if (values.date === draft.date) return;
     }
+    if (!pickingLot) changed.current = true;
     setError('');
     setDraft(previous => ({ ...previous, ...values }));
     editor.current?.dispatchEvent(new Event(FIELD_EDIT_EVENT, { bubbles: true }));
@@ -138,6 +139,20 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, 
         if (criteria.current) criteria.current.open = true;
         return setError('Bias phải lớn hơn 0 và α phải nằm giữa 0 và 0,5.');
       }
+      if (!editing && lotNew.trim()) {
+        await useReagentStore.getState().load();
+        const latest = matchingComparisons(useReagentStore.getState().comparisons, lotNew, lotId, draft.reagent);
+        if (latest.length && acknowledged !== reviewKey(lotId, latest)) {
+          setReviewing(true);
+          return;
+        }
+      }
+      if (editing && !lockedLot && stockLot) {
+        if (!await confirmDialog(stockLot.label + ' · Mã hàng ' + stockLot.detail
+          + '\nKiểm tra đúng mặt hàng và số lô. Sau khi lưu, không thể thay liên kết. Cần xác nhận lại độ bao phủ mẫu.',
+        { title: 'Liên kết lô kho với hồ sơ này?', confirmLabel: 'Xác nhận liên kết', danger: false })) return;
+      } else if (editing && source?.coverage_confirmed &&
+        (source.scope.length !== testIds.size || source.scope.some(item => !testIds.has(item.id))) && !await confirmScopeChange()) return;
       await onSave({ ...draft, lotNew, inventoryLotId: lotId, biasTarget, alpha,
         testIds: testChoices.filter(item => testIds.has(item.id)).map(item => item.id) });
     } catch (e) {
@@ -155,7 +170,7 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, 
   }
   return <>
     <Modal title={editing ? 'Sửa thông tin so sánh' : 'Tạo so sánh'} onClose={onClose} busy={busy}
-      className={pickingTests ? 'rc-editor-paused' : undefined}
+      className={pickingTests || showReview ? 'rc-editor-paused' : undefined}
       footer={close => <>
         {onRemove && <button className="btn danger rc-delete-btn" disabled={busy} onClick={() => void run(true)}>Huỷ hồ sơ</button>}
         <button className="btn ghost" disabled={busy} onClick={close}>Đóng</button>
@@ -179,7 +194,12 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, 
           <label htmlFor="rc-inventory">Lô mới từ kho</label>
           <SearchSelect id="rc-inventory" ariaLabel="Lô mới từ kho" placeholder="Tìm mặt hàng, mã hàng, số lô…" subject="lô"
             options={lots} value={lotId} disabled={busy || lockedLot || !stock.data}
-            clearOnEdit onChange={id => { setLotId(id); change({ lotNew: '' }); }} />
+            clearOnEdit onChange={id => {
+              setLotId(id);
+              setAcknowledged(undefined);
+              setReviewing(!editing && !!id);
+              change({ lotNew: '' }, true);
+            }} />
           {stock.error && <span role="alert">{stock.error} <button type="button" className="btn ghost sm" onClick={stock.retry}>Thử lại</button></span>}
         </div> : null}
         <div className="rc-form-row rc-editor-lots">
@@ -191,6 +211,10 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, 
           {lotId ? <label className="field rc-field">Số lô mới<input readOnly value={stockLot?.code ?? draft.lotNew} /></label>
             : textField('lotNew', 'rc-lot-new', 'Số lô mới', 'Nhập lô mới', 80)}
         </div>
+        {!!matches.length && <div className="rc-review-note">
+          <span>Có {matches.length} hồ sơ cùng số lô mới.{acknowledged === reviewKey(lotId, matches) && ' Đã chọn tạo riêng.'}</span>
+          <button className="btn ghost sm" disabled={busy} onClick={() => setReviewing(true)}>Đối chiếu hồ sơ</button>
+        </div>}
         <ReagentScopeField options={testChoices} selected={testIds} disabled={busy}
           open={() => setPickingTests(true)} />
         <details>
@@ -230,6 +254,13 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, 
         {error && <div role="alert" className="field-error">{error}</div>}
       </div>
     </Modal>
+    {showReview && <ReagentLotReview key={JSON.stringify(stockLot)} lot={stockLot} matches={matches}
+      open={async (row, link) => {
+        if (changed.current && !await confirmDialog('Thông tin vừa nhập trên biểu mẫu tạo mới sẽ không được lưu.',
+          { title: 'Chuyển sang hồ sơ đã có?', confirmLabel: 'Chuyển hồ sơ', danger: false })) return;
+        await onOpen(row, link);
+      }}
+      close={() => setReviewing(false)} separate={key => { setAcknowledged(key); setReviewing(false); }} />}
     {pickingTests && <ReagentScopePicker options={testChoices} selected={testIds}
       close={() => setPickingTests(false)} apply={next => {
         setPickingTests(false);

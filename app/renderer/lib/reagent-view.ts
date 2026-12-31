@@ -1,5 +1,6 @@
 import { reagentFiniteCell } from '../../main/domain/reagent-stats';
 import { DEFAULT_REAGENT_NAME } from '../../main/domain/reagent-validation';
+import { lotKey } from '../../main/domain/lot-code';
 import type { ReagentComparisonView } from '../../shared/qc-api';
 
 type Rows = ReagentComparisonView['rows'];
@@ -12,6 +13,23 @@ export const reagentStates = {
 
 export function reagentState(row: ReagentComparisonView) {
   return reagentStates[row.review?.state ?? 'draft'];
+}
+
+// Chỉ dùng số lô để gợi ý đối chiếu. Liên kết kho luôn dùng ID do người dùng xác nhận.
+export function matchingComparisons(records: readonly ReagentComparisonView[], code: string, lotId: string, reagent: string) {
+  const key = lotKey(code);
+  if (!key) return [];
+  return records.filter(row => (lotId && row.inventory_lot_id === lotId)
+    || (lotKey(row.lot_new) === key && (lotId || lotKey(row.reagent) === lotKey(reagent))));
+}
+
+export function screeningLabel(row: ReagentComparisonView) {
+  if (row.review?.state === 'cancelled') return '';
+  const result = row.result;
+  if (!result?.enoughN) return 'Chưa đủ cặp';
+  if (result.bias == null) return 'Chưa có Bias';
+  if (result.passScreen) return 'Đạt sàng lọc';
+  return row.review ? 'Không đạt sàng lọc' : !result.passBias ? 'Bias ngoài ngưỡng' : 'Chờ xác nhận';
 }
 
 // Chỉ ẩn biểu mẫu trống được cấp sẵn. Hồ sơ đã chốt hoặc huỷ luôn có trong lịch sử.

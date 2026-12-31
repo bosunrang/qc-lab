@@ -1,6 +1,6 @@
 import { memo, useMemo, useState } from 'react';
 import type { ReagentComparisonView } from '../../shared/qc-api';
-import { reagentState, reagentStates, validPairCount } from '../lib/reagent-view';
+import { reagentState, reagentStates, screeningLabel, validPairCount } from '../lib/reagent-view';
 import { EmptyState } from '../components/EmptyState';
 import { Pagination, pageBounds } from '../components/Pagination';
 import { vnDate } from '../lib/format';
@@ -9,8 +9,8 @@ import { fmt } from '../lib/reagent-format';
 const pageSize = 10;
 
 // Giữ bộ lọc và vị trí cuộn nhưng không vẽ lại bảng khi gõ từng ô ở thẻ So sánh.
-export const ReagentHistory = memo(function ReagentHistory({ hidden, records, onSelect }: {
-  hidden: boolean; records: ReagentComparisonView[]; onSelect: (id: string) => void;
+export const ReagentHistory = memo(function ReagentHistory({ hidden, records, onSelect, canLink }: {
+  hidden: boolean; records: ReagentComparisonView[]; onSelect: (id: string) => void; canLink: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [month, setMonth] = useState('');
@@ -54,18 +54,24 @@ export const ReagentHistory = memo(function ReagentHistory({ hidden, records, on
           <tbody>{filtered.slice(bounds.from - 1, bounds.to).map(row => {
             const state = reagentState(row);
             return <tr key={row.id} data-comparison-id={row.id}>
-              <td>{vnDate(row.date, '—')}</td><td className="table-emphasis">{row.reagent}</td>
-              <td>{row.lot_old || '—'} → {row.lot_new || '—'}</td><td>{row.operator || '—'}</td>
+              <td>{vnDate(row.date, '—')}</td><td className="table-emphasis">{row.reagent}
+                {row.unit && <div className="hint">{row.unit}</div>}</td>
+              <td>{row.lot_old || '—'} → {row.lot_new || '—'}
+                {canLink && <div className="hint">{row.inventory_lot_id ? 'Đã liên kết kho' : 'Chưa liên kết kho'}</div>}
+              </td><td>{row.operator || '—'}</td>
               <td className="num">{validPairCount(row.rows, row.result)}</td>
               <td className="num">{row.result?.bias == null ? '—' :
                 <span className={row.result.passBias ? 'rc-bias-pass' : 'rc-bias-fail'}>{fmt(row.result.bias, 3)}%</span>}</td>
-              <td><span className={'tag ' + state.tone}>{state.label}</span></td>
+              <td><span className={'tag ' + state.tone}>{state.label}</span>
+                {screeningLabel(row) && <div className="hint">{screeningLabel(row)}</div>}</td>
               <td><button className="btn ghost sm" onClick={() => onSelect(row.id)}>Xem</button></td>
             </tr>;
           })}</tbody>
         </table>
       ) : <EmptyState>{records.length ? 'Không có hồ sơ phù hợp.' : 'Chưa có dữ liệu so sánh.'}</EmptyState>}
     </div>
-    <Pagination footer page={active} pageCount={pages} {...bounds} total={filtered.length} unit="hồ sơ" label="Phân trang lịch sử so sánh" onPageChange={setPage} />
+    <Pagination footer page={active} pageCount={pages} {...bounds} total={filtered.length} unit="hồ sơ" label="Phân trang lịch sử so sánh" onPageChange={setPage}
+      footerContent={<button className="btn ghost sm rc-reset" disabled={!query && !month && !status}
+        onClick={() => { setQuery(''); setMonth(''); setStatus(''); setPage(1); }}>Xoá bộ lọc</button>} />
   </div>;
 });

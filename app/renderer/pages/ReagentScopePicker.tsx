@@ -1,8 +1,49 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ReagentScope } from '../../shared/qc-api';
+import type { ReagentComparisonView, ReagentScope } from '../../shared/qc-api';
 import { EmptyState } from '../components/EmptyState';
 import { Modal } from '../components/Modal';
 import { normalizeSearchText } from '../lib/search-options';
+import { useCatalog } from '../lib/useCatalog';
+import { useManageStore } from '../store/manage-store';
+import { useAsyncAction } from '../components/AsyncButton';
+import { confirmDialog } from '../state/dialog-store';
+
+export function useTestChoices(source?: ReagentComparisonView) {
+  const tests = useManageStore(s => s.tests);
+  const instruments = useManageStore(s => s.instruments);
+  return useMemo(() => {
+    const machines = new Map(instruments.map(item => [item.id, item.name]));
+    const choices = tests.flatMap(({ id, name, instrument_id }) => {
+      const instrument_name = machines.get(instrument_id);
+      return instrument_name === undefined ? [] : [{ id, name, instrument_id, instrument_name }];
+    });
+    // Xét nghiệm đã chọn mà nay bị gỡ vẫn hiện để người dùng bỏ chọn được.
+    const known = new Set(choices.map(item => item.id));
+    if (source) choices.push(...source.scope.filter(item => !known.has(item.id)));
+    return choices.sort((a, b) => a.name.localeCompare(b.name, 'vi') || a.instrument_name.localeCompare(b.instrument_name, 'vi'));
+  }, [tests, instruments, source]);
+}
+
+export function confirmScopeChange() {
+  return confirmDialog('Thay đổi xét nghiệm áp dụng sẽ bỏ xác nhận độ bao phủ mẫu. Bạn cần xác nhận lại trước khi chốt.', {
+    title: 'Thay đổi xét nghiệm áp dụng?', confirmLabel: 'Lưu thay đổi', danger: false,
+  });
+}
+
+export function QuickScope({ source, close, save }: {
+  source: ReagentComparisonView; close: () => void; save: (ids: string[]) => Promise<void>;
+}) {
+  const catalog = useCatalog(['tests', 'instruments']);
+  const options = useTestChoices(source);
+  const selected = useMemo(() => new Set(source.scope.map(item => item.id)), [source]);
+  const { busy, run } = useAsyncAction(async (next: ReadonlySet<string>) => {
+    if (selected.size === next.size && [...next].every(id => selected.has(id))) return close();
+    if (source.coverage_confirmed && !await confirmScopeChange()) return;
+    await save([...next]);
+  });
+  return <ReagentScopePicker options={options} selected={selected} close={close} busy={busy} loading={catalog.state === 'loading'}
+    apply={next => void run(next)} retry={catalog.error ? catalog.retry : undefined} />;
+}
 
 interface ScopeProps {
   options: readonly ReagentScope[];
@@ -35,8 +76,8 @@ export function ReagentScopeField({ options, selected, disabled, open }: ScopePr
   </div>;
 }
 
-export function ReagentScopePicker({ options, selected, close, apply }: ScopeProps & {
-  close: () => void; apply: (next: ReadonlySet<string>) => void;
+export function ReagentScopePicker({ options, selected, close, apply, busy = false, loading, retry }: ScopeProps & {
+  busy?: boolean; loading?: boolean; retry?: () => void; close: () => void; apply: (next: ReadonlySet<string>) => void;
 }) {
   // Chỉ đưa bản nháp về biểu mẫu khi người dùng bấm Áp dụng.
   const [draft, setDraft] = useState(selected);
@@ -70,12 +111,13 @@ export function ReagentScopePicker({ options, selected, close, apply }: ScopePro
     }
     setDraft(next);
   }
-  return <Modal title="Chọn xét nghiệm áp dụng" guardUnsaved={false} onClose={close} className="rc-scope-picker"
+  return <Modal title="Chọn xét nghiệm áp dụng" busy={busy} guardUnsaved={false} onClose={close} className="rc-scope-picker"
     footer={<>
       <ScopeCount count={count} total={options.length} />
-      <button type="button" className="btn ghost" onClick={close}>Huỷ</button>
-      <button type="button" className="btn teal" onClick={() => apply(draft)}>Áp dụng</button>
+      <button type="button" className="btn ghost" disabled={busy} onClick={close}>Huỷ</button>
+      <button type="button" className="btn teal" disabled={busy || loading || !!retry} onClick={() => apply(draft)}>Áp dụng</button>
     </>}>
+    {retry && <div role="alert">Chưa tải được danh mục. <button className="btn ghost sm" onClick={retry}>Thử lại</button></div>}
     <div className="rc-scope-filters">
       <input type="search" aria-label="Tìm xét nghiệm" placeholder="Tìm xét nghiệm…" value={query}
         onChange={e => setQuery(e.target.value)} onKeyDown={e => {
@@ -101,7 +143,7 @@ export function ReagentScopePicker({ options, selected, close, apply }: ScopePro
           onChange={e => toggle(visible, e.target.checked)} />
         <span>Xét nghiệm</span><span>Máy xét nghiệm</span>
       </div>
-      {!visible.length && <EmptyState size="compact">{!options.length ? 'Chưa có xét nghiệm.'
+      {!visible.length && <EmptyState size="compact">{loading ? 'Đang tải xét nghiệm…' : !options.length ? 'Chưa có xét nghiệm.'
         : onlySelected && !count ? 'Chưa chọn xét nghiệm nào.' : 'Không tìm thấy xét nghiệm phù hợp.'}</EmptyState>}
       {visible.map(item => <label className="rc-scope-row" key={item.id}>
         <input type="checkbox" aria-label={item.name + ' · ' + item.instrument_name} checked={draft.has(item.id)}

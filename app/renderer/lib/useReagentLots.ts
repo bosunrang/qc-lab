@@ -11,10 +11,12 @@ function lotOptions(data: InventoryData) {
     const item = items.get(lot.item_id);
     return !item || !lot.lot ? [] : [{
       value: lot.id, label: item.name + ' · Lô ' + lot.lot, detail: item.code, keywords: item.source_code,
-      code: lot.lot, itemId: lot.item_id,
+      code: lot.lot, itemId: lot.item_id, expiry: lot.expiry,
     }];
   });
 }
+
+export type ReagentLot = ReturnType<typeof lotOptions>[number];
 
 type Directory = ReturnType<typeof lotLinks> & {
   lots: ReturnType<typeof lotOptions>;

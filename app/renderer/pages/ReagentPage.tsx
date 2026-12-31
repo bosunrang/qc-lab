@@ -28,9 +28,11 @@ import type { ReagentComparisonView, ReagentDetails } from '../../shared/qc-api'
 
 import { vnDate } from '../lib/format';
 import { useBusinessDay } from '../lib/useBusinessDay';
-import { hasComparison, reagentState, sameRows, validPairCount } from '../lib/reagent-view';
+import { hasComparison, reagentState, sameRows, screeningLabel, validPairCount } from '../lib/reagent-view';
 import { ReagentHistory } from './ReagentHistory';
 import { ReagentEditor, type ReagentEditorMode } from './ReagentEditor';
+import { StockReview, type OpenComparison } from './ReagentLotReview';
+import { QuickScope } from './ReagentScopePicker';
 import { useReagentWrites } from './useReagentWrites';
 import { ReagentPairs } from './ReagentPairs';
 
@@ -52,7 +54,9 @@ export function ReagentPage() {
   const [currentId, setCurrentId] = useState(() => params.get('record') || '');
   const { today } = useBusinessDay();
   // Giữ đúng phiên bản lúc mở hộp sửa, kể cả khi máy khác cập nhật trong lúc nhập.
-  const [editor, setEditor] = useState<{ mode: ReagentEditorMode; source?: ReagentComparisonView; initialLot?: string } | null>(() => {
+  const [review, setReview] = useState<ReagentComparisonView | null>(null);
+  const [scopeSource, setScopeSource] = useState<ReagentComparisonView | null>(null);
+  const [editor, setEditor] = useState<{ mode: ReagentEditorMode; source?: ReagentComparisonView; initialLot?: string; reviewedKey?: string } | null>(() => {
     const initialLot = params.get('lot');
     return initialLot && canLink && canEdit ? { mode: 'new', initialLot } : null;
   });
@@ -115,7 +119,24 @@ export function ReagentPage() {
     </div>
   </>;
   const addButton = canEdit && <button className="btn teal rc-add-btn" onClick={() => setEditor({ mode: 'new' })}>+ Thêm</button>;
-  const editorModal = editor && <ReagentEditor {...editor} today={today} onClose={() => setEditor(null)}
+  const openComparison: OpenComparison = async (row, link) => {
+    if (link) {
+      if (!canEdit || !canLink || row.review || row.inventory_lot_id || drafts[row.id] || pendingSave(row.id) || listState.error) {
+        throw new Error('Kiểm tra quyền, trạng thái và dữ liệu chưa lưu của hồ sơ trước khi liên kết.');
+      }
+      const saved = await enqueue(row.id, row.edit_version, version => store.saveMetadata(row.id,
+        { inventoryLotId: link.value, lotNew: link.code }, version), true);
+      if (!saved.ok) {
+        await loadList();
+        throw new Error(saved.error.message);
+      }
+      showToast('Đã liên kết lô kho. Cần xác nhận lại độ bao phủ mẫu.');
+    }
+    setReview(null);
+    setEditor(null);
+    openRecord(row.id);
+  };
+  const editorModal = editor && canEdit && <ReagentEditor {...editor} today={today} onOpen={openComparison} onClose={() => setEditor(null)}
     onSave={async (data: ReagentDetails) => {
       if (editor.mode === 'edit') {
         if (!editor.source || editor.source.id !== selection?.id || selection.review) {
@@ -137,7 +158,7 @@ export function ReagentPage() {
     onRemove={admin && editor.mode === 'edit' && editor.source && selection?.id === editor.source.id &&
       !selection.review && store.comparisons.length > 1 ? removeCurrent : undefined} />;
   const pageClass = history ? 'rc-history-page' : undefined;
-  const historyPanel = <ReagentHistory hidden={!history} records={records} onSelect={openRecord} />;
+  const historyPanel = <ReagentHistory hidden={!history} records={records} onSelect={openRecord} canLink={canLink} />;
   if (!selection) return <div className={pageClass}>
     {header}
     {historyPanel}
@@ -162,8 +183,18 @@ export function ReagentPage() {
   const lotIssue = reagentLotIssue(current.lot_old, current.lot_new);
   const coverageBlocked = !!lotIssue || !!draft || savingIds.has(comparisonId) || !!listState.error;
   const unsavedRows = !sameRows(rowsDraft, current.rows);
-  const canRecordChange = canEdit && canRecord && latestForLot && latestForLot.id === current.id
-    && current.review?.state === 'closed' && result?.passScreen && current.scope.length > 0;
+  const closed = current.review?.state === 'closed';
+  const canRecordChange = closed && canEdit && canRecord && latestForLot && latestForLot.id === current.id
+    && result?.passScreen && current.scope.length > 0;
+  const changeReason = listState.error ? 'Cần tải lại hồ sơ.'
+    : !canEdit || !canRecord ? 'Tài khoản chưa có đủ quyền ghi đổi lô.'
+    : latestForLot && latestForLot.id !== current.id ? 'Đã có hồ sơ mới hơn cho lô này.'
+    : !result?.passScreen ? 'Hồ sơ không đạt sàng lọc.'
+    : !current.inventory_lot_id && !current.scope.length ? 'Hồ sơ chưa liên kết kho và chưa chọn xét nghiệm áp dụng.'
+    : !current.inventory_lot_id ? 'Hồ sơ chưa liên kết kho.'
+    : 'Hồ sơ chưa chọn xét nghiệm áp dụng.';
+  const canUpdate = !draft && !savingIds.has(comparisonId) && !listState.error;
+  const scopeText = reagentScopeText(current.scope);
   const closeIssue = !writable ? '' : listState.error ? 'Tải lại hồ sơ trước khi chốt.'
     : draft?.error ? 'Kiểm tra lại dữ liệu chưa lưu.'
     : draft || savingIds.has(comparisonId) ? 'Đang lưu dữ liệu…'
@@ -174,7 +205,9 @@ export function ReagentPage() {
     const outcome = result?.passScreen ? 'Đạt sàng lọc' : 'Không đạt sàng lọc';
     const message = `${current.reagent} · Lô ${current.lot_old} → ${current.lot_new}\n`
       + (current.scope.length ? `Áp dụng: ${reagentScopeText(current.scope)}\n` : '')
-      + `${outcome} · ${result.N} cặp · Bias ${fmt(result.bias, 3)}%\n\nSau khi chốt, hồ sơ chỉ có thể xem lại.`;
+      + `${outcome} · ${result.N} cặp · Bias ${fmt(result.bias, 3)}%\n`
+      + (canLink && !current.inventory_lot_id ? '\nChưa liên kết kho. Sau khi chốt, bạn sẽ không thể gắn lô kho vào hồ sơ này.\n' : '')
+      + `\nSau khi chốt, hồ sơ chỉ có thể xem lại.`;
     if (!await confirmDialog(message, { title: 'Chốt hồ sơ so sánh?', confirmLabel: 'Xác nhận chốt', danger: false })) return;
     // Chốt đúng bản đã xem trong hộp xác nhận, kể cả khi máy khác vừa lưu.
     const saved = await enqueue(comparisonId, current.edit_version, version => store.finish(comparisonId, version), true);
@@ -186,13 +219,13 @@ export function ReagentPage() {
     showToast('Đã chốt hồ sơ so sánh · ' + outcome);
   }
 
-  const meta = async (data: ReagentDetails | { coverageConfirmed: boolean }, base = current.edit_version) => {
+  const meta = async (data: ReagentDetails | { coverageConfirmed: boolean } | { testIds: string[] }, base = current.edit_version) => {
     // Xác nhận phải gắn với bản đã xem. Không nối nó sau một lượt ghi đang
     // chờ, vì lượt ghi ấy có thể trả về phiên bản mới mà người dùng chưa thấy.
     if (!writable) return;
     if ('coverageConfirmed' in data && (coverageBlocked || pendingSave(comparisonId))) return;
     const saved = await enqueue(comparisonId, base, version => store.saveMetadata(comparisonId, { ...data }, version),
-      'coverageConfirmed' in data);
+      !('reagent' in data));
     if (!saved.ok) {
       if (saved.error.code === 'stale') await loadList();
       await errorDialog(saved.error.message, { title: 'Chưa lưu được thông tin' });
@@ -273,10 +306,12 @@ export function ReagentPage() {
   const shown = ready ? result : null;
   const valid = validPairCount(rowsDraft, shown);
   const missingPairs = RC_MIN_PAIRS - valid;
-  const status = draft?.error ? 'Chưa lưu' : !ready || missingPairs > 0 ? 'Đang nhập'
-    : valid < RC_SCREENING_PAIRS ? `Còn ${RC_SCREENING_PAIRS - valid} cặp`
-    : shown?.bias == null ? 'Chưa có Bias' : !shown.passBias ? 'Bias ngoài ngưỡng'
-    : shown.passScreen ? 'Đạt sàng lọc' : 'Chờ xác nhận';
+  const showCoverage = valid >= RC_SCREENING_PAIRS;
+  // Thanh tiến độ và ô xác nhận đã thể hiện các bước còn thiếu khi đang nhập.
+  const status = draft?.error ? 'Chưa lưu' : showCoverage && shown && (shown.passScreen || !shown.passBias || shown.bias == null)
+    ? screeningLabel(current) : '';
+  const showCloseIssue = showCoverage && canUpdate && !lotIssue && closeIssue &&
+    (current.coverage_confirmed || (current.inventory_lot_id && !current.scope.length));
   const tone = shown?.passScreen ? 'ok' : shown?.enoughN && shown.bias != null && !shown.passBias ? 'rej' : 'warn';
   return (
     <div className={pageClass}>
@@ -299,7 +334,6 @@ export function ReagentPage() {
               <div className="rc-name-line">
                 <strong className="rc-name">{current.reagent}</strong>
                 <span>{current.unit}</span>
-                <span className={'tag ' + state.tone}>{state.label}</span>
               </div>
               <div className="rc-lots">
                 <div>Lô cũ<strong>{current.lot_old || '—'}</strong></div>
@@ -311,11 +345,28 @@ export function ReagentPage() {
                 <span><ReagentToolIcon type="user" />{current.operator || 'Chưa có người thực hiện'}</span>
                 <span><ReagentToolIcon type="sample" />{current.sample_type}</span>
               </div>
-              <div>Áp dụng: {reagentScopeText(current.scope) || 'Chưa chọn xét nghiệm'}</div>
+              <div className="rc-links">
+                {canLink && <div>
+                  <span>{current.inventory_lot_id ? 'Đã liên kết lô kho' : 'Chưa có liên kết với kho'}</span>
+                  {(current.inventory_lot_id || writable && current.lot_new) && <button className="btn ghost sm"
+                    disabled={!current.inventory_lot_id && !canUpdate} onClick={() => setReview(current)}>
+                    {current.inventory_lot_id ? 'Xem lô' : 'Đối chiếu lô'}
+                  </button>}
+                </div>}
+                <div>
+                  {current.scope.length > 1 ? <details><summary>{current.scope.length} xét nghiệm · {new Set(current.scope.map(item => item.instrument_id)).size} máy</summary>
+                    {scopeText}</details> : <span>{scopeText || 'Chưa chọn xét nghiệm'}</span>}
+                  {writable && <button className="btn ghost sm" disabled={!canUpdate} onClick={() => setScopeSource(current)}>
+                    {current.scope.length ? 'Thay đổi' : 'Chọn'}</button>}
+                </div>
+              </div>
             </div>
           </div>
           <div className="panel rc-assessment">
-            <div className="panel-head"><h2>Đánh giá</h2><span className={'tag ' + tone} role="status">{status}</span></div>
+            <div className="panel-head"><h2>Đánh giá</h2><div className="rc-statuses" role="status">
+              {status && current.review?.state !== 'cancelled' && <span className={'tag ' + tone}>{status}</span>}
+              <span className={'tag rc-record-state ' + state.tone}>{state.label}</span>
+            </div></div>
             <div className="rc-score">
               <div className="rc-progress">
                 <span>Cặp hợp lệ</span><span><b>{valid}</b> / {RC_SCREENING_PAIRS}</span>
@@ -331,15 +382,18 @@ export function ReagentPage() {
                 <div>Bias mục tiêu<b>&lt; {current.bias_target ?? 6}%</b></div>
                 <div>Mức ý nghĩa (α)<b>{current.alpha ?? 0.05}</b></div>
               </div>
-              <div className="rc-coverage-cell">
+              {showCoverage && <div className="rc-coverage-cell">
                 <label className="rc-coverage-check" title={lotIssue || (coverageBlocked ? 'Cần lưu và đối chiếu dữ liệu trước khi xác nhận độ bao phủ.' : undefined)}>
                   <input type="checkbox" disabled={!writable || coverageBlocked} checked={!unsavedRows && !!current.coverage_confirmed} onChange={e => void meta({ coverageConfirmed: e.target.checked })} />
                   <span>Mẫu đã bao phủ khoảng đo và/hoặc điểm quyết định lâm sàng theo SOP</span>
                 </label>
-                {lotIssue && (result || (current.lot_old && current.lot_new)) && <span className="field-error">{lotIssue}</span>}
-              </div>
+                {lotIssue && <span className="field-error">{lotIssue}</span>}
+              </div>}
+              {closed && <div className="rc-change-hint"><InfoIcon /><span>{canRecordChange && !listState.error
+                ? <><b>Có thể ghi đổi lô.</b> Đối chiếu phê duyệt theo SOP trước khi ghi.</>
+                : <><b>Chưa thể ghi đổi lô.</b> {changeReason}</>}</span></div>}
               {writable && <>
-                {closeIssue && !(lotIssue && (result || (current.lot_old && current.lot_new))) && <span className="rc-close-hint">{closeIssue}</span>}
+                {showCloseIssue && <span className="rc-close-hint">{closeIssue}</span>}
                 <AsyncButton className="btn teal rc-main-action" disabled={!!closeIssue} title={closeIssue || undefined}
                   busyLabel="Đang chốt…" onClick={closeCurrent}>
                   <RowActionIcon kind="lock" />Chốt hồ sơ
@@ -375,6 +429,16 @@ export function ReagentPage() {
         </>}
       </div>
       {editorModal}
+      {review && canLink && (review.inventory_lot_id || writable) && <StockReview current={review}
+        close={() => setReview(null)} open={openComparison} create={(initialLot, reviewedKey) => {
+          setReview(null);
+          setEditor({ mode: 'new', initialLot, reviewedKey });
+        }} />}
+      {scopeSource && writable && scopeSource.id === current.id && <QuickScope source={scopeSource}
+        close={() => setScopeSource(null)} save={async testIds => {
+          const saved = await meta({ testIds }, scopeSource.edit_version);
+          if (saved?.ok) setScopeSource(null);
+        }} />}
     </div>
   );
 }

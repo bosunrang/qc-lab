@@ -279,6 +279,8 @@ test('Từ lô kho lập so sánh, chốt và ghi đổi lô đúng hồ sơ tr�
     await fresh.press(i === 20 ? 'Tab' : 'Enter');
   }
   await page.locator('.rc-coverage-check input:enabled').waitFor();
+  assert.equal(await page.locator('.rc-change-hint, .rc-close-hint').count(), 0);
+  assert.equal(await page.locator('.rc-statuses').innerText(), 'Đang nhập');
   assert.ok(await close.isDisabled(), 'Cần xác nhận độ bao phủ trước khi chốt.');
   await page.locator('.rc-coverage-check input').check();
   await close.click();
@@ -289,8 +291,9 @@ test('Từ lô kho lập so sánh, chốt và ghi đổi lô đúng hồ sơ tr�
   await close.click();
   await page.getByRole('button', {name:'Xác nhận chốt'}).click();
   await change.waitFor();
+  assert.match(await page.locator('.rc-change-hint').innerText(), /Có thể ghi đổi lô/);
   assert.equal(await close.count(), 0);
-  assert.equal(await page.locator('.rc-info-panel .tag').innerText(), 'Đã chốt');
+  assert.equal(await page.locator('.rc-record-state').innerText(), 'Đã chốt');
   assert.equal(await page.locator('.rc-pair-row input:enabled').count(), 0);
   assert.ok(await change.evaluate(button => button.classList.contains('teal')));
   await change.click();
@@ -333,6 +336,49 @@ async function seedComparison(page, lotId, difference) {
     return must(await api.saveReagentMetadata({id:row.id,expectedVersion:row.edit_version,data:{coverageConfirmed:true}}));
   }, { inventoryLotId: lotId, difference });
 }
+
+test('Đối chiếu hồ sơ trước khi tạo, liên kết có xác nhận và chọn lại xét nghiệm', { timeout: 90_000 }, async t => {
+  const { app, page, errors } = await launchApp();
+  t.after(() => app.close());
+  await bootstrapAndLogin(page);
+  const lotId = await seedLot(page, 'Glucose thử', 'Hoá chất', 'glu-02');
+  const original = await seedComparison(page, '', 0.1);
+  const list = () => page.evaluate(() => window.qcApi.listReagentComparisons());
+  const before = await list();
+  const button = name => page.getByRole('button', {name, exact:true});
+  await openPage(page, 'So sánh hoá chất');
+  await page.locator('.rc-add-btn').click();
+  await page.locator('#rc-inventory:enabled').fill('glu-02');
+  await page.locator('#rc-inventory').press('Enter');
+  await button('Xem hồ sơ').click();
+  await button('Quay lại').click();
+  await button('Tiếp tục nhập').click();
+  await page.locator('.rc-editor').waitFor({state:'detached'});
+  assert.deepEqual(await list(), before);
+  await button('Đối chiếu lô').click();
+  await button('Liên kết lô').click();
+  assert.ok(await button('Xác nhận liên kết').isDisabled());
+  await page.locator('.rc-review-check input').check();
+  await button('Xác nhận liên kết').click();
+  await button('Xem lô').waitFor();
+  const after = await list();
+  const saved = after.find(item => item.id === original.id);
+  assert.equal(after.length, before.length);
+  assert.equal(saved.inventory_lot_id, lotId);
+  assert.equal(saved.lot_new, 'glu-02');
+  assert.deepEqual(saved.rows, original.rows);
+  assert.deepEqual(saved.scope, original.scope);
+  assert.ok(!saved.coverage_confirmed);
+  await page.locator('.rc-coverage-check input:enabled').check();
+  await page.locator('.rc-links').getByRole('button',{name:'Thay đổi'}).click();
+  await page.getByLabel('Glucose so sánh · Máy so sánh').uncheck();
+  await button('Áp dụng').click();
+  await button('Lưu thay đổi').click();
+  await page.locator('.rc-links').getByText('Chưa chọn xét nghiệm').waitFor();
+  assert.ok(!await page.locator('.rc-coverage-check input').isChecked());
+  assert.ok(await button('Chốt hồ sơ').isDisabled());
+  assert.deepEqual(errors, []);
+});
 
 test('So sánh trước khi xuất lần đầu hiện kết quả đã chốt và không hỏi lại', { timeout: 90_000 }, async t => {
   const { app, page, errors } = await launchApp();
@@ -384,7 +430,7 @@ test('Không chốt nhầm phiên bản và không cho ghi đổi lô từ kết
   await page.locator('.rc-info-panel').getByText('KTV B').waitFor();
   await close.click();
   await confirm.click();
-  await page.locator('.rc-info-panel').getByText('Đã chốt').waitFor();
+  await page.locator('.rc-record-state').filter({hasText:'Đã chốt'}).waitFor();
   assert.equal(await page.getByRole('button', {name:'Ghi đổi lô'}).count(), 0);
   await openPage(page, 'Kho vật tư & hoá chất');
   await page.getByRole('button', {name:'Nhập xuất', exact:true}).click();
