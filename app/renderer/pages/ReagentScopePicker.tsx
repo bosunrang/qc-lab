@@ -1,0 +1,113 @@
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ReagentScope } from '../../shared/qc-api';
+import { EmptyState } from '../components/EmptyState';
+import { Modal } from '../components/Modal';
+import { normalizeSearchText } from '../lib/search-options';
+
+interface ScopeProps {
+  options: readonly ReagentScope[];
+  selected: ReadonlySet<string>;
+}
+
+function ScopeCount({ count, total }: { count: number; total: number }) {
+  return <span className="rc-scope-count" role="status">Đã chọn <b>{count}</b>/{total}</span>;
+}
+
+export function ReagentScopeField({ options, selected, disabled, open }: ScopeProps & {
+  disabled: boolean; open: () => void;
+}) {
+  const chosen = options.filter(item => selected.has(item.id));
+  const machines = new Set(chosen.map(item => item.instrument_id));
+  const label = machines.size > 1 ? chosen.length + ' xét nghiệm'
+    : chosen.slice(0, 2).map(item => item.name).join(', ') + (chosen.length > 2 ? ' +' + (chosen.length - 2) : '');
+  const detail = machines.size > 1 ? machines.size + ' máy' : chosen[0]?.instrument_name;
+  return <div className="field rc-scope-field" data-field="testIds">
+    <div className="rc-scope-line">
+      <label htmlFor="rc-tests">Xét nghiệm áp dụng</label>
+      <ScopeCount count={chosen.length} total={options.length} />
+    </div>
+    <button type="button" id="rc-tests" className="rc-scope-trigger" aria-haspopup="dialog"
+      aria-describedby="rc-scope-summary" disabled={disabled} onClick={open}>
+      <span id="rc-scope-summary">{chosen.length
+        ? <><b>{label}</b> · {detail}</> : 'Chọn xét nghiệm áp dụng…'}</span>
+      <span className="rc-scope-change">{chosen.length ? 'Thay đổi' : ''}</span>
+    </button>
+  </div>;
+}
+
+export function ReagentScopePicker({ options, selected, close, apply }: ScopeProps & {
+  close: () => void; apply: (next: ReadonlySet<string>) => void;
+}) {
+  // Chỉ đưa bản nháp về biểu mẫu khi người dùng bấm Áp dụng.
+  const [draft, setDraft] = useState(selected);
+  const [query, setQuery] = useState('');
+  const [machine, setMachine] = useState('');
+  const [onlySelected, setOnlySelected] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  // Mỗi lần đổi bộ lọc, bắt đầu từ kết quả đầu tiên. Tích từng dòng giữ vị trí cuộn.
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = 0;
+  }, [query, machine, onlySelected]);
+  const machines = useMemo(() => Array.from(new Map(options.map(item => [item.instrument_id, item.instrument_name])))
+    .sort((a, b) => a[1].localeCompare(b[1], 'vi')), [options]);
+  const matches = useMemo(() => {
+    const words = normalizeSearchText(query).split(' ').filter(Boolean);
+    return options.filter(item => {
+      if (machine && item.instrument_id !== machine) return false;
+      if (!words.length) return true;
+      const text = normalizeSearchText(item.name + ' ' + item.instrument_name);
+      return words.every(word => text.includes(word));
+    });
+  }, [options, query, machine]);
+  const visible = onlySelected ? matches.filter(item => draft.has(item.id)) : matches;
+  const checked = visible.filter(item => draft.has(item.id)).length;
+  const count = options.filter(item => draft.has(item.id)).length;
+  function toggle(items: readonly ReagentScope[], checked: boolean) {
+    const next = new Set(draft);
+    for (const item of items) {
+      if (checked) next.add(item.id);
+      else next.delete(item.id);
+    }
+    setDraft(next);
+  }
+  return <Modal title="Chọn xét nghiệm áp dụng" guardUnsaved={false} onClose={close} className="rc-scope-picker"
+    footer={<>
+      <ScopeCount count={count} total={options.length} />
+      <button type="button" className="btn ghost" onClick={close}>Huỷ</button>
+      <button type="button" className="btn teal" onClick={() => apply(draft)}>Áp dụng</button>
+    </>}>
+    <div className="rc-scope-filters">
+      <input type="search" aria-label="Tìm xét nghiệm" placeholder="Tìm xét nghiệm…" value={query}
+        onChange={e => setQuery(e.target.value)} onKeyDown={e => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Enter') e.preventDefault();
+          if (e.key === 'Escape' && query) { e.preventDefault(); setQuery(''); }
+        }} />
+      <select aria-label="Máy xét nghiệm" value={machine} onChange={e => setMachine(e.target.value)}>
+        <option value="">Tất cả máy</option>
+        {machines.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select>
+    </div>
+    <div className="rc-scope-line">
+      <label><input type="checkbox" checked={onlySelected}
+        onChange={e => setOnlySelected(e.target.checked)} />Chỉ hiện đã chọn</label>
+      <span className="hint" role="status">{visible.length} kết quả</span>
+    </div>
+    <div className="rc-scope-list" role="group" aria-label="Xét nghiệm áp dụng" ref={list}>
+      <div className="rc-scope-row rc-scope-head">
+        <input type="checkbox" aria-label="Chọn tất cả kết quả đang lọc" disabled={!visible.length}
+          checked={!!visible.length && checked === visible.length}
+          ref={el => { if (el) el.indeterminate = checked > 0 && checked < visible.length; }}
+          onChange={e => toggle(visible, e.target.checked)} />
+        <span>Xét nghiệm</span><span>Máy xét nghiệm</span>
+      </div>
+      {!visible.length && <EmptyState size="compact">{!options.length ? 'Chưa có xét nghiệm.'
+        : onlySelected && !count ? 'Chưa chọn xét nghiệm nào.' : 'Không tìm thấy xét nghiệm phù hợp.'}</EmptyState>}
+      {visible.map(item => <label className="rc-scope-row" key={item.id}>
+        <input type="checkbox" aria-label={item.name + ' · ' + item.instrument_name} checked={draft.has(item.id)}
+          onChange={e => toggle([item], e.target.checked)} />
+        <span>{item.name}</span><span>{item.instrument_name}</span>
+      </label>)}
+    </div>
+  </Modal>;
+}

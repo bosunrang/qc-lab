@@ -452,6 +452,7 @@
      tự giãn hàng. Mỗi bảng được chọn cách căn dọc phù hợp với nội dung. */
   --table-header-h:40px;
   --table-index-width:60px; /* Cột số thứ tự của các bảng danh sách. */
+  --stock-name-width:clamp(158px,32cqi - 100px,480px); /* Cột mặt hàng và vị trí ghim số lô khi cuộn. */
   --table-row-h:58px;
   --table-radius:var(--radius-md);
   --table-cell-px:var(--space-3);
@@ -561,6 +562,7 @@
    cỡ chữ và vùng bấm vẫn giữ nguyên khi cột thu hẹp. */
 @container qc-wide-table (max-width:1260px){
   table{--table-cell-px:var(--space-1-5);}
+  table.stock-lots{--table-index-width:44px;}
 }
 @container qc-table (max-width:1060px){
   table{--table-cell-px:var(--space-1-5);}

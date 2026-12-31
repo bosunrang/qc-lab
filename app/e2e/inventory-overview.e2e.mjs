@@ -3,6 +3,66 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bootstrapAndLogin, launchApp, openPage } from './helpers.mjs';
 
+test('Tồn kho · giữ trọn số nhập, xuất và cuối kỳ khi thay đổi độ rộng bảng', { timeout:60000 }, async () => {
+  const { app,page,errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    await page.evaluate(async () => {
+      const api = window.qcApi;
+      const { data } = await api.getInventory();
+      let revision = data.revision;
+      async function save(draft) {
+        const request = { requestId:'stock-width-' + revision,revision:revision++,draft };
+        const result = draft.kind === 'item' ? await api.saveInventoryAdmin(request) : await api.saveInventory(request);
+        if (!result.ok) throw new Error(result.error.message);
+        return result.data;
+      }
+      const itemId = await save({kind:'item',id:'',name:'Đầu côn 200 µL',category:'Vật tư tiêu hao',
+        unit:'Cái',sourceCode:'DC200',active:true,trackLot:true,trackExpiry:true,decimals:0});
+      const expiry = new Date(Date.parse(data.today) + 26 * 86400000).toISOString().slice(0,10);
+      for (const kind of ['in','out']) {
+        await save({kind,day:data.today,number:'',recipient:'',note:'',
+          lines:[{itemId,lot:'001126',expiry,quantity:kind === 'in' ? '1000' : '220'}]});
+      }
+    });
+    await page.setViewportSize({width:1280,height:720});
+    await openPage(page,'Kho vật tư & hoá chất');
+    await page.getByRole('button',{name:'Tồn kho',exact:true}).click();
+    const table = page.locator('.stock-lots');
+    await table.getByRole('button',{name:/Thẻ kho/}).waitFor();
+    assert.deepEqual(await table.locator('thead th').allTextContents(),
+      ['STT','Mặt hàng','ĐVT','Số lô','Hạn dùng','Đầu kỳ','Nhập','Xuất','Cuối kỳ','Trạng thái','Thẻ kho']);
+    assert.equal(await table.locator('tbody td').count(),11);
+    assert.deepEqual((await table.locator('tbody td').allTextContents()).slice(2,4),['Cái','001126']);
+    assert.deepEqual((await table.locator('tbody td').allTextContents()).slice(5,9),['0','1.000','220','780']);
+    for (const width of [1280,1024]) {
+      await page.setViewportSize({width,height:720});
+      const layout = await table.evaluate(t => {
+        const clipped = [];
+        const offCenter = [];
+        for (const row of t.rows) {
+          for (const cell of Array.from(row.cells).slice(5,9)) {
+            const range = document.createRange();
+            range.selectNodeContents(cell);
+            const rect = range.getBoundingClientRect();
+            const box = cell.getBoundingClientRect();
+            if (Math.abs(rect.left + rect.width / 2 - box.left - box.width / 2) > 1) offCenter.push(cell.innerText);
+            if (rect.height > parseFloat(getComputedStyle(cell).lineHeight) + 1 ||
+                rect.left < box.left - 1 || rect.right > box.right + 1) clipped.push(cell.innerText);
+          }
+        }
+        return {clipped,offCenter,overflow:t.parentElement.scrollWidth - t.parentElement.clientWidth};
+      });
+      assert.deepEqual(layout.clipped,[], 'Số liệu hoặc tiêu đề bị ngắt ở ' + width + ' px');
+      assert.deepEqual(layout.offCenter,[], 'Số liệu hoặc tiêu đề chưa căn giữa ở ' + width + ' px');
+      if (width === 1280) assert.equal(layout.overflow,0);
+    }
+    assert.deepEqual(errors,[]);
+  } finally {
+    await app.close();
+  }
+});
+
 test('tổng quan kho · đếm đúng mặt hàng, hạn dùng theo lô và mở đúng danh sách', { timeout:60000 }, async () => {
   const { app,page,errors } = await launchApp();
   try {
@@ -85,7 +145,7 @@ test('tổng quan kho · đếm đúng mặt hàng, hạn dùng theo lô và m�
       ['Lô đã hết hạn',['A1']],
     ]) {
       await cards.getByRole('button',{name:new RegExp(label)}).click();
-      const cells = page.locator(label.startsWith('Lô') ? '.stock-lots tbody td:nth-child(3)' : '.stock-catalog tbody td:nth-child(2)');
+      const cells = page.locator(label.startsWith('Lô') ? '.stock-lots tbody td:nth-child(4)' : '.stock-catalog tbody td:nth-child(2)');
       await cells.first().waitFor();
       assert.deepEqual((await cells.allTextContents()).sort(),expected.sort());
       await back();

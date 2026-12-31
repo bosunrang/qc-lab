@@ -815,6 +815,8 @@ export interface ReagentComparisonResult {
   passP: boolean; passBias: boolean; passR2: boolean; passSlope: boolean; coverage: boolean; enoughN: boolean;
   passScreen: boolean; level: 'ok' | 'mid' | 'no';
 }
+/** Một cặp máy và xét nghiệm mà hồ sơ so sánh có giá trị. Tên chụp lúc xác nhận. */
+export interface ReagentScope { id: string; name: string; instrument_id: string; instrument_name: string }
 export interface ReagentDetails {
   inventoryLotId?: string;
   reagent: string; lotOld: string; lotNew: string; unit: string; operator: string;

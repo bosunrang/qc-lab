@@ -65,22 +65,41 @@
 .stock-catalog th:nth-child(6){width:18%;}
 .stock-catalog th:nth-child(7){width:clamp(128px,11%,180px);}
 .stock-catalog th:last-child{width:var(--table-index-width);}
-.config-shell-main .rcfg-list>table.stock-lots{table-layout:fixed;min-width:880px;}
-.stock-lots th:nth-child(2){width:22%;}
-.stock-lots th:nth-child(4){width:11%;}
-.stock-lots th:nth-last-child(2){width:13%;}
-.stock-lots th:nth-child(5){width:6%;}
-.stock-lots th:last-child{width:8%;white-space:nowrap;}
-.config-shell-main .rcfg-list>table.stock-with-comparisons{min-width:1060px;}
-.stock-lots.stock-with-comparisons th:nth-child(2){width:17%;}
-.stock-lots.stock-with-comparisons th:nth-last-child(3){width:128px;}
-.stock-lots.stock-with-comparisons th:nth-last-child(2){width:184px;}
-.stock-lots.stock-with-comparisons th:last-child{width:86px;}
+/* Để trình duyệt dành đủ chỗ cho số liệu, kể cả khi có cả Huỷ và Điều chỉnh. */
+.rcfg-list:has(>table.stock-lots){container:qc-wide-table / inline-size;}
+.config-shell-main .rcfg-list>table.stock-lots{min-width:100%;width:100%;overflow:visible;}
+.stock-page .config-shell-main .rcfg-list>table.stock-lots :is(th,td){
+  white-space:nowrap;overflow-wrap:normal;overflow:visible;text-overflow:clip;
+}
+.stock-page .config-shell-main .rcfg-list>table.stock-lots :is(th,td):nth-child(2){
+  width:var(--stock-name-width);min-width:var(--stock-name-width);white-space:normal;overflow-wrap:anywhere;
+}
+.stock-page .config-shell-main .rcfg-list>table.stock-lots :is(th,td):nth-child(4){
+  min-width:92px;max-width:max(100px,24cqi);white-space:normal;overflow-wrap:break-word;
+}
+.config-shell-main .rcfg-list>table.stock-lots :is(th,td):nth-child(n+6):nth-last-child(n+3){
+  text-align:center;font-variant-numeric:tabular-nums;
+}
+/* Giữ căn phải cho Huỷ và Điều chỉnh khi có phát sinh trong kỳ. */
+.config-shell-main .rcfg-list>table.stock-lots :is(th,td):nth-child(n+9):nth-last-child(n+4){
+  text-align:right;
+}
+.config-shell-main .rcfg-list>table.stock-lots :is(th,td):nth-last-child(3){
+  font-weight:var(--weight-bold);
+}
+/* Cố định mặt hàng và số lô khi cuộn ngang, chừa chỗ đọc các cột còn lại. */
+@container qc-wide-table (min-width:620px){
+  .stock-lots :is(th,td):nth-child(2){position:sticky;left:0;}
+  .stock-lots :is(th,td):nth-child(4){position:sticky;left:var(--stock-name-width);}
+  .stock-lots tbody td:is(:nth-child(2),:nth-child(4)){background:inherit;z-index:var(--z-sticky);}
+  .config-shell-main .rcfg-list>table.stock-lots thead th{z-index:var(--z-sticky-head);}
+  .config-shell-main .rcfg-list>table.stock-lots thead th:is(:nth-child(2),:nth-child(4)){z-index:var(--z-float);}
+}
 .stock-comparison{gap:var(--space-1);cursor:pointer;}
 .stock-comparison svg{width:var(--icon-sm);height:var(--icon-sm);}
 .stock-comparison:is(:hover,:focus-visible){border-color:currentColor;}
 .stock-not-required{max-width:100%;white-space:normal;}
-.stock-journal :is(.stock-comparison,.stock-not-required){display:flex;width:fit-content;max-width:100%;white-space:normal;margin-top:var(--space-1);}
+.stock-journal :is(.stock-comparison,.stock-not-required){display:flex;width:fit-content;max-width:100%;white-space:normal;margin-top:var(--space-1);margin-inline:auto;text-align:center;}
 .config-shell-main .rcfg-list>table.stock-ledger :is(th,td):nth-child(2){width:110px;white-space:nowrap;}
 .stock-ledger th:nth-last-child(2){width:18%;}
 .stock-table .hint{margin:0;}
@@ -153,7 +172,8 @@
 .stock-journal th:nth-child(11){width:clamp(100px,15cqi - 65px,260px);}
 .stock-new-lot{color:var(--text-accent);font-weight:var(--weight-semibold);white-space:nowrap;}
 .stock-journal th:last-child{width:var(--table-index-width);}
-.config-shell-main .rcfg-list>table.stock-journal :is(th,td):is(:nth-child(3),:nth-last-child(2)){text-align:left;}
+.config-shell-main .rcfg-list>table.stock-journal :is(th,td):nth-child(3){text-align:left;}
+.config-shell-main .rcfg-list>table.stock-journal :is(th,td):nth-last-child(2){text-align:center;}
 .stock-journal tbody tr{cursor:pointer;}
 /* Giữ nút chi tiết trong tầm nhìn khi cuộn ngang trên máy có thanh bên. */
 .config-shell-main .rcfg-list>table.stock-journal thead th:last-child{right:0;z-index:var(--z-sticky-head);}
@@ -259,12 +279,6 @@
   .stock-move .stock-after{flex-basis:100%;}
 }
 
-@media(max-width:1500px){
-  .stock-lots th:nth-child(2){width:19%;}
-  .stock-lots th:nth-child(3){width:10%;}
-  .stock-lots th:nth-child(5){width:5%;}
-  .stock-lots th:nth-last-child(2){width:14%;}
-}
 @media(max-width:1050px){
   .stock-page .stock-summary{gap:var(--space-2);}
   .stock-summary>button>.stat-card{padding-inline:var(--space-3);}

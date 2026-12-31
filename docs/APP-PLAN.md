@@ -677,12 +677,11 @@ Liên kết lô kho, so sánh và đổi lô (lược đồ 30–31)
   So sánh hoá chất. Hồ sơ đang nhập hoặc không đạt không được thay bằng
   một kết quả đạt cũ. Khi ghi đổi lô từ kho, máy chính đối chiếu quyền,
   mã hồ sơ, cả hai số lô, ngày thực hiện, trạng thái chốt và kết quả sàng lọc.
-- Bảng Tồn kho tách cột So sánh lô khỏi trạng thái hạn dùng. Nhãn có mũi tên
-  mở hồ sơ hoặc tạo hồ sơ mới. Khi có quyền xem So sánh hoá chất, cột luôn
-  hiện kể cả khi lọc hết các lô. Phiếu xuất sử dụng hiển thị ô so sánh khi
-  chọn lô có số, không xét tên hoặc nhóm hàng. Sau khi lưu, dùng dấu
-  `is_first_out` để hiện nhãn trên dòng Lô mới và trong bảng tồn. Lô đã
-  liên kết hồ sơ hoặc sự kiện miễn vẫn hiện nhãn dù chưa xuất. Chỉ mã lô
+- Bảng Tồn kho kết thúc bằng Trạng thái hạn dùng và Thẻ kho. Người có quyền
+  lập hồ sơ so sánh có thể mở Thẻ kho của lô để lập hồ sơ. Phiếu xuất sử dụng
+  hiển thị ô so sánh khi chọn lô có số, không xét tên hoặc nhóm hàng.
+  Sau khi lưu, dùng dấu `is_first_out` để hiện nhãn trên dòng Lô mới trong
+  nhật ký Nhập xuất. Nhãn có mũi tên mở hồ sơ hoặc tạo hồ sơ mới. Chỉ mã lô
   xác định liên kết, không tự tạo hồ sơ khi xuất.
 - Khi chưa có phiếu xuất sử dụng còn hiệu lực và chưa có hồ sơ so sánh,
   phiếu xuất cho chọn **So sánh** (mặc định) hoặc **Không yêu cầu so sánh**.

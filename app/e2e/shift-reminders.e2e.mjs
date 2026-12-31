@@ -83,7 +83,7 @@ test('Nhắc việc theo số dư, ngày bảo trì, biên bản và lần xuấ
     await drawer.getByText(text,{exact:true}).waitFor();
   }
   await drawer.locator('.shift-item').filter({hasText:'Đã xuất, chưa so sánh'}).getByRole('link').click();
-  await page.locator('.stock-lots').getByRole('button',{name:'Chưa so sánh'}).waitFor();
+  await page.locator('.stock-lots').getByRole('button',{name:/Thẻ kho .*112233/}).waitFor();
   await openPage(page, 'Tổng quan');
   await page.locator('.dash-bell').click();
   await drawer.getByText('Xem biên bản').click();

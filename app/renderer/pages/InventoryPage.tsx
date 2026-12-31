@@ -135,9 +135,8 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
   const request = useMemo(() => browse ? {from,to,kind,page} : undefined,[browse,from,to,kind,page]);
   const { snapshot, pending, error, reload } = useInventoryData(today,request);
   const data = useMemo(() => snapshot && today !== snapshot.today ? { ...snapshot, today } : snapshot, [snapshot, today]);
-  // Dùng cùng dấu Lô mới với nhật ký. Bảng tồn đọc đủ lịch sử, kể cả các lần xuất trước kỳ lọc.
   const issuedLots = useMemo(() => firstIssueDays(data), [data]);
-  const comparisons = useReagentLots(tab === 'stock' || card || movement?.kind === 'out' ||
+  const comparisons = useReagentLots(card || movement?.kind === 'out' ||
     (tab === 'journal' && issuedLots.size > 0) ? 'stock' : null);
   const ledger = useMemo(() => data && (data.journal ? journalEntries(data) : stockLedger(data,from,to)),[data,from,to]);
   const duplicateNames = useMemo(() => data && tab === 'catalog'
@@ -221,7 +220,6 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
     reload();
   }
   const add = <button className="btn teal" onClick={() => edit(itemDraft())}>+ Thêm mặt hàng</button>;
-  const showComparisons = tab === 'stock' && comparisons.enabled;
   function comparisonLink(lot: Movement['lot']) {
     const links = comparisons.data;
     if (!comparisons.enabled || !lot.lot || !links) return null;
@@ -246,12 +244,12 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
   if (tab === 'stock') {
     const adjusted = filtered.some(l => l.adjustment !== 0);
     const disposed = filtered.some(l => l.disposed !== 0);
-    headers = ['Mặt hàng','Số lô','Hạn dùng','ĐVT','Đầu kỳ','Nhập','Xuất',...(disposed ? ['Huỷ'] : []),...(adjusted ? ['Điều chỉnh'] : []),'Cuối kỳ','Trạng thái',...(showComparisons ? ['So sánh lô'] : []),'Thẻ kho'];
+    headers = ['Mặt hàng','ĐVT','Số lô','Hạn dùng','Đầu kỳ','Nhập','Xuất',...(disposed ? ['Huỷ'] : []),...(adjusted ? ['Điều chỉnh'] : []),'Cuối kỳ','Trạng thái','Thẻ kho'];
     rows = tableRows(filtered, l => [
       <><b>{l.item.name}</b><div className="hint">{l.item.category}{!l.item.active && ' · Ngừng dùng'}</div></>,
-      l.lot || '—',date(l.expiry),l.item.unit,qty(l.start),qty(l.incoming),qty(l.outgoing),
+      l.item.unit,l.lot || '—',date(l.expiry),qty(l.start),qty(l.incoming),qty(l.outgoing),
       ...(disposed ? [qty(l.disposed)] : []),...(adjusted ? [qty(l.adjustment)] : []),<b>{qty(l.end)}</b>,
-      <Status lot={l} day={period.to} />, ...(showComparisons ? [comparisonLink(l) ?? '—'] : []),
+      <Status lot={l} day={period.to} />,
       <RowActionButton kind="detail" label={'Thẻ kho ' + l.item.name + ' ' + l.lot}
         onClick={() => show({itemId:l.item_id,lotId:l.id})} />,
     ]);
@@ -302,7 +300,6 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
         comparisonLink={comparisonLink} detail={detail} /> : <>
       <div className="rcfg-toolbar">
         <TableTitle>{tab === 'stock' ? 'Tồn theo lô' : 'Danh mục mặt hàng'}</TableTitle>
-        {tab === 'stock' && comparisons.error && <button className="btn ghost sm" title={comparisons.error} onClick={comparisons.retry}>Tải lại so sánh</button>}
         {tab === 'catalog' && <select aria-label="Tình trạng mặt hàng" value={itemFilter}
           onChange={e => setItemFilter(e.target.value as ItemFilter)}>
           {Object.entries(itemFilters).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
@@ -324,7 +321,7 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
       {!!duplicateNames.length && <div role="alert">Tên hoặc tên cũ trùng nhau. Kiểm tra các mã hàng trước khi giao dịch.
         {duplicateNames.map(([name,items]) => <div key={name}>{name} · {items.map(i => i.code).join(', ')}</div>)}
       </div>}
-      <StockTable key={JSON.stringify([tab,period,group,query,alert,lotFilter,itemFilter])} variant={showComparisons ? 'stock-lots stock-with-comparisons' : tab === 'stock' ? 'stock-lots' : 'stock-catalog'}
+      <StockTable key={JSON.stringify([tab,period,group,query,alert,lotFilter,itemFilter])} variant={tab === 'stock' ? 'stock-lots' : 'stock-catalog'}
         headers={headers} rows={valid ? rows : undefined} unit={tab === 'stock' ? 'lô' : 'mặt hàng'} active={tab === 'stock' && card ? filtered.findIndex(l => l.id === card.lotId) : -1}
         empty={valid ? empty : 'Kiểm tra khoảng ngày. Ngày kết thúc không được sau hôm nay.'} />
       </>}
