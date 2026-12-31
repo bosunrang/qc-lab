@@ -546,6 +546,8 @@ export interface SigmaLevelResult {
   cohortReviewBy?: string;
   cohortReviewAt?: string;
   cohortStale?: boolean;
+  /** Vẫn giữ Bias của kỳ để tra cứu, tạm ngừng đề xuất khi căn cứ ngoại kiểm không còn hợp lệ. */
+  eqaSourceIssue?: string;
   /** Không đủ căn cứ tính CV, Sigma và MU của mức này. */
   cvIssue?: string;
   teaCriterion?: string;
@@ -819,6 +821,8 @@ export interface ReagentComparisonResult {
 export interface ReagentScope { id: string; name: string; instrument_id: string; instrument_name: string }
 export interface ReagentDetails {
   inventoryLotId?: string;
+  /** Xét nghiệm áp dụng. Mỗi xét nghiệm thuộc đúng một máy. Vắng mặt thì giữ phạm vi đã lưu. */
+  testIds?: string[];
   reagent: string; lotOld: string; lotNew: string; unit: string; operator: string;
   sampleType: string; date: string; biasTarget: number; alpha: number;
 }
@@ -827,6 +831,8 @@ export interface ReagentReview {
 }
 export interface ReagentComparisonView {
   inventory_lot_id: string;
+  /** Rỗng ở hồ sơ lập trước khi có trường này: chỉ xem, không làm căn cứ đổi lô. */
+  scope: ReagentScope[];
   review: ReagentReview | null;
   edit_version: string;
   id: string; reagent: string; lot_old: string; lot_new: string; date: string; operator: string;

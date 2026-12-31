@@ -147,6 +147,39 @@ test('SB-3..SB-5: lưu vòng mới kiểm lại thời gian và NCE; lỗi khôn
   } finally { f.db.close(); }
 });
 
+for (const cause of ['NCE', 'thay báo cáo']) test('F04 · giữ Bias nhưng dừng gợi ý khi thay nguồn do ' + cause, t => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  const old = f.rounds(f.view());
+  makeOperationalQc(f.db, { testId:f.assay.id, instrumentId:f.machine.id, assignments:[{level:1,lotNo:'QC-30'},{level:2,lotNo:'QC-302'}] });
+  const entry = createEntryHandlers(f.db);
+  for (let i = 1; i <= 30; i++) {
+    for (const [level, val] of [[1, i%2 ? 4.925 : 5.075], [2, i%2 ? 15.05 : 14.95]]) {
+      must(entry.addPoint({data:{testId:f.assay.id, level, date:'2026-09-'+String(i).padStart(2,'0'), runId:'A', val}}, admin));
+    }
+  }
+  const co = f.sigma.listCohorts(f.assay.id,'2026-09',[1])[0];
+  const before = must(f.save(old,{levels:[{level:1, cv:co.cv, cvSource:'iqc-cohort', sourceLot:co.lot, cohortReviewed:true, cohortFingerprint:co.fingerprint}]}));
+  assert.ok(before.levels[0].qualityDesign);
+  const saved = f.stored();
+  if (cause === 'NCE') f.conclude();
+  else f.importRound({ rows:[{code:'GLUC', instrument:f.machine.name, sample:'M1', unit:'mmol/L', result:5, assigned:5, sigmaP:.05, zProvider:0, peer:{}}], replaceReason:'Đính chính kết quả.' });
+  for (const mode of ['stored','operational']) {
+    const after = f.sigma.listPeriods(f.assay.id,mode)[0].levels[0];
+    assert.equal(after.biasEqa,4);
+    assert.equal(after.cohortStale,false);
+    assert.equal(after.qualityDesign,null);
+    assert.ok(after.eqaSourceIssue);
+  }
+  assert.deepEqual(f.stored(), saved);
+  if (cause !== 'NCE') {
+    const fresh = must(f.save(f.rounds(f.view()), {levels:[{level:1, cv:co.cv, cvSource:'iqc-cohort', sourceLot:co.lot}]})).levels[0];
+    assert.equal(fresh.eqaSourceIssue,undefined);
+    assert.equal(fresh.biasEqa,0);
+    assert.ok(fresh.qualityDesign);
+  }
+});
+
 test('SB-5 cập nhật: u/σp > 0,3 chỉ cảnh báo, vẫn lấy và lưu đủ mẫu vào Bias chung', () => {
   const f = fixture();
   try {

@@ -269,7 +269,9 @@ export function uncertaintyBudget(input: UncertaintyBudgetInput): UncertaintyBud
     k, uRw, uBias, uCal, bias: includeBias ? bias : null, uCref: uBias != null ? uCref : null, includeBias,
     uc, U, shares, complete: !missing.length, missing,
     target, absoluteUc: target != null ? (uc * target) / 100 : null, absoluteU: target != null ? (U * target) / 100 : null,
-    tea, teaRatio: tea != null && !missing.length ? U / tea : null, withinTea: tea != null && !missing.length ? U <= tea : null,
+    tea, teaRatio: tea != null && !missing.length ? U / tea : null,
+    // Cùng dung sai tương đối như tín hiệu NCE, giữ nguyên U khi hiển thị và xuất.
+    withinTea: tea != null && !missing.length ? U - tea <= 4 * Number.EPSILON * tea : null,
   };
 }
 

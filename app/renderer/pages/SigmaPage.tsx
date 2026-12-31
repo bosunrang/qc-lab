@@ -103,7 +103,7 @@ export function SigmaPage() {
   const catalog = useCatalog(['tests', 'teaRefs', 'instruments']);
   useEffect(() => { void loadPeriods(testId); }, [testId, loadPeriods]);
   useStoreInvalidation([
-    'sigma_data', 'qc_points', 'nce_records', 'nce_runs', 'nce_cuts', 'app_meta', 'rule_config_history',
+    'sigma_data', 'qc_points', 'eqa_rounds', 'eqa_results', 'nce_records', 'nce_runs', 'nce_cuts', 'app_meta', 'rule_config_history',
     'tests', 'tea_refs', 'test_levels', 'qc_lots', 'lot_groups', 'lot_transitions', 'qc_panels', 'qc_panel_tests',
   ], testId || undefined, () => { if (testId) void loadPeriods(testId); });
 
@@ -297,7 +297,10 @@ export function SigmaPage() {
     if (periods.some((item) => item.period === period)) {
       return { ok: false as const, error: { code: 'duplicate-period', message: `Đã có kỳ Sigma ${period}. Hãy cập nhật kỳ hiện có.` } };
     }
-    return savePeriod({ testId, period, tea: configuredTea ?? undefined, teaSource, createOnly: true,
+    // Giới hạn CLIA tuyệt đối cho mỗi nồng độ một TEa%, nên không có số chung
+    // của kỳ để mức chưa khai Mean mượn.
+    const sharedTea = teaResolution?.criterionDetail?.absoluteUsable ? undefined : configuredTea ?? undefined;
+    return savePeriod({ testId, period, tea: sharedTea, teaSource, createOnly: true,
       levels: operationalLevels.map((level) => ({ level, tea: teaForLevel(level) ?? undefined, targetMean: targetMeanForLevel(level) ?? undefined })),
     });
   }
@@ -457,6 +460,7 @@ export function SigmaPage() {
                       <div className="sg-level-cell" role="cell">
                         <div className="sg-level-input-row"><SigmaPercentInput key={`cv-${displayPeriod.id}-${lv.level}`} kind="cv" period={displayPeriod} level={lv.level} value={lv.cv} disabled={!writable || lv.targetMean === 0} beginEdit={beginEdit} onCommit={commitCv} />{writable && <button className="btn ghost" title={`Chọn CV IQC theo lô cho Kỳ ${vnPeriod(displayPeriod.period)}`} onClick={() => openCohorts(displayPeriod)}><DownloadIcon />Nạp lô</button>}</div>
                         <span className="sg-level-source" title={lv.cvSource === 'iqc-cohort' ? `CV lấy từ lô ${lv.sourceLot}, ${lv.cohortN ?? 0} điểm (${vnDate(lv.sourceStart)}–${vnDate(lv.sourceEnd)})` : undefined}>{cvSource}</span>
+                        {lv.eqaSourceIssue && <span className="sg-level-source" role="alert">{lv.eqaSourceIssue} Đang hiển thị Bias đã lưu.</span>}
                         {lv.cvSource === 'iqc-cohort' && <span className="sg-level-source">{lv.cohortStale ? 'Dữ liệu nền đã đổi — cần nạp lại' : lv.cohortReviewed ? `Đã rà soát: ${lv.cohortReviewBy}` : 'Chưa xác nhận rà soát IQC'}</span>}
                       </div>
                       <div className="sg-level-cell" role="cell">

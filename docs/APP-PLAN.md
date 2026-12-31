@@ -186,8 +186,12 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   `auto-backup` cạnh dữ liệu. Quản trị viên đổi giờ, số bản và thư mục trong
   Cài đặt. Không cần ai đăng nhập; máy tắt lúc hẹn thì chạy bù sau khi mở app.
   Tiến trình phụ (`db/auto-backup-worker.ts`) chụp bằng kết nối chỉ đọc, kiểm
-  tra toàn vẹn, chép sang thư mục đích và so mã băm rồi mới dọn bản cũ. Chỉ dọn
-  tệp `qclab-tu-dong-<tên máy>-…`. Lỗi hiện trong Cài đặt, ở khay hệ thống và
+  tra toàn vẹn, chép sang thư mục đích và so mã băm rồi mới dọn bản cũ. Tệp tên
+  `qclab-tu-dong-<tên máy>-<mã nguồn>-<ngày>-<giờ>.sqlite`. Mã nguồn suy từ mã
+  máy và thư mục dữ liệu (`autoBackupSourceId()`), không lưu trong CSDL. Chỉ dọn
+  bản và tệp chép dở khớp trọn tên của đúng nguồn, để nhiều máy ghi chung một
+  thư mục mạng không xoá bản của nhau. Không dọn tệp theo tên cũ chưa có mã
+  nguồn. Lỗi hiện trong Cài đặt, ở khay hệ thống và
   nhật ký; thử lại sau 30 phút. Lịch và thư mục là cấu hình riêng của máy.
 - Phiên không thao tác trong 15 phút thì tự khoá, ở cả máy chính và máy trạm;
   quản trị viên chọn 5–60 phút hoặc không tự khoá. Main giữ đồng hồ
@@ -307,7 +311,11 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   Form đặt Nguồn TEa và Tiêu chí CLIA/TEa% cùng hai
   cột với Tên/Đơn vị và Phương pháp/Số thập phân, trên ô Hoá chất. Giá trị
   đọc từ catalog/hồ sơ PXN; CLIA tuyệt đối giữ đơn vị và quy đổi tại đúng
-  nồng độ của từng mức QC hoặc mẫu ngoại kiểm.
+  nồng độ của từng mức QC hoặc mẫu ngoại kiểm. Danh mục giữ thêm giới hạn
+  theo đơn vị gốc của văn bản CLIA (`cliaAbsoluteOther`), ví dụ glucose
+  6 mg/dL. Chỉ tự đổi tiền tố của cùng một đơn vị. Không khớp đơn vị hoặc
+  thiếu Mean thì tiêu chí có vế tuyệt đối chưa tính được và nêu lý do,
+  không lấy riêng vế phần trăm.
   Ở Sigma, dưới từng mức ghi TEa% quy đổi và Mean kèm đơn vị thực dùng.
   Mean lấy từ căn cứ giải TEa/snapshot của mức; kỳ cũ chưa lưu căn cứ Mean
   thì báo "Chưa lưu Mean", không gán Mean hiện hành cho snapshot lịch sử.
@@ -673,6 +681,15 @@ Liên kết lô kho, so sánh và đổi lô (lược đồ 30–31)
 - `reagent_tests.inventory_lot_id` và `instrument_events.inventory_lot_id` trỏ đến
   mã lô trong kho. Dữ liệu cũ và hồ sơ nhập tay để trống, không suy liên kết
   từ tên hoặc số lô. Khi liên kết hồ sơ nháp, xác nhận độ bao phủ được đặt lại.
+- So mã lô bằng `lotKey()` ở kho, so sánh và sự kiện: không phân biệt hoa thường,
+  khoảng trắng thừa và dạng Unicode, giữ số 0 đầu. Kho không tạo lô thứ hai chỉ
+  khác cách viết. Lô trùng đã có từ trước vẫn tách riêng và chọn theo đúng mã.
+- Hồ sơ so sánh giữ danh sách xét nghiệm áp dụng kèm máy và tên lúc chốt trong
+  `extra_json.testScope`. Hồ sơ liên kết kho phải có phạm vi mới được chốt, đổi
+  phạm vi làm mất xác nhận độ bao phủ. Sự kiện đổi lô chỉ dùng hồ sơ cho xét
+  nghiệm trong phạm vi trên đúng máy, không dùng cho toàn máy. Sau khi ghi, không
+  đổi máy hay thêm xét nghiệm. Hồ sơ cũ chưa có phạm vi không làm căn cứ mới.
+- Nhật ký sửa hồ sơ so sánh ghi giá trị trước và sau của từng trường và từng cặp.
 - Với từng mã lô, lấy hồ sơ tạo gần nhất chưa huỷ theo thứ tự danh sách
   So sánh hoá chất. Hồ sơ đang nhập hoặc không đạt không được thay bằng
   một kết quả đạt cũ. Khi ghi đổi lô từ kho, máy chính đối chiếu quyền,

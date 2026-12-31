@@ -23,6 +23,7 @@ const identity = { labName: 'Phòng xét nghiệm kiểm thử', labDept: 'Khoa 
 function comparison(rows = Array.from({ length: 20 }, (_, i) => [String(10 + i * 5), String((10 + i * 5) * 1.01 + (i % 3) * 0.1)])) {
   return { id: 'selected', reagent: 'Glucose đang chọn', unit: 'mmol/L', lot_old: 'CU-001', lot_new: 'MOI-002', date: '2026-11-11',
     operator: 'Nguyễn Văn Kiểm', sample_type: 'Huyết thanh', bias_target: 6, alpha: 0.05, coverage_confirmed: 1, rows,
+    scope: [{ id: 't', name: 'Glucose', instrument_id: 'm', instrument_name: 'Máy A' }],
     result: calculateReagentComparison({ rows, test: { biasTarget: 6, alpha: 0.05, coverageConfirmed: true } }) };
 }
 
@@ -30,7 +31,7 @@ test('PDF chứa đủ dữ liệu của phép so sánh được truyền vào v
   const selected = comparison();
   const html = buildReagentReport(selected, identity);
   for (const text of ['Glucose đang chọn', 'mmol/L', 'CU-001', 'MOI-002', '11/11/2026', 'Nguyễn Văn Kiểm', 'Huyết thanh',
-    'BM-HC-01', 'Khoa Hoá sinh', 'Bias mong muốn (%)', 'Mức ý nghĩa', 'Đã xác nhận theo SOP',
+    'BM-HC-01', 'Khoa Hoá sinh', 'Bias mong muốn (%)', 'Mức ý nghĩa', 'Đã xác nhận theo SOP', 'Xét nghiệm áp dụng', 'Glucose · Máy A',
     'Dữ liệu đo bắt cặp', 'Kết quả thống kê', 'Phương sai', 'Bậc tự do', 'Giá trị t', 'một phía', 'hai phía',
     'Passing-Bablok', 'OLS', 'Chênh lệch tương đối TB', 'Tiêu chí chấp nhận', 'Kết luận: Đạt tiêu chí sàng lọc phần mềm',
     'Biểu đồ tương quan', 'Biểu đồ Bland-Altman', 'NGƯỜI LẬP BÁO CÁO', 'PHÊ DUYỆT']) assert.ok(html.includes(text), text);

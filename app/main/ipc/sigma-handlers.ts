@@ -39,6 +39,7 @@ export interface SigmaEqaRound { lab: number; target: number; bias: number; eqaR
 
 export interface SigmaLevelResult {
   cvIssue?: string;
+  eqaSourceIssue?: string;
   eqaWindowMonths?: number;
   teaConversion?: SigmaLevelResultView['teaConversion'];
   muBiasMode?: 'include' | 'exclude'; cohortReviewed?: boolean; cohortReviewBy?: string; cohortReviewAt?: string; cohortStale?: boolean; teaCriterion?: string;
@@ -252,6 +253,39 @@ export function createSigmaHandlers(db: Db) {
     const operational = teaMode === 'operational';
     const operatingSource = teaResolver.currentSource || 'lab';
     let cohortSource: ReturnType<typeof readCohortSource> | undefined;
+    // SB-7: chỉ xét hiệu lực các mẫu đã dùng. Không thay bộ mẫu khi có báo cáo mới.
+    // Nạp một lần cho cả xét nghiệm, dùng lại kết quả lọc giữa các mức cùng kỳ.
+    let samples: SigmaEqaSample[] | undefined;
+    const windows = new Map<string, Map<string, SigmaEqaSample & { reason?: string }>>();
+    function checkEqa(level: StoredLevel, period: string): string | undefined {
+      const rounds = level.eqaRounds;
+      if (!rounds.some(round => round.eqaResultId) && level.eqaWindowMonths == null) return;
+      if (!rounds.length || rounds.some(round => !round.eqaResultId) || !level.eqaWindowMonths) {
+        return 'Thiếu mã mẫu hoặc khoảng lấy Bias ngoại kiểm. Cần đối chiếu lại nguồn.';
+      }
+      const key = period + '/' + level.eqaWindowMonths;
+      let selected = windows.get(key);
+      if (!selected) {
+        samples ??= eqaSamples(testId);
+        let selection: SigmaEqaBiasSelection;
+        try { selection = selectSigmaEqaBias(samples, { period, windowMonths: level.eqaWindowMonths }); }
+        catch (error) {
+          if (error instanceof RangeError) return 'Khoảng lấy Bias ngoại kiểm chưa hợp lệ.';
+          throw error;
+        }
+        selected = new Map();
+        for (const sample of selection.included) selected.set(sample.resultId, sample);
+        for (const sample of selection.excluded) selected.set(sample.resultId, { ...sample, reason: SIGMA_EQA_EXCLUSION_LABEL[sample.reason] });
+        windows.set(key, selected);
+      }
+      for (const round of rounds) {
+        const source = selected.get(round.eqaResultId!);
+        if (!source || source.result !== round.lab || source.assigned !== round.target) {
+          return 'Mẫu ngoại kiểm đã thay đổi hoặc không còn hiệu lực. Cần lấy lại Bias.';
+        }
+        if (source.reason) return 'Cần rà soát Bias ngoại kiểm. ' + source.reason;
+      }
+    }
     return rows.map(r => {
       const stored = readStoredLevels(r.lv_json);
       // Căn cứ cũ chỉ xét ±3SD. Giữ nguyên số liệu kỳ đã lưu và yêu cầu
@@ -286,6 +320,11 @@ export function createSigmaHandlers(db: Db) {
           result.cohortReviewed = !result.cohortStale && s.cohortReview?.fingerprint === current;
           if (!result.cohortReviewed || result.cohortStatus !== 'eligible') result.qualityDesign = null;
         } else result.qualityDesign = null;
+        const sourceIssue = checkEqa(s, r.period);
+        if (sourceIssue) {
+          result.eqaSourceIssue = sourceIssue;
+          result.qualityDesign = null;
+        }
         if (s.targetMean === 0) result.cvIssue = 'Mean mục tiêu bằng 0, không áp dụng CV và Sigma theo phần trăm';
         if (result.cvIssue) {
           result.cv = null;

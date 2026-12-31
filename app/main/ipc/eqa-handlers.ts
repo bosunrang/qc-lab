@@ -39,21 +39,16 @@ function resultChecks(row: Pick<EqaResultRow, 'result' | 'assigned' | 'sigma_p' 
     assigned_check: check ? { level: check.level, n: check.n, u: check.u, ratio: check.ratio, uncertain: check.uncertain, z_prime: check.zPrime } : null };
 }
 
-/** Chỉ đổi thang nồng độ mol khi danh mục của chính xét nghiệm quy định
- * giới hạn cùng đơn vị. Số liệu PDF và điểm nhà cung cấp luôn giữ nguyên. */
+/** Giải TEa ngay tại đơn vị của báo cáo, vì giá trị ấn định theo đơn vị đó.
+ * Số liệu PDF và điểm nhà cung cấp luôn giữ nguyên. */
 function eqaTea(teaOf: ReturnType<typeof operationalTeaResolver>, testId: string, assigned: number, unit: string) {
-  const resolved = teaOf(testId, assigned);
+  const resolved = teaOf(testId, assigned, null, unit);
   const detail = resolved?.criterionDetail;
-  const result = (tea_pct: number | null, tea_note = '') => ({ tea_pct, tea_note });
-  if (!detail || detail.rule === 'percent' || !detail.absolute) return result(resolved?.value ?? null);
-  const key = (s: string) => s.trim().replace(/[μµ]/g, 'u').replace(/l$/, 'L');
-  const from = key(unit), to = key(detail.unit);
-  if (from && from === to && detail.absoluteUsable) return result(resolved!.value);
-  const known = detail.absoluteUsable && resolved?.catalog?.cliaAbsoluteUnit && key(resolved.catalog.cliaAbsoluteUnit) === to;
-  const factor = from === 'umol/L' && to === 'mmol/L' ? 0.001 : from === 'mmol/L' && to === 'umol/L' ? 1000 : null;
-  if (known && factor) return result(teaOf(testId, assigned * factor)?.value ?? null,
-    `Đã quy đổi giá trị ấn định từ ${unit} sang ${detail.unit} để đối chiếu TEa tuyệt đối.`);
-  return result(null, `Không đánh giá được TEa tuyệt đối. Đơn vị báo cáo (${unit || 'trống'}) chưa quy đổi được theo giới hạn ${detail.unit || 'chưa rõ đơn vị'}.`);
+  const tea_note = detail?.unitMismatch
+    ? `Không đánh giá được TEa tuyệt đối. Đơn vị báo cáo (${unit || 'trống'}) chưa quy đổi được theo giới hạn ${detail.unit || 'chưa rõ đơn vị'}.`
+    : detail?.convertedFrom && detail.rule !== 'percent' && resolved?.value != null
+      ? `Đã quy đổi giới hạn TEa tuyệt đối từ ${detail.convertedFrom} sang ${detail.unit}.` : '';
+  return { tea_pct: resolved?.value ?? null, tea_note };
 }
 
 /** Các bảng một lần ghi ngoại kiểm có thể đổi; renderer nghe `eqa_rounds`. */

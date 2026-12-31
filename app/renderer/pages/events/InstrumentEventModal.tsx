@@ -2,17 +2,16 @@
 // (`domain/instrument-events.ts`), form chỉ chỉ ra ô sai theo mã lỗi.
 import { useRef, useState } from 'react';
 import { DateField } from '../../components/DateField';
-import { EmptyState } from '../../components/EmptyState';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
 import { Modal } from '../../components/Modal';
 import { SearchSelect } from '../../components/SearchSelect';
+import { TestChecklist } from '../../components/TestChecklist';
 import { useReagentLots } from '../../lib/useReagentLots';
 import { lotBadge } from '../../view-models/lot-comparison';
 import { vnDate } from '../../lib/format';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { formError, formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
-import { normalizeSearch } from '../../lib/useTestSelection';
 import { reportFormError } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
 import { useAuthStore } from '../../store/auth-store';
@@ -36,8 +35,6 @@ export function InstrumentEventModal({ event, machineId, today, onClose, initial
   const instruments = useManageStore((s) => s.instruments);
   const tests = useManageStore((s) => s.tests);
   const user = useAuthStore((s) => s.user);
-  const machines = instruments.filter((item) => item.active === 1 || item.id === event?.instrument_id);
-  const [instrumentId, setInstrumentId] = useState(event?.instrument_id ?? (machines.find((item) => item.id === machineId) ?? machines[0])?.id ?? '');
   const [kind, setKind] = useState<InstrumentEventKind>(event?.kind ?? (initialLot ? 'reagent_lot' : 'calibration'));
   const lockedLot = !!event?.inventory_lot_id;
   const [lotId, setLotId] = useState(event?.inventory_lot_id || initialLot);
@@ -50,41 +47,33 @@ export function InstrumentEventModal({ event, machineId, today, onClose, initial
   const canExempt = !comparison && user?.role === 'admin' && !changedRecord;
   const linkProblem = !linked || lockedLot ? '' : !lot ? 'Chọn lại lô trong kho.'
     : changedRecord ? 'Hồ sơ mới nhất đã thay đổi. Hãy mở lại từ So sánh hoá chất.'
-    : canExempt || (comparison?.review?.state === 'closed' && comparison.result?.passScreen) ? ''
-    : 'Cần hồ sơ so sánh đã chốt và đạt sàng lọc.';
+    : canExempt ? '' : comparison?.review?.state !== 'closed' || !comparison.result?.passScreen ? 'Cần hồ sơ so sánh đã chốt và đạt sàng lọc.'
+    : comparison.scope.length ? '' : 'Hồ sơ so sánh chưa ghi xét nghiệm áp dụng. Hãy lập hồ sơ mới.';
+  // Hồ sơ so sánh giới hạn máy và xét nghiệm được chọn; main kiểm lại khi ghi.
+  const covered = linked && !lockedLot && comparison?.scope.length ? comparison.scope : null;
+  const machines = instruments.filter((item) => covered ? covered.some(test => test.instrument_id === item.id)
+    : lockedLot ? item.id === event.instrument_id : item.active === 1 || item.id === event?.instrument_id);
+  const [chosenMachine, setInstrumentId] = useState(event?.instrument_id ?? machineId);
+  const instrumentId = (machines.find((item) => item.id === chosenMachine) ?? machines[0])?.id ?? '';
   const [date, setDate] = useState(event?.event_date ?? today);
   // `null`: người dùng chưa chọn phạm vi, lấy theo loại sự kiện.
   const [chosenScope, setChosenScope] = useState<Scope | null>(event ? event.tests.length ? 'tests' : 'machine' : null);
-  const scope = chosenScope ?? defaultScope(kind);
+  // Căn cứ đã gắn không cho mở rộng từ một số xét nghiệm thành toàn máy.
+  const testsOnly = !!covered || (lockedLot && event.tests.length > 0);
+  const scope = testsOnly ? 'tests' : chosenScope ?? defaultScope(kind);
   const [testIds, setTestIds] = useState<ReadonlySet<string>>(() => new Set(event?.tests.map((test) => test.id)));
-  const [query, setQuery] = useState('');
   const [err, setErr] = useState<FormError | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const errorId = useInvalidField(formRef, err);
 
   // Xét nghiệm đã ghi mà nay không còn trên máy vẫn hiện để giữ đúng phạm vi cũ.
-  const options = tests.filter((test) => test.instrument_id === instrumentId).map(({ id, name }) => ({ id, name }));
-  if (event?.instrument_id === instrumentId) {
+  const options = lockedLot && testsOnly ? [...event.tests]
+    : tests.filter((test) => test.instrument_id === instrumentId && (!covered || covered.some(item => item.id === test.id))).map(({ id, name }) => ({ id, name }));
+  if (event?.instrument_id === instrumentId && !covered) {
     const currentIds = new Set(options.map(test => test.id));
     options.push(...event.tests.filter(test => !currentIds.has(test.id)));
   }
-  const searchable = options.length > 10;
-  const needle = searchable ? normalizeSearch(query) : '';
-  const visible = needle ? options.filter(test => normalizeSearch(test.name).includes(needle)) : options;
   const selected = options.filter(test => testIds.has(test.id)).map(test => test.id);
-  const checkedCount = needle ? visible.filter(test => testIds.has(test.id)).length : selected.length;
-  const partial = checkedCount > 0 && checkedCount < visible.length;
-
-  // Chỉ thay đổi các dòng đang hiển thị, giữ lựa chọn ngoài kết quả tìm kiếm.
-  function checkTests(items: typeof options, checked: boolean) {
-    setTestIds(previous => {
-      const next = new Set(previous);
-      for (const { id } of items) {
-        if (checked) next.add(id); else next.delete(id);
-      }
-      return next;
-    });
-  }
 
   async function submit(form: HTMLFormElement) {
     if (linkProblem) { setErr(formError(linkProblem, 'lotNew')); return; }
@@ -117,7 +106,7 @@ export function InstrumentEventModal({ event, machineId, today, onClose, initial
             </select>
           </div>
           <div className="field"><label htmlFor="event-instrument">Máy xét nghiệm<RequiredMark /></label>
-            <select id="event-instrument" name="instrumentId" value={instrumentId} onChange={(e) => { setInstrumentId(e.target.value); setTestIds(new Set()); setQuery(''); }}>
+            <select id="event-instrument" name="instrumentId" value={instrumentId} onChange={(e) => { setInstrumentId(e.target.value); setTestIds(new Set()); }}>
               {!machines.length && <option value="">Chưa có máy xét nghiệm</option>}
               {machines.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
@@ -167,30 +156,13 @@ export function InstrumentEventModal({ event, machineId, today, onClose, initial
           <div className="field"><label htmlFor="event-performer">Người thực hiện<RequiredMark /></label>
             <input id="event-performer" name="performedBy" aria-required="true" defaultValue={event?.performed_by ?? (user?.name || user?.username || '')} /></div>
           <div className="field"><label htmlFor="event-scope">Phạm vi ảnh hưởng</label>
-            <select id="event-scope" value={scope} onChange={(e) => setChosenScope(e.target.value as Scope)}>
+            <select id="event-scope" value={scope} disabled={testsOnly} onChange={(e) => setChosenScope(e.target.value as Scope)}>
               <option value="machine">Toàn máy</option><option value="tests">Một số xét nghiệm</option>
             </select>
           </div>
         </FieldRow>
-        {scope === 'tests' && <div role="group" aria-labelledby="event-tests-title" data-field="testIds" tabIndex={-1} className="event-tests">
-          <div className="event-tests-heading">
-            <h4 id="event-tests-title">Xét nghiệm chịu ảnh hưởng<RequiredMark /></h4>
-            <span role="status">Đã chọn <b>{selected.length}</b>/{options.length}</span>
-            <label>
-              <input type="checkbox" ref={input => { if (input) input.indeterminate = partial; }}
-                disabled={!visible.length} checked={visible.length > 0 && checkedCount === visible.length}
-                onChange={e => checkTests(visible, e.target.checked)} />
-              {needle ? 'Chọn kết quả' : 'Chọn tất cả'}
-            </label>
-          </div>
-          {searchable && <input type="search" aria-label="Tìm xét nghiệm" placeholder="Tìm xét nghiệm…" value={query}
-            onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }} />}
-          {!visible.length ? <EmptyState size="compact">{options.length ? 'Không tìm thấy xét nghiệm phù hợp.' : 'Máy chưa có xét nghiệm.'}</EmptyState>
-          : <div className="event-tests-list">{visible.map(test => <label key={test.id}>
-            <input type="checkbox" checked={testIds.has(test.id)} onChange={e => checkTests([test], e.target.checked)} />
-            <span>{test.name}</span>
-          </label>)}</div>}
-        </div>}
+        {scope === 'tests' && <TestChecklist key={instrumentId} id="event-tests" title={<>Xét nghiệm chịu ảnh hưởng<RequiredMark /></>}
+          options={options} selected={testIds} onChange={setTestIds} empty="Máy chưa có xét nghiệm." />}
       </form>
     </Modal>
   );

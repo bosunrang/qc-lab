@@ -1269,3 +1269,28 @@ test('kho · nâng từ lược đồ 26, sao lưu và phục hồi cả hạn g
   restoreAllTables(json.db,dumpAllTables(db));
   assert.deepEqual(json.data(),snapshot);
 });
+
+test('F08 · mã lô chỉ khác hoa thường, khoảng trắng hoặc dạng Unicode không tạo lô thứ hai', t => {
+  const { db, data, request, api, save } = setup(t);
+  const id = save(product), other = save({...product, code:'002', name:'Vật tư B'});
+  save(voucher('in',[row(id,5,'GL-012')]));
+  const refuse = (draft, pattern) => {
+    const r = api.save(request(draft), admin);
+    assert.equal(r.ok, false);
+    assert.match(r.error.message, pattern);
+  };
+  for (const lot of ['gl-012','ＧＬ-012']) for (const day of ['2025-01-02','2025-01-01']) {
+    refuse(voucher('in',[row(id,1,lot)],day), /đã có trong kho với mã “GL-012”/);
+  }
+  refuse(voucher('out',[row(id,1,'gl-012')]), /GL-012/);
+  refuse(voucher('in',[row(id,1,'NEW 1'),row(id,1,'new  1')]), /NEW 1/);
+  assert.equal(data().lots.length, 1, 'phiếu lỗi không để lại lô nào');
+  save(voucher('in',[row(id,1,'GL-12'),row(other,1,'gl-012')]));
+  assert.deepEqual(data().lots.map(l => l.lot).sort(), ['GL-012','GL-12','gl-012'], 'số 0 đầu và mặt hàng khác vẫn là lô riêng');
+  // Hai cách viết đã có từ trước: giữ riêng tồn, mỗi mã vẫn nhập xuất đúng lô.
+  db.prepare("INSERT INTO inventory_lots(id,item_id,lot,expiry) VALUES ('old-lower',?,'gl-012','2099-12-31')").run(id);
+  save(voucher('in',[row(id,2,'gl-012')]));
+  save(voucher('out',[row(id,1,'GL-012')]));
+  const sum = lot => db.prepare('SELECT SUM(delta) AS n FROM inventory_lines WHERE lot_id=(SELECT id FROM inventory_lots WHERE item_id=? AND lot=?)').get(id,lot).n;
+  assert.deepEqual([sum('GL-012'), sum('gl-012')], [4000, 2000]);
+});

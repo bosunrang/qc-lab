@@ -1,12 +1,12 @@
 // Tạo một bản sao lưu tự động trên đĩa. Chạy trong tiến trình phụ
 // (`auto-backup-worker.ts`); tách riêng để test gọi thẳng bằng Node.
 import { withBackupContent } from './data-protection';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { autoBackupsToRemove } from '../domain/auto-backup';
+import { abandonedPartials, autoBackupsToRemove } from '../domain/auto-backup';
 import { openExistingDatabase } from './open-database';
 import { writeSqliteBackup } from './sqlite-backup';
 
@@ -45,7 +45,7 @@ export async function createAutoBackupFile(request: AutoBackupRequest): Promise<
   const { dbPath, workDir, folder, prefix, fileName, keep } = request;
   const key = request.protectionKey && Buffer.from(request.protectionKey);
   const target = join(folder, fileName);
-  const partial = `${target}.partial`;
+  const partial = `${target}.${randomBytes(4).toString('hex')}.partial`;
   try {
     await rm(workDir, { recursive: true, force: true });
     await mkdir(workDir, { recursive: true });
@@ -62,10 +62,7 @@ export async function createAutoBackupFile(request: AutoBackupRequest): Promise<
     });
 
     await mkdir(folder, { recursive: true });
-    // Tệp dở dang của lần chạy bị ngắt giữa chừng.
-    for (const name of await readdir(folder)) {
-      if (name.startsWith(prefix) && name.endsWith('.sqlite.partial')) await rm(join(folder, name), { force: true });
-    }
+    for (const name of abandonedPartials(await readdir(folder), prefix)) await rm(join(folder, name), { force: true });
     await copyFile(local, partial);
     if (await digest(partial) !== await digest(local)) return { ok: false, message: 'Tệp chép sang thư mục lưu bản sao không khớp bản gốc.' };
     await rename(partial, target);

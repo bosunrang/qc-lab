@@ -1,6 +1,6 @@
 // Toàn bộ phép tính đến từ `calculateReagentComparison()` ở main — trang
 // này chỉ trình bày, không tự tính lại thống kê nào.
-import { reagentCloseIssue, reagentLotIssue } from '../../main/domain/reagent-validation';
+import { reagentCloseIssue, reagentLotIssue, reagentScopeText } from '../../main/domain/reagent-validation';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { isLanStation } from '../lib/runtime';
 import { RC_MIN_PAIRS, RC_SCREENING_PAIRS } from '../../main/domain/reagent-stats';
@@ -163,7 +163,7 @@ export function ReagentPage() {
   const coverageBlocked = !!lotIssue || !!draft || savingIds.has(comparisonId) || !!listState.error;
   const unsavedRows = !sameRows(rowsDraft, current.rows);
   const canRecordChange = canEdit && canRecord && latestForLot && latestForLot.id === current.id
-    && current.review?.state === 'closed' && result?.passScreen;
+    && current.review?.state === 'closed' && result?.passScreen && current.scope.length > 0;
   const closeIssue = !writable ? '' : listState.error ? 'Tải lại hồ sơ trước khi chốt.'
     : draft?.error ? 'Kiểm tra lại dữ liệu chưa lưu.'
     : draft || savingIds.has(comparisonId) ? 'Đang lưu dữ liệu…'
@@ -173,6 +173,7 @@ export function ReagentPage() {
     if (!writable || closeIssue || result?.bias == null || pendingSave(comparisonId)) return;
     const outcome = result?.passScreen ? 'Đạt sàng lọc' : 'Không đạt sàng lọc';
     const message = `${current.reagent} · Lô ${current.lot_old} → ${current.lot_new}\n`
+      + (current.scope.length ? `Áp dụng: ${reagentScopeText(current.scope)}\n` : '')
       + `${outcome} · ${result.N} cặp · Bias ${fmt(result.bias, 3)}%\n\nSau khi chốt, hồ sơ chỉ có thể xem lại.`;
     if (!await confirmDialog(message, { title: 'Chốt hồ sơ so sánh?', confirmLabel: 'Xác nhận chốt', danger: false })) return;
     // Chốt đúng bản đã xem trong hộp xác nhận, kể cả khi máy khác vừa lưu.
@@ -310,6 +311,7 @@ export function ReagentPage() {
                 <span><ReagentToolIcon type="user" />{current.operator || 'Chưa có người thực hiện'}</span>
                 <span><ReagentToolIcon type="sample" />{current.sample_type}</span>
               </div>
+              <div>Áp dụng: {reagentScopeText(current.scope) || 'Chưa chọn xét nghiệm'}</div>
             </div>
           </div>
           <div className="panel rc-assessment">

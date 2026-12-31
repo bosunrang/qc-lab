@@ -2,8 +2,10 @@ export type TeaCatalogItem = {
   id: string; name: string; abbr: string; unit: string; section: string;
   clia: number | null; ricos: number | null;
   /** Giới hạn CLIA tuyệt đối (CMS-3355-F), chỉ dùng khi đơn vị xét nghiệm
-   * khớp chính xác. Không thay thế giới hạn phần trăm nếu cả hai cùng có. */
+   * khớp hoặc chỉ khác tiền tố. Không thay thế giới hạn phần trăm nếu cả hai
+   * cùng có. */
   cliaAbsolute?: number; cliaAbsoluteUnit?: string;
+  cliaAbsoluteOther?: readonly [number, string];
 };
 type TeaCatalogSeed = readonly [
   id: string,
@@ -62,9 +64,25 @@ const CLIA_ABSOLUTE: Readonly<Record<string, readonly [number, string]>> = {
   'qclab-blood-gas-po2': [15, 'mmHg'],
 };
 
+/** Giới hạn ghi trong 42 CFR 493.931 và 493.933 theo đúng đơn vị của văn bản,
+ * dùng khi xét nghiệm báo cáo theo đơn vị đó. Lấy thẳng từ văn bản nên không
+ * cần khối lượng mol và không mang sai số làm tròn của hệ số quy đổi.
+ * - Urê không có dòng mg/dL: văn bản ghi ±2 mg/dL cho NITƠ urê (BUN), còn
+ *   "mg/dL" ở máy có thể là urê hay BUN. PXN báo cáo BUN thì khai giới hạn
+ *   ở Bảng TEa tham chiếu.
+ * - Enzym: 1 IU = 1 U = 1 µmol/phút. Hormone không có quan hệ này. */
+const CLIA_ABSOLUTE_OTHER_UNIT: Readonly<Record<string, readonly [number, string]>> = {
+  'qclab-alt': [6, 'IU/L'], 'qclab-ast': [6, 'IU/L'], 'qclab-ggt': [5, 'IU/L'],
+  'qclab-bilirubin-total': [0.4, 'mg/dL'], 'qclab-calcium': [1, 'mg/dL'],
+  'qclab-creatinine': [0.2, 'mg/dL'], 'qclab-glucose': [6, 'mg/dL'],
+  'qclab-hdl-c': [6, 'mg/dL'], 'qclab-phosphate': [0.3, 'mg/dL'],
+  'qclab-ft4': [0.3, 'ng/dL'], 'qclab-t4-total': [1, 'µg/dL'],
+  'qclab-testosterone': [20, 'ng/dL'],
+};
+
 export const TEA_CATALOG_WITH_CLIA_ABSOLUTE: readonly TeaCatalogItem[] = TEA_CATALOG.map((item) => {
-  const absolute = CLIA_ABSOLUTE[item.id];
-  return absolute ? { ...item, cliaAbsolute: absolute[0], cliaAbsoluteUnit: absolute[1] } : item;
+  const absolute = CLIA_ABSOLUTE[item.id], other = CLIA_ABSOLUTE_OTHER_UNIT[item.id];
+  return absolute ? { ...item, cliaAbsolute: absolute[0], cliaAbsoluteUnit: absolute[1], ...(other && { cliaAbsoluteOther: other }) } : item;
 });
 
 export const TEA_SOURCE_CARDS = [

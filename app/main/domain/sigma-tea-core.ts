@@ -1,7 +1,9 @@
 import { isoLocalDate, validLocalDate } from './local-date';
 
 export type SigmaTeaSourceCore = 'lab' | 'eflm' | 'clia' | 'ricos';
-export type TeaCatalogCore = { id: string; name: string; abbr: string; aliases?: readonly string[]; unit: string; section?: string; clia: number | null; ricos: number | null; cliaAbsolute?: number; cliaAbsoluteUnit?: string };
+export type TeaCatalogCore = { id: string; name: string; abbr: string; aliases?: readonly string[]; unit: string; section?: string; clia: number | null; ricos: number | null; cliaAbsolute?: number; cliaAbsoluteUnit?: string;
+  /** Cùng giới hạn CLIA, ghi theo đơn vị thứ hai mà xét nghiệm có thể dùng. */
+  cliaAbsoluteOther?: readonly [number, string] };
 export type TeaRefLevelDefaultCore = { level: number; tea: number };
 export type TeaRefCore = { name: string; analyte_id?: string; aliases_json?: string; lab: number | null; lab_source: string; lab_level_defaults?: readonly TeaRefLevelDefaultCore[]; clia?: number | null; ricos?: number | null; clia_rule?: string; clia_absolute?: number | null; clia_absolute_unit?: string };
 export type TeaTestCore = {
@@ -16,8 +18,12 @@ export type TeaTestCore = {
 };
 /** Tiêu chí CLIA đã phân giải, dạng có cấu trúc — để lớp trình bày in được
  * "±4.0000 mmol/L" thay vì một con số % đã quy đổi (giá trị % chỉ đúng tại
- * đúng một Mean). `null` với mọi nguồn không phải CLIA. */
-export type TeaCriterionCore = { rule: 'percent' | 'absolute' | 'greater-of'; percent: number | null; absolute: number | null; unit: string; absoluteUsable: boolean; unitMismatch: boolean; needsTarget: boolean };
+ * đúng một Mean). `null` với mọi nguồn không phải CLIA.
+ *
+ * Khi `absoluteUsable`, `absolute` và `unit` theo đơn vị của xét nghiệm, để
+ * tính lại TEa% ở nồng độ khác mà không quy đổi thêm lần nữa. `convertedFrom`
+ * là đơn vị gốc nếu giới hạn đã được đổi tiền tố. */
+export type TeaCriterionCore = { rule: 'percent' | 'absolute' | 'greater-of'; percent: number | null; absolute: number | null; unit: string; absoluteUsable: boolean; unitMismatch: boolean; needsTarget: boolean; convertedFrom?: string };
 export type ResolvedTeaCore<T extends TeaCatalogCore = TeaCatalogCore> = { value: number | null; criterion: string; catalog: T | null; note: string | null; criterionDetail: TeaCriterionCore | null };
 
 function key(value: string): string { return value.trim().toLocaleLowerCase('vi').replace(/[μµ]/g, 'u').replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); }
@@ -30,6 +36,22 @@ function unitKey(value: string): string {
   return key(value).split(' ').map((part) => aliases[part] || part).join(' ');
 }
 function unitsMatch(left: string, right: string): boolean { return unitKey(left) !== '' && unitKey(left) === unitKey(right); }
+
+const PREFIX_POWER: Record<string, number> = { k: 3, d: -1, c: -2, m: -3, u: -6, mc: -6, n: -9, p: -12, f: -15 };
+/** Số mũ 10 của đơn vị "lượng/thể tích" so với g/L, mol/L, U/L hoặc IU/L. */
+function unitScale(value: string): { base: string; power: number } | null {
+  const match = /^(k|mc|m|u|n|p|f)?(g|mol|iu|u) (d|c|m|u)?l$/.exec(unitKey(value));
+  return match && { base: match[2], power: (PREFIX_POWER[match[1]] ?? 0) - (PREFIX_POWER[match[3]] ?? 0) };
+}
+/** Đổi giới hạn giữa hai đơn vị chỉ khác tiền tố (µmol/L và mmol/L, ng/mL và
+ * µg/L). Dời dấu thập phân trên chuỗi nên không sinh sai số nhị phân. Khối
+ * lượng sang mol, hay U sang IU, trả `null`: cần hệ số riêng của từng chất. */
+function convertPrefix(value: number, from: string, to: string): number | null {
+  const a = unitScale(from), b = unitScale(to);
+  if (!a || !b || a.base !== b.base) return null;
+  const [digits, exponent = '0'] = String(value).split('e');
+  return Number(`${digits}e${Number(exponent) + a.power - b.power}`);
+}
 function aliasesOf(value: { aliases?: readonly string[]; aliases_json?: string }): string[] {
   if (Array.isArray(value.aliases)) return value.aliases.filter((alias): alias is string => typeof alias === 'string');
   try { const parsed = JSON.parse(value.aliases_json || '[]'); return Array.isArray(parsed) ? parsed.filter((alias): alias is string => typeof alias === 'string') : []; } catch { return []; }
@@ -133,7 +155,15 @@ export function resolveTea<T extends TeaCatalogCore>(test: TeaTestCore, refs: re
   // phê duyệt.
   const rawRule = String(ref?.clia_rule || '').trim();
   const refAbsolute = Number(ref?.clia_absolute);
-  const absolute = Number.isFinite(refAbsolute) && refAbsolute > 0 ? refAbsolute : catalog?.cliaAbsolute;
+  // Giới hạn PXN khai thay hẳn danh mục, không trộn hai nguồn theo đơn vị.
+  const catalogUnit = catalog?.cliaAbsoluteUnit || '';
+  const limits: (readonly [number, string])[] = Number.isFinite(refAbsolute) && refAbsolute > 0
+    ? [[refAbsolute, ref?.clia_absolute_unit || catalogUnit]]
+    : [...(catalog?.cliaAbsolute != null ? [[catalog.cliaAbsolute, catalogUnit] as const] : []), ...(catalog?.cliaAbsoluteOther ? [catalog.cliaAbsoluteOther] : [])];
+  const exact = limits.find(([, unit]) => unitsMatch(test.unit, unit));
+  const converted = exact ? undefined : limits.map(([value, unit]) => ({ value: convertPrefix(value, unit, test.unit), from: unit })).find((item) => item.value != null);
+  const absolute = exact?.[0] ?? converted?.value ?? limits[0]?.[0];
+  const absoluteUnit = converted ? test.unit.trim() : (exact ?? limits[0])?.[1] ?? '';
   // Không khai `clia_rule` thì suy từ dữ liệu:
   // chỉ có giới hạn tuyệt đối là 'absolute', có cả hai mới là 'greater-of'.
   // Mặc định cứng 'greater-of' cho ra cùng CON SỐ (nhánh đó tự rơi về
@@ -142,21 +172,22 @@ export function resolveTea<T extends TeaCatalogCore>(test: TeaTestCore, refs: re
   const rule: TeaCriterionCore['rule'] = rawRule === 'percent' || rawRule === 'absolute' || rawRule === 'greater-of'
     ? rawRule
     : absolute != null && absolute > 0 ? (hasPercent ? 'greater-of' : 'absolute') : 'percent';
-  const absoluteUnit = ref?.clia_absolute_unit || catalog?.cliaAbsoluteUnit || '', mean = Number(targetMean);
+  const mean = Number(targetMean);
   const percentValue = Number.isFinite(percent) && percent > 0 ? percent : null;
   const detail = (over: Partial<TeaCriterionCore>): TeaCriterionCore => ({
-    rule, percent: percentValue, absolute: absolute ?? null, unit: absoluteUnit, absoluteUsable: false, unitMismatch: false, needsTarget: false, ...over,
+    rule, percent: percentValue, absolute: absolute ?? null, unit: absoluteUnit, absoluteUsable: false, unitMismatch: false, needsTarget: false, ...(converted && { convertedFrom: converted.from }), ...over,
   });
-  if (absolute != null && rule !== 'percent' && unitsMatch(test.unit, absoluteUnit)) {
+  if (absolute != null && rule !== 'percent' && (exact || converted)) {
     if (Number.isFinite(mean) && mean !== 0) {
       const absolutePct = Math.abs(absolute / mean) * 100;
       const value = rule === 'absolute' ? absolutePct : percentValue == null ? absolutePct : Math.max(percentValue, absolutePct);
       const criterion = rule === 'absolute' ? `CLIA: ±${absolute} ${absoluteUnit}` : `CLIA: lớn hơn giữa ±${percentValue != null ? `${percentValue}%` : '—'} và ±${absolute} ${absoluteUnit}`;
       return { value, criterion, catalog, note: null, criterionDetail: detail({ absoluteUsable: true }) };
     }
-    return { value: rule === 'absolute' ? null : percentValue, criterion: `CLIA: ±${absolute} ${absoluteUnit}`, catalog, note: 'Cần Mean của mức QC để quy đổi giới hạn tuyệt đối CLIA sang %.', criterionDetail: detail({ absoluteUsable: true, needsTarget: true }) };
+    // Chưa biết nồng độ thì chưa biết vế nào lớn hơn, không lấy tạm vế %.
+    return { value: null, criterion: `CLIA: ±${absolute} ${absoluteUnit}`, catalog, note: 'Cần Mean của mức QC để quy đổi giới hạn tuyệt đối CLIA sang %.', criterionDetail: detail({ absoluteUsable: true, needsTarget: true }) };
   }
-  if (absolute != null && rule !== 'percent') return { value: percentValue, criterion: `CLIA: ±${absolute} ${absoluteUnit}`, catalog, note: `Không áp dụng giới hạn tuyệt đối vì đơn vị xét nghiệm (${test.unit || 'trống'}) không khớp ${absoluteUnit || 'tiêu chí'}.`, criterionDetail: detail({ unitMismatch: true }) };
+  if (absolute != null && rule !== 'percent') return { value: null, criterion: `CLIA: ±${absolute} ${absoluteUnit}`, catalog, note: `Không áp dụng giới hạn tuyệt đối vì đơn vị xét nghiệm (${test.unit || 'trống'}) không khớp ${absoluteUnit || 'tiêu chí'}.`, criterionDetail: detail({ unitMismatch: true }) };
   return { value: percentValue, criterion: 'CLIA PT (CMS-3355-F)', catalog, note: null, criterionDetail: detail({ rule: 'percent' }) };
 }
 
@@ -173,8 +204,7 @@ export function teaCriterionText(resolved: Pick<ResolvedTeaCore, 'value' | 'crit
   const c = resolved.criterionDetail;
   if (!c) return resolved.value != null ? `${resolved.value.toFixed(2)}%` : 'chưa có';
   if (c.unitMismatch) {
-    const note = ` (không áp dụng giới hạn tuyệt đối: đơn vị phải là ${c.unit || 'đơn vị quy định'})`;
-    return (c.percent != null ? `±${criterionNum(c.percent, 2)}%` : 'chưa tính được') + note;
+    return `chưa tính được (không áp dụng giới hạn tuyệt đối: đơn vị phải là ${c.unit || 'đơn vị quy định'})`;
   }
   if (c.rule === 'absolute') return `±${criterionNum(c.absolute, 4)} ${c.unit || 'đơn vị'}`;
   if (c.rule === 'greater-of') return `mức lớn hơn giữa ±${criterionNum(c.percent, 2)}% và ±${criterionNum(c.absolute, 4)} ${c.unit || 'đơn vị'}`;
@@ -229,7 +259,8 @@ export function resolveOperationalTea<T extends TeaCatalogCore>(test: TeaTestCor
   const chosen = String(test.tea_source || '').trim().toLowerCase() as SigmaTeaSourceCore;
   if (chosen !== 'lab' && KNOWN_SOURCES.includes(chosen)) {
     const resolved = resolveTea(test, refs, catalogRows, chosen, targetMean, level);
-    if (resolved.value != null) return { ...resolved, source: chosen };
+    // Nguồn có tiêu chí nhưng chưa quy đổi được thì nêu đúng lý do của nguồn đó.
+    if (resolved.value != null || resolved.criterionDetail?.unitMismatch || resolved.criterionDetail?.needsTarget) return { ...resolved, source: chosen };
   }
   return { ...lab, value: null, source: null, note: MISSING_LAB_TEA_NOTE };
 }
@@ -260,7 +291,7 @@ export function operationalTeaSummary(test: TeaTestCore, refs: readonly TeaRefCo
   const chosen = String(test.tea_source || '').trim().toLowerCase() as SigmaTeaSourceCore;
   if (chosen !== 'lab' && KNOWN_SOURCES.includes(chosen)) {
     const resolved = resolveTea(test, refs, catalogRows, chosen);
-    if (resolved.value != null || resolved.criterionDetail?.absoluteUsable) {
+    if (resolved.value != null || resolved.criterionDetail?.absoluteUsable || resolved.criterionDetail?.unitMismatch) {
       return { text: teaCriterionText(resolved), source: chosen, sourceLabel: SOURCE_SHORT_LABEL[chosen] };
     }
   }

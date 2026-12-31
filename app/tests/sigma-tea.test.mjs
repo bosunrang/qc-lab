@@ -2,7 +2,7 @@
 // tuyệt đối là nghiệp vụ lâm sàng: chỉ quy đổi khi Mean + đơn vị hợp lệ và
 // không được thay bằng nhánh Ricos một cách im lặng.
 import assert from 'node:assert/strict';
-import { findCatalog, labLevelTeas, resolveTea } from '../../app-dist/main/domain/sigma-tea-core.js';
+import { findCatalog, labLevelTeas, resolveTea, teaCriterionText } from '../../app-dist/main/domain/sigma-tea-core.js';
 import { TEA_CATALOG_WITH_CLIA_ABSOLUTE } from '../../app-dist/main/domain/tea-catalog.js';
 
 const sodium = {
@@ -122,5 +122,39 @@ console.log('app sigma-tea resolver oracle tests passed');
   assert.ok(Math.abs(at(5).value - 14.28) < 1e-9, 'Mean thấp lấy ±0,714 mmol/L');
   assert.equal(at(15).value, 9, 'Mean cao lấy 9%');
   assert.match(at(5).criterion, /lớn hơn giữa ±9% và ±0\.714 mmol\/L/);
-  assert.equal(at(5, 'mg/dL').value, 9, 'đơn vị khác không áp dụng giới hạn tuyệt đối');
+  // "mg/dL" có thể là urê hay nitơ urê (BUN); 9% riêng lẻ không phải tiêu chí CLIA.
+  assert.equal(at(5, 'mg/dL').value, null, 'urê mg/dL: không suy đoán BUN và không rơi về riêng vế %');
+  assert.equal(at(5, 'mg/dL').criterionDetail.unitMismatch, true);
+  assert.equal(at(null).value, null, 'chưa có Mean: chưa biết vế nào lớn hơn');
+  const bun = resolveTea({ ...urea, unit: 'mg/dL' }, [{ name: 'Urea', lab: null, lab_source: '', clia: 9, clia_rule: 'greater-of', clia_absolute: 2, clia_absolute_unit: 'mg/dL' }], TEA_CATALOG_WITH_CLIA_ABSOLUTE, 'clia', 10);
+  assert.equal(bun.value, 20, 'PXN báo cáo BUN tự khai ±2 mg/dL thì tính được');
+}
+
+// F02 · Cùng một mẫu phải ra cùng TEa% dù xét nghiệm báo cáo theo đơn vị nào.
+{
+  const clia = (id, unit, mean, refs = []) => {
+    const item = TEA_CATALOG_WITH_CLIA_ABSOLUTE.find((row) => row.id === `qclab-${id}`);
+    return resolveTea({ name: item.name, tea_ref_key: item.id, unit, tea: 0 }, refs, TEA_CATALOG_WITH_CLIA_ABSOLUTE, 'clia', mean);
+  };
+  const near = (actual, expected, label) => assert.ok(Math.abs(actual - expected) < 1e-9, `${label}: ${actual} khác ${expected}`);
+  for (const [id, unit, mean, expected] of [
+    ['glucose', 'mg/dL', 40, 15], ['glucose', 'mg/dL', 75, 8], ['glucose', 'mg/dL', 100, 8], ['glucose', 'mmol/L', 2, 16.655], ['glucose', 'mmol/L', 5, 8],
+    ['creatinine', 'mg/dL', 0.8, 25], ['creatinine', 'mg/dL', 5, 10], ['creatinine', 'mmol/L', 0.08, 22.1],
+    ['bilirubin-total', 'mg/dL', 0.8, 50], ['calcium', 'mg/dL', 10, 10], ['hdl-c', 'mg/dL', 20, 30], ['phosphate', 'mg/dL', 2, 15],
+    ['ft4', 'ng/dL', 1, 30], ['t4-total', 'mcg/dL', 4, 25], ['testosterone', 'ng/dL', 50, 40],
+    ['alt', 'IU/L', 20, 30], ['cea', 'µg/L', 2, 50], ['vitamin-b12', 'ng/L', 100, 30], ['tsh', 'µIU/mL', 0.5, 40], ['fsh', 'mIU/mL', 5, 40],
+  ]) near(clia(id, unit, mean).value, expected, `${id} ${mean} ${unit}`);
+
+  // Khối lượng sang mol, U sang IU của hormone, đơn vị áp suất: phải có hệ số riêng.
+  for (const [id, unit] of [['glucose', 'g'], ['cea', 'nmol/L'], ['tsh', 'mU/L'], ['blood-gas-pco2', 'kPa'], ['glucose', '']]) {
+    const result = clia(id, unit, 5);
+    assert.deepEqual([result.value, result.criterionDetail.unitMismatch], [null, true], `${id} ${unit}`);
+    assert.match(teaCriterionText(result), /^chưa tính được/);
+  }
+  const converted = clia('creatinine', 'mmol/L', 0.08).criterionDetail;
+  assert.deepEqual([converted.absolute, converted.unit, converted.convertedFrom], [0.01768, 'mmol/L', 'µmol/L'], 'giới hạn trả về đúng đơn vị xét nghiệm, không sai số nhị phân');
+
+  const own = [{ name: 'Glucose', lab: null, lab_source: '', clia: 8, clia_rule: 'greater-of', clia_absolute: 0.5, clia_absolute_unit: 'mmol/L' }];
+  assert.equal(clia('glucose', 'mg/dL', 40, own).value, null, 'giới hạn PXN đã khai không bị thay bằng giới hạn danh mục khi khác đơn vị');
+  assert.equal(clia('glucose', 'mmol/L', 2, own).value, 25);
 }

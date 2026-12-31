@@ -5,6 +5,7 @@
 //
 // Phần này thuần tính toán, dùng chung cho main và renderer.
 import { isoLocalDateAfter, validLocalDate, viDate } from './local-date';
+import { lotKey } from './lot-code';
 import { cleanId, cleanText } from './text-utils';
 
 export const INSTRUMENT_EVENT_KINDS = ['calibration', 'reagent_lot', 'maintenance', 'repair'] as const;
@@ -50,7 +51,7 @@ export function validateInstrumentEvent(input: unknown, today: string): Checked 
   const lotNew = kind === 'reagent_lot' || kind === 'calibration' ? text(raw.lotNew, 100) : '';
   if (kind === 'reagent_lot') {
     if (!lotNew) return fail('missing-lot', 'Nhập số lô hoá chất mới.');
-    if (lotNew === lotOld) return fail('same-lot', 'Lô mới phải khác lô cũ.');
+    if (lotKey(lotNew) === lotKey(lotOld)) return fail('same-lot', 'Lô mới phải khác lô cũ.');
   }
   const note = text(raw.note, 2000);
   if (!note && (kind === 'maintenance' || kind === 'repair')) return fail('missing-note', 'Ghi nội dung đã thực hiện.');

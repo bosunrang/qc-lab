@@ -1,5 +1,6 @@
+import { lotKey } from './lot-code';
 import { cleanText } from './text-utils';
-import type { ReagentComparisonView } from '../../shared/qc-api';
+import type { ReagentComparisonView, ReagentScope } from '../../shared/qc-api';
 import { validLocalDate } from './local-date';
 import { reagentFiniteCell, RC_SCREENING_PAIRS } from './reagent-stats';
 
@@ -64,10 +65,12 @@ export function validateReagentMetadata(input: ReagentMetadataInput, existing?: 
   return { ok: true, data: prepareReagentMetadata(input, existing) };
 }
 
-/** Giữ nguyên số 0 đầu mã. Chỉ bỏ khác biệt kiểu chữ, dạng Unicode và khoảng trắng thừa. */
+export function reagentScopeText(scope: readonly ReagentScope[]): string {
+  return scope.map(item => item.name + ' · ' + item.instrument_name).join(', ');
+}
+
 export function reagentLotIssue(oldLot: string, newLot: string): string {
-  const key = (code: string) => code.normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase();
-  const a = key(oldLot), b = key(newLot);
+  const a = lotKey(oldLot), b = lotKey(newLot);
   if (!a || !b) return 'Nhập đủ số lô cũ và số lô mới trước khi xác nhận độ bao phủ.';
   return a === b ? 'Số lô cũ và số lô mới phải khác nhau.' : '';
 }
@@ -83,6 +86,8 @@ export function reagentCloseIssue(row: ReagentComparisonView, today: string): st
   }
   if (!row.result?.enoughN) return `Cần ít nhất ${RC_SCREENING_PAIRS} cặp hợp lệ để chốt hồ sơ.`;
   if (row.result.bias === null) return 'Chưa tính được Bias.';
+  // Chỉ hồ sơ gắn lô kho mới dùng làm căn cứ ghi đổi lô trên máy.
+  if (row.inventory_lot_id && !row.scope.length) return 'Chọn xét nghiệm áp dụng trước khi chốt.';
   if (!row.coverage_confirmed) return 'Cần xác nhận độ bao phủ mẫu.';
   return '';
 }

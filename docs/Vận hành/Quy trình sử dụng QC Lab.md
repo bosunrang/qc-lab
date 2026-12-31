@@ -338,6 +338,10 @@ TEa quy đổi (%) = |Giới hạn tuyệt đối / Mean| × 100
 Quy tắc "lớn hơn giữa hai giá trị": TEa = max(TEa %; TEa quy đổi)
 ```
 
+Đơn vị của xét nghiệm phải khớp đơn vị trong bảng TEa hoặc văn bản CLIA. Ví dụ glucose dùng được cả mmol/L và mg/dL. Khi đơn vị không khớp hoặc chưa có Mean, app ghi lý do và chưa tính TEa, không lấy riêng phần trăm. Với troponin độ nhạy cao (ng/L), giới hạn CLIA rất rộng ở nồng độ thấp nên cần khai TEa của PXN.
+
+Nếu Sigma báo mẫu ngoại kiểm đã thay đổi hoặc cần rà soát, app vẫn hiện Bias đã lưu nhưng không gợi ý thiết kế QC. Mở **Chi tiết** ở cột Bias để lấy lại mẫu.
+
 Mỗi kỳ giữ TEa đã lưu tại kỳ đó. Đổi bảng TEa sau này không làm đổi kỳ cũ.
 
 ### 7.3. CV theo lô
@@ -459,13 +463,15 @@ Có thể bắt đầu từ [Tồn kho hoặc Thẻ kho](<Kho vật tư và hoá
 
 Trong **Tiêu chí đánh giá**, có thể dùng lại ngưỡng Bias của hồ sơ đã chốt gần nhất cùng tên xét nghiệm và đơn vị. Hãy kiểm tra với SOP trước khi áp dụng. Chọn tên trong bảng TEa không tự thay đổi ngưỡng Bias.
 
-1. Bấm **+ Thêm**, nhập hoá chất, đơn vị, số lô cũ, số lô mới, người thực hiện, **Bias mong muốn** (mặc định 6%) và α (mặc định 0,05).
+1. Bấm **+ Thêm**, nhập hoá chất, đơn vị, số lô cũ, số lô mới, người thực hiện, **Bias mong muốn** (mặc định 6%) và α (mặc định 0,05). Mở **Xét nghiệm áp dụng** rồi chọn đúng xét nghiệm trên từng máy sẽ dùng lô này. Hồ sơ chọn lô từ kho cần có mục này mới chốt được.
+   - Bạn có thể tìm theo tên xét nghiệm và lọc theo máy. Ô tích ở tiêu đề chỉ chọn hoặc bỏ chọn các dòng khớp với bộ lọc, kể cả những dòng cần cuộn để xem. Các lựa chọn ngoài bộ lọc được giữ nguyên.
+   - Để rà lại toàn bộ lựa chọn, xoá từ khoá, chọn **Tất cả máy** và bật **Chỉ hiện đã chọn**. Bấm **Áp dụng** để đưa lựa chọn về biểu mẫu hoặc **Huỷ** để giữ nguyên lựa chọn trước khi mở. Bấm **Thay đổi** để mở lại danh sách.
 2. Chạy mỗi mẫu trên cả hai lô, nhập từng cặp. App tự lưu.
 3. Từ 5 cặp app hiện thống kê. Cần **20 cặp** để kết luận sàng lọc.
 4. Đánh dấu xác nhận mẫu đã bao phủ khoảng đo hoặc điểm quyết định lâm sàng theo SOP.
 5. Xem kết luận và xuất **Báo cáo** PDF nếu cần. Bấm **Chốt hồ sơ** ở cuối phần **Đánh giá**. Nếu nút đang mờ, xem thông báo ngay phía trên.
 6. Kiểm tra cặp lô, số mẫu, Bias và kết quả rồi bấm **Xác nhận chốt**. Có thể chốt cả hồ sơ không đạt để lưu kết quả. Sau khi chốt, hồ sơ chỉ được xem lại.
-7. Khi thực tế đổi lô, mở hồ sơ liên kết mới nhất đã chốt và đạt sàng lọc, bấm **Ghi đổi lô** ở cuối phần **Đánh giá**. Chọn máy, ngày, thời điểm và xét nghiệm ảnh hưởng rồi bấm **Ghi sự kiện**. Cần quyền truy cập cả ba thẻ trong nhóm Vận hành.
+7. Khi thực tế đổi lô, mở hồ sơ liên kết mới nhất đã chốt và đạt sàng lọc, bấm **Ghi đổi lô** ở cuối phần **Đánh giá**. Chọn máy, ngày, thời điểm và xét nghiệm ảnh hưởng rồi bấm **Ghi sự kiện**. Danh sách chỉ gồm máy và xét nghiệm đã khai trong hồ sơ. Hồ sơ chốt trước khi có mục **Xét nghiệm áp dụng** không dùng để ghi đổi lô, cần lập hồ sơ mới. Cần quyền truy cập cả ba thẻ trong nhóm Vận hành.
 
 **Đạt sàng lọc** khi có đủ cả ba: từ 20 cặp, đã xác nhận độ bao phủ và Bias nhỏ hơn ngưỡng.
 
@@ -797,7 +803,7 @@ Mở **Chi tiết** trên dòng lô cần xem để tra Mean/SD, thống kê tí
 | Nhật ký lỗi | **Xuất gói log…** gửi bộ phận hỗ trợ | – |
 | **Chế độ vận hành** | Khoá xoá sạch dữ liệu | Chưa bật |
 
-**Sao lưu.** Thư mục mặc định nằm cùng ổ với dữ liệu, nên hỏng ổ cứng là mất cả hai. Hãy chọn thư mục ở ổ khác hoặc máy khác.
+**Sao lưu.** Thư mục mặc định nằm cùng ổ với dữ liệu, nên hỏng ổ cứng là mất cả hai. Hãy chọn thư mục ở ổ khác hoặc máy khác. Nhiều máy có thể dùng chung một thư mục. Tên tệp có mã riêng của từng máy và app chỉ dọn bản của chính máy đó. Các bản tự động có tên kiểu cũ (chưa có mã) hoặc mang tên máy cũ không được tự dọn, hãy xoá tay khi không còn cần.
 
 **Phục hồi.** Thao tác này thay toàn bộ dữ liệu hiện có. App kiểm tra tệp, tạo bản an toàn rồi mới ghi đè. Bạn chọn giữ tài khoản hiện tại hoặc lấy theo bản sao lưu.
 

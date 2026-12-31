@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { normalizeTeaKey, teaReferenceRows } from '../lib/tea-reference-rows';
 import { useStoreInvalidation } from '../lib/useStoreInvalidation';
 import { SearchSelect, SuggestionField } from '../components/SearchSelect';
+import { ReagentScopeField, ReagentScopePicker } from './ReagentScopePicker';
 import { useReagentLots } from '../lib/useReagentLots';
 import { useReagentStore } from '../store/reagent-store';
 import { filterSearchOptions, normalizeSearchText } from '../lib/search-options';
@@ -60,7 +61,23 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, 
   const operators = useOperatorNames();
   const previous = useReagentStore(s => s.comparisons.find(row => row.review?.state === 'closed'
     && row.reagent === draft.reagent && row.unit === draft.unit && row.bias_target != null));
-  const catalog = useCatalog(['teaRefs']);
+  // "Dùng lại" lấy cả phạm vi của hồ sơ trước, như tên hoá chất và ngưỡng.
+  const [testIds, setTestIds] = useState<ReadonlySet<string>>(() => new Set(source?.scope.map(item => item.id)));
+  const [pickingTests, setPickingTests] = useState(false);
+  const catalog = useCatalog(['teaRefs', 'tests', 'instruments']);
+  const tests = useManageStore(s => s.tests);
+  const instruments = useManageStore(s => s.instruments);
+  const testChoices = useMemo(() => {
+    const machines = new Map(instruments.map(item => [item.id, item.name]));
+    const choices = tests.flatMap(({ id, name, instrument_id }) => {
+      const instrument_name = machines.get(instrument_id);
+      return instrument_name === undefined ? [] : [{ id, name, instrument_id, instrument_name }];
+    });
+    // Xét nghiệm đã chọn mà nay bị gỡ vẫn hiện để người dùng bỏ chọn được.
+    const known = new Set(choices.map(item => item.id));
+    if (editing) choices.push(...(source?.scope ?? []).filter(item => !known.has(item.id)));
+    return choices.sort((a, b) => a.name.localeCompare(b.name, 'vi') || a.instrument_name.localeCompare(b.instrument_name, 'vi'));
+  }, [tests, instruments, source, editing]);
   const refs = useManageStore(s => s.teaRefs);
   const options = useMemo(() => {
     const choices = teaReferenceRows(refs).map(row => {
@@ -121,7 +138,8 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, 
         if (criteria.current) criteria.current.open = true;
         return setError('Bias phải lớn hơn 0 và α phải nằm giữa 0 và 0,5.');
       }
-      await onSave({ ...draft, lotNew, inventoryLotId: lotId, biasTarget, alpha });
+      await onSave({ ...draft, lotNew, inventoryLotId: lotId, biasTarget, alpha,
+        testIds: testChoices.filter(item => testIds.has(item.id)).map(item => item.id) });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Không lưu được hồ sơ.');
     }
@@ -135,8 +153,9 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, 
         placeholder={placeholder} onChange={e => change({ [key]: e.target.value })} />
     </div>;
   }
-  return (
+  return <>
     <Modal title={editing ? 'Sửa thông tin so sánh' : 'Tạo so sánh'} onClose={onClose} busy={busy}
+      className={pickingTests ? 'rc-editor-paused' : undefined}
       footer={close => <>
         {onRemove && <button className="btn danger rc-delete-btn" disabled={busy} onClick={() => void run(true)}>Huỷ hồ sơ</button>}
         <button className="btn ghost" disabled={busy} onClick={close}>Đóng</button>
@@ -155,7 +174,7 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, 
           </div>
           {textField('unit', 'rc-unit', 'Đơn vị', 'mmol/L', 40)}
         </div>
-        {catalog.error && <div className="field-error" role="alert">Chưa tải được bảng TEa. <button className="btn ghost sm" onClick={catalog.retry}>Thử lại</button></div>}
+        {catalog.error && <div className="field-error" role="alert">Chưa tải được danh mục. <button className="btn ghost sm" onClick={catalog.retry}>Thử lại</button></div>}
         {stock.enabled && (lotId || lots.length || stock.error) ? <div className="field rc-field">
           <label htmlFor="rc-inventory">Lô mới từ kho</label>
           <SearchSelect id="rc-inventory" ariaLabel="Lô mới từ kho" placeholder="Tìm mặt hàng, mã hàng, số lô…" subject="lô"
@@ -172,6 +191,8 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, 
           {lotId ? <label className="field rc-field">Số lô mới<input readOnly value={stockLot?.code ?? draft.lotNew} /></label>
             : textField('lotNew', 'rc-lot-new', 'Số lô mới', 'Nhập lô mới', 80)}
         </div>
+        <ReagentScopeField options={testChoices} selected={testIds} disabled={busy}
+          open={() => setPickingTests(true)} />
         <details>
           <summary><span>Thông tin thực hiện<small>{[vnDate(draft.date, ''), draft.operator, draft.sampleType].filter(Boolean).join(' · ') || 'Chưa nhập'}</small></span></summary>
           <div className="rc-form-row rc-execution">
@@ -209,5 +230,12 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, 
         {error && <div role="alert" className="field-error">{error}</div>}
       </div>
     </Modal>
-  );
+    {pickingTests && <ReagentScopePicker options={testChoices} selected={testIds}
+      close={() => setPickingTests(false)} apply={next => {
+        setPickingTests(false);
+        if (next.size === testIds.size && [...next].every(id => testIds.has(id))) return;
+        setTestIds(next);
+        change({});
+      }} />}
+  </>;
 }

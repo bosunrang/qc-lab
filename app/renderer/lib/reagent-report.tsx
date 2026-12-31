@@ -1,4 +1,5 @@
 import { RC_MIN_PAIRS } from '../../main/domain/reagent-stats';
+import { reagentScopeText } from '../../main/domain/reagent-validation';
 import REAGENT_REPORT_CSS from '../print/reagent.css?raw';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReagentComparisonView } from '../../shared/qc-api';
@@ -16,6 +17,7 @@ export function buildReagentReport(comparison: ReagentComparisonView, identity: 
   const information = [
     ['Hồ sơ', review ? [label, review.by, new Date(review.at).toLocaleString('vi-VN'), review.reason].filter(Boolean).join(' · ') : label],
     ['Tên hoá chất', comparison.reagent], ['Đơn vị', comparison.unit],
+    ['Xét nghiệm áp dụng', reagentScopeText(comparison.scope)],
     ['Số lô cũ', comparison.lot_old], ['Số lô mới', comparison.lot_new],
     ['Ngày thực hiện', comparison.date ? vnDate(comparison.date) : ''], ['Người thực hiện', comparison.operator],
     ['Loại mẫu', comparison.sample_type], ['Bias mong muốn (%)', fmt(comparison.bias_target ?? 6, 3)],

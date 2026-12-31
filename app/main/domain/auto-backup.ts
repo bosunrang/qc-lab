@@ -45,11 +45,13 @@ export function autoBackupDue(config: AutoBackupConfig, lastAt: string | null, n
   return last < scheduled.getTime();
 }
 
-/** Tên máy nằm trong tên tệp: hai máy dùng chung một thư mục mạng không dọn
- * nhầm bản của nhau. */
-export function autoBackupPrefix(host: string): string {
+/** Phần đầu tên tệp nhận diện nguồn ghi, vì nhiều máy có thể dùng chung một thư
+ * mục mạng. Tên máy bỏ dấu và ký tự lạ xong vẫn có thể trùng nhau, nên kèm
+ * `sourceId`. Vẫn giữ tên máy trong điều kiện: Windows cài từ cùng một ảnh đĩa
+ * có thể trùng mã máy. Đổi tên máy thì bản mang tên cũ được để nguyên. */
+export function autoBackupPrefix(host: string, sourceId: string): string {
   const name = host.normalize('NFD').replace(/[^A-Za-z0-9-]+/g, '').slice(0, 40) || 'may-chinh';
-  return `qclab-tu-dong-${name}-`;
+  return `qclab-tu-dong-${name}-${sourceId}-`;
 }
 
 export function autoBackupFileName(prefix: string, now: Date): string {
@@ -57,11 +59,17 @@ export function autoBackupFileName(prefix: string, now: Date): string {
   return `${prefix}${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.sqlite`;
 }
 
-/** Các bản cũ cần dọn: chỉ xét đúng mẫu tên do sao lưu tự động của máy này
+/** Các bản cũ cần dọn: chỉ xét đúng mẫu tên do sao lưu tự động của nguồn này
  * đặt, không bao giờ chạm vào tệp khác trong thư mục. */
 export function autoBackupsToRemove(names: readonly string[], prefix: string, keep: number): string[] {
   return names
     .filter((name) => name.startsWith(prefix) && /^\d{8}-\d{6}\.sqlite$/.test(name.slice(prefix.length)))
     .sort()
     .slice(0, -keep);
+}
+
+/** Tệp chép dở của lần chạy trước bị ngắt. Mỗi nguồn chỉ chạy một lượt tại một
+ * thời điểm, nên tệp dở của chính nguồn lúc bắt đầu lượt mới là tệp bỏ lại. */
+export function abandonedPartials(names: readonly string[], prefix: string): string[] {
+  return names.filter((name) => name.startsWith(prefix) && /^\d{8}-\d{6}\.sqlite\.[0-9a-f]{8}\.partial$/.test(name.slice(prefix.length)));
 }

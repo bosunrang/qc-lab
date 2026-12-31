@@ -3,6 +3,8 @@
 // bằng kết nối chỉ đọc riêng, đúng như tiến trình phụ của app.
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,10 +14,10 @@ const require = createRequire(import.meta.url);
 const main = (name) => require(`../../app-dist/main/${name}.js`);
 const { openDatabase, openExistingDatabase } = main('db/open-database');
 const { createAutoBackupFile } = main('db/auto-backup-file');
-const { createAutoBackupHandlers } = main('ipc/auto-backup-handlers');
+const { autoBackupSourceId, createAutoBackupHandlers } = main('ipc/auto-backup-handlers');
 const { createBackupHandlers } = main('ipc/backup-handlers');
 const { MACHINE_LOCAL_META_KEYS } = main('domain/cloud-backup');
-const { DEFAULT_AUTO_BACKUP, autoBackupDue, autoBackupFileName, autoBackupPrefix, autoBackupsToRemove, parseAutoBackupConfig } = main('domain/auto-backup');
+const { DEFAULT_AUTO_BACKUP, autoBackupDue, abandonedPartials, autoBackupFileName, autoBackupPrefix, autoBackupsToRemove, parseAutoBackupConfig } = main('domain/auto-backup');
 
 const admin = { userId: 'a', username: 'admin', name: 'Quản trị', role: 'admin', clientId: 'test' };
 const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute);
@@ -37,14 +39,71 @@ test('cấu hình hỏng hoặc thiếu trường trở về mặc định', () 
   assert.deepEqual(parseAutoBackupConfig({ enabled: false, hour: 0, keep: 30, folder: 'D:/x' }), { enabled: false, hour: 0, keep: 30, folder: 'D:/x' });
 });
 
-test('chỉ dọn bản tự động của đúng máy này, giữ các bản mới nhất', () => {
-  const prefix = autoBackupPrefix('MAY-XN');
-  const mine = [21, 22, 23, 24].map((day) => autoBackupFileName(prefix, at(day, 17)));
-  const other = autoBackupFileName(autoBackupPrefix('MAY-XN-2'), at(1, 17));
-  const names = [...mine, other, 'QCLab-backup.sqlite', 'before-update-1.sqlite', `${prefix}ghi-chu.sqlite`, `${mine[0]}.partial`];
-  assert.deepEqual(autoBackupsToRemove(names, prefix, 2), mine.slice(0, 2));
-  assert.deepEqual(autoBackupsToRemove(names, prefix, 7), []);
-  assert.match(autoBackupPrefix('Máy phòng 1'), /^qclab-tu-dong-[A-Za-z0-9-]+-$/);
+test('F09 · chỉ dọn bản tự động của đúng nguồn, kể cả khi tên máy trùng nhau sau chuẩn hoá', () => {
+  const prefix = (host, machine) => autoBackupPrefix(host, autoBackupSourceId(machine, 'C:/du-lieu'));
+  for (const [a, b, machineB] of [['MAY-XN', 'MAY-XN-2', 'ma-B'], ['LAB_01', 'LAB01', 'ma-B'], ['MÁY-ĐO', 'MAY-O', 'ma-B'], ['LAB', 'LAB', 'ma-B'], ['LAB', 'LAB-1', 'ma-A']]) {
+    const [mineId, otherId] = [prefix(a, 'ma-A'), prefix(b, machineB)];
+    const mine = [21, 22, 23, 24].map((day) => autoBackupFileName(mineId, at(day, 17)));
+    const other = [1, 2, 3].map((day) => autoBackupFileName(otherId, at(day, 17)));
+    const old = 'qclab-tu-dong-' + a + '-20261101-170000.sqlite';
+    const names = [...mine, ...other, old, 'QCLab-backup.sqlite', `${mineId}ghi-chu.sqlite`, `${mine[0]}.0123abcd.partial`];
+    assert.deepEqual(autoBackupsToRemove(names, mineId, 2), mine.slice(0, 2), a + ' / ' + b);
+    assert.deepEqual(autoBackupsToRemove(names, mineId, 7), []);
+    assert.deepEqual(autoBackupsToRemove(names, otherId, 2), other.slice(0, 1));
+  }
+  assert.match(prefix('Máy phòng 1', 'ma-A'), /^qclab-tu-dong-[A-Za-z0-9-]+-[0-9a-f]{12}-$/);
+});
+
+test('F09 · định danh nguồn theo máy và thư mục dữ liệu', () => {
+  assert.equal(autoBackupSourceId('ma-A', 'C:/Du-Lieu'), autoBackupSourceId('ma-A', 'c:/du-lieu/'));
+  assert.notEqual(autoBackupSourceId('ma-A', 'C:/du-lieu'), autoBackupSourceId('ma-B', 'C:/du-lieu'), 'chép cả thư mục sang máy khác');
+  assert.notEqual(autoBackupSourceId('ma-A', 'C:/du-lieu'), autoBackupSourceId('ma-A', 'C:/du-lieu-2'), 'hai cơ sở dữ liệu trên một máy');
+  assert.notEqual(autoBackupSourceId('', 'C:/du-lieu'), autoBackupSourceId('', 'C:/du-lieu'), 'không đọc được mã máy thì không nhận tệp cũ để dọn');
+});
+
+test('F10 · tệp chép dở của máy khác không bị coi là bỏ lại', () => {
+  const [a, b] = [autoBackupPrefix('LAB', '0123456789ab'), autoBackupPrefix('LAB-1', 'ba9876543210')];
+  const partial = (prefix) => autoBackupFileName(prefix, at(24, 17)) + '.0123abcd.partial';
+  const names = [partial(a), partial(b), autoBackupFileName(a, at(23, 17)), 'qclab-tu-dong-LAB-20261224-170000.sqlite.partial', 'ghi-chu.partial'];
+  assert.deepEqual(abandonedPartials(names, a), [names[0]]);
+  assert.deepEqual(abandonedPartials(names, b), [names[1]]);
+});
+
+test('F09, F10 · hai tiến trình sao lưu đồng thời vào một thư mục đều giữ đủ bản', { timeout: 60_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'qclab-hai-nguon-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const folder = join(dir, 'chung');
+  const script = `const { createAutoBackupFile } = require(${JSON.stringify(require.resolve('../../app-dist/main/db/auto-backup-file.js'))});
+    const { autoBackupFileName } = require(${JSON.stringify(require.resolve('../../app-dist/main/domain/auto-backup.js'))});
+    const [dbPath, workDir, folder, prefix] = process.argv.slice(1);
+    (async () => { for (let i = 0; i < 9; i++) {
+      const r = await createAutoBackupFile({ dbPath, workDir, folder, prefix, keep: 7, fileName: autoBackupFileName(prefix, new Date(2026, 11, i + 1, 17)) });
+      if (!r.ok) throw Error(r.message);
+    } })().catch((e) => { console.error(e); process.exitCode = 1; });`;
+  const sources = ['LAB', 'LAB-1'].map((host, i) => {
+    const base = join(dir, host), id = autoBackupPrefix(host, autoBackupSourceId('ma-' + i, base));
+    require('node:fs').mkdirSync(base);
+    const db = openDatabase(join(base, 'qclab.sqlite'));
+    db.prepare('INSERT INTO instruments(id,name) VALUES (?,?)').run('m', host);
+    db.close();
+    return { host, id, args: [join(base, 'qclab.sqlite'), join(base, 'work'), folder, id] };
+  });
+  // Tệp máy thứ ba đang chép khi cả hai chạy tới bước dọn.
+  require('node:fs').mkdirSync(folder);
+  const foreign = autoBackupFileName(autoBackupPrefix('LAB-2', autoBackupSourceId('ma-khac', dir)), at(1, 17)) + '.0123abcd.partial';
+  writeFileSync(join(folder, foreign), 'đang chép');
+  await Promise.all(sources.map(({ args }) => promisify(execFile)(process.execPath, ['-e', script, ...args])));
+  const names = readdirSync(folder);
+  assert.ok(names.includes(foreign), 'không xoá tệp đang chép của máy khác');
+  assert.equal(names.length, 15, 'mỗi nguồn 7 bản và không để lại tệp dở');
+  for (const { host, id } of sources) {
+    const mine = names.filter((name) => name.startsWith(id)).sort();
+    assert.equal(mine.length, 7);
+    assert.ok(mine[0].includes('20261203'));
+    const copy = openExistingDatabase(join(folder, mine.at(-1)), { readOnly: true });
+    assert.equal(copy.prepare('SELECT name FROM instruments').get().name, host);
+    copy.close();
+  }
 });
 
 function setup(t, run = createAutoBackupFile) {
@@ -56,7 +115,7 @@ function setup(t, run = createAutoBackupFile) {
   const clock = { now: at(25, 8) };
   const requests = [];
   const handlers = createAutoBackupHandlers(db, {
-    dbPath, userDataDir: dir, hostName: 'MAY-XN', now: () => clock.now,
+    dbPath, userDataDir: dir, hostName: 'MAY-XN', machineCode: 'ma-A', now: () => clock.now,
     run: (request) => { requests.push(request); return run(request); },
   });
   const status = () => handlers.getAutoBackup(admin).data;
@@ -71,7 +130,7 @@ test('chạy theo lịch: tạo tệp dùng phục hồi được, ghi trạng t
   const result = await x.handlers.runIfDue();
   assert.equal(result.ok, true, JSON.stringify(result));
   const folder = join(x.dir, 'auto-backup');
-  assert.deepEqual(readdirSync(folder), ['qclab-tu-dong-MAY-XN-20261225-080000.sqlite']);
+  assert.deepEqual(readdirSync(folder), [autoBackupFileName(autoBackupPrefix('MAY-XN', autoBackupSourceId('ma-A', x.dir)), at(25, 8))]);
   assert.equal(existsSync(join(x.dir, 'auto-backup-work')), false, 'không để lại thư mục tạm');
   assert.equal(x.status().lastPath, join(folder, readdirSync(folder)[0]));
   assert.equal(x.status().lastAt, x.clock.now.toISOString());

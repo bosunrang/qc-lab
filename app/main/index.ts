@@ -251,9 +251,11 @@ async function createWindow(): Promise<void> {
   const settings = createSettingsHandlers(db, dbPath);
   const report = createReportHandlers(db);
   const backup = createBackupHandlers(db, userDataDir);
+  let machineCode = '', identityError = '';
+  try { machineCode = readMachineCode(); } catch { identityError = 'Không đọc được mã máy. Kiểm tra quyền đọc định danh Windows rồi mở lại ứng dụng.'; }
   // Bản sao lưu tự động tạo ở tiến trình phụ bằng kết nối chỉ đọc riêng.
   const autoBackup = createAutoBackupHandlers(db, {
-    dbPath, userDataDir, hostName: hostname(),
+    dbPath, userDataDir, hostName: hostname(), machineCode,
     run: createUtilityRunner<AutoBackupRequest, AutoBackupResponse>({
       workerPath: path.join(__dirname, 'db', 'auto-backup-worker.js'), serviceName: 'QC Lab auto backup', timeoutMs: 30 * 60_000,
       onTimeout: () => ({ ok: false, message: 'Quá thời gian chờ ghi bản sao lưu.' }),
@@ -288,8 +290,6 @@ async function createWindow(): Promise<void> {
   let sessionActor: Actor | null = null;
   const sessionLock = new SessionLock(settings.getSessionLockMinutes);
   const desktopSession: DesktopSession = { get: () => sessionActor, set: (actor) => { sessionActor = actor; }, lock: sessionLock };
-  let machineCode = '', identityError = '';
-  try { machineCode = readMachineCode(); } catch { identityError = 'Không đọc được mã máy. Kiểm tra quyền đọc định danh Windows rồi mở lại ứng dụng.'; }
   // Chỉ bản chạy từ mã nguồn được nhận khoá/điều kiện thử nghiệm. Biến môi
   // trường không thể vô hiệu hoá kích hoạt hoặc thay khoá của bản đã cài.
   const license = createLicenseService(db, {

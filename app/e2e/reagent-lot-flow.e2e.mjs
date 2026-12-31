@@ -169,11 +169,71 @@ test('Xuất lần đầu chọn không yêu cầu so sánh theo từng lô và 
   assert.deepEqual(errors, []);
 });
 
+test('Chọn xét nghiệm áp dụng · lọc theo máy, giữ lựa chọn ngoài bộ lọc và huỷ bản nháp', {timeout: 90_000}, async t => {
+  const { app, page, errors } = await launchApp();
+  t.after(() => app.close());
+  await bootstrapAndLogin(page);
+  await page.evaluate(async () => {
+    const api = window.qcApi;
+    for (const name of ['Máy A','Máy B']) {
+      const result = await api.saveInstrument({data:{name}});
+      if (!result.ok) throw Error(result.error.message);
+      for (const testName of ['Glucose','Điện giải','Ure','ALT','AST','Albumin']) {
+        const saved = await api.saveTest({data:{name:testName,instrumentId:result.data.id}});
+        if (!saved.ok) throw Error(saved.error.message);
+      }
+    }
+  });
+  await openPage(page, 'So sánh hoá chất');
+  await page.locator('.rc-add-btn').first().click();
+  const trigger = page.locator('#rc-tests');
+  const picker = page.getByRole('dialog',{name:'Chọn xét nghiệm áp dụng'});
+  const search = picker.getByRole('searchbox');
+  const machine = picker.getByLabel('Máy xét nghiệm', {exact:true});
+  const bulk = picker.getByRole('checkbox',{name:'Chọn tất cả kết quả đang lọc'});
+  const only = picker.getByLabel('Chỉ hiện đã chọn');
+  await trigger.click();
+  await picker.getByText('12 kết quả').waitFor();
+  assert.ok(await picker.locator('.rc-scope-list').evaluate(el => el.scrollHeight > el.clientHeight));
+  await machine.selectOption({label:'Máy A'});
+  await search.fill('dien giai');
+  await search.press('Enter');
+  await picker.getByText('1 kết quả').waitFor();
+  await bulk.check();
+  await machine.selectOption({label:'Máy B'});
+  await search.fill('Glucose');
+  await bulk.check();
+  await search.clear();
+  await machine.selectOption({label:'Tất cả máy'});
+  await only.check();
+  await picker.getByText('2 kết quả').waitFor();
+  assert.ok(await picker.getByLabel('Điện giải · Máy A').isChecked());
+  assert.ok(await picker.getByLabel('Glucose · Máy B').isChecked());
+  await picker.getByRole('button',{name:'Áp dụng'}).click();
+  assert.match(await trigger.textContent(),/2 xét nghiệm · 2 máy/);
+  await trigger.click();
+  await only.check();
+  await bulk.uncheck();
+  await picker.getByText('Chưa chọn xét nghiệm nào.').waitFor();
+  await picker.getByRole('button',{name:'Huỷ'}).click();
+  await trigger.click();
+  assert.ok(await picker.getByLabel('Glucose · Máy B').isChecked());
+  assert.ok(!await picker.getByLabel('Glucose · Máy A').isChecked());
+  await page.keyboard.press('Escape');
+  await trigger.waitFor();
+  assert.match(await trigger.textContent(),/2 xét nghiệm · 2 máy/);
+  assert.deepEqual(errors, []);
+});
+
 test('Từ lô kho lập so sánh, chốt và ghi đổi lô đúng hồ sơ trên máy', { timeout: 120_000 }, async t => {
   const { app, page, errors } = await launchApp();
   t.after(() => app.close());
   await bootstrapAndLogin(page);
-  await seedOperationalTest(page);
+  const { instrumentId, testId } = await seedOperationalTest(page);
+  await page.evaluate(async instrumentId => {
+    const result = await window.qcApi.saveTest({ data: { name: 'Ure E2E', instrumentId } });
+    if (!result.ok) throw Error(result.error.message);
+  }, instrumentId);
   const lotId = await seedLot(page, 'MẪU · Hóa chất Glucose', 'Chung');
   await openPage(page, 'Kho vật tư & hoá chất');
   await page.getByRole('button', { name:'Nhập xuất', exact:true }).click();
@@ -197,6 +257,11 @@ test('Từ lô kho lập so sánh, chốt và ghi đổi lô đúng hồ sơ tr�
   await editor.locator('#rc-reagent').fill('glu');
   await editor.locator('#rc-reagent').press('Enter');
   await editor.getByLabel('Số lô cũ').fill('GLU-01');
+  await editor.locator('#rc-tests').click();
+  const picker = page.getByRole('dialog', {name:'Chọn xét nghiệm áp dụng'});
+  await picker.getByLabel('Glucose E2E · Máy E2E').check();
+  await picker.getByRole('button', {name:'Áp dụng'}).click();
+  assert.match(await editor.locator('#rc-tests').textContent(), /Glucose E2E · Máy E2E/);
   await editor.locator('#rc-reagent').focus();
   await page.locator('.rc-save-btn').click();
   await editor.waitFor({state:'detached'});
@@ -218,6 +283,7 @@ test('Từ lô kho lập so sánh, chốt và ghi đổi lô đúng hồ sơ tr�
   await page.locator('.rc-coverage-check input').check();
   await close.click();
   assert.match(await page.locator('#dialog-message').innerText(), /GLU-01 → GLU-02/);
+  assert.match(await page.locator('#dialog-message').innerText(), /Áp dụng: .*Glucose E2E/);
   await page.locator('.confirm-modal-actions').getByRole('button', {name:'Huỷ'}).click();
   assert.equal(await change.count(), 0);
   await close.click();
@@ -231,6 +297,8 @@ test('Từ lô kho lập so sánh, chốt và ghi đổi lô đúng hồ sơ tr�
   const form = page.getByRole('dialog', {name:'Ghi sự kiện máy'});
   await form.locator('#event-lot-new[value="GLU-02"]').waitFor();
   assert.equal(await form.locator('#event-lot-old').inputValue(), 'GLU-01');
+  assert.ok(await form.getByLabel('Phạm vi ảnh hưởng').isDisabled(), 'hồ sơ theo xét nghiệm không dùng cho toàn máy');
+  assert.equal(await form.getByLabel('Ure E2E').count(), 0, 'xét nghiệm ngoài hồ sơ không có để chọn');
   await form.getByRole('checkbox', {name:'Chọn tất cả'}).check();
   await form.getByRole('button', {name:'Ghi sự kiện',exact:true}).click();
   await form.waitFor({state:'detached'});
@@ -238,6 +306,7 @@ test('Từ lô kho lập so sánh, chốt và ghi đổi lô đúng hồ sơ tr�
   assert.equal(saved.comparison_id, record);
   assert.equal(saved.inventory_lot_id, lotId);
   assert.equal(saved.kind, 'reagent_lot');
+  assert.deepEqual(saved.tests.map(item => item.id), [testId]);
   await page.getByRole('button', {name:'Xem hồ sơ so sánh'}).click();
   await page.locator('.rc-entry-grid[data-comparison-id="' + record + '"]').waitFor();
   await openPage(page, 'Kho vật tư & hoá chất');
@@ -254,7 +323,9 @@ async function seedComparison(page, lotId, difference) {
     const api = window.qcApi;
     const must = result => { if (!result.ok) throw Error(result.error.message); return result.data; };
     const {today} = await api.getBusinessClock();
-    let row = must(await api.createReagentComparison({data:{
+    const machine = must(await api.saveInstrument({data:{name:'Máy so sánh'}}));
+    const glucose = must(await api.saveTest({data:{name:'Glucose so sánh', instrumentId:machine.id}}));
+    let row = must(await api.createReagentComparison({data:{ testIds:[glucose.id],
       inventoryLotId, reagent:'Glucose', unit:'mmol/L', lotOld:'GLU-01', lotNew:'GLU-02', date:today, operator:'KTV A',
     }}));
     const rows = Array.from({length:20}, (_,i) => [String(10+i),String(10+i+difference)]);

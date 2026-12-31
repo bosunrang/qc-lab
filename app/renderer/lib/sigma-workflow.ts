@@ -18,6 +18,7 @@ export function cohortStatusLabel(status: SigmaCohortView['status'] | string): s
  * không đưa gợi ý thì xét nghiệm chỉ có một mức đang vận hành (Westgard chỉ
  * công bố bảng cho 2 và 3 mức). */
 export function designBlockedReason(level: SigmaLevelResult): string {
+  if (level.eqaSourceIssue) return level.eqaSourceIssue;
   if (level.cvSource !== 'iqc-cohort') return 'CV nhập tay';
   if (level.cohortStale) return 'Cần nạp và rà soát lại';
   if (!level.cohortReviewed) return 'Chưa xác nhận rà soát IQC';

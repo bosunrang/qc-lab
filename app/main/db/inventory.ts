@@ -2,6 +2,7 @@ import type { InventoryAdminDraft, InventoryData, InventoryDraft, InventoryItem,
 import { catalogNames, checkCountLock, checkStock, countLocks, expiryDependencies, InventoryError, itemCodeGenerator, stockAmount, stockDay, stockLedger } from '../domain/inventory';
 import { checkedCountLines, checkUndoCount } from '../domain/inventory-count';
 import { readCounts, recordDirectCount, saveCountDraft } from './inventory-counts';
+import { lotKey } from '../domain/lot-code';
 import { uid } from '../domain/text-utils';
 import type { Db } from './sqlite-like';
 
@@ -138,6 +139,10 @@ function prepareLine(db: Db, data: Pick<InventoryData, 'items' | 'lots'>, v: Inv
   checkStock(v.kind !== 'in' || !line.expiry || line.expiry >= v.day, label + 'Hạn dùng phải từ ngày nhập trở đi.', 'expiry');
   let lot = data.lots.find(l => l.item_id === item.id && l.lot === code);
   if (!lot) {
+    // Dữ liệu cũ có thể đã có cả hai cách viết, khi đó mỗi lô vẫn chọn đúng mã
+    // của mình ở trên. Ở đây chỉ chặn việc sinh thêm lô thứ hai.
+    const same = code && data.lots.find(l => l.item_id === item.id && lotKey(l.lot) === lotKey(code));
+    checkStock(!same, label + `Lô này đã có trong kho với mã “${same && same.lot}”. Hãy dùng đúng mã đó.`, 'lot');
     checkStock(v.kind !== 'out' && v.kind !== 'dispose', label + 'Không có lô này trong kho.', 'lot');
     lot = { id: uid(), item_id: item.id, lot: code, expiry: line.expiry };
     insertLot(db, lot);
@@ -171,14 +176,15 @@ export function appendLastMovement(db: Db, d: InventoryAdminDraft, actor: string
   while (used.get(v.number)) v.number += '-X';
 
   const items = db.prepare('SELECT * FROM inventory_items WHERE id=?').all(draft.itemId);
-  const lots = db.prepare('SELECT * FROM inventory_lots WHERE item_id=? AND lot=?').all(draft.itemId, draft.lot.trim());
-  if (v.kind === 'in' && lots.length && lots[0].expiry !== draft.expiry) return null;
+  const lots: InventoryLot[] = db.prepare('SELECT * FROM inventory_lots WHERE item_id=?').all(draft.itemId);
+  const known = lots.find(l => l.lot === draft.lot.trim());
+  if (v.kind === 'in' && known && known.expiry !== draft.expiry) return null;
   const line = prepareLine(db, { items, lots }, v, draft, 1);
   // Phiếu huỷ và phiếu gốc triệt tiêu nhau. Phiếu đảo cũ vẫn có hiệu lực vào ngày đảo.
   const balance = db.prepare('SELECT COALESCE(SUM(delta),0) AS total FROM inventory_lines WHERE lot_id=?').get(line.lot_id).total;
   const after = balance + line.delta;
   checkStock(Number.isSafeInteger(after) && after >= 0,
-    `${v.number} · dòng 1 · ${line.item_name} · lô ${lots[0].lot || '—'} không đủ tồn ngày ${v.day}.`);
+    `${v.number} · dòng 1 · ${line.item_name} · lô ${draft.lot.trim() || '—'} không đủ tồn ngày ${v.day}.`);
   insertVoucher(db, v, [line]);
   return v;
 }

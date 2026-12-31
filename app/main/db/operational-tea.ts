@@ -47,13 +47,14 @@ export function capturePointTea(db: Db, testId: string, mean: number | null, lev
 }
 
 /** Bộ giải TEa vận hành của nhiều xét nghiệm, đọc hồ sơ TEa một lần — xem
- * `resolveOperationalTea()` cho thứ tự nguồn. Xét nghiệm không tồn tại trả `null`. */
+ * `resolveOperationalTea()` cho thứ tự nguồn. Xét nghiệm không tồn tại trả `null`.
+ * `unit` là đơn vị của `targetMean` khi khác đơn vị xét nghiệm (báo cáo ngoại kiểm). */
 export function operationalTeaResolver(db: Db) {
   const refs = loadTeaRefs(db);
   const tests = new Map<string, TeaTestCore | null>();
-  return (testId: string, targetMean?: number | null, level?: number | null): OperationalTea | null => {
+  return (testId: string, targetMean?: number | null, level?: number | null, unit?: string): OperationalTea | null => {
     if (!tests.has(testId)) tests.set(testId, loadTeaTest(db, testId));
     const test = tests.get(testId);
-    return test ? resolveOperationalTea(test, refs, TEA_CATALOG_WITH_CLIA_ABSOLUTE, targetMean, level) : null;
+    return test ? resolveOperationalTea(unit === undefined ? test : { ...test, unit }, refs, TEA_CATALOG_WITH_CLIA_ABSOLUTE, targetMean, level) : null;
   };
 }

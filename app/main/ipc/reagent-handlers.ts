@@ -1,9 +1,10 @@
-import type { ReagentReview } from '../../shared/qc-api';
+import type { ReagentReview, ReagentScope } from '../../shared/qc-api';
 import { isoLocalDate } from '../domain/local-date';
 import type { Db } from '../db/sqlite-like';
+import { lotKey } from '../domain/lot-code';
 import { cleanId, cleanText, uid } from '../domain/text-utils';
 import {
-  reagentCloseIssue, reagentLotIssue, validateReagentMetadata, prepareReagentRows, DEFAULT_REAGENT_NAME, cleanQuickValueType, addQuickValue, DEFAULT_SAMPLE_TYPES,
+  reagentCloseIssue, reagentLotIssue, reagentScopeText, validateReagentMetadata, prepareReagentRows, DEFAULT_REAGENT_NAME, cleanQuickValueType, addQuickValue, DEFAULT_SAMPLE_TYPES,
   type ReagentMetadataInput, type QuickValueType,
 } from '../domain/reagent-validation';
 import { calculateReagentComparison, reagentFiniteCell, RC_MIN_PAIRS, type ReagentComparisonResult } from '../domain/reagent-stats';
@@ -20,6 +21,7 @@ export interface ReagentComparisonRow {
 }
 
 export interface ReagentComparisonView extends ReagentComparisonRow {
+  scope: ReagentScope[];
   review: ReagentReview | null;
   edit_version: string;
   rows: [string, string][];
@@ -42,11 +44,51 @@ export function reviewOf(row: Pick<ReagentComparisonRow, 'extra_json'>): Reagent
   const review = extra(row)?.reagentReview as ReagentReview | undefined;
   return review?.state === 'closed' || review?.state === 'cancelled' ? review : null;
 }
+function scopeOf(row: Pick<ReagentComparisonRow, 'extra_json'>): ReagentScope[] {
+  const scope = extra(row)?.testScope;
+  return Array.isArray(scope) ? scope.filter((item): item is ReagentScope =>
+    ['id', 'name', 'instrument_id', 'instrument_name'].every(key => typeof objectInput(item)[key] === 'string')) : [];
+}
 const locked = { ok: false, error: { code: 'locked', message: 'Hồ sơ đã chốt hoặc đã huỷ, chỉ được xem lại.' } } as const;
 
 function comparisonVersion(row: ReagentComparisonRow) {
   return sha256Hex(JSON.stringify([row.id, row.reagent, row.lot_old, row.lot_new, row.date, row.operator,
     row.sample_type, row.unit, row.bias_target, row.alpha, row.coverage_confirmed, row.rows_json, row.extra_json, row.inventory_lot_id]));
+}
+
+// Từ bản hiện tại có thể lần ngược từng thay đổi theo thứ tự nhật ký.
+// Giữ nguyên cả chuỗi số (kể cả số 0 cuối) và phân biệt cặp trống với cặp bị bỏ.
+function revisionDetail(before: ReagentComparisonRow, after: ReagentComparisonRow): string {
+  const changes: string[] = [];
+  const fields = [
+    ['reagent', 'Hoá chất'], ['lot_old', 'Lô cũ'], ['lot_new', 'Lô mới'],
+    ['inventory_lot_id', 'Mã lô kho'], ['date', 'Ngày'], ['operator', 'Người thực hiện'],
+    ['sample_type', 'Loại mẫu'], ['unit', 'Đơn vị'], ['bias_target', 'Ngưỡng Bias'],
+    ['alpha', 'Mức ý nghĩa'], ['coverage_confirmed', 'Xác nhận độ bao phủ'],
+  ] as const;
+  for (const [key, label] of fields) {
+    if (before[key] !== after[key]) changes.push(label + ' ' + JSON.stringify(before[key]) + ' → ' + JSON.stringify(after[key]));
+  }
+  const scopes = [before, after].map(row => JSON.stringify(scopeOf(row)));
+  if (scopes[0] !== scopes[1]) changes.push('Xét nghiệm áp dụng ' + scopes[0] + ' → ' + scopes[1]);
+  if (before.rows_json !== after.rows_json) {
+    const read = (value: string): unknown[] | null => {
+      try {
+        const rows: unknown = JSON.parse(value);
+        return Array.isArray(rows) ? rows : null;
+      } catch { return null; }
+    };
+    const a = read(before.rows_json), b = read(after.rows_json);
+    if (!a || !b) changes.push('Bảng gốc ' + JSON.stringify(before.rows_json) + ' → ' + after.rows_json);
+    else {
+      for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        const x = JSON.stringify(a[i]), y = JSON.stringify(b[i]);
+        if (x !== y) changes.push('Cặp ' + (i + 1) + ' (cũ, mới) ' + (x ?? 'null') + ' → ' + (y ?? 'null'));
+      }
+    }
+  }
+  return ['Hồ sơ ' + before.id, 'Lô ' + after.lot_old + ' → ' + after.lot_new,
+    ...changes, 'Phiên bản ' + comparisonVersion(before) + ' → ' + comparisonVersion(after)].join(' · ');
 }
 
 function toView(row: ReagentComparisonRow): ReagentComparisonView {
@@ -60,7 +102,7 @@ function toView(row: ReagentComparisonRow): ReagentComparisonView {
     rows,
     test: { biasTarget: row.bias_target ?? 6, alpha: row.alpha ?? 0.05, coverageConfirmed: confirmed },
   }, RC_MIN_PAIRS);
-  return { ...row, review: reviewOf(row), coverage_confirmed: confirmed ? 1 : 0, edit_version: comparisonVersion(row), rows, result };
+  return { ...row, scope: scopeOf(row), review: reviewOf(row), coverage_confirmed: confirmed ? 1 : 0, edit_version: comparisonVersion(row), rows, result };
 }
 
 /** Cùng thứ tự với danh sách hồ sơ. Bỏ qua bản huỷ, không quay lại dùng kết quả cũ khi đang đánh giá lại. */
@@ -71,6 +113,32 @@ export function latestLotComparison(db: Db, lotId: string) {
 }
 
 export function createReagentHandlers(db: Db) {
+  /** Đọc máy và tên từ danh mục hiện hành. `null`: có xét nghiệm không còn tồn tại. */
+  function readScope(testIds: readonly string[]): ReagentScope[] | null {
+    const find = db.prepare(`SELECT t.id, COALESCE(NULLIF(t.display_name,''),t.name) AS name, t.instrument_id, i.name AS instrument_name
+      FROM tests t JOIN instruments i ON i.id=t.instrument_id WHERE t.id=?`);
+    const scope = testIds.map(id => find.get(id) as ReagentScope | undefined);
+    return scope.every((item): item is ReagentScope => !!item) ? scope : null;
+  }
+
+  /** Phạm vi gửi lên. Trường vắng mặt giữ phạm vi đã lưu. Xét nghiệm đã chọn
+   * trước giữ nguyên tên lúc chọn, để sửa phần khác không đổi hồ sơ; chỉ khi nó
+   * đã chuyển máy thì lấy lại theo danh mục, đúng máy người dùng đang thấy. */
+  function inputScope(value: unknown, saved: readonly ReagentScope[]): ReagentScope[] | null {
+    if (value === undefined) return [...saved];
+    if (!Array.isArray(value) || value.some(id => typeof id !== 'string' || !id || cleanId(id) !== id)) return null;
+    const ids = [...new Set(value as string[])].sort();
+    const kept = new Map(saved.map(item => {
+      const now = readScope([item.id])?.[0];
+      return [item.id, now && now.instrument_id !== item.instrument_id ? now : item];
+    }));
+    const added = readScope(ids.filter(id => !kept.has(id)));
+    if (!added) return null;
+    for (const item of added) kept.set(item.id, item);
+    return ids.map(id => kept.get(id)!);
+  }
+  const invalidScope = { ok: false, error: { code: 'invalid-scope', message: 'Có xét nghiệm áp dụng không còn trong danh mục. Hãy chọn lại.' } } as const;
+
   /** Chỉ đọc. Dòng so sánh trống cho CSDL mới do `seedInitialRows()` tạo. */
   function listComparisons(): ReagentComparisonView[] {
     const rows = db.prepare('SELECT * FROM reagent_tests ORDER BY rowid DESC').all() as unknown as ReagentComparisonRow[];
@@ -87,15 +155,22 @@ export function createReagentHandlers(db: Db) {
     if (typeof lotId !== 'string') return { ok: false, error: { code: 'invalid-lot', message: 'Mã lô không hợp lệ.' } };
     const issue = lotId && checkInventoryLot(db, w.actor, lotId, lotNew);
     if (issue) return { ok: false, error: { code: 'invalid-lot', message: issue } };
+    const scope = inputScope(data.testIds, []);
+    if (!scope) return invalidScope;
     w.commit((tx) => {
-      db.prepare(`INSERT INTO reagent_tests(id,reagent,lot_old,lot_new,date,operator,sample_type,unit,bias_target,alpha,coverage_confirmed,rows_json,inventory_lot_id)
-        VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?)`)
-        .run(id, name, lotOld, lotNew, date, operator, sampleType, unit, biasTarget, alpha, JSON.stringify(prepareReagentRows(null)), lotId);
-      tx.audit('Tạo phép so sánh hoá chất', `Tạo "${name}"` + (lotId ? ` · Lô ${lotNew} · Kho ${lotId} · Hồ sơ ${id}` : ''), name);
+      db.prepare(`INSERT INTO reagent_tests(id,reagent,lot_old,lot_new,date,operator,sample_type,unit,bias_target,alpha,coverage_confirmed,rows_json,inventory_lot_id,extra_json)
+        VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,?)`)
+        .run(id, name, lotOld, lotNew, date, operator, sampleType, unit, biasTarget, alpha, JSON.stringify(prepareReagentRows(null)), lotId,
+          JSON.stringify(scope.length ? { testScope: scope } : {}));
+      tx.audit('Tạo phép so sánh hoá chất', `Tạo "${name}" · Hồ sơ ${id}` + (lotId ? ` · Lô ${lotNew} · Kho ${lotId}` : '') + (scope.length ? ' · Áp dụng: ' + reagentScopeText(scope) : ''), name);
       tx.changed(['reagent_tests']);
     });
     return { ok: true, data: toView(db.prepare('SELECT * FROM reagent_tests WHERE id=?').get(id) as unknown as ReagentComparisonRow) };
   });
+
+  function readComparison(id: string) {
+    return db.prepare('SELECT * FROM reagent_tests WHERE id=?').get(id) as ReagentComparisonRow;
+  }
 
   function checkComparison(id: string, expected: unknown) {
     const latest = db.prepare('SELECT * FROM reagent_tests WHERE id=?').get(id) as ReagentComparisonRow | undefined;
@@ -121,12 +196,18 @@ export function createReagentHandlers(db: Db) {
       return { ok: false, error: { code: 'invalid-lot', message: 'Không thể đổi lô kho của hồ sơ đã liên kết. Hãy lập hồ sơ mới.' } };
     }
     const linking = lotId !== existing.inventory_lot_id;
-    if (linking && existing.lot_new && existing.lot_new !== meta.lotNew) {
+    if (linking && existing.lot_new && lotKey(existing.lot_new) !== lotKey(meta.lotNew)) {
       return { ok: false, error: { code: 'invalid-lot', message: 'Lô kho phải khớp số lô mới đã nhập. Hãy lập hồ sơ riêng cho lô khác.' } };
     }
     const stockIssue = linking && checkInventoryLot(db, w.actor, lotId, meta.lotNew);
     if (stockIssue) return { ok: false, error: { code: 'invalid-lot', message: stockIssue } };
-    const scopeChanged = meta.reagent !== existing.reagent || meta.lotOld !== existing.lot_old || meta.lotNew !== existing.lot_new
+    const scope = inputScope(objectInput(payload.data).testIds, scopeOf(existing));
+    if (!scope) return invalidScope;
+    const testsChanged = JSON.stringify(scope) !== JSON.stringify(scopeOf(existing));
+    const data = extra(existing);
+    if (testsChanged && !data) return { ok: false, error: { code: 'invalid-data', message: 'Không đọc được thông tin mở rộng của hồ sơ.' } };
+    const extraJson = testsChanged ? JSON.stringify({ ...data, testScope: scope }) : existing.extra_json;
+    const scopeChanged = testsChanged || meta.reagent !== existing.reagent || meta.lotOld !== existing.lot_old || meta.lotNew !== existing.lot_new
       || meta.sampleType !== existing.sample_type || meta.unit !== existing.unit;
     const issue = reagentLotIssue(meta.lotOld, meta.lotNew);
     if (issue && objectInput(payload.data).coverageConfirmed === true) {
@@ -134,17 +215,17 @@ export function createReagentHandlers(db: Db) {
       return { ok: false, error: { code: 'invalid-comparison-lots', message: issue } };
     }
     if (linking || scopeChanged || issue) meta.coverageConfirmed = false;
-    const unchanged = !linking && meta.reagent === existing.reagent && meta.lotOld === existing.lot_old && meta.lotNew === existing.lot_new
+    const unchanged = !linking && !testsChanged && meta.reagent === existing.reagent && meta.lotOld === existing.lot_old && meta.lotNew === existing.lot_new
       && meta.date === existing.date && meta.operator === existing.operator && meta.sampleType === existing.sample_type
       && meta.unit === existing.unit && meta.biasTarget === (existing.bias_target ?? 6) && meta.alpha === (existing.alpha ?? 0.05)
       && meta.coverageConfirmed === !!existing.coverage_confirmed;
     if (unchanged && payload.expectedVersion === comparisonVersion(existing)) return w.noChange(toView(existing));
     w.commit((tx) => {
       checkComparison(id, payload.expectedVersion);
-      db.prepare(`UPDATE reagent_tests SET reagent=?,lot_old=?,lot_new=?,date=?,operator=?,sample_type=?,unit=?,bias_target=?,alpha=?,coverage_confirmed=?,inventory_lot_id=? WHERE id=?`)
-        .run(meta.reagent, meta.lotOld, meta.lotNew, meta.date, meta.operator, meta.sampleType, meta.unit, meta.biasTarget, meta.alpha, meta.coverageConfirmed ? 1 : 0, lotId, id);
+      db.prepare(`UPDATE reagent_tests SET reagent=?,lot_old=?,lot_new=?,date=?,operator=?,sample_type=?,unit=?,bias_target=?,alpha=?,coverage_confirmed=?,inventory_lot_id=?,extra_json=? WHERE id=?`)
+        .run(meta.reagent, meta.lotOld, meta.lotNew, meta.date, meta.operator, meta.sampleType, meta.unit, meta.biasTarget, meta.alpha, meta.coverageConfirmed ? 1 : 0, lotId, extraJson, id);
       if (linking) tx.audit('Liên kết lô kho', `Lô ${meta.lotNew} · Kho ${lotId} · Hồ sơ ${id}`, meta.reagent);
-      tx.audit('Sửa thông tin so sánh hoá chất', `Cập nhật "${meta.reagent}"${existing.coverage_confirmed !== Number(meta.coverageConfirmed) ? (meta.coverageConfirmed ? ` · Xác nhận độ bao phủ mẫu cho lô ${meta.lotOld || "—"}/${meta.lotNew || "—"} · Phiên bản ${comparisonVersion(existing)}` : " · Bỏ xác nhận độ bao phủ mẫu") : ""}`, meta.reagent);
+      tx.audit('Sửa thông tin so sánh hoá chất', `Cập nhật "${meta.reagent}"${existing.coverage_confirmed !== Number(meta.coverageConfirmed) ? (meta.coverageConfirmed ? ` · Xác nhận độ bao phủ mẫu cho lô ${meta.lotOld || "—"}/${meta.lotNew || "—"} · Phiên bản ${comparisonVersion(existing)}` : " · Bỏ xác nhận độ bao phủ mẫu") : ""} · ${revisionDetail(existing, readComparison(id))}`, meta.reagent);
       tx.changed(['reagent_tests']);
     });
     return { ok: true, data: toView(db.prepare('SELECT * FROM reagent_tests WHERE id=?').get(id) as unknown as ReagentComparisonRow) };
@@ -167,7 +248,7 @@ export function createReagentHandlers(db: Db) {
     w.commit((tx) => {
       checkComparison(id, payload.expectedVersion);
       db.prepare('UPDATE reagent_tests SET rows_json=?,coverage_confirmed=0 WHERE id=?').run(rowsJson, id);
-      tx.audit('Sửa dữ liệu so sánh hoá chất', `Cập nhật số liệu "${existing.reagent}"${existing.coverage_confirmed ? " · Bỏ xác nhận độ bao phủ mẫu" : ""}`, existing.reagent);
+      tx.audit('Sửa dữ liệu so sánh hoá chất', `Cập nhật số liệu "${existing.reagent}"${existing.coverage_confirmed ? " · Bỏ xác nhận độ bao phủ mẫu" : ""} · ${revisionDetail(existing, readComparison(id))}`, existing.reagent);
       tx.changed(['reagent_tests']);
     });
     return { ok: true, data: toView(db.prepare('SELECT * FROM reagent_tests WHERE id=?').get(id) as unknown as ReagentComparisonRow) };
@@ -183,6 +264,14 @@ export function createReagentHandlers(db: Db) {
     if (!data) return { ok: false, error: { code: 'invalid-data', message: 'Không đọc được thông tin mở rộng của hồ sơ.' } };
     const reason = state === 'cancelled' && typeof payload.reason === 'string' ? cleanText(payload.reason, 1000).trim() : '';
     const view = toView(row);
+    if (state === 'closed' && view.scope.length) {
+      // Chốt theo đúng máy đã xác nhận. Xét nghiệm đã chuyển máy thì phải chọn lại.
+      const current = readScope(view.scope.map(item => item.id));
+      if (!current || current.some((item, i) => item.instrument_id !== view.scope[i].instrument_id)) {
+        return { ok: false, error: { code: 'incomplete', message: 'Xét nghiệm áp dụng đã chuyển máy hoặc không còn trong danh mục. Hãy chọn lại.' } };
+      }
+      view.scope = data.testScope = current;
+    }
     const issue = state === 'closed' ? reagentCloseIssue(view, isoLocalDate()) : !reason ? 'Cần nhập lý do huỷ hồ sơ.' : '';
     if (issue) return { ok: false, error: { code: 'incomplete', message: issue } };
     const review: ReagentReview = { state, at: nowIso(), by: w.actor.name, user_id: w.actor.userId, reason };
@@ -191,7 +280,8 @@ export function createReagentHandlers(db: Db) {
       checkComparison(id, payload.expectedVersion);
       db.prepare('UPDATE reagent_tests SET extra_json=? WHERE id=?').run(extra_json, id);
       tx.audit(state === 'closed' ? 'Chốt so sánh hoá chất' : 'Huỷ so sánh hoá chất',
-        [row.reagent, row.lot_old + ' → ' + row.lot_new, row.date, id, reason || (view.result?.passScreen ? 'Đạt sàng lọc' : 'Không đạt sàng lọc')].filter(Boolean).join(' · '), row.reagent);
+        [row.reagent, row.lot_old + ' → ' + row.lot_new, row.date, id, reason || (view.result?.passScreen ? 'Đạt sàng lọc' : 'Không đạt sàng lọc'),
+          state === 'closed' && view.scope.length ? 'Áp dụng: ' + reagentScopeText(view.scope) : ''].filter(Boolean).join(' · '), row.reagent);
       tx.changed(['reagent_tests']);
     });
     return { ok: true, data: { ...view, review, extra_json, edit_version: comparisonVersion({ ...row, extra_json }) } };

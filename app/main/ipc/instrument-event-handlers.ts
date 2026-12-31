@@ -6,6 +6,7 @@ import { isDateInLockedPeriod } from '../db/period-locks';
 import { eventSummaryText, validateInstrumentEvent } from '../domain/instrument-events';
 import { isoLocalDate, validLocalDate } from '../domain/local-date';
 import { ymOfDate } from '../domain/period-lock-validation';
+import { reagentScopeText } from '../domain/reagent-validation';
 import { cleanId, cleanText, uid } from '../domain/text-utils';
 import type { InstrumentEventRow } from '../../shared/qc-api';
 import { nowIso, type IpcResult } from './shared';
@@ -60,6 +61,12 @@ export function createInstrumentEventHandlers(db: Db) {
         || data.kind !== existing.kind || data.lotNew !== existing.lot_new || data.lotOld !== existing.lot_old) {
         return invalid('Sự kiện đã liên kết với lô kho. Nếu nhầm lô, hãy huỷ và ghi sự kiện mới.');
       }
+      // Danh sách rỗng là toàn máy, rộng hơn mọi danh sách xét nghiệm.
+      const before = new Set(existing.tests.map(test => test.id));
+      if (data.instrumentId !== existing.instrument_id
+        || (before.size > 0 && (!data.testIds.length || data.testIds.some(id => !before.has(id))))) {
+        return { ok: false, error: { code: 'invalid-tests', message: 'Sự kiện đã gắn căn cứ, không đổi máy hoặc mở rộng xét nghiệm. Hãy huỷ và ghi sự kiện mới.' } };
+      }
       if (comparisonId && data.date !== existing.event_date) {
         const source = db.prepare('SELECT date FROM reagent_tests WHERE id=?').get(comparisonId);
         if (!source || data.date < source.date) return invalid('Kiểm tra ngày thực hiện so sánh trước khi đổi lô.');
@@ -75,6 +82,12 @@ export function createInstrumentEventHandlers(db: Db) {
           return invalid('Cần hồ sơ mới nhất đã chốt, đạt sàng lọc và khớp cả hai lô. Hãy kiểm tra lại.');
         }
         if (data.date < source.date) return invalid('Ngày đổi lô phải từ ngày thực hiện so sánh.');
+        if (!source.scope.length) return invalid('Hồ sơ so sánh chưa ghi xét nghiệm áp dụng. Hãy lập hồ sơ mới cho đúng xét nghiệm và máy.');
+        // Toàn máy gồm cả xét nghiệm thêm về sau nên không hồ sơ nào bao trùm được.
+        const covered = new Set(source.scope.filter(item => item.instrument_id === data.instrumentId).map(item => item.id));
+        if (!data.testIds.length || data.testIds.some(id => !covered.has(id))) {
+          return { ok: false, error: { code: 'invalid-tests', message: `Hồ sơ chỉ áp dụng cho ${reagentScopeText(source.scope)}. Hãy chọn trong phạm vi này.` } };
+        }
       } else if (comparisonId || w.actor.role !== 'admin' || reason.length < 5) {
         return invalid('Chưa có hồ sơ so sánh. Quản trị viên có thể ghi rõ lý do nếu SOP không yêu cầu so sánh.');
       }

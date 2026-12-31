@@ -20,6 +20,7 @@
 // - Cỡ mẫu và SD mẫu của Bias% dùng cùng nhóm điểm sự cố, tối thiểu hai điểm.
 import type { NceTechnicalPrefillView } from '../../../shared/qc-api';
 import { sha256Hex } from '../sha256';
+import { sampleMoments } from '../stable-stats';
 import { viDate } from '../local-date';
 
 export type { NceTechnicalPrefillView };
@@ -50,9 +51,7 @@ function average(values: readonly number[]): number | null {
 }
 
 function sampleSd(values: readonly number[]): number | null {
-  if (values.length < 2) return null;
-  const mean = average(values)!;
-  return Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (values.length - 1));
+  return sampleMoments(values).sd;
 }
 
 /** Sai số tổng có thể gặp lúc sự cố (%), để so với TEa. Dùng chung khi chọn

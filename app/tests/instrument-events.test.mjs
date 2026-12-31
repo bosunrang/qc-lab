@@ -35,6 +35,8 @@ test('Kiểm dữ liệu: mỗi loại sự kiện đòi đúng phần của nó
   assert.equal(codeOf({ testIds: 'x' }), 'invalid-tests');
   assert.equal(codeOf({ kind: 'reagent_lot' }), 'missing-lot');
   assert.equal(codeOf({ kind: 'reagent_lot', lotOld: 'A', lotNew: 'A' }), 'same-lot');
+  assert.equal(codeOf({ kind: 'reagent_lot', lotOld: 'glu-012', lotNew: ' GLU-012' }), 'same-lot', 'F08: cùng quy ước với so sánh hoá chất và kho');
+  assert.equal(codeOf({ kind: 'reagent_lot', lotOld: 'GLU-12', lotNew: 'GLU-012' }), 'ok', 'số 0 đầu là phần của mã');
   assert.equal(codeOf({ kind: 'repair' }), 'missing-note');
   assert.equal(codeOf({ kind: 'maintenance', note: '  ' }), 'missing-note');
   assert.equal(codeOf({ performedBy: ' ' }), 'missing-performer');
@@ -117,7 +119,7 @@ function linkedLot(t) {
     f.db.prepare("INSERT INTO inventory_lots(id,item_id,lot,expiry) VALUES (?,?,'L2','')").run('lot-' + id,id);
   }
   const reagent = createReagentHandlers(f.db);
-  const data = { inventoryLotId:'lot-A', reagent:'Glucose', lotOld:'L1', lotNew:'L2', date:'2026-09-01', unit:'mmol/L', operator:'KTV' };
+  const data = { inventoryLotId:'lot-A', reagent:'Glucose', lotOld:'L1', lotNew:'L2', date:'2026-09-01', unit:'mmol/L', operator:'KTV', testIds:[f.glucose.id] };
   const make = (over = {}) => reagent.createComparison({data:{...data,...over}}, tech);
   function close(row, delta) {
     const version = () => ({id:row.id, expectedVersion:row.edit_version});
@@ -125,7 +127,7 @@ function linkedLot(t) {
     row = must(reagent.saveMetadata({...version(),data:{coverageConfirmed:true}}, tech));
     return must(reagent.closeComparison(version(), tech));
   }
-  const change = { ...DRAFT, instrumentId:f.machine.id, kind:'reagent_lot', lotOld:'L1', lotNew:'L2', inventoryLotId:'lot-A' };
+  const change = { ...DRAFT, instrumentId:f.machine.id, kind:'reagent_lot', lotOld:'L1', lotNew:'L2', inventoryLotId:'lot-A', testIds:[f.glucose.id] };
   return { ...f, reagent, make, close, change };
 }
 
@@ -151,6 +153,71 @@ test('Đổi lô đối chiếu đúng mã kho, cặp lô và hồ sơ đã ch�
   const fail = f.close(must(f.make()), 12);
   assert.equal(f.save({...change,comparisonId:fail.id}).ok,false);
   assert.equal(f.saveEvent({data:{...f.change, exemptionReason:'Không cần theo SOP'}},admin).ok,false);
+});
+
+test('F03 · Hồ sơ chỉ làm căn cứ cho đúng máy và xét nghiệm đã chốt', t => {
+  const f = linkedLot(t);
+  const save = (over, extra) => f.save({...f.change, ...over}, extra);
+  const code = result => result.ok ? 'ok' : result.error.code;
+  const urea = f.urea.id;
+  const row = f.close(must(f.make()), 0.1);
+  assert.deepEqual(row.scope.map(s => [s.id, s.instrument_id, s.instrument_name]), [[f.glucose.id, f.machine.id, f.machine.name]]);
+  const basis = { comparisonId: row.id };
+  assert.equal(code(save({...basis, testIds:[urea]})), 'invalid-tests', 'xét nghiệm khác trên cùng máy');
+  assert.equal(code(save({...basis, testIds:[f.glucose.id, urea]})), 'invalid-tests', 'chỉ một phần nằm trong phạm vi');
+  assert.equal(code(save({...basis, testIds:[]})), 'invalid-tests', 'toàn máy');
+  const event = must(save(basis));
+  // Sự kiện đã gắn căn cứ: ghi chú sửa được, phạm vi không mở rộng được.
+  const edit = {id:event.id, expectedVersion:event.row_version};
+  assert.equal(code(save({...basis, testIds:[f.glucose.id, urea]}, edit)), 'invalid-tests');
+  assert.equal(code(save({...basis, testIds:[]}, edit)), 'invalid-tests');
+  assert.equal(code(save({...basis, instrumentId:f.other.id, testIds:[]}, edit)), 'invalid-tests');
+  f.db.prepare("UPDATE tests SET name='Glucose mới', display_name='' WHERE id=?").run(f.glucose.id);
+  const noted = must(save({...basis, note:'Đã đối chiếu'}, edit));
+  assert.deepEqual(noted.tests, event.tests, 'đổi tên xét nghiệm không đổi tên đã ghi trong sổ');
+  assert.equal(f.reagent.listComparisons().find(r => r.id === row.id).scope[0].name, 'Glucose', 'hồ sơ đã chốt giữ tên lúc chốt');
+});
+
+test('F03 · Phạm vi nháp có nhật ký, làm mất xác nhận và phải còn đúng khi chốt', t => {
+  const f = linkedLot(t);
+  assert.equal(f.make({testIds:['khong-co']}).error.code, 'invalid-scope');
+  let row = must(f.make({testIds:[]}));
+  const act = (name, data) => f.reagent[name]({id:row.id, expectedVersion:row.edit_version, ...data}, tech);
+  row = must(act('saveRows', {rows:Array.from({length:20}, (_,i) => [String(i+10),String(i+10.1)])}));
+  row = must(act('saveMetadata', {data:{coverageConfirmed:true}}));
+  assert.match(act('closeComparison').error.message, /xét nghiệm áp dụng/);
+  row = must(act('saveMetadata', {data:{testIds:[f.glucose.id, f.urea.id]}}));
+  assert.equal(row.coverage_confirmed, 0, 'đổi phạm vi phải xác nhận lại độ bao phủ');
+  assert.match(f.lastAudit().detail, /Xét nghiệm áp dụng \[\] → \[/);
+  row = must(act('saveMetadata', {data:{coverageConfirmed:true}}));
+  assert.equal(row.scope.length, 2, 'lưu phần khác không làm mất phạm vi');
+  f.db.prepare('INSERT INTO instruments(id,name) VALUES (?,?)').run('may-khac', 'Máy khác');
+  f.db.prepare('UPDATE tests SET instrument_id=? WHERE id=?').run('may-khac', f.urea.id);
+  assert.match(act('closeComparison').error.message, /chuyển máy/);
+  row = must(act('saveMetadata', {data:{testIds:[f.glucose.id, f.urea.id]}}));
+  assert.equal(row.scope.find(item => item.id === f.urea.id).instrument_name, 'Máy khác', 'lưu lại biểu mẫu thì nhận máy hiện tại');
+  assert.equal(row.coverage_confirmed, 0, 'đổi máy phải xác nhận lại');
+  row = must(act('saveMetadata', {data:{testIds:[f.glucose.id]}}));
+  row = must(act('saveMetadata', {data:{coverageConfirmed:true}}));
+  row = must(act('closeComparison'));
+  assert.equal(act('saveMetadata', {data:{testIds:[f.urea.id]}}).error.code, 'locked');
+
+  // Hồ sơ chốt trước khi có trường phạm vi: vẫn xem được, không dùng để ghi mới.
+  f.db.prepare("UPDATE reagent_tests SET extra_json=json_remove(extra_json,'$.testScope') WHERE id=?").run(row.id);
+  assert.deepEqual(f.reagent.listComparisons().find(r => r.id === row.id).scope, []);
+  const refused = f.save({...f.change, comparisonId:row.id});
+  assert.match(refused.error.message, /chưa ghi xét nghiệm áp dụng/);
+});
+
+test('F03 · Hoá chất dùng chung nhiều máy phải khai từng cặp', t => {
+  const f = linkedLot(t);
+  f.db.prepare('INSERT INTO instruments(id,name) VALUES (?,?)').run('may-b', 'Máy B');
+  f.db.prepare("INSERT INTO tests(id,name,instrument_id) VALUES ('alt-b','ALT','may-b'),('glu-b','Glucose','may-b')").run();
+  const row = f.close(must(f.make({testIds:[f.glucose.id,'glu-b']})), 0.1);
+  const change = {...f.change, comparisonId:row.id, instrumentId:'may-b'};
+  assert.equal(f.save({...change, testIds:['alt-b']}).ok, false);
+  assert.equal(f.save({...change, testIds:[f.glucose.id]}).ok, false, 'không ghép xét nghiệm máy A với máy B');
+  assert.equal(must(f.save({...change, testIds:['glu-b']})).instrument_id, 'may-b');
 });
 
 test('Miễn so sánh cần căn cứ, quyền quản trị và truy cập kho. Dòng nhập tay vẫn độc lập', t => {

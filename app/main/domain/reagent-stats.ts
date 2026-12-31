@@ -1,3 +1,4 @@
+import { decimalParts, decimalSum, type DecimalInput } from './decimal-sum';
 
 // Tách ngưỡng hiển thị thống kê và ngưỡng đủ cỡ mẫu để sàng lọc.
 export const RC_MIN_PAIRS = 5;
@@ -11,21 +12,6 @@ export function reagentMin(values: readonly number[]): number | undefined {
 }
 // Cộng các số ở cùng thang thập phân. So ngưỡng bằng tích chéo trước khi
 // đổi sang số thực để đảo thứ tự các cặp không thể làm đổi kết luận.
-type DecimalInput = number | string;
-function decimalParts(value: DecimalInput) {
-  const [digits, power] = value.toString().trim().toLowerCase().split('e');
-  const [whole, fraction = ''] = digits.split('.');
-  const integer = BigInt(whole + fraction);
-  return { integer, power: integer === 0n ? 0 : Number(power ?? 0) - fraction.length };
-}
-
-function decimalSum(values: readonly DecimalInput[]) {
-  const parts = values.map(decimalParts);
-  const power = parts.reduce((min, part) => Math.min(min, part.power), 0);
-  const integer = parts.reduce((sum, part) => sum + part.integer * 10n ** BigInt(part.power - power), 0n);
-  return { integer, power };
-}
-
 function relativeBias(oldValues: readonly DecimalInput[], newValues: readonly DecimalInput[], limit: number) {
   const x = decimalSum(oldValues), y = decimalSum(newValues);
   const power = Math.min(x.power, y.power);

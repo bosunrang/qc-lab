@@ -1,9 +1,9 @@
 // Sao lưu tự động hằng ngày: đọc/ghi lịch, chọn thư mục, chạy ngay và chạy khi
 // đến hạn. Phần tạo tệp nằm ở tiến trình phụ (`db/auto-backup-file.ts`).
 import { protectionOf } from '../db/data-protection';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { AutoBackupStatus } from '../../shared/qc-api';
 import { backupErrorMessage, type AutoBackupRunner } from '../db/auto-backup-file';
 import type { Db } from '../db/sqlite-like';
@@ -11,6 +11,7 @@ import {
   autoBackupDue, autoBackupFileName, autoBackupPrefix, parseAutoBackupConfig, validHour, validKeep, type AutoBackupConfig,
 } from '../domain/auto-backup';
 import { isoLocalDate } from '../domain/local-date';
+import { sha256Hex } from '../domain/sha256';
 import { type Actor, type IpcResult, requireAdmin } from './shared';
 import { writeCommand, writeCommandAsync, type WriteTx } from './write-command';
 
@@ -24,13 +25,24 @@ export interface AutoBackupDeps {
   dbPath: string;
   userDataDir: string;
   hostName: string;
+  /** Mã máy của Windows; rỗng khi không đọc được. */
+  machineCode: string;
   run: AutoBackupRunner;
   now?: () => Date;
 }
 
+/** Định danh nguồn suy từ máy và thư mục dữ liệu, không lưu trong CSDL: phục
+ * hồi hay chép dữ liệu sang máy khác thì máy đó tự có định danh riêng. Không đọc
+ * được mã máy thì dùng số ngẫu nhiên cho lần mở này: vẫn sao lưu, và không nhận
+ * tệp nào của lần mở trước để dọn. */
+export function autoBackupSourceId(machineCode: string, userDataDir: string): string {
+  return machineCode ? sha256Hex(JSON.stringify(['qclab-auto-backup', machineCode, resolve(userDataDir).toLowerCase()])).slice(0, 12)
+    : randomBytes(6).toString('hex');
+}
+
 export function createAutoBackupHandlers(db: Db, deps: AutoBackupDeps) {
   const now = deps.now ?? (() => new Date());
-  const prefix = autoBackupPrefix(deps.hostName);
+  const prefix = autoBackupPrefix(deps.hostName, autoBackupSourceId(deps.machineCode, deps.userDataDir));
   let running = false;
   let retryAfter = 0;
 
@@ -117,7 +129,7 @@ export function createAutoBackupHandlers(db: Db, deps: AutoBackupDeps) {
       setMeta('autoBackupState', JSON.stringify({ lastAt: at.toISOString(), lastPath: result.path, lastBytes: result.bytes, failedAt: null, failure: '' }));
       setMeta('lastBackupAt', at.toISOString());
       setMeta('lastBackupBytes', String(result.bytes));
-      tx.audit('Sao lưu tự động', `Bản sao ${(result.bytes / 1024 / 1024).toFixed(1)} MB tại ${result.path}`, '');
+      tx.audit('Sao lưu tự động', `Bản sao ${(result.bytes / 1024 / 1024).toFixed(1)} MB tại ${result.path}${deps.machineCode ? '' : '. Chưa đọc được mã máy nên không dọn bản của lần mở trước.'}`, '');
       tx.changed(['app_meta']);
     });
     return { ok: true, data: status() };
