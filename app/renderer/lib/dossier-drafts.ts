@@ -1,7 +1,7 @@
 import type { NceStage } from '../pages/actions/workflow';
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { useBlocker } from 'react-router-dom';
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { confirmDialog } from '../state/dialog-store';
+import { useLeaveGuard } from './leave-guard';
 
 // Chỉ giữ dấu hiệu có thay đổi. Nội dung nháp vẫn thuộc từng biểu mẫu,
 // kể cả khi người dùng ẩn bước đang sửa hoặc mở nhiều bước cùng lúc.
@@ -54,27 +54,5 @@ export function confirmLeaveDossier() {
 }
 
 export function useDossierLeave() {
-  const blocker = useBlocker(() => edits.size > 0);
-  const asking = useRef(false);
-  useEffect(() => {
-    if (blocker.state !== 'blocked' || asking.current) return;
-    asking.current = true;
-    void Promise.resolve(confirmLeaveDossier()).then(leave => {
-      asking.current = false;
-      if (leave) blocker.proceed();
-      else blocker.reset();
-    });
-  }, [blocker]);
-  useEffect(() => {
-    // Cửa sổ Electron được ẩn xuống khay khi đóng. Trình duyệt cần
-    // cảnh báo riêng khi tải lại trang hoặc đóng thẻ.
-    if (location.protocol === 'file:') return;
-    const warn = (event: BeforeUnloadEvent) => {
-      if (!edits.size) return;
-      event.preventDefault();
-      event.returnValue = true;
-    };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, []);
+  useLeaveGuard(() => edits.size > 0, confirmLeaveDossier);
 }

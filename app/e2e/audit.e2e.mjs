@@ -85,6 +85,14 @@ test('Nhật ký dùng một bảng, lọc trước khi phân trang và luôn ki
     await search.fill('xuat kho');
     await main.getByText('1–1 / 1 dòng').waitFor();
     assert.match(await rows.first().innerText(), /XK-/);
+    // Lọc loại hành động ở nguồn: đếm đúng và giữ nguyên kết luận kiểm toàn nhật ký.
+    const action = main.getByLabel('Lọc theo hành động');
+    await search.fill('');
+    await action.selectOption('inventory.in');
+    await main.getByText('1–1 / 1 dòng').waitFor();
+    assert.match(await rows.first().innerText(), /Nhập kho/);
+    await status.waitFor();
+    await action.selectOption('');
     const csv = await page.evaluate(() => window.qcApi.exportActivityCsv({}));
     assert.match(csv.data, /PrevHash,Hash/);
     assert.match(csv.data, /inventory\.in/);

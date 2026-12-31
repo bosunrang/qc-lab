@@ -6,7 +6,7 @@ import { isDateInLockedPeriod } from '../db/period-locks';
 import { eventSummaryText, validateInstrumentEvent } from '../domain/instrument-events';
 import { isoLocalDate, validLocalDate } from '../domain/local-date';
 import { ymOfDate } from '../domain/period-lock-validation';
-import { reagentScopeText } from '../domain/reagent-validation';
+import { reagentScopeText, reagentZonePending } from '../domain/reagent-validation';
 import { cleanId, cleanText, uid } from '../domain/text-utils';
 import type { InstrumentEventRow } from '../../shared/qc-api';
 import { nowIso, type IpcResult } from './shared';
@@ -81,6 +81,7 @@ export function createInstrumentEventHandlers(db: Db) {
           || source.lot_old !== data.lotOld || source.lot_new !== data.lotNew || reason) {
           return invalid('Cần hồ sơ mới nhất đã chốt, đạt sàng lọc và khớp cả hai lô. Hãy kiểm tra lại.');
         }
+        if (reagentZonePending(source)) return invalid('Có vùng nồng độ chạm hoặc vượt ngưỡng Bias. Quản trị viên cần xem xét hồ sơ trước khi ghi đổi lô.');
         if (data.date < source.date) return invalid('Ngày đổi lô phải từ ngày thực hiện so sánh.');
         if (!source.scope.length) return invalid('Hồ sơ so sánh chưa ghi xét nghiệm áp dụng. Hãy lập hồ sơ mới cho đúng xét nghiệm và máy.');
         // Toàn máy gồm cả xét nghiệm thêm về sau nên không hồ sơ nào bao trùm được.

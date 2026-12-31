@@ -17,7 +17,10 @@ import { EmptyState } from '../components/EmptyState';
 import { downloadWorkbook, printHtmlToPdf } from '../lib/export';
 import { analysisScope, reportFilenames } from '../lib/report-filenames';
 import { DOCUMENT_CSS, documentHeader, LANDSCAPE_TABLE_CSS, loadPrintIdentity, signatureBlock } from '../lib/print-document';
-import { errorDialog } from '../state/dialog-store';
+import { confirmDialog, errorDialog } from '../state/dialog-store';
+import { showToast } from '../state/toast-store';
+import { useLeaveGuard } from '../lib/leave-guard';
+import { draftRule, resetRules, toggleRule, type RuleDraft } from '../lib/rule-draft';
 import { RestoreIcon, SpreadsheetIcon } from '../components/BtnIcons';
 import { PrintIcon } from '../components/PrintIcon';
 import { observedStats } from '../../main/domain/observed-stats';
@@ -58,10 +61,10 @@ function CusumPlot(props: { series: QcMultiCusumSeries[] } | { analysis: LevelAn
 export function WestgardPage() {
   const { today, clockError, refreshDay } = useBusinessDay();
   const instruments = useManageStore(s => s.instruments);
-  const { summaries, ruleSettings: loadedRules, rulesError, rulesLoading, loadedCount, analysisKey, loadRuleSettings, saveRuleSetting, resetRuleSettings, analysisByLevel: loadedAnalysis, loadAnalysis, analysisTestId, analysisLoading, analysisError } = useWestgardStore(useShallow((s) => ({
+  const { summaries, ruleSettings: loadedRules, rulesError, rulesLoading, loadedCount, analysisKey, loadRuleSettings, saveRuleSettings, ruleVersion, analysisByLevel: loadedAnalysis, loadAnalysis, analysisTestId, analysisLoading, analysisError } = useWestgardStore(useShallow((s) => ({
     analysisKey: s.analysisKey, rulesError: s.rulesError, rulesLoading: s.rulesLoading, loadedCount: s.ruleLevelCount,
     summaries: s.summaries, ruleSettings: s.ruleSettings, loadRuleSettings: s.loadRuleSettings,
-    saveRuleSetting: s.saveRuleSetting, resetRuleSettings: s.resetRuleSettings, analysisByLevel: s.analysisByLevel, loadAnalysis: s.loadAnalysis,
+    saveRuleSettings: s.saveRuleSettings, ruleVersion: s.ruleVersion, analysisByLevel: s.analysisByLevel, loadAnalysis: s.loadAnalysis,
     analysisTestId: s.analysisTestId, analysisLoading: s.analysisLoading, analysisError: s.analysisError,
   })));
   const user = useAuthStore(s => s.user);
@@ -77,6 +80,10 @@ export function WestgardPage() {
   const selection = useTestSelection({ machineId: machineFilter.value, items: filteredSummaries, idOf: s => s.testId });
   const testId = selection.selectedId;
   const [savingRules, setSavingRules] = useState(false);
+  const [ruleDraft, setRuleDraft] = useState<RuleDraft | null>(null);
+  useLeaveGuard(() => !!ruleDraft, () => confirmDialog('Các thay đổi luật Westgard chưa lưu sẽ bị bỏ.', {
+    title: 'Bỏ thay đổi chưa lưu?', intent: 'discard', confirmLabel: 'Bỏ thay đổi', cancelLabel: 'Tiếp tục sửa', danger: true,
+  }));
   const group = useWestgardLotScope(machineFilter.value, testId);
   const operating = group.selected?.kind === 'current';
   const [mode, setChartMode] = useState<'lj' | 'cusum'>('lj');
@@ -117,6 +124,7 @@ export function WestgardPage() {
   const ruleLevelCount = levelNums.length || 2;
   const ruleSettings = loadedCount === ruleLevelCount ? loadedRules : [];
   const rulesPending = rulesLoading || loadedCount !== ruleLevelCount;
+  const rulesLocked = savingRules || rulesPending || !!rulesError || !ruleSettingsEditable;
   const noOperationalLevels = !!group.data && !group.selected;
   const reloadAnalysis = useCallback(() => {
     void loadAnalysis(testId, levelNums, targetKey);
@@ -183,10 +191,22 @@ export function WestgardPage() {
   const showCusum = operating && analysisReady && chartMode === 'cusum';
   const showCusumLevels = showCusum && cusumOn && (levels.length < 2 || cusumView === 'levels');
 
-  async function updateRules(write: () => Promise<void>) {
-    if (savingRules || rulesPending || rulesError || !ruleSettingsEditable) return;
+  async function saveRules() {
+    if (!ruleDraft || rulesLocked) return;
     setSavingRules(true);
-    try { await write(); }
+    try {
+      const { version, reset, changes } = ruleDraft;
+      const result = await saveRuleSettings({ expectedVersion: version, data: { reset, changes } });
+      if (result.ok) {
+        setRuleDraft(null);
+        showToast('Đã lưu cấu hình luật Westgard.');
+        return;
+      }
+      if (result.error.code === 'stale') await loadRuleSettings(ruleLevelCount);
+      await errorDialog(result.error.message);
+      // Giữ thay đổi đang soạn trên cấu hình mới vừa tải để đối chiếu rồi lưu lại.
+      if (result.error.code === 'stale') setRuleDraft({ ...ruleDraft, version: useWestgardStore.getState().ruleVersion });
+    }
     catch (error) { await errorDialog(error instanceof Error ? error.message : 'Không lưu được cấu hình.'); }
     finally { setSavingRules(false); }
   }
@@ -302,13 +322,20 @@ export function WestgardPage() {
               <div className="flow-note">
                 {rulesPending && <span role="status">Đang tải cấu hình luật…</span>}
                 {rulesError && <span role="alert">{rulesError} <button className="btn ghost sm" onClick={reloadRules}>Thử lại</button></span>}
-                {ruleSettings.map((r) => (
-                  <span className="wg-rule-item" key={r.id} title={r.custom ? 'Đã đặt riêng ở cấu hình chung' : `Mặc định cho xét nghiệm ${ruleLevelCount} mức`}>
-                    <label><input type="checkbox" checked={r.on} disabled={!ruleSettingsEditable || savingRules} onChange={(e) => { const on = e.target.checked; void updateRules(() => saveRuleSetting(r.id, on)); }} /><span className="pill">{r.id}</span></label>
-                  </span>
-                ))}
+                {ruleSettings.map((r) => {
+                  const { on, custom } = draftRule(r, ruleDraft);
+                  return <span className="wg-rule-item" key={r.id} title={custom ? 'Đã đặt riêng ở cấu hình chung' : `Mặc định cho xét nghiệm ${ruleLevelCount} mức`}>
+                    <label><input type="checkbox" checked={on} disabled={rulesLocked} onChange={(e) => setRuleDraft(toggleRule(r, e.target.checked, ruleDraft, ruleVersion))} /><span className="pill">{r.id}</span></label>
+                  </span>;
+                })}
                 {!ruleSettingsEditable && <span className="hint-inline">{lanStation ? 'Chỉ đổi được trên máy chính.' : 'Chỉ quản trị viên đổi được.'}</span>}
-                {ruleSettingsEditable && <span className="wg-rule-reset"><button className="btn ghost sm restore compact" title="Khôi phục mặc định" aria-label="Khôi phục mặc định" disabled={savingRules || rulesPending || !!rulesError} onClick={() => updateRules(resetRuleSettings)}><RestoreIcon />Khôi phục</button></span>}
+                {ruleSettingsEditable && <span className="wg-rule-reset">
+                  {ruleDraft && <>
+                    <button className="btn teal sm" disabled={rulesLocked} onClick={() => void saveRules()}>Lưu</button>
+                    <button className="btn ghost sm" disabled={savingRules} onClick={() => setRuleDraft(null)}>Huỷ</button>
+                  </>}
+                  <button className="btn ghost sm restore compact" title="Khôi phục mặc định" aria-label="Khôi phục mặc định" disabled={rulesLocked || !ruleSettings.some(r => draftRule(r, ruleDraft).custom)} onClick={() => setRuleDraft(resetRules(ruleSettings, ruleDraft, ruleVersion))}><RestoreIcon />Khôi phục</button>
+                </span>}
               </div>
             </div>
 

@@ -9,7 +9,7 @@ const EMPTY_PAGE: ActivityPage = { page: 1, pageCount: 1, offset: 0, rows: [], r
 export type ChainVerifyView = { ok: boolean; checked: number; unhashed: number; brokenIndex: number; reason: string };
 export type AuditPeriod = 'all' | 'today' | 'range';
 let loadEpoch = 0;
-let refreshActors = true;
+let refreshOptions = true;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
 interface AuditState {
@@ -23,6 +23,8 @@ interface AuditState {
   query: string;
   actors: NonNullable<ActivityPage['actors']>;
   actorKey: string;
+  types: string[];
+  type: string;
   period: AuditPeriod;
   from: string;
   to: string;
@@ -30,6 +32,7 @@ interface AuditState {
   load: (refresh?: boolean) => Promise<void>;
   setQuery: (query: string) => void;
   setActor: (actorKey: string) => void;
+  setType: (type: string) => void;
   setRange: (period: AuditPeriod, from: string, to: string) => void;
   setPage: (page: number) => void;
   clearFilters: () => void;
@@ -47,6 +50,8 @@ export const useAuditStore = create<AuditState>((set, get) => ({
   query: '',
   actors: [],
   actorKey: '',
+  types: [],
+  type: '',
   period: 'all',
   from: '',
   to: '',
@@ -55,24 +60,24 @@ export const useAuditStore = create<AuditState>((set, get) => ({
   load: async (refresh = false) => {
     clearTimeout(searchTimer);
     const epoch = ++loadEpoch;
-    refreshActors ||= refresh;
-    const { query, actorKey, from, to, page } = get();
+    refreshOptions ||= refresh;
+    const { query, actorKey, type, from, to, page } = get();
     try {
-      const result = await window.qcApi.queryActivity({ query, actorKey, from, to, page, pageSize: AUDIT_PAGE_SIZE, includeActors: refreshActors });
+      const result = await window.qcApi.queryActivity({ query, actorKey, type, from, to, page, pageSize: AUDIT_PAGE_SIZE, includeOptions: refreshOptions });
       if (epoch !== loadEpoch) return;
       if (!result.ok) {
-        refreshActors = true;
-        set({ result: EMPTY_PAGE, filtering: false, actors: [], error: result.error.message });
+        refreshOptions = true;
+        set({ result: EMPTY_PAGE, filtering: false, actors: [], types: [], error: result.error.message });
         return;
       }
-      const { actors, ...data } = result.data;
-      const revision = get().revision + (refreshActors ? 1 : 0);
-      refreshActors = false;
-      set({ result: data, filtering: false, revision, actors: actors ?? get().actors, page: data.page, error: '' });
+      const { actors, types, ...data } = result.data;
+      const revision = get().revision + (refreshOptions ? 1 : 0);
+      refreshOptions = false;
+      set({ result: data, filtering: false, revision, actors: actors ?? get().actors, types: types ?? get().types, page: data.page, error: '' });
     } catch {
       if (epoch !== loadEpoch) return;
-      refreshActors = true;
-      set({ result: EMPTY_PAGE, filtering: false, actors: [], error: 'Không tải được nhật ký hoạt động.' });
+      refreshOptions = true;
+      set({ result: EMPTY_PAGE, filtering: false, actors: [], types: [], error: 'Không tải được nhật ký hoạt động.' });
     }
   },
   setQuery: (query) => {
@@ -84,9 +89,10 @@ export const useAuditStore = create<AuditState>((set, get) => ({
     else void get().load();
   },
   setActor: (actorKey) => { set({ actorKey, page: 1, filtering: true }); void get().load(); },
+  setType: (type) => { set({ type, page: 1, filtering: true }); void get().load(); },
   setRange: (period, from, to) => { set({ period, from, to, page: 1, filtering: true }); void get().load(); },
   setPage: (page) => { set({ page, filtering: true }); void get().load(); },
-  clearFilters: () => { set({ query: '', actorKey: '', period: 'all', from: '', to: '', page: 1, filtering: true }); void get().load(); },
+  clearFilters: () => { set({ query: '', actorKey: '', type: '', period: 'all', from: '', to: '', page: 1, filtering: true }); void get().load(); },
   // Bản CSV nghiệp vụ là toàn bộ chuỗi audit, không theo bộ lọc đang xem.
   exportCsv: () => window.qcApi.exportActivityCsv({}),
   previewArchive: (months) => window.qcApi.previewArchiveActivity({ data: { months } }),

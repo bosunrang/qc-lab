@@ -36,7 +36,7 @@ test('PDF chứa đủ dữ liệu của phép so sánh được truyền vào v
     'Passing-Bablok', 'OLS', 'Chênh lệch tương đối TB', 'Tiêu chí chấp nhận', 'Kết luận: Đạt tiêu chí sàng lọc phần mềm',
     'Biểu đồ tương quan', 'Biểu đồ Bland-Altman', 'NGƯỜI LẬP BÁO CÁO', 'PHÊ DUYỆT']) assert.ok(html.includes(text), text);
   assert.equal((html.match(/<tr>/g) || []).length, 21, 'giữ đủ 20 cặp và một hàng tiêu đề');
-  assert.equal((html.match(/class="rc-crit-item"/g) || []).length, 6);
+  assert.equal((html.match(/class="rc-crit-item"/g) || []).length, 7);
   for (const [oldValue, newValue] of selected.rows) {
     assert.ok(html.includes(`<td>${oldValue}</td><td>${newValue}</td>`));
   }
@@ -47,6 +47,18 @@ test('PDF chứa đủ dữ liệu của phép so sánh được truyền vào v
   const other = buildReagentReport({ ...selected, reagent: 'Creatinine khác', lot_old: 'KHAC-003' }, identity);
   assert.ok(!other.includes('Glucose đang chọn'));
   assert.ok(!other.includes('CU-001'));
+});
+
+test('S01 · PDF ghi Bias từng vùng, trạng thái chờ xem xét và quyết định của quản trị viên', () => {
+  const row = comparison(Array.from({ length: 20 }, (_, i) => [String(100 + i), String(100 + i + (i < 10 ? 20 : -20))]));
+  assert.equal(row.result.needsReview, true);
+  const waiting = buildReagentReport(row, identity);
+  assert.ok(waiting.includes('Chưa có quyết định của quản trị viên'));
+  assert.ok(waiting.includes('chạm hoặc vượt ngưỡng'));
+  const decided = buildReagentReport({ ...row, zone_review: { at: '2026-11-12T01:00:00Z', by: 'Trưởng khoa', user_id: 'a', reason: 'Đã đối chiếu SOP-01', basis: 'Ngưỡng 6%' } }, identity);
+  for (const text of ['Đồng ý dùng làm căn cứ đổi lô', 'Trưởng khoa', 'Đã đối chiếu SOP-01']) assert.ok(decided.includes(text), text);
+  assert.ok(!decided.includes('Chưa có quyết định'));
+  assert.ok(!buildReagentReport(comparison(), identity).includes('Xem xét Bias theo vùng nồng độ'));
 });
 
 test('Tương quan hai lô · cắt đường hồi quy tại khung, giữ đúng độ dốc trên màn hình và PDF', () => {

@@ -13,7 +13,7 @@
 .audit-period select{width:136px;}
 .audit-period .datebox{width:152px;}
 .audit-period .date-text{min-width:0;flex:1;}
-.audit-filters .audit-actor{width:220px;}
+.audit-filters .audit-actor{width:190px;}
 .audit-integrity-status{display:inline-flex;align-items:center;flex-wrap:wrap;gap:var(--toolbar-gap);}
 .audit-archive-copy{margin:0 0 var(--space-2-5);}
 
@@ -42,5 +42,4 @@
   .audit-filters{display:flex;order:1;flex:1 1 100%;justify-content:flex-start;}
   .audit-filters .search-input{max-width:none;}
   .audit-period{justify-content:flex-start;}
-  .audit-filters .audit-actor{width:190px;}
 }

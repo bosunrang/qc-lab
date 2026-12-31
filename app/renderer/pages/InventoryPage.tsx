@@ -109,7 +109,7 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
   const [selectedGroup,setGroup] = useState('');
   const [query,setQuery] = useState<string>(state?.stock || state?.catalog || '');
   const [alert,filter] = useState(0);
-  const [lotFilter,setLotFilter] = useState<LotFilter>('inStock');
+  const [lotFilter,setLotFilter] = useState<LotFilter>(state?.stock ? 'all' : 'inStock');
   const [itemFilter,setItemFilter] = useState<ItemFilter>('all');
   const [kind,setKind] = useState<JournalKind>('');
   const [movement,start] = useState<MovementStart>();

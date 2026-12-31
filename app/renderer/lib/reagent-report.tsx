@@ -1,5 +1,5 @@
 import { RC_MIN_PAIRS } from '../../main/domain/reagent-stats';
-import { reagentScopeText } from '../../main/domain/reagent-validation';
+import { reagentScopeText, reagentZonePending } from '../../main/domain/reagent-validation';
 import REAGENT_REPORT_CSS from '../print/reagent.css?raw';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReagentComparisonView } from '../../shared/qc-api';
@@ -14,6 +14,7 @@ import { DOCUMENT_CSS, documentHeader, escapeHtml, signatureBlock, type PrintIde
 export function buildReagentReport(comparison: ReagentComparisonView, identity: PrintIdentity): string {
   const review = comparison.review;
   const { label } = reagentState(comparison);
+  const decision = comparison.zone_review;
   const information = [
     ['Hồ sơ', review ? [label, review.by, new Date(review.at).toLocaleString('vi-VN'), review.reason].filter(Boolean).join(' · ') : label],
     ['Tên hoá chất', comparison.reagent], ['Đơn vị', comparison.unit],
@@ -23,6 +24,8 @@ export function buildReagentReport(comparison: ReagentComparisonView, identity: 
     ['Loại mẫu', comparison.sample_type], ['Bias mong muốn (%)', fmt(comparison.bias_target ?? 6, 3)],
     ['Mức ý nghĩa (α, alpha)', fmt(comparison.alpha ?? 0.05, 4)],
     ['Bao phủ khoảng đo / điểm quyết định lâm sàng theo SOP', comparison.coverage_confirmed ? 'Đã xác nhận theo SOP' : 'Chưa xác nhận theo SOP'],
+    ...(decision ? [['Xem xét Bias theo vùng nồng độ', ['Đồng ý dùng làm căn cứ đổi lô', decision.by, new Date(decision.at).toLocaleString('vi-VN'), decision.reason, decision.basis].join(' · ')]]
+      : reagentZonePending(comparison) ? [['Xem xét Bias theo vùng nồng độ', 'Chưa có quyết định của quản trị viên']] : []),
   ];
   const content = renderToStaticMarkup(<main>
     <section>

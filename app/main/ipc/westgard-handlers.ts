@@ -15,7 +15,8 @@ import { isoLocalDate, isoLocalDateAfter } from '../domain/local-date';
 import { observedStats } from '../domain/observed-stats';
 import { TEA_CATALOG } from '../domain/tea-catalog';
 import { type IpcResult, addChangeListener } from './shared';
-import { writeCommand } from './write-command';
+import { checkEditVersion, writeCommand } from './write-command';
+import { sha256Hex } from '../domain/sha256';
 import { TestSummaryCache } from './summary-cache';
 import { previousLotsOf } from './previous-lot-cache';
 import { listPreviousLotMetadata } from '../db/lot-lineage';
@@ -42,11 +43,20 @@ function cusumSignalAt(cs: CusumResult, index: number): 'CUSUM +h' | 'CUSUM −h
 }
 
 // Nguồn duy nhất: hợp đồng dùng chung.
-import type { TestSummary, LevelAnalysis, ArchivedBlock, WestgardLotScope } from '../../shared/qc-api';
+import type { TestSummary, LevelAnalysis, ArchivedBlock, RuleSettings, WestgardLotScope } from '../../shared/qc-api';
 
 export type { TestSummary };
 
 export type { LevelAnalysis } from '../../shared/qc-api';
+
+function objectInput(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+/** Phiên bản của cấu hình chung theo NỘI DUNG, không phụ thuộc thứ tự khoá. */
+function rulesVersion(rules: RuleActionsMap): string {
+  return sha256Hex(JSON.stringify(Object.entries(rules).sort(([a], [b]) => a < b ? -1 : 1)));
+}
 
 export function createWestgardHandlers(db: Db) {
   // Mức QC ĐANG VẬN HÀNH của một xét nghiệm cùng kết luận Westgard của chúng
@@ -64,10 +74,13 @@ export function createWestgardHandlers(db: Db) {
     const actionA = makeRuleActionLayered(a, {}, levelCount), actionB = makeRuleActionLayered(b, {}, levelCount);
     return WG_RULE_REGISTRY.every(rule => actionA(rule.id) === actionB(rule.id));
   });
-  const settingsOf = (rules: RuleActionsMap, levelCount: number) => globalRuleList(rules, levelCount).map(r => {
-    const rule = WG_RULE_REGISTRY.find(x => x.id === r.id);
-    return { id: r.id, on: r.on, custom: r.custom, desc: rule?.desc || '', fix: rule?.fix || '', alert: !!rule?.alert };
-  });
+  const settingsOf = (rules: RuleActionsMap, levelCount: number): RuleSettings => {
+    const defaults = globalRuleList({}, levelCount);
+    return { version: rulesVersion(rules), rules: globalRuleList(rules, levelCount).map((r, i) => {
+      const rule = WG_RULE_REGISTRY.find(x => x.id === r.id);
+      return { ...r, defaultOn: defaults[i].on, desc: rule?.desc || '', fix: rule?.fix || '', alert: !!rule?.alert };
+    }) };
+  };
   const cleanLevelCount = (value: unknown) => {
     const n = Number(value);
     return Number.isInteger(n) && n > 0 && n <= 20 ? n : 2;
@@ -76,45 +89,46 @@ export function createWestgardHandlers(db: Db) {
   /** Cấu hình luật CHUNG (panel "Cấu hình chung của luật"): trạng thái bật/tắt
    * + mô tả + gợi ý xử lý của từng luật, không phụ thuộc xét nghiệm nào. Luật
    * chưa đặt riêng theo mặc định của `levelCount` mức QC (số mức của xét
-   * nghiệm đang xem; mặc định 2). */
-  function listRuleSettings(levelCount?: unknown): { id: string; desc: string; on: boolean; custom: boolean; fix: string; alert: boolean }[] {
+   * nghiệm đang xem; mặc định 2). `version` gửi lại khi lưu để phát hiện cấu
+   * hình đã đổi ở phiên khác. */
+  function listRuleSettings(levelCount?: unknown): RuleSettings {
     return settingsOf(globalRules(), cleanLevelCount(levelCount));
   }
 
-  /** Bật/tắt một luật ở tầng chung: đổi mặc định cho mọi xét nghiệm, không
-   * chỉ xét nghiệm đang xem. Là cấu hình chung của phòng xét nghiệm nên chỉ
-   * quản trị viên được đổi, và chỉ trên máy chính (`lan: false`) — người dùng
-   * chốt 2026-09-26. */
-  const saveRuleSetting = writeCommand(db, 'saveRuleSetting', 'admin', (w, ruleId: string, on: boolean): IpcResult<{ ruleId: string; on: boolean }> => {
-    if (!WG_RULE_REGISTRY.some(r => r.id === ruleId)) return { ok: false, error: { code: 'invalid-rule', message: 'Mã luật không hợp lệ.' } };
-    if (typeof on !== 'boolean') return { ok: false, error: { code: 'invalid-value', message: 'Trạng thái luật không hợp lệ.' } };
+  /** Lưu MỌI thay đổi đã xác nhận của cấu hình chung trong một lần ghi: một
+   * phiên bản lịch sử, một dòng nhật ký. Một luật không hợp lệ hoặc ghi lỗi thì
+   * không luật nào bị đổi. `reset` xoá mọi luật đặt riêng ở cấu hình chung, để
+   * mỗi xét nghiệm dùng bộ mặc định theo số mức QC của nó (WG-26, không phải
+   * bật tất cả), rồi mới áp `changes`. Ghi đè riêng của từng xét nghiệm giữ
+   * nguyên. Là cấu hình của cả phòng nên chỉ quản trị viên được đổi, và chỉ
+   * trên máy chính (`lan: false`) — người dùng chốt 2026-09-26. */
+  const saveRuleSettings = writeCommand(db, 'saveRuleSettings', 'admin', (w, input: unknown): IpcResult<{ version: string }> => {
+    const payload = objectInput(input), data = objectInput(payload.data);
+    const invalid = (code: string, message: string) => ({ ok: false as const, error: { code, message } });
+    if (data.reset !== undefined && typeof data.reset !== 'boolean') return invalid('invalid-value', 'Yêu cầu khôi phục không hợp lệ.');
+    const requested = Object.entries(objectInput(data.changes));
+    if (requested.some(([id]) => !WG_RULE_REGISTRY.some(r => r.id === id))) return invalid('invalid-rule', 'Mã luật không hợp lệ.');
+    if (requested.some(([, on]) => typeof on !== 'boolean')) return invalid('invalid-value', 'Trạng thái luật không hợp lệ.');
     const before = globalRules();
-    const map = { ...before, [ruleId]: on };
-    if (sameResolvedRules(before, map)) return w.noChange({ ruleId, on });
+    checkEditVersion(payload.expectedVersion, rulesVersion(before));
+    const base = data.reset ? {} : before;
+    // Bỏ mục trùng cấu hình nền để luật không thành "đặt riêng" khi không đổi gì.
+    const changes = (requested as [string, boolean][]).filter(([id, on]) => !sameResolvedRules(base, { ...base, [id]: on }));
+    const after: RuleActionsMap = { ...base, ...Object.fromEntries(changes) };
+    if (sameResolvedRules(before, after)) return w.noChange({ version: rulesVersion(before) });
     w.commit((tx) => {
-      writeGlobalRules(db, map);
-      recordRuleConfigChange(db, GLOBAL_RULE_SCOPE, { rules: before, scopes: {} }, { rules: map, scopes: {} }, w.actor.name || w.actor.username);
-      tx.audit('Sửa cấu hình luật Westgard', `Luật ${ruleId} chuyển thành ${on ? 'bật' : 'tắt'} (cấu hình chung). ${NOT_RETROACTIVE_NOTE}`, ruleId);
+      writeGlobalRules(db, after);
+      recordRuleConfigChange(db, GLOBAL_RULE_SCOPE, { rules: before, scopes: {} }, { rules: after, scopes: {} }, w.actor.name || w.actor.username);
+      const stateText = (value: boolean | RuleAction) => value === false || value === 'inactive' ? 'tắt' : 'bật';
+      const own = Object.entries(before).map(([id, value]) => `${id} ${stateText(value)}`);
+      tx.audit('Sửa cấu hình luật Westgard', [
+        ...(data.reset ? [`Khôi phục cấu hình chung của luật về mặc định. Trước đó đặt riêng: ${own.join(', ') || 'không có'}.`] : []),
+        ...(changes.length ? [`Luật ${changes.map(([id, on]) => `${id} chuyển thành ${stateText(on)}`).join(', ')} (cấu hình chung).`] : []),
+        NOT_RETROACTIVE_NOTE,
+      ].join(' '), !data.reset && changes.length === 1 ? changes[0][0] : 'Westgard');
       tx.changed(['app_meta', 'rule_config_history']);
     });
-    return { ok: true, data: { ruleId, on } };
-  });
-
-  /** Khôi phục mặc định của `WG_RULE_REGISTRY`: xoá mọi luật đặt riêng ở cấu
-   * hình chung, để mỗi xét nghiệm dùng bộ luật mặc định theo số mức QC của nó
-   * (WG-26). Không phải bật tất cả luật. */
-  const resetRuleSettings = writeCommand(db, 'resetRuleSettings', 'admin', (w, levelCount: unknown): IpcResult<{ id: string; on: boolean; custom: boolean; desc: string; fix: string; alert: boolean }[]> => {
-    const defaults: RuleActionsMap = {};
-    const data = settingsOf(defaults, cleanLevelCount(levelCount));
-    const before = globalRules();
-    if (sameResolvedRules(before, defaults)) return w.noChange(data);
-    w.commit((tx) => {
-      writeGlobalRules(db, defaults);
-      recordRuleConfigChange(db, GLOBAL_RULE_SCOPE, { rules: before, scopes: {} }, { rules: defaults, scopes: {} }, w.actor.name || w.actor.username);
-      tx.audit('Sửa cấu hình luật Westgard', `Khôi phục cấu hình chung của luật về mặc định. ${NOT_RETROACTIVE_NOTE}`, 'Westgard');
-      tx.changed(['app_meta', 'rule_config_history']);
-    });
-    return { ok: true, data };
+    return { ok: true, data: { version: rulesVersion(after) } };
   });
 
   // Phần `levels` đã tính của từng xét nghiệm — xem `summary-cache.ts`.
@@ -367,7 +381,7 @@ export function createWestgardHandlers(db: Db) {
     return { ok: true, data: { ruleId, action } };
   });
 
-  return { listTestSummaries, analyzeLevel, saveRuleAction, listRuleSettings, saveRuleSetting, resetRuleSettings, getWestgardLotScope, listArchivedBlocks, listArchivedGroupTests, listPreviousLotBlocks, listPreviousLotLevels };
+  return { listTestSummaries, analyzeLevel, saveRuleAction, listRuleSettings, saveRuleSettings, getWestgardLotScope, listArchivedBlocks, listArchivedGroupTests, listPreviousLotBlocks, listPreviousLotLevels };
 }
 
 export type WestgardHandlers = ReturnType<typeof createWestgardHandlers>;

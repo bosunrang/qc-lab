@@ -17,7 +17,7 @@ function fixture(t) {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
   const audit = createAuditHandlers(db);
-  const query = (query = '') => audit.query({ query, includeActors: true }, admin).data;
+  const query = (query = '') => audit.query({ query, includeOptions: true }, admin).data;
   return { db, audit, query };
 }
 

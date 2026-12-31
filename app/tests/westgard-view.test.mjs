@@ -66,10 +66,10 @@ test('WG09: delayed old response cannot overwrite the selected test or empty sel
 });
 
 test('WG09/13: errors clear stale analysis and rejected configuration writes surface', async () => {
-  const store = storeFor({ analyzeLevel: async () => { throw Error('connection'); }, listPreviousLotBlocks: async () => [], saveRuleSetting: async () => ({ ok: false, error: { message: 'Denied' } }) });
+  const store = storeFor({ analyzeLevel: async () => { throw Error('connection'); }, listPreviousLotBlocks: async () => [], saveRuleSettings: async () => ({ ok: false, error: { message: 'Denied' } }) });
   await store.getState().loadAnalysis('A', [1]);
   assert.equal(store.getState().analysisLoading, false); assert.ok(store.getState().analysisError);
-  await assert.rejects(store.getState().saveRuleSetting('1-3s', false), /Denied/);
+  assert.equal((await store.getState().saveRuleSettings({ expectedVersion: 'v1', data: { changes: { '1-3s': false } } })).error.message, 'Denied');
 });
 
 test('Cấu hình luật theo số mức không bị ghi đè khi chuyển nhanh 2 → 6 → 2', async () => {
@@ -81,11 +81,12 @@ test('Cấu hình luật theo số mức không bị ghi đè khi chuyển nhanh
   } });
   const load = count => store.getState().loadRuleSettings(count);
   const first = load(2), second = load(6), last = load(2);
-  pending[2].resolve([{ id: '10x', on: true }]); await last;
-  pending[1].resolve([{ id: '12x', on: true }]); await second;
+  pending[2].resolve({ version: 'v2', rules: [{ id: '10x', on: true }] }); await last;
+  pending[1].resolve({ version: 'v1', rules: [{ id: '12x', on: true }] }); await second;
   pending[0].reject(Error('Lỗi cũ')); await first;
   assert.equal(store.getState().ruleLevelCount, 2);
   assert.equal(store.getState().ruleSettings[0].id, '10x');
+  assert.equal(store.getState().ruleVersion, 'v2');
   assert.equal(store.getState().rulesError, '');
   const failed = load(6);
   pending[3].reject(Error('Mất mạng')); await failed;

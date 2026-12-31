@@ -1,4 +1,5 @@
 import type { InstrumentEventRow, InventoryData, InventoryLot, ReagentComparisonView } from '../../shared/qc-api';
+import { reagentZonePending } from '../../main/domain/reagent-validation';
 
 // Dùng dấu của máy chính để loại đúng phiếu huỷ, đảo và thay thế, kể cả khi phân trang.
 export function firstIssueDays(data?: InventoryData) {
@@ -37,6 +38,7 @@ export function stockLotStatus(lot: InventoryLot, links: ReturnType<typeof lotLi
 export function lotBadge(row?: ReagentComparisonView, exempt = false) {
   if (!row) return exempt ? { label: 'Miễn theo sự kiện', style: 'tag none' } : { label: 'Chưa so sánh', style: 'tag warn' };
   if (!row.review) return { label: 'Đang so sánh', style: 'pill info' };
+  if (reagentZonePending(row)) return { label: 'Cần xem xét', style: 'tag warn' };
   return row.result?.passScreen
     ? { label: 'Đạt sàng lọc', style: 'tag ok' }
     : { label: 'Không đạt sàng lọc', style: 'tag rej' };

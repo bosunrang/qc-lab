@@ -9,6 +9,7 @@ interface ReagentState {
   create: (data: ReagentDetails) => Promise<IpcResult<ReagentComparisonView>>;
   saveMetadata: (id: string, data: Record<string, unknown>, expectedVersion: string) => Promise<IpcResult<ReagentComparisonView>>;
   saveRows: (id: string, rows: [string, string][], expectedVersion: string) => Promise<IpcResult<ReagentComparisonView>>;
+  reviewZones: (id: string, expectedVersion: string, reason: string) => Promise<IpcResult<ReagentComparisonView>>;
   finish: (id: string, expectedVersion: string, reason?: string) => Promise<IpcResult<ReagentComparisonView>>;
 }
 
@@ -47,6 +48,11 @@ export const useReagentStore = create<ReagentState>((set, get) => {
       applyWrite(window.qcApi.saveReagentMetadata({ id, data, expectedVersion })),
     saveRows: (id, rows, expectedVersion) =>
       applyWrite(window.qcApi.saveReagentRows({ id, rows, expectedVersion })),
+    reviewZones: async (id, expectedVersion, reason) => {
+      const result = await applyWrite(window.qcApi.reviewReagentZones({ id, expectedVersion, reason }));
+      if (!result.ok && result.error.code === 'stale') await get().load();
+      return result;
+    },
     finish: async (id, expectedVersion, reason) => {
       const result = await applyWrite(reason === undefined
         ? window.qcApi.closeReagentComparison({ id, expectedVersion })

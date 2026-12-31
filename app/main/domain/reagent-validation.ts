@@ -1,6 +1,6 @@
 import { lotKey } from './lot-code';
 import { cleanText } from './text-utils';
-import type { ReagentComparisonView, ReagentScope } from '../../shared/qc-api';
+import type { ReagentComparisonResult, ReagentComparisonView, ReagentScope } from '../../shared/qc-api';
 import { validLocalDate } from './local-date';
 import { reagentFiniteCell, RC_SCREENING_PAIRS } from './reagent-stats';
 
@@ -67,6 +67,21 @@ export function validateReagentMetadata(input: ReagentMetadataInput, existing?: 
 
 export function reagentScopeText(scope: readonly ReagentScope[]): string {
   return scope.map(item => item.name + ' · ' + item.instrument_name).join(', ');
+}
+
+const ZONE_NAMES = { low: 'Thấp', mid: 'Giữa', high: 'Cao' };
+
+/** Bias có dấu của từng vùng nồng độ, dùng chung cho màn hình, bản in và nhật ký. */
+export function reagentZoneText({ zones }: Pick<ReagentComparisonResult, 'zones'>): string {
+  const show = (value: number) => String(Number(value.toFixed(3)));
+  return zones.map(({ zone, N, from, to, bias, passBias }) =>
+    `${ZONE_NAMES[zone]} (${show(from)} đến ${show(to)}, ${N} cặp) `
+    + (bias === null ? 'không tính được' : (bias > 0 ? '+' : '') + show(bias) + '%' + (passBias ? '' : ', chạm hoặc vượt ngưỡng'))).join('; ');
+}
+
+/** Đạt Bias gộp nhưng có vùng nồng độ chưa đạt và chưa có quyết định của quản trị viên. */
+export function reagentZonePending(row: Pick<ReagentComparisonView, 'result' | 'zone_review'>): boolean {
+  return !!row.result?.needsReview && !row.zone_review;
 }
 
 export function reagentLotIssue(oldLot: string, newLot: string): string {

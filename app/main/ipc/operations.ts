@@ -268,8 +268,7 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     // trị, nên không mở qua LAN.
     saveRuleAction: { channel: 'westgard:saveRuleAction', lan: false, run: (ctx, testId, ruleId, action) => westgard.saveRuleAction(testId, ruleId, action, ctx.actor()) },
     listRuleSettings: { channel: 'westgard:listRuleSettings', lan: true, run: (_ctx, levelCount) => westgard.listRuleSettings(levelCount) },
-    saveRuleSetting: { channel: 'westgard:saveRuleSetting', lan: false, run: (ctx, ruleId, on) => westgard.saveRuleSetting(ruleId, on, ctx.actor()) },
-    resetRuleSettings: { channel: 'westgard:resetRuleSettings', lan: false, run: (ctx, levelCount) => westgard.resetRuleSettings(levelCount, ctx.actor()) },
+    saveRuleSettings: { channel: 'westgard:saveRuleSettings', lan: false, run: (ctx, input) => westgard.saveRuleSettings(input, ctx.actor()) },
     listArchivedBlocks: { channel: 'westgard:listArchivedBlocks', lan: true, run: (_ctx, testId, groupId) => westgard.listArchivedBlocks(testId, groupId) },
     getWestgardLotScope: { channel: 'westgard:getLotScope', lan: true, run: (_ctx, testId, scopeId) => westgard.getWestgardLotScope(testId, scopeId) },
     listArchivedGroupTests: { channel: 'westgard:listArchivedGroupTests', lan: true, run: (_ctx, groupId) => westgard.listArchivedGroupTests(groupId) },
@@ -348,6 +347,7 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     saveInstrumentEvent: { channel: 'instrumentEvent:save', lan: true, run: (ctx, input) => instrumentEvent.saveEvent(input, ctx.actor()) },
     voidInstrumentEvent: { channel: 'instrumentEvent:void', lan: true, run: (ctx, input) => instrumentEvent.voidEvent(input, ctx.actor()) },
     closeReagentComparison: { channel: 'reagent:closeComparison', lan: true, run: (ctx, input) => reagent.closeComparison(input, ctx.actor()) },
+    reviewReagentZones: { channel: 'reagent:reviewZones', lan: false, run: (ctx, input) => reagent.reviewZones(input, ctx.actor()) },
     removeReagentComparison: { channel: 'reagent:removeComparison', lan: false, run: (ctx, input) => reagent.removeComparison(input, ctx.actor()) },
     listReagentQuickValues: { channel: 'reagent:listQuickValues', lan: true, run: (_ctx, input) => reagent.listQuickValues(input) },
     addReagentQuickValue: { channel: 'reagent:addQuickValue', lan: true, run: (ctx, input) => reagent.addQuickListValue(input, ctx.actor()) },

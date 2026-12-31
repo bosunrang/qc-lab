@@ -26,9 +26,11 @@ Mặt hàng đã có phiếu được giữ lại kể cả khi hết tồn. Đ�
 3. Trong **Tồn kho**, mở **Thẻ kho** ở cuối dòng của lô rồi bấm **Lập so sánh**. Bạn có thể lập hồ sơ trước lần xuất đầu tiên. Với lô đã xuất sử dụng, mở **Nhập xuất** và bấm nhãn có mũi tên trên dòng **Lô mới** để xem hồ sơ gần nhất chưa huỷ hoặc lập hồ sơ nếu chưa có.
    Nếu ứng dụng tìm thấy hồ sơ cùng số lô mới, kiểm tra mặt hàng và hồ sơ trước khi tạo. Bấm **Tiếp tục nhập** để mở bản đang nhập hoặc **Liên kết lô** để gắn lô kho sau khi đối chiếu. **Tạo hồ sơ riêng** mở biểu mẫu cho một phép so sánh độc lập.
 4. Mở **Xét nghiệm áp dụng**, chọn xét nghiệm theo đúng máy rồi bấm **Áp dụng** và lưu hồ sơ. Trong phần **Đánh giá**, bấm **Chốt hồ sơ**, kiểm tra hai số lô, số cặp, Bias và kết quả trước khi bấm **Xác nhận chốt**. Hồ sơ đã chốt chỉ được xem lại.
-5. Khi hồ sơ mới nhất đã chốt và đạt sàng lọc, bấm **Ghi đổi lô** ở cùng vị trí. Kiểm tra máy, ngày, thời điểm và phạm vi xét nghiệm rồi lưu. Từ dòng sự kiện, bấm **Xem hồ sơ so sánh** để tra cứu.
+5. Khi hồ sơ mới nhất đã chốt và đạt sàng lọc, bấm **Ghi đổi lô** ở cùng vị trí. Nếu hồ sơ hiện **Cần xem xét**, quản trị viên phải ghi quyết định trước theo [mục So sánh hoá chất](<Quy trình sử dụng QC Lab.md#9-so-sánh-hoá-chất>). Kiểm tra máy, ngày, thời điểm và phạm vi xét nghiệm rồi lưu. Từ dòng sự kiện, bấm **Xem hồ sơ so sánh** để tra cứu.
 
-**Lô đã xuất trước khi nâng cấp lên 1.2.2**. Nếu vật tư không cần so sánh, quản trị viên trên máy chính mở **Tồn kho → Thẻ kho**, chọn đúng lô còn tồn, bấm **Không yêu cầu so sánh**, nhập lý do và xác nhận. Nút này chỉ hiện khi lô còn phiếu xuất sử dụng và chưa có hồ sơ so sánh hoặc sự kiện miễn còn hiệu lực. Nhật ký lưu người xác nhận và lý do. Tổng quan ngừng nhắc so sánh riêng lô đó. Phiếu xuất và số tồn giữ nguyên.
+Tổng quan tiếp tục nhắc lô đã xuất mà chưa so sánh hoặc chưa được miễn, kể cả khi lô đã hết tồn hoặc hết hạn. Để dừng nhắc, lập hồ sơ so sánh hoặc để quản trị viên ghi miễn khi ghi đổi lô.
+
+**Lô đã xuất trước khi nâng cấp lên 1.2.2**. Nếu vật tư không cần so sánh, quản trị viên trên máy chính mở **Tồn kho → Thẻ kho**, chọn đúng lô còn tồn, bấm **Không yêu cầu so sánh**, nhập lý do và xác nhận. Nút này chỉ hiện khi lô còn phiếu xuất sử dụng và chưa có hồ sơ so sánh hoặc sự kiện miễn còn hiệu lực. Nhật ký lưu người xác nhận và lý do. Tổng quan ngừng nhắc so sánh riêng lô đó. Phiếu xuất và số tồn giữ nguyên. Các lô cũ này tự hết nhắc khi xuất hết.
 
 Khi ghi đổi lô trên máy, lựa chọn trên phiếu xuất không thay thế căn cứ đổi lô. Nếu SOP không yêu cầu so sánh và chưa có hồ sơ còn hiệu lực, quản trị viên chọn lô từ kho trong **Sổ sự kiện máy → Ghi sự kiện → Đổi lô hoá chất** và ghi rõ căn cứ. Việc miễn so sánh này chỉ áp dụng cho sự kiện đó.
 

@@ -1,6 +1,7 @@
 // Phần trình bày kết quả dùng chung cho màn hình và bản in PDF.
 import type { ReagentComparisonResult, ReagentComparisonView } from '../../shared/qc-api';
 import { RC_SCREENING_PAIRS } from '../../main/domain/reagent-stats';
+import { reagentZoneText } from '../../main/domain/reagent-validation';
 import { fmt, fmtT, equation } from '../lib/reagent-format';
 import { EmptyState } from './EmptyState';
 import { StatCard } from './StatCard';
@@ -16,6 +17,7 @@ function verdictOf(result: ReagentComparisonResult): { cls: string; icon: string
     return {
       cls: 'ok', icon: '✓', title: 'Kết luận: Đạt tiêu chí sàng lọc phần mềm',
       desc: `Độ chệch trong giới hạn, đủ cỡ mẫu (n≥${RC_SCREENING_PAIRS}) và đã xác nhận bao phủ khoảng đo/điểm quyết định. Lô mới đủ điều kiện trình phê duyệt theo SOP trước khi đưa vào sử dụng cho mẫu bệnh nhân.`
+        + (result.needsReview ? ' Có vùng nồng độ chạm hoặc vượt ngưỡng Bias, quản trị viên cần xem xét và ghi lý do trước khi ghi đổi lô.' : '')
         + (calibrationWarning || !result.passP ? ' Lưu ý: một số chỉ số mô tả (P-value/R²/độ dốc) chưa lý tưởng, cần ghi nhận khi phê duyệt.' : ''),
     };
   }
@@ -96,7 +98,7 @@ export function CriteriaPanel({ result }: { result: ReagentComparisonResult | nu
       <EmptyState title="Chưa đủ dữ liệu để kết luận" />
     </div>
   );
-  // 6 tiêu chí theo thứ tự cố định. `decision` = tiêu chí QUYẾT
+  // 7 tiêu chí theo thứ tự cố định. `decision` = tiêu chí QUYẾT
   // ĐỊNH (ĐẠT/KHÔNG ĐẠT), còn lại chỉ mô tả (TỐT/LƯU Ý).
   const criteria: [boolean, boolean, string, string][] = [
     [result.passBias, true, 'Độ chệch trong giới hạn cho phép (tiêu chí quyết định)',
@@ -106,6 +108,8 @@ export function CriteriaPanel({ result }: { result: ReagentComparisonResult | nu
       `n = ${result.N} ${result.enoughN ? '≥' : '<'} ${RC_SCREENING_PAIRS} cặp hợp lệ`],
     [result.coverage, true, 'Bao phủ khoảng đo / điểm quyết định (tiêu chí quyết định)',
       result.coverage ? 'Đã xác nhận theo SOP' : 'Chưa xác nhận theo SOP'],
+    [result.zones.length > 0 && result.zones.every(zone => zone.passBias), false, 'Bias theo vùng nồng độ trong giới hạn (cần xem xét khi có vùng chưa đạt)',
+      result.zones.length ? reagentZoneText(result) + `. Ngưỡng ${result.biasT}%.` : `Cần ${RC_SCREENING_PAIRS} cặp hợp lệ để chia vùng.`],
     [result.passP, false, 'Không khác biệt có ý nghĩa thống kê (mô tả)',
       result.p2 == null ? 'Không tính được kiểm định t vì chênh lệch giữa các cặp không có độ phân tán.'
         : `P(two-tail) = ${fmt(result.p2, 4)} ${result.passP ? '>' : '≤'} α = ${fmt(result.alpha, 4)}. Cần đối chiếu thêm các tiêu chí khác.`],

@@ -321,8 +321,8 @@ test('Từ lô kho lập so sánh, chốt và ghi đổi lô đúng hồ sơ tr�
   assert.deepEqual(errors, []);
 });
 
-async function seedComparison(page, lotId, difference) {
-  return page.evaluate(async ({ inventoryLotId, difference }) => {
+async function seedComparison(page, lotId, difference, opposed = false) {
+  return page.evaluate(async ({ inventoryLotId, difference, opposed }) => {
     const api = window.qcApi;
     const must = result => { if (!result.ok) throw Error(result.error.message); return result.data; };
     const {today} = await api.getBusinessClock();
@@ -331,10 +331,10 @@ async function seedComparison(page, lotId, difference) {
     let row = must(await api.createReagentComparison({data:{ testIds:[glucose.id],
       inventoryLotId, reagent:'Glucose', unit:'mmol/L', lotOld:'GLU-01', lotNew:'GLU-02', date:today, operator:'KTV A',
     }}));
-    const rows = Array.from({length:20}, (_,i) => [String(10+i),String(10+i+difference)]);
+    const rows = Array.from({length:20}, (_,i) => [String(10+i),String(10+i+(opposed && i > 9 ? -difference : difference))]);
     row = must(await api.saveReagentRows({id:row.id,expectedVersion:row.edit_version,rows}));
     return must(await api.saveReagentMetadata({id:row.id,expectedVersion:row.edit_version,data:{coverageConfirmed:true}}));
-  }, { inventoryLotId: lotId, difference });
+  }, { inventoryLotId: lotId, difference, opposed });
 }
 
 test('Đối chiếu hồ sơ trước khi tạo, liên kết có xác nhận và chọn lại xét nghiệm', { timeout: 90_000 }, async t => {
@@ -441,5 +441,45 @@ test('Không chốt nhầm phiên bản và không cho ghi đổi lô từ kết
   const comparison = form.getByRole('group', {name:'So sánh lô'});
   await comparison.getByText('Không đạt sàng lọc', {exact:true}).waitFor();
   assert.equal(await comparison.getByRole('button').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('Lô xuất hết vẫn được nhắc, và vùng nồng độ lệch phải được quản trị viên xem xét mới ghi đổi lô', { timeout: 90_000 }, async t => {
+  const { app, page, errors } = await launchApp();
+  t.after(() => app.close());
+  await bootstrapAndLogin(page);
+  const lotId = await seedLot(page);
+  await page.evaluate(async lotId => {
+    const stock = (await window.qcApi.getInventory()).data;
+    const result = await window.qcApi.saveInventory({requestId:'test-stock-out-all-01', revision:stock.revision,
+      draft:{kind:'out', day:stock.today, number:'', note:'', recipient:'', lines:[
+        {itemId:stock.lots.find(l => l.id === lotId).item_id, lot:'GLU-02', expiry:'', quantity:'3'},
+      ]}});
+    if (!result.ok) throw Error(result.error.message);
+  }, lotId);
+  await openPage(page, 'Tổng quan');
+  await page.getByText('Đã xuất, chưa so sánh').first().waitFor();
+  await page.getByRole('link', {name:'Xem lô kho'}).first().click();
+  await page.getByRole('button', {name:'Thẻ kho Glucose thử GLU-02'}).waitFor();
+
+  const row = await seedComparison(page, lotId, 2, true);
+  assert.equal(row.result.bias, 0);
+  await openPage(page, 'So sánh hoá chất');
+  const change = page.getByRole('button', {name:'Ghi đổi lô'});
+  const review = page.getByRole('button', {name:'Xem xét', exact:true});
+  assert.equal(await review.count(), 0, 'chỉ xem xét sau khi chốt');
+  await page.getByRole('button', {name:'Chốt hồ sơ', exact:true}).click();
+  assert.match(await page.locator('#dialog-message').innerText(), /Quản trị viên cần xem xét/);
+  await page.getByRole('button', {name:'Xác nhận chốt'}).click();
+  await review.waitFor();
+  assert.equal(await change.count(), 0);
+  await review.click();
+  assert.match(await page.locator('#dialog-message').innerText(), /Thấp .*chạm hoặc vượt ngưỡng/);
+  await page.getByLabel('Lý do đồng ý dùng lô mới').fill('Đã đối chiếu theo SOP-12');
+  await page.getByRole('button', {name:'Đồng ý dùng lô', exact:true}).click();
+  await change.waitFor();
+  assert.equal(await review.count(), 0);
+  const saved = await page.evaluate(async id => (await window.qcApi.listReagentComparisons()).find(r => r.id === id), row.id);
+  assert.equal(saved.zone_review.reason, 'Đã đối chiếu theo SOP-12');
   assert.deepEqual(errors, []);
 });

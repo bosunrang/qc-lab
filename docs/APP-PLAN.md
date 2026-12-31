@@ -129,6 +129,12 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   hiện hành, đồng thời so chỉnh tay với đề xuất. Main kiểm tra lại phiên
   bản dữ liệu trong giao dịch lập và hoàn dải. Khi dữ liệu đổi, người dùng
   tải lại để duyệt từ đầu. Nhật ký lưu căn cứ, kết quả rà soát và giải trình.
+- Cấu hình chung của luật Westgard soạn thành nháp trên màn hình, chỉ ghi khi
+  bấm Lưu. Một lần lưu gồm mọi luật đã đổi và cả khôi phục mặc định, gửi kèm
+  phiên bản đã đọc (`saveRuleSettings`), tạo một phiên bản lịch sử và một dòng
+  nhật ký. Một luật không hợp lệ hoặc lỗi ghi thì không luật nào đổi. Khi cấu
+  hình đã đổi ở phiên khác, báo xung đột và giữ nháp để đối chiếu. Rời màn hình
+  còn nháp phải xác nhận.
 - Levey–Jennings tại Phân tích Westgard mặc định xem 30 ngày gần nhất, có
   Từ ngày/Đến ngày và chọn nhanh 7, 14, 30, 60, 90 ngày như Nhập QC.
   Mỗi nút lấy đến hôm nay theo ngày máy chủ và tính đủ số ngày, bao gồm cả hai đầu.
@@ -545,6 +551,9 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   Sau xác thực, người thao tác chọn lại CSV vừa lưu để đối chiếu từng byte. Mọi
   khác biệt hoặc huỷ chọn đều giữ nhật ký. Khi ghi phải khớp đúng người, mã
   xem trước dùng một lần, số tháng và nội dung đoạn đã xuất trong giao dịch.
+- Nhật ký lọc theo thời gian, người dùng, loại hành động và từ khoá ở truy vấn,
+  trước khi đếm và phân trang. Kiểm chuỗi hash, xuất CSV và lưu trữ luôn tính
+  trên toàn bộ nhật ký, không theo bộ lọc.
 - Nhật ký hiển thị và tìm kiếm theo tên đối tượng khi tra được tên từ mã.
   Dòng gốc và CSV vẫn giữ giá trị đã ghi tại thời điểm thao tác.
 - Khi tạo hoặc sửa người dùng, chữ viết tắt được lấy từ họ tên. Biểu mẫu
@@ -697,6 +706,13 @@ Liên kết lô kho, so sánh và đổi lô (lược đồ 30–31)
   So sánh hoá chất. Hồ sơ đang nhập hoặc không đạt không được thay bằng
   một kết quả đạt cũ. Khi ghi đổi lô từ kho, máy chính đối chiếu quyền,
   mã hồ sơ, cả hai số lô, ngày thực hiện, trạng thái chốt và kết quả sàng lọc.
+- Khi đủ 20 cặp, `calculateReagentComparison()` tính thêm Bias có dấu ở ba vùng
+  nồng độ thấp, giữa, cao theo hạng của lô cũ. Mẫu cùng nồng độ ở chung một vùng.
+  Kết luận sàng lọc giữ nguyên. Hồ sơ đạt sàng lọc mà có vùng chạm hoặc vượt
+  ngưỡng Bias thì `needsReview` bật, máy chính từ chối ghi đổi lô cho tới khi quản
+  trị viên trên máy chính ghi lý do bằng `reviewReagentZones`. Quyết định và số liệu
+  lúc đó nằm trong `extra_json.zoneReview`, chỉ ghi một lần sau khi hồ sơ đã chốt.
+  Sự kiện đổi lô đã ghi trước đó không bị xét lại.
 - Bảng Tồn kho kết thúc bằng Trạng thái hạn dùng và Thẻ kho. Người có quyền
   lập hồ sơ so sánh có thể mở Thẻ kho của lô để lập hồ sơ. Phiếu xuất sử dụng
   hiển thị ô so sánh khi chọn lô có số, không xét tên hoặc nhóm hàng.
@@ -707,7 +723,9 @@ Liên kết lô kho, so sánh và đổi lô (lược đồ 30–31)
   phiếu xuất cho chọn **So sánh** (mặc định) hoặc **Không yêu cầu so sánh**.
   Lưu `inventory_lots.comparison_not_required` cùng giao dịch xuất, theo mã lô.
   Các lần sau chỉ hiện trạng thái, kể cả khi nhập bù. Lô không yêu cầu
-  so sánh không phát sinh nhắc so sánh trên Tổng quan. Hồ sơ chưa huỷ
+  so sánh không phát sinh nhắc so sánh trên Tổng quan. Lô đã xuất mà chưa có
+  hồ sơ hoặc chưa được miễn vẫn nhắc khi hết tồn hoặc hết hạn. Lô có dấu
+  `legacy_issue` chỉ nhắc khi còn tồn. Hồ sơ chưa huỷ
   luôn được ưu tiên hiển thị. Khi không còn phiếu xuất có hiệu lực sau sửa,
   xoá hoặc đảo, đặt lại lựa chọn. Không suy trạng thái từ ghi chú phiếu cũ
   và không dùng lựa chọn của kho để miễn căn cứ đổi lô trên máy.

@@ -286,7 +286,11 @@ export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: { code: s
 
 export interface ActivityQuery {
   query?: string; from?: string; to?: string; page?: number; pageSize?: number;
-  actorKey?: string; includeActors?: boolean;
+  actorKey?: string;
+  /** Loại thao tác đúng như đã ghi (`ActivityEntry.type`). */
+  type?: string;
+  /** Trả kèm danh sách lựa chọn của các bộ lọc, lấy từ toàn bộ nhật ký. */
+  includeOptions?: boolean;
 }
 
 export interface ActivityPage {
@@ -295,6 +299,7 @@ export interface ActivityPage {
   filteredCount: number; total: number;
   /** Dữ liệu trình bày nằm ngoài từng bản ghi đã khoá hash. */
   actors?: { actor_key: string; user: string; username: string }[];
+  types?: string[];
   targetLabels?: Record<string, string>;
 }
 
@@ -493,7 +498,11 @@ export interface EntryWindow {
 /** Trạng thái CHUNG của 1 luật Westgard (toàn phòng xét nghiệm, không riêng
  * xét nghiệm nào) — panel "Cấu hình chung của luật" trang Phân tích Westgard. */
 /** `custom`: luật đã đặt riêng ở cấu hình chung; không thì theo mặc định số mức QC (WG-26). */
-export interface RuleSetting { id: string; desc: string; on: boolean; custom: boolean; fix: string; alert: boolean; }
+/** `defaultOn` là trạng thái sau khi khôi phục mặc định, theo số mức QC đang xem. */
+export interface RuleSetting { id: string; desc: string; on: boolean; defaultOn: boolean; custom: boolean; fix: string; alert: boolean; }
+export interface RuleSettings { version: string; rules: RuleSetting[] }
+/** Mọi thay đổi của cấu hình luật chung trong một lần lưu. `reset` áp trước, `changes` áp sau. */
+export interface RuleSettingsInput { expectedVersion: string; data: { reset?: boolean; changes: Record<string, boolean> } }
 
 /** Một xét nghiệm chỉ xuất hiện một lần trong mỗi nhóm, dù có nhiều mức QC. */
 export interface ArchivedGroupTest { group_id: string; id: string; label: string }
@@ -822,6 +831,10 @@ export interface ReagentComparisonResult {
   bias: number | null; biasT: number; fit: ReagentComparisonFit; pb: { a: number; b: number } | null; loaLower: number; loaUpper: number; mard: number | null;
   passP: boolean; passBias: boolean; passR2: boolean; passSlope: boolean; coverage: boolean; enoughN: boolean;
   passScreen: boolean; level: 'ok' | 'mid' | 'no';
+  /** Bias có dấu ở vùng nồng độ thấp, giữa, cao theo lô cũ. Rỗng khi chưa đủ cặp. */
+  zones: { zone: 'low' | 'mid' | 'high'; N: number; from: number; to: number; bias: number | null; passBias: boolean }[];
+  /** Đạt sàng lọc nhưng có vùng chạm hoặc vượt ngưỡng Bias của hồ sơ. */
+  needsReview: boolean;
 }
 /** Một cặp máy và xét nghiệm mà hồ sơ so sánh có giá trị. Tên chụp lúc xác nhận. */
 export interface ReagentScope { id: string; name: string; instrument_id: string; instrument_name: string }
@@ -835,11 +848,14 @@ export interface ReagentDetails {
 export interface ReagentReview {
   state: 'closed' | 'cancelled'; at: string; by: string; user_id: string; reason: string;
 }
+/** Quyết định cho dùng lô dù có vùng nồng độ chưa đạt. `basis` là số liệu lúc quyết định. */
+export interface ReagentZoneReview { at: string; by: string; user_id: string; reason: string; basis: string }
 export interface ReagentComparisonView {
   inventory_lot_id: string;
   /** Rỗng ở hồ sơ lập trước khi có trường này: chỉ xem, không làm căn cứ đổi lô. */
   scope: ReagentScope[];
   review: ReagentReview | null;
+  zone_review: ReagentZoneReview | null;
   edit_version: string;
   id: string; reagent: string; lot_old: string; lot_new: string; date: string; operator: string;
   sample_type: string; unit: string; bias_target: number | null; alpha: number | null;
@@ -1441,9 +1457,8 @@ export interface QcApi {
   analyzeLevel(testId: string, level: number): Promise<LevelAnalysis>;
   saveRuleAction(testId: string, ruleId: string, action: 'inactive' | 'alert' | 'reject' | ''): Promise<IpcResult<{ ruleId: string; action: 'inactive' | 'alert' | 'reject' | '' }>>;
   /** `levelCount`: số mức QC của xét nghiệm đang xem, để hiện mặc định đúng nhóm. */
-  listRuleSettings(levelCount?: number): Promise<RuleSetting[]>;
-  saveRuleSetting(ruleId: string, on: boolean): Promise<IpcResult<{ ruleId: string; on: boolean }>>;
-  resetRuleSettings(levelCount?: number): Promise<IpcResult<RuleSetting[]>>;
+  listRuleSettings(levelCount?: number): Promise<RuleSettings>;
+  saveRuleSettings(input: RuleSettingsInput): Promise<IpcResult<{ version: string }>>;
   listArchivedBlocks(testId: string, groupId: string): Promise<ArchivedBlock[]>;
   getWestgardLotScope(testId: string, scopeId: string): Promise<WestgardLotScope>;
   /** Bỏ trống mã nhóm để lọc theo máy trên toàn bộ nhóm đã dừng hoặc lưu trữ. */
@@ -1530,6 +1545,8 @@ export interface QcApi {
   saveReagentMetadata(input: { id: string; expectedVersion: string; data: Partial<ReagentDetails> & { coverageConfirmed?: boolean } }): Promise<IpcResult<ReagentComparisonView>>;
   saveReagentRows(input: { id: string; expectedVersion: string; rows: [string, string][] }): Promise<IpcResult<ReagentComparisonView>>;
   closeReagentComparison(input: { id: string; expectedVersion: string }): Promise<IpcResult<ReagentComparisonView>>;
+  /** Chỉ quản trị viên trên máy chính, sau khi hồ sơ đã chốt. */
+  reviewReagentZones(input: { id: string; expectedVersion: string; reason: string }): Promise<IpcResult<ReagentComparisonView>>;
   removeReagentComparison(input: { id: string; expectedVersion: string; reason: string }): Promise<IpcResult<ReagentComparisonView>>;
   /** "Chọn nhanh" người thực hiện/loại mẫu — 1 danh sách CHUNG cho toàn app
    * (không gắn theo phép so sánh), lưu ở `app_meta`. */

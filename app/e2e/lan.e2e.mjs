@@ -136,7 +136,7 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     assert.ok(download.bytes > 1000, `tệp Excel có nội dung (${download.bytes} byte)`);
     assert.equal(await station.locator('.modal, [role="dialog"]').count(), 0, 'không có hộp thoại báo lỗi');
 
-    const ruleDenied = await station.evaluate(() => window.qcApi.saveRuleSetting('1-2s', false));
+    const ruleDenied = await station.evaluate(() => window.qcApi.saveRuleSettings({ expectedVersion: '', data: { changes: { '1-2s': false } } }));
     assert.equal(ruleDenied.ok, false, 'gọi thẳng API từ máy trạm vẫn bị máy chủ từ chối');
     await openPage(page, 'Phân tích Westgard');
     const mainRules = page.locator('.wg-rules input[type="checkbox"]');

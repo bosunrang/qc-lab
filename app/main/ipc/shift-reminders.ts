@@ -29,11 +29,11 @@ function stockReminders(db: Db, today: string, compare: boolean): ShiftReminder[
     GROUP BY l.lot_id
   )
   SELECT i.id AS item_id,i.name,i.unit,i.track_expiry,COALESCE(m.value,d.value) AS minimum,
-    b.id,b.lot,b.expiry,b.comparison_not_required,t.balance,t.issued
+    b.id,b.lot,b.expiry,b.comparison_not_required,b.legacy_issue,t.balance,t.issued
   FROM inventory_items i LEFT JOIN inventory_lots b ON b.item_id=i.id
   LEFT JOIN totals t ON t.lot_id=b.id LEFT JOIN app_meta m ON m.key=?||i.id
   LEFT JOIN app_meta d ON d.key=?
-  WHERE i.active=1 AND (m.value IS NOT NULL OR d.value IS NOT NULL OR t.balance>0) ORDER BY i.name,b.expiry,b.lot`)
+  WHERE i.active=1 AND (m.value IS NOT NULL OR d.value IS NOT NULL OR t.balance>0 OR t.issued=1) ORDER BY i.name,b.expiry,b.lot`)
     .all(today, prefix('minimum'), commonKey);
   const linked = new Set<string>();
   if (compare) {
@@ -56,7 +56,9 @@ function stockReminders(db: Db, today: string, compare: boolean): ShiftReminder[
       minima.set(item_id, item);
     }
     if (balance > 0 && days !== null && days <= 30) result.push({kind:'expiry', id, name, lot, expiry, days});
-    if (compare && usable && lot && row.issued && !row.comparison_not_required && !linked.has(id)) {
+    // Lô đã dùng vẫn cần căn cứ dù đã hết tồn hoặc hết hạn. Riêng lô xuất trước
+    // nâng cấp chỉ nhắc khi còn tồn, vì không biết lô đã hết từ trước hay chưa.
+    if (compare && (balance > 0 || !row.legacy_issue) && lot && row.issued && !row.comparison_not_required && !linked.has(id)) {
       result.push({kind:'comparison', id, name, lot, expiry, days:days ?? 0});
     }
   }

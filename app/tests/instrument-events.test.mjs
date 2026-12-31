@@ -121,9 +121,9 @@ function linkedLot(t) {
   const reagent = createReagentHandlers(f.db);
   const data = { inventoryLotId:'lot-A', reagent:'Glucose', lotOld:'L1', lotNew:'L2', date:'2026-09-01', unit:'mmol/L', operator:'KTV', testIds:[f.glucose.id] };
   const make = (over = {}) => reagent.createComparison({data:{...data,...over}}, tech);
-  function close(row, delta) {
+  function close(row, delta, of = i => i + 10 + delta) {
     const version = () => ({id:row.id, expectedVersion:row.edit_version});
-    row = must(reagent.saveRows({...version(),rows:Array.from({length:20}, (_,i) => [String(i+10),String(i+10+delta)])}, tech));
+    row = must(reagent.saveRows({...version(),rows:Array.from({length:20}, (_,i) => [String(i+10),String(of(i))])}, tech));
     row = must(reagent.saveMetadata({...version(),data:{coverageConfirmed:true}}, tech));
     return must(reagent.closeComparison(version(), tech));
   }
@@ -176,6 +176,44 @@ test('F03 · Hồ sơ chỉ làm căn cứ cho đúng máy và xét nghiệm đ�
   const noted = must(save({...basis, note:'Đã đối chiếu'}, edit));
   assert.deepEqual(noted.tests, event.tests, 'đổi tên xét nghiệm không đổi tên đã ghi trong sổ');
   assert.equal(f.reagent.listComparisons().find(r => r.id === row.id).scope[0].name, 'Glucose', 'hồ sơ đã chốt giữ tên lúc chốt');
+});
+
+test('S01 · Vùng nồng độ chưa đạt phải có quyết định của quản trị viên mới ghi được đổi lô', t => {
+  const f = linkedLot(t);
+  // Bias gộp 0%, hai đầu nồng độ lệch ngược chiều.
+  const crossed = i => i < 10 ? i + 12 : i + 8;
+  const draft = must(f.make());
+  const review = (row, reason = 'Đối chiếu theo SOP-12', actor = admin) =>
+    f.reagent.reviewZones({id:row.id, expectedVersion:row.edit_version, reason}, actor);
+  assert.equal(review(draft).error.code, 'invalid-review', 'hồ sơ nháp');
+  const row = f.close(draft, 0, crossed);
+  assert.equal(row.result.passScreen, true);
+  assert.equal(row.result.needsReview, true);
+  assert.match(f.lastAudit().detail, /Cần xem xét Bias theo vùng: Thấp/);
+  const change = {...f.change, comparisonId:row.id};
+  assert.match(f.save(change).error.message, /Quản trị viên cần xem xét/);
+  assert.match(f.saveEvent({data:change}, admin).error.message, /Quản trị viên cần xem xét/, 'quản trị cũng phải ghi lý do trước');
+  assert.equal(review(row, 'Đối chiếu theo SOP-12', tech).error.code, 'forbidden');
+  assert.equal(review(row, '  ok ').error.code, 'incomplete');
+  assert.equal(review({...row, edit_version:'cũ'}).error.code, 'stale');
+  assert.equal(f.save(change).ok, false);
+
+  const decided = must(review(row));
+  assert.equal(decided.zone_review.user_id, admin.userId);
+  assert.equal(decided.zone_review.reason, 'Đối chiếu theo SOP-12');
+  assert.match(decided.zone_review.basis, /^Ngưỡng 6%\. Thấp \(10 đến 16, 7 cặp\) \+15\.385%, chạm hoặc vượt ngưỡng/);
+  assert.match(f.lastAudit().detail, /SOP-12.*Ngưỡng 6%/);
+  const kept = r => JSON.stringify([r.review, r.scope, r.rows, r.result]);
+  assert.equal(kept(decided), kept(row), 'không đổi kết luận đã chốt');
+  assert.equal(review(decided).error.code, 'invalid-review', 'không ghi đè quyết định');
+  assert.equal(must(f.save(change)).comparison_id, row.id);
+
+  // Quyết định chỉ áp dụng cho đúng hồ sơ đó.
+  const next = f.close(must(f.make()), 0, crossed);
+  assert.equal(f.save({...f.change, comparisonId:next.id}).ok, false);
+  const fine = f.close(must(f.make()), 0.1);
+  assert.equal(review(fine).error.code, 'invalid-review', 'mọi vùng đều đạt');
+  must(f.save({...f.change, comparisonId:fine.id}));
 });
 
 test('F03 · Phạm vi nháp có nhật ký, làm mất xác nhận và phải còn đúng khi chốt', t => {

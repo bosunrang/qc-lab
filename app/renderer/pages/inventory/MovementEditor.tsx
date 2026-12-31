@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { InventoryData, InventoryLineDraft } from '../../../shared/qc-api';
 import { countLocks, expiryDependencies, movementBalances, outgoingLots, selectedLotOnDay, stockAmount, stockKinds, stockLedger, validDay } from '../../../main/domain/inventory';
+import { reagentZonePending } from '../../../main/domain/reagent-validation';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
 import type { useReagentLots } from '../../lib/useReagentLots';
 import { stockLotStatus } from '../../view-models/lot-comparison';
@@ -224,7 +225,7 @@ export function MovementEditor({ initial, data, products, comparisons, issuedLot
         </div>}
         {skip ? <div className="hint">Áp dụng riêng cho lô {code}. Các lần xuất sau sẽ không hỏi lại.</div>
           : status && !status.notRequired && <div className="hint">
-            {status.row?.review?.state === 'closed' && status.row.result?.passScreen
+            {status.row?.review?.state === 'closed' && status.row.result?.passScreen && !reagentZonePending(status.row)
               ? status.row.reagent : 'Kiểm tra căn cứ trước khi dùng thường quy.'}</div>}
       </div>}
       <label className="field stock-wide">{disposal ? 'Lý do huỷ' : 'Ghi chú'}<input name="note" value={note} disabled={edit?.multiple} maxLength={1000} placeholder={disposal ? 'Bắt buộc' : 'Không bắt buộc'} onKeyDown={continueOnEnter} onChange={e => setNote(e.target.value)} /></label>

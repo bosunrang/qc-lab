@@ -18,7 +18,8 @@ function relativeBias(oldValues: readonly DecimalInput[], newValues: readonly De
   const left = x.integer * 10n ** BigInt(x.power - power);
   const right = y.integer * 10n ** BigInt(y.power - power);
   const base = left < 0n ? -left : left;
-  if (base === 0n) return { bias: null, passBias: false };
+  const lower = right < left;
+  if (base === 0n) return { bias: null, passBias: false, lower };
   const change = (left > right ? left - right : right - left) * 100n;
   const threshold = decimalParts(limit);
   const passBias = change * 10n ** BigInt(Math.max(0, -threshold.power))
@@ -26,7 +27,27 @@ function relativeBias(oldValues: readonly DecimalInput[], newValues: readonly De
   // Tránh tràn khi trong cùng một dãy có hai thang đo rất xa nhau.
   const scale = Math.max(0, change.toString().length - 300, base.toString().length - 300);
   const bias = Number(change + 'e-' + scale) / Number(base + 'e-' + scale);
-  return Number.isFinite(bias) ? { bias, passBias } : { bias: null, passBias: false };
+  return Number.isFinite(bias) ? { bias, passBias, lower } : { bias: null, passBias: false, lower };
+}
+
+// Bias gộp có thể bằng 0 khi lô mới lệch ngược chiều ở hai đầu nồng độ. Chia
+// các cặp theo hạng nồng độ lô cũ. Các mẫu cùng nồng độ luôn ở chung một vùng,
+// nên thứ tự nhập không làm đổi kết quả.
+function zoneBiases(o: readonly number[], oldRaw: readonly DecimalInput[], newRaw: readonly DecimalInput[], limit: number) {
+  const order = o.map((_, i) => i).sort((a, b) => o[a] - o[b]), count = order.length;
+  const groups: number[][] = [[], [], []];
+  for (let start = 0, end = 0; start < count; start = end) {
+    while (end < count && o[order[end]] === o[order[start]]) end++;
+    groups[Math.floor(3 * (start + end) / (2 * count))].push(...order.slice(start, end));
+  }
+  return groups.flatMap((group, i) => {
+    if (!group.length) return [];
+    const { bias, passBias, lower } = relativeBias(group.map(k => oldRaw[k]), group.map(k => newRaw[k]), limit);
+    return [{
+      zone: (['low', 'mid', 'high'] as const)[i], N: group.length, from: o[group[0]], to: o[group[group.length - 1]],
+      bias: bias && lower ? -bias : bias, passBias,
+    }];
+  });
 }
 
 export function reagentMean(values: readonly number[]): number {
@@ -216,11 +237,14 @@ export function calculateReagentComparison(dataset: ReagentComparisonDataset | n
   const passR2 = fit.r2 !== null && fit.r2 >= 0.95;
   const passSlope = fit.b !== null && fit.b >= 0.9 && fit.b <= 1.1;
   const passScreen = enoughN && coverage && passBias;
+  const zones = enoughN ? zoneBiases(o, oldRaw, newRaw, biasT) : [];
+  // Không đổi kết luận sàng lọc, chỉ đòi xem xét trước khi dùng làm căn cứ đổi lô.
+  const needsReview = passScreen && zones.some(zone => !zone.passBias);
   const level: 'ok' | 'mid' | 'no' = bias === null ? 'mid' : !passBias ? 'no' : passScreen ? 'ok' : 'mid';
   return {
     o, n, N, df, d, mO, mN, vO, vN, md, sdd, tStat, r, alpha, p2, p1: p2 === null ? null : p2 / 2,
     tc2: reagentTCritical(df, alpha), tc1: reagentTCritical(df, 2 * alpha),
-    bias, biasT, fit, pb, loaLower, loaUpper, mard, passP, passBias, passR2, passSlope, coverage, enoughN, passScreen, level,
+    bias, biasT, fit, pb, loaLower, loaUpper, mard, passP, passBias, passR2, passSlope, coverage, enoughN, passScreen, level, zones, needsReview,
   };
 }
 export type ReagentComparisonResult = ReturnType<typeof calculateReagentComparison>;

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { resetRules, setRule } from './helpers/global-rules.mjs';
 import { test } from 'node:test';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
@@ -129,7 +130,7 @@ test('WG13: a failed audit rolls back global, reset, and per-test rule writes', 
   const { db, item, wg } = fixture();
   const before = wg.listRuleSettings();
   db.exec("CREATE TRIGGER fail_audit BEFORE INSERT ON activity BEGIN SELECT RAISE(ABORT,'injected audit failure'); END");
-  assert.throws(() => wg.saveRuleSetting('1-3s', false, actor), /injected/);
+  assert.throws(() => setRule(wg, '1-3s', false, actor), /injected/);
   assert.deepEqual(wg.listRuleSettings(), before);
   assert.throws(() => wg.saveRuleAction(item.id, '1-3s', 'inactive', actor), /injected/);
   assert.equal(db.prepare('SELECT rule_actions_json FROM tests WHERE id=?').get(item.id).rule_actions_json, '{}');
@@ -137,10 +138,10 @@ test('WG13: a failed audit rolls back global, reset, and per-test rule writes', 
   // hình khác mặc định để lần khôi phục phải ghi rồi bị huỷ.
   db.prepare("INSERT INTO app_meta(key,value) VALUES('westgardRules',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ '1-3s': false }));
   const customized = wg.listRuleSettings();
-  assert.throws(() => wg.resetRuleSettings(actor), /injected/);
+  assert.throws(() => resetRules(wg, actor), /injected/);
   assert.deepEqual(wg.listRuleSettings(), customized);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM rule_config_history').get().n, 0, 'lịch sử cấu hình cũng được huỷ cùng lần ghi');
-  assert.equal(wg.saveRuleSetting('1-3s', 'false', actor).ok, false);
+  assert.equal(setRule(wg, '1-3s', 'false', actor).ok, false);
   db.close();
 });
 

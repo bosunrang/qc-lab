@@ -1,5 +1,5 @@
 import { reagentFiniteCell } from '../../main/domain/reagent-stats';
-import { DEFAULT_REAGENT_NAME } from '../../main/domain/reagent-validation';
+import { DEFAULT_REAGENT_NAME, reagentZonePending } from '../../main/domain/reagent-validation';
 import { lotKey } from '../../main/domain/lot-code';
 import type { ReagentComparisonView } from '../../shared/qc-api';
 
@@ -28,7 +28,7 @@ export function screeningLabel(row: ReagentComparisonView) {
   const result = row.result;
   if (!result?.enoughN) return 'Chưa đủ cặp';
   if (result.bias == null) return 'Chưa có Bias';
-  if (result.passScreen) return 'Đạt sàng lọc';
+  if (result.passScreen) return reagentZonePending(row) ? 'Cần xem xét' : 'Đạt sàng lọc';
   return row.review ? 'Không đạt sàng lọc' : !result.passBias ? 'Bias ngoài ngưỡng' : 'Chờ xác nhận';
 }
 

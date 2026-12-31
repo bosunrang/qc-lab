@@ -93,8 +93,24 @@ test('Westgard sáu mức dùng đúng mặc định và chỉ nạp một lư�
     const counter = await countIpcCalls(app, [
       'westgard:analyzeLevel', 'westgard:listTestSummaries', 'westgard:listRuleSettings', 'config:listTestLevels',
     ]);
+    // Tích nhiều luật chỉ là nháp: huỷ hoặc ở lại khi rời trang đều không ghi.
+    const history = () => page.evaluate(async () => (await window.qcApi.queryActivity({ type: 'Sửa cấu hình luật Westgard' })).data.filteredCount);
+    const rules = page.locator('.wg-rules');
     await rule('10x').click();
+    assert.equal(await rule('10x').isChecked(), true);
+    await rules.getByRole('button', { name: 'Huỷ', exact: true }).click();
+    assert.equal(await rule('10x').isChecked(), false);
+    await rule('10x').click();
+    await rule('12x').click();
+    await openPage(page, 'Nhập QC');
+    await page.getByRole('button', { name: 'Tiếp tục sửa' }).click();
+    assert.equal(await rule('10x').isChecked(), true);
+    assert.equal(await history(), 0);
+    await rules.getByRole('button', { name: 'Lưu', exact: true }).click();
+    await rules.getByRole('button', { name: 'Lưu', exact: true }).waitFor({ state: 'detached' });
     await rule('10x').and(page.locator(':checked')).waitFor();
+    assert.equal(await rule('12x').isChecked(), false);
+    assert.equal(await history(), 1);
     await page.waitForFunction(() => !document.querySelector('.wg-export-actions button').disabled);
     assert.deepEqual(await counter.read(), {
       'westgard:analyzeLevel': 6, 'westgard:listTestSummaries': 1,
@@ -116,11 +132,16 @@ test('Westgard sáu mức dùng đúng mặc định và chỉ nạp một lư�
       });
     });
     await page.getByRole('button', { name: 'Khôi phục mặc định' }).click();
+    assert.equal(await rule('10x').isChecked(), false);
+    assert.equal(await history(), 1);
+    await rules.getByRole('button', { name: 'Lưu', exact: true }).click();
     await page.locator('main .alert[role=alert]', { hasText: 'Chưa cập nhật được danh mục nội kiểm' }).waitFor();
     assert.equal(await page.locator('.wg-export-actions button:disabled').count(), 2);
     await page.getByRole('button', { name: 'Thử lại' }).click();
     await page.locator('.wg-table').nth(5).waitFor();
     assert.equal(await rule('10x').isChecked(), false);
+    assert.equal(await rule('12x').isChecked(), true);
+    assert.equal(await history(), 2);
     assert.deepEqual(errors, []);
   } finally {
     await app.close();

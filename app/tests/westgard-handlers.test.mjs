@@ -44,12 +44,12 @@ assert.equal(analysis.cusum.cPos.length, 1);
 assert.equal(analysis.cusum.h, 6, 'nguong h cau hinh phai duoc giu den renderer, khong roi ve mac dinh 4');
 assert.equal(analysis.cusum.k, 0.5);
 assert.equal(analysis.cusum.ma.length, 1, 'CUSUM phai gui kem MA(5) chi de ve xu huong');
-const ruleSettings = westgardHandlers.listRuleSettings();
+const ruleSettings = westgardHandlers.listRuleSettings().rules;
 assert.ok(ruleSettings.some(r => r.id === '1-3s' && r.on === true));
 // Dữ liệu cấu hình dạng action vẫn phản ánh đúng trạng thái bật/tắt ở panel.
 db.prepare("INSERT INTO app_meta(key,value) VALUES('westgardRules',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
   .run(JSON.stringify({ '1-3s': 'inactive', '1-2s': 'alert' }));
-const actionSettings = westgardHandlers.listRuleSettings();
+const actionSettings = westgardHandlers.listRuleSettings().rules;
 assert.equal(actionSettings.find(r => r.id === '1-3s')?.on, false);
 assert.equal(actionSettings.find(r => r.id === '1-2s')?.on, true);
 db.prepare("DELETE FROM app_meta WHERE key='westgardRules'").run();

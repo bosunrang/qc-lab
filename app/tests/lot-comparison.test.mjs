@@ -37,6 +37,9 @@ test('So sánh lô bỏ hồ sơ huỷ và sự kiện huỷ, ưu tiên nháp m�
   assert.deepEqual([...exemptions], ['A']);
   assert.equal(lotBadge(byLot.get('A'), true).label, 'Đang so sánh');
   assert.equal(lotBadge(closed).label, 'Đạt sàng lọc');
+  const pending = { ...closed, result: { passScreen: true, needsReview: true } };
+  assert.equal(lotBadge(pending).label, 'Cần xem xét');
+  assert.equal(lotBadge({ ...pending, zone_review: { reason: 'Đã xem' } }).label, 'Đạt sàng lọc');
   assert.equal(lotBadge(undefined, true).label, 'Miễn theo sự kiện');
   assert.equal(lotBadge(undefined).label, 'Chưa so sánh');
 });

@@ -133,6 +133,7 @@ export function createAuditHandlers(db: Db) {
       conditions.push(`(${actorKeySql}) = ?`);
       params.push(input.actorKey);
     }
+    if (typeof input.type === 'string' && input.type) { conditions.push('type = ?'); params.push(input.type); }
     const bySeq = /^#\d+$/.test(text);
     const byLogin = text.startsWith('@') && text.length > 1;
     if (bySeq) {
@@ -177,11 +178,12 @@ export function createAuditHandlers(db: Db) {
     const data: ActivityPage = { page: shownPage, pageCount, offset, resultFrom, resultTo, filteredCount, rows: rows.map(rowToAuditEntry), total };
     labels = labels.filter(([, label]) => label);
     if (labels.length) data.targetLabels = Object.fromEntries(labels);
-    if (input.includeActors === true) {
+    if (input.includeOptions === true) {
       // SQLite lấy tên cùng dòng với MAX(seq), kể cả khi tài khoản đã ngừng hoạt động.
       data.actors = db.prepare(`SELECT actor_key, user, username FROM (
         SELECT ${actorKeySql} AS actor_key, user, username, MAX(seq) FROM activity GROUP BY actor_key
       ) ORDER BY user, username`).all() as ActivityPage['actors'];
+      data.types = (db.prepare('SELECT DISTINCT type FROM activity ORDER BY type').all() as { type: string }[]).map(row => row.type);
     }
     return { ok: true, data };
   }

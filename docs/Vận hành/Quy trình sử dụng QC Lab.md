@@ -165,7 +165,7 @@ Thêm lịch → chạy mẫu → ghi nhận nộp → nhập báo cáo PDF → 
 
 1. **Công việc trong ca** chia hai nhóm. Bấm **Xem tất cả** hoặc chuông **Công việc** để mở danh sách và đi tới từng việc.
    - **Cần xử lý** gồm điểm bị loại, hồ sơ NCE và lịch ngoại kiểm quá hạn, lô hết hạn, tồn dưới mức tối thiểu, bảo trì quá hạn và lỗi hoặc trễ sao lưu tự động.
-   - **Theo dõi** gồm mức thiếu Mean/SD, cảnh báo QC, hạn sắp tới, lô đã xuất chưa so sánh và công việc cuối tháng.
+   - **Theo dõi** gồm mức thiếu Mean/SD, cảnh báo QC, hạn sắp tới, lô đã xuất chưa so sánh (kể cả khi đã hết tồn hoặc hết hạn) và công việc cuối tháng.
    - **Xem biên bản** mở tháng liền trước có dữ liệu QC chưa khoá khi chưa ký hoặc cần ký lại. Khi bản ký đã khớp, quản trị viên thấy **Xem kỳ** để kiểm tra trước khi khoá.
    - Trong **Cài đặt & Kết nối → Nhắc việc trên Tổng quan**, quản trị viên trên máy chính chọn máy và ngày bảo trì hoặc mặt hàng và số lượng tối thiểu. Bấm **Lưu mốc nhắc**. Để xoá mốc đã đặt, chọn lại rồi bấm **Bỏ mốc**.
    - Với **Tồn tối thiểu**, chọn **Tất cả mặt hàng** để đặt một số nguyên theo đơn vị của từng mặt hàng, kể cả hàng mới. Ví dụ, mốc 3 tương ứng với 3 hộp hoặc 3 chai tuỳ mặt hàng. Mốc riêng luôn được ưu tiên. Bỏ mốc riêng thì mặt hàng dùng lại mốc chung. Bỏ mốc chung vẫn giữ các mốc riêng.
@@ -297,7 +297,7 @@ Muốn quay về dải cũ, dùng **Hoàn dải nhà sản xuất** (lý do từ
 - "Vượt" là lớn hơn hẳn. Điểm đúng bằng 2SD chưa vi phạm 1-2s.
 - Một mức bị loại thì **cả lần chạy** bị loại.
 - Chuỗi nhiều điểm bắt đầu lại khi đổi Mean/SD và từ lần QC xác minh đã cho hoạt động trở lại.
-- Quản trị viên đổi luật dùng chung ở **Cấu hình chung của luật** trên máy chính, hoặc đặt riêng cho từng xét nghiệm ở Danh mục xét nghiệm.
+- Quản trị viên đổi luật dùng chung ở **Cấu hình chung của luật** trên máy chính, hoặc đặt riêng cho từng xét nghiệm ở Danh mục xét nghiệm. Tích hoặc bỏ tích các luật cần đổi rồi bấm **Lưu** một lần. Bấm **Huỷ** để bỏ thay đổi. **Khôi phục** đưa về mặc định theo số mức QC và cũng cần bấm **Lưu**.
 
 ### 6.2. CUSUM
 
@@ -474,9 +474,12 @@ Trong **Tiêu chí đánh giá**, có thể dùng lại ngưỡng Bias của h�
 4. Khi đủ **20 cặp hợp lệ**, ô xác nhận độ bao phủ xuất hiện. Chỉ đánh dấu khi mẫu đã bao phủ khoảng đo hoặc điểm quyết định lâm sàng theo SOP.
 5. Xem kết luận và xuất **Báo cáo** PDF nếu cần. Bấm **Chốt hồ sơ** ở cuối phần **Đánh giá**. Nếu nút đang mờ, đưa chuột lên nút để xem điều kiện còn thiếu.
 6. Kiểm tra cặp lô, số mẫu, Bias và kết quả rồi bấm **Xác nhận chốt**. Có thể chốt cả hồ sơ không đạt để lưu kết quả. Sau khi chốt, hồ sơ chỉ được xem lại.
-7. Khi thực tế đổi lô, mở hồ sơ liên kết mới nhất đã chốt và đạt sàng lọc, bấm **Ghi đổi lô** ở cuối phần **Đánh giá**. Chọn máy, ngày, thời điểm và xét nghiệm ảnh hưởng rồi bấm **Ghi sự kiện**. Danh sách chỉ gồm máy và xét nghiệm đã khai trong hồ sơ. Hồ sơ chốt trước khi có mục **Xét nghiệm áp dụng** không dùng để ghi đổi lô, cần lập hồ sơ mới. Cần quyền truy cập cả ba thẻ trong nhóm Vận hành.
+7. Nếu hồ sơ đã chốt hiện **Cần xem xét**, có vùng nồng độ chạm hoặc vượt ngưỡng Bias dù Bias chung vẫn đạt. Quản trị viên trên máy chính mở hồ sơ, đối chiếu từng cặp ở vùng đó, bấm **Xem xét**, ghi lý do kèm số SOP rồi bấm **Đồng ý dùng lô**. Quyết định chỉ ghi một lần và được in trên báo cáo. Nếu không đồng ý thì để nguyên hồ sơ và lập hồ sơ mới khi có thêm mẫu.
+8. Khi thực tế đổi lô, mở hồ sơ liên kết mới nhất đã chốt và đạt sàng lọc, bấm **Ghi đổi lô** ở cuối phần **Đánh giá**. Chọn máy, ngày, thời điểm và xét nghiệm ảnh hưởng rồi bấm **Ghi sự kiện**. Danh sách chỉ gồm máy và xét nghiệm đã khai trong hồ sơ. Hồ sơ chốt trước khi có mục **Xét nghiệm áp dụng** không dùng để ghi đổi lô, cần lập hồ sơ mới. Cần quyền truy cập cả ba thẻ trong nhóm Vận hành.
 
 **Đạt sàng lọc** khi có đủ cả ba: từ 20 cặp, đã xác nhận độ bao phủ và Bias nhỏ hơn ngưỡng.
+
+**Bias theo vùng nồng độ.** App xếp các cặp theo kết quả lô cũ, chia thành ba vùng thấp, giữa, cao rồi tính Bias riêng từng vùng. Dấu + nghĩa là lô mới cao hơn. Ví dụ, lô mới cao hơn 19,4% ở vùng thấp và thấp hơn 17,2% ở vùng cao vẫn cho Bias chung 0%, nên phải xem xét trước khi đổi lô.
 
 **Công thức**
 
@@ -785,7 +788,7 @@ Mở **Chi tiết** trên dòng lô cần xem để tra Mean/SD, thống kê tí
 
 ## 15. Nhật ký hoạt động
 
-- Lọc theo thời gian, người dùng hoặc từ khoá để tra ai đã làm gì.
+- Lọc theo thời gian, người dùng, loại hành động hoặc từ khoá để tra ai đã làm gì. Bộ lọc không ảnh hưởng đến kiểm tra chuỗi hash và xuất CSV.
 - **Kiểm tra chuỗi hash** xác nhận nhật ký không bị sửa ngoài app. Nên chạy trước mỗi đợt đánh giá.
 - **Xuất CSV nhật ký** để lưu hoặc gửi đoàn đánh giá.
 - **Lưu trữ nhật ký cũ** gỡ phần cũ khỏi app sau khi xuất CSV, giữ lại 12, 24 hoặc 36 tháng gần nhất. Không hoàn tác được, nên cất tệp CSV ở nơi an toàn.

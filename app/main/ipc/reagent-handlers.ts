@@ -1,10 +1,10 @@
-import type { ReagentReview, ReagentScope } from '../../shared/qc-api';
+import type { ReagentReview, ReagentScope, ReagentZoneReview } from '../../shared/qc-api';
 import { isoLocalDate } from '../domain/local-date';
 import type { Db } from '../db/sqlite-like';
 import { lotKey } from '../domain/lot-code';
 import { cleanId, cleanText, uid } from '../domain/text-utils';
 import {
-  reagentCloseIssue, reagentLotIssue, reagentScopeText, validateReagentMetadata, prepareReagentRows, DEFAULT_REAGENT_NAME, cleanQuickValueType, addQuickValue, DEFAULT_SAMPLE_TYPES,
+  reagentCloseIssue, reagentLotIssue, reagentScopeText, reagentZonePending, reagentZoneText, validateReagentMetadata, prepareReagentRows, DEFAULT_REAGENT_NAME, cleanQuickValueType, addQuickValue, DEFAULT_SAMPLE_TYPES,
   type ReagentMetadataInput, type QuickValueType,
 } from '../domain/reagent-validation';
 import { calculateReagentComparison, reagentFiniteCell, RC_MIN_PAIRS, type ReagentComparisonResult } from '../domain/reagent-stats';
@@ -23,6 +23,7 @@ export interface ReagentComparisonRow {
 export interface ReagentComparisonView extends ReagentComparisonRow {
   scope: ReagentScope[];
   review: ReagentReview | null;
+  zone_review: ReagentZoneReview | null;
   edit_version: string;
   rows: [string, string][];
   result: ReagentComparisonResult;
@@ -102,7 +103,8 @@ function toView(row: ReagentComparisonRow): ReagentComparisonView {
     rows,
     test: { biasTarget: row.bias_target ?? 6, alpha: row.alpha ?? 0.05, coverageConfirmed: confirmed },
   }, RC_MIN_PAIRS);
-  return { ...row, scope: scopeOf(row), review: reviewOf(row), coverage_confirmed: confirmed ? 1 : 0, edit_version: comparisonVersion(row), rows, result };
+  return { ...row, scope: scopeOf(row), review: reviewOf(row),
+    zone_review: (extra(row)?.zoneReview as ReagentZoneReview | undefined) ?? null, coverage_confirmed: confirmed ? 1 : 0, edit_version: comparisonVersion(row), rows, result };
 }
 
 /** Cùng thứ tự với danh sách hồ sơ. Bỏ qua bản huỷ, không quay lại dùng kết quả cũ khi đang đánh giá lại. */
@@ -281,6 +283,7 @@ export function createReagentHandlers(db: Db) {
       db.prepare('UPDATE reagent_tests SET extra_json=? WHERE id=?').run(extra_json, id);
       tx.audit(state === 'closed' ? 'Chốt so sánh hoá chất' : 'Huỷ so sánh hoá chất',
         [row.reagent, row.lot_old + ' → ' + row.lot_new, row.date, id, reason || (view.result?.passScreen ? 'Đạt sàng lọc' : 'Không đạt sàng lọc'),
+          state === 'closed' && view.result?.needsReview ? 'Cần xem xét Bias theo vùng: ' + reagentZoneText(view.result) : '',
           state === 'closed' && view.scope.length ? 'Áp dụng: ' + reagentScopeText(view.scope) : ''].filter(Boolean).join(' · '), row.reagent);
       tx.changed(['reagent_tests']);
     });
@@ -289,6 +292,29 @@ export function createReagentHandlers(db: Db) {
   const closeComparison = writeCommand(db, 'closeComparison', 'write', (w, input: unknown) => finish(w, input, 'closed'));
   // Giữ kênh quản trị cũ, không còn xoá vật lý hồ sơ.
   const removeComparison = writeCommand(db, 'removeComparison', 'admin', (w, input: unknown) => finish(w, input, 'cancelled'));
+
+  /** Hồ sơ đã chốt không sửa được số liệu, nên quyết định luôn gắn đúng dữ liệu đã xem. */
+  const reviewZones = writeCommand(db, 'reviewZones', 'admin', (w, input: unknown): IpcResult<ReagentComparisonView> => {
+    const payload = objectInput(input), id = cleanId(payload.id);
+    const row = db.prepare('SELECT * FROM reagent_tests WHERE id=?').get(id) as ReagentComparisonRow | undefined;
+    if (!row) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy phép so sánh.' } };
+    checkEditVersion(payload.expectedVersion, comparisonVersion(row));
+    const view = toView(row);
+    if (view.review?.state !== 'closed' || !view.result || !reagentZonePending(view)) {
+      return { ok: false, error: { code: 'invalid-review', message: 'Chỉ xem xét hồ sơ đã chốt, đạt sàng lọc và còn vùng nồng độ chưa đạt.' } };
+    }
+    const reason = cleanText(payload.reason, 1000).trim();
+    if (reason.length < 5) return { ok: false, error: { code: 'incomplete', message: 'Nhập lý do từ 5 ký tự.' } };
+    const basis = `Ngưỡng ${view.result.biasT}%. ${reagentZoneText(view.result)}`;
+    const zoneReview: ReagentZoneReview = { at: nowIso(), by: w.actor.name, user_id: w.actor.userId, reason, basis };
+    w.commit(tx => {
+      checkComparison(id, payload.expectedVersion);
+      db.prepare('UPDATE reagent_tests SET extra_json=? WHERE id=?').run(JSON.stringify({ ...extra(row), zoneReview }), id);
+      tx.audit('Xem xét Bias theo vùng nồng độ', [row.reagent, row.lot_old + ' → ' + row.lot_new, id, 'Đồng ý dùng làm căn cứ đổi lô', reason, basis].join(' · '), row.reagent);
+      tx.changed(['reagent_tests']);
+    });
+    return { ok: true, data: toView(readComparison(id)) };
+  });
 
   /** "Chọn nhanh" người thực hiện/loại mẫu — 1 danh sách CHUNG cho toàn app
    * (không gắn theo phép so sánh), lưu ở `app_meta` cùng cơ chế key/value đã
@@ -352,7 +378,7 @@ export function createReagentHandlers(db: Db) {
     return rows.map(row => String(row.display_name)).sort((a, b) => a.localeCompare(b, 'vi'));
   }
 
-  return { listComparisons, listOperators, createComparison, saveMetadata, saveRows, closeComparison, removeComparison, listQuickValues, addQuickListValue, removeQuickListValue };
+  return { listComparisons, listOperators, createComparison, saveMetadata, saveRows, closeComparison, reviewZones, removeComparison, listQuickValues, addQuickListValue, removeQuickListValue };
 }
 
 export type ReagentHandlers = ReturnType<typeof createReagentHandlers>;

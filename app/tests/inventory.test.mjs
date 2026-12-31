@@ -202,6 +202,40 @@ test('nhắc kho theo mã lô, cộng tồn còn hạn theo mặt hàng, bỏ l�
   assert.deepEqual(list(),[]);
 });
 
+test('nhắc so sánh giữ cả khi lô đã xuất hết hoặc hết hạn, dừng khi có hồ sơ, miễn hoặc đã đảo phiếu', t => {
+  const { db, save, api, data, request, total } = setup(t);
+  const { getShiftReminders } = require('../../app-dist/main/ipc/shift-reminders.js').createReminderHandlers(db);
+  db.prepare("INSERT INTO users(id,username,name,role,active) VALUES ('admin','admin','Quản trị','admin',1)").run();
+  const kinds = () => getShiftReminders(admin, assert.fail).map(r => r.kind + ':' + r.lot);
+  const id = save(product);
+  save(voucher('in',[row(id,10,'A')]));
+  assert.deepEqual(kinds(), [], 'chưa xuất thì không nhắc');
+  save(voucher('out',[row(id,4,'A')]));
+  assert.deepEqual(kinds(), ['comparison:A']);
+  assert.equal(api.post(request(voucher('out',[row(id,7,'A')])),admin).ok, false);
+  const last = save(voucher('out',[row(id,6,'A')]));
+  assert.deepEqual(total(), [0]);
+  assert.deepEqual(kinds(), ['comparison:A'], 'xuất hết vẫn nhắc');
+
+  const lot = data().lots[0].id;
+  const review = state => db.prepare("UPDATE reagent_tests SET extra_json=? WHERE id='r'").run(state ? JSON.stringify({reagentReview:{state}}) : '{}');
+  db.prepare("INSERT INTO reagent_tests(id,inventory_lot_id) VALUES ('r',?)").run(lot);
+  assert.deepEqual(kinds(), []);
+  review('cancelled');
+  assert.deepEqual(kinds(), ['comparison:A'], 'huỷ hồ sơ thì nhắc lại');
+  review('closed');
+  assert.deepEqual(kinds(), []);
+  review('cancelled');
+  db.prepare('UPDATE inventory_lots SET legacy_issue=1').run();
+  assert.deepEqual(kinds(), [], 'lô xuất từ trước nâng cấp đã hết tồn không tự hiện lại');
+  save({kind:'reverse',voucherId:last,reason:'Trả hàng'});
+  assert.deepEqual(kinds(), ['comparison:A'], 'còn tồn thì vẫn nhắc như trước');
+  db.prepare('UPDATE inventory_lots SET legacy_issue=0,comparison_not_required=1').run();
+  assert.deepEqual(kinds(), []);
+  db.prepare("UPDATE inventory_lots SET comparison_not_required=0,expiry='2025-01-05'").run();
+  assert.deepEqual(kinds().sort(), ['comparison:A','expiry:A'], 'lô hết hạn đã dùng vẫn cần căn cứ');
+});
+
 test('nhắc kho · mốc chung áp dụng cho hàng mới, mốc riêng được ưu tiên và giữ nguyên', t => {
   const { db, save } = setup(t);
   const { createReminderHandlers } = require('../../app-dist/main/ipc/shift-reminders.js');

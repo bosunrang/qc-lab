@@ -125,7 +125,7 @@ test('lọc đúng tài khoản qua nhiều trang, kể cả khi đổi tên ho�
   try {
     db.exec("UPDATE activity SET user = 'Lê Xem' WHERE seq = 165");
     const audit = createAuditHandlers(db);
-    const input = { actorKey: 'id:u-ktv1', pageSize: 50, page: 2, includeActors: true };
+    const input = { actorKey: 'id:u-ktv1', pageSize: 50, page: 2, includeOptions: true };
     const page = audit.query(input, admin).data;
     assert.equal(page.total, 165);
     assert.equal(page.filteredCount, 55);
@@ -234,5 +234,28 @@ test('nhật ký yêu cầu so sánh hiện tên vật tư và số lô lúc ghi
 test('không phải admin thì không đọc được nhật ký', () => {
   const audit = createAuditHandlers(seed(3));
   assert.equal(audit.query({}, { ...admin, role: 'technician' }).ok, false);
-  assert.equal(audit.query({ includeActors: true }, { ...admin, role: 'technician' }).ok, false);
+  assert.equal(audit.query({ includeOptions: true }, { ...admin, role: 'technician' }).ok, false);
+});
+
+test('N4.7: lọc loại thao tác trước phân trang, khớp số đếm và không đổi phạm vi kiểm, xuất', () => {
+  const db = seed(165);
+  try {
+    db.exec("UPDATE activity SET type = CASE seq % 3 WHEN 0 THEN 'inventory.in' WHEN 1 THEN 'Nhập QC' ELSE 'Huỷ điểm QC' END");
+    const audit = createAuditHandlers(db);
+    const csv = audit.exportCsv({}, admin).data, chain = audit.verifyChainNow(admin).data;
+    const pages = [1, 2, 3].map(page => audit.query({ type: 'inventory.in', page, pageSize: 25, includeOptions: true }, admin).data);
+    assert.deepEqual(pages.map(p => [p.filteredCount, p.pageCount, p.total, p.rows.length]), [[55, 3, 165, 25], [55, 3, 165, 25], [55, 3, 165, 5]]);
+    assert.deepEqual(pages.flatMap(p => p.rows.map(r => r.seq)), Array.from({ length: 55 }, (_, i) => 165 - i * 3));
+    assert.deepEqual([...pages[0].types].sort(), ['Huỷ điểm QC', 'Nhập QC', 'inventory.in'].sort(), 'lựa chọn lấy từ toàn bộ nhật ký');
+    // Kết hợp với người dùng và từ khoá, cả nhánh tìm chữ lẫn tìm theo số dòng.
+    const row = pages[0].rows[0];
+    const text = audit.query({ type: 'inventory.in', query: 'nhap kho', pageSize: 25, page: 3 }, admin).data;
+    assert.deepEqual([text.filteredCount, text.rows.length], [55, 5]);
+    assert.equal(audit.query({ type: 'inventory.in', query: '#' + row.seq }, admin).data.filteredCount, 1);
+    assert.equal(audit.query({ type: 'Nhập QC', query: '#' + row.seq }, admin).data.filteredCount, 0);
+    assert.equal(audit.query({ type: 'Nhập', pageSize: 25 }, admin).data.filteredCount, 0, 'khớp đúng loại, không khớp một phần');
+    assert.equal(audit.query({ type: { a: 1 } }, admin).data.filteredCount, 165, 'giá trị lạ bị bỏ qua');
+    assert.equal(audit.exportCsv({ type: 'inventory.in' }, admin).data, csv);
+    assert.deepEqual(audit.verifyChainNow(admin).data, chain);
+  } finally { db.close(); }
 });

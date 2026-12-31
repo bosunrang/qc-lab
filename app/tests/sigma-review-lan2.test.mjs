@@ -1,4 +1,5 @@
 import { teaVersion } from './helpers/tea-config.mjs';
+import { setRule } from './helpers/global-rules.mjs';
 // Hồi quy cho lượt rà Six Sigma lần 2 (SG13…SG19) — xem
 // `docs/Nghiệp vụ/SIGMA-REVIEW-2026-09-22-lan2.md`. Các ca này giữ hành vi
 // đã chốt sau khi khắc phục.
@@ -150,7 +151,7 @@ test('SG16: đổi cấu hình luật Westgard không gỡ hiệu lực rà soá
   assert.equal(before.cohortReviewed, true);
   assert.ok(before.qualityDesign);
 
-  assert.equal(westgardHandlers.saveRuleSetting('9x', true, actor).ok, true);
+  assert.equal(setRule(westgardHandlers, '9x', true, actor).ok, true);
   assert.equal(westgardHandlers.saveRuleAction(assay.id, '6x', 'alert', actor).ok, true);
   const afterRules = read();
   assert.equal(afterRules.cohortStale, false, 'luật mới không đổi kết luận Westgard của lần chạy trước');

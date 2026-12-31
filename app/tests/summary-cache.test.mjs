@@ -2,6 +2,7 @@
 // 3): chỉ tính lại xét nghiệm có thay đổi, nhưng KHÔNG BAO GIỜ trả kết quả
 // cũ. Phần 2 đối chiếu từng thao tác ghi thật với một lượt tính mới hoàn toàn.
 import assert from 'node:assert/strict';
+import { setRule } from './helpers/global-rules.mjs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 
@@ -122,7 +123,7 @@ test('mọi thao tác ghi thật: kết quả có bộ nhớ đệm trùng lư�
   check('đổi Mean/SD của A');
   must(westgard.saveRuleAction(A.id, '1-2s', 'reject', actor), 'luật riêng');
   check('luật riêng của A');
-  must(westgard.saveRuleSetting('1-2s', false, actor), 'luật chung');
+  must(setRule(westgard, '1-2s', false, actor), 'luật chung');
   check('tắt luật chung');
   must(config.saveRuleScope(B.id, '2-2s', 'within', actor), 'phạm vi luật');
   check('phạm vi luật của B');

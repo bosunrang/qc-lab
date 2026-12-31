@@ -16,6 +16,7 @@ import { reportFormError } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
 import { useAuthStore } from '../../store/auth-store';
 import { useManageStore } from '../../store/manage-store';
+import { reagentZonePending } from '../../../main/domain/reagent-validation';
 import { afterRunText, INSTRUMENT_EVENT_KINDS, INSTRUMENT_EVENT_LABEL, MAX_AFTER_RUN } from '../../../main/domain/instrument-events';
 import type { InstrumentEventKind, InstrumentEventRow } from '../../../shared/qc-api';
 import { FieldRow, RequiredMark } from '../manage/shared';
@@ -48,6 +49,7 @@ export function InstrumentEventModal({ event, machineId, today, onClose, initial
   const linkProblem = !linked || lockedLot ? '' : !lot ? 'Chọn lại lô trong kho.'
     : changedRecord ? 'Hồ sơ mới nhất đã thay đổi. Hãy mở lại từ So sánh hoá chất.'
     : canExempt ? '' : comparison?.review?.state !== 'closed' || !comparison.result?.passScreen ? 'Cần hồ sơ so sánh đã chốt và đạt sàng lọc.'
+    : reagentZonePending(comparison) ? 'Quản trị viên cần xem xét Bias theo vùng nồng độ trong hồ sơ so sánh trước.'
     : comparison.scope.length ? '' : 'Hồ sơ so sánh chưa ghi xét nghiệm áp dụng. Hãy lập hồ sơ mới.';
   // Hồ sơ so sánh giới hạn máy và xét nghiệm được chọn; main kiểm lại khi ghi.
   const covered = linked && !lockedLot && comparison?.scope.length ? comparison.scope : null;

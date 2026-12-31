@@ -1,6 +1,6 @@
 // Toàn bộ phép tính đến từ `calculateReagentComparison()` ở main — trang
 // này chỉ trình bày, không tự tính lại thống kê nào.
-import { reagentCloseIssue, reagentLotIssue, reagentScopeText } from '../../main/domain/reagent-validation';
+import { reagentCloseIssue, reagentLotIssue, reagentScopeText, reagentZonePending, reagentZoneText } from '../../main/domain/reagent-validation';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { isLanStation } from '../lib/runtime';
 import { RC_MIN_PAIRS, RC_SCREENING_PAIRS } from '../../main/domain/reagent-stats';
@@ -45,8 +45,8 @@ export function ReagentPage() {
   const navigate = useNavigate();
   const canLink = useAuthStore(s => canUserAccessPage('inventory', s.user));
   const canRecord = useAuthStore(s => canUserAccessPage('events', s.user)) && canLink;
-  const store = useReagentStore(useShallow(({ comparisons, create, finish, saveMetadata, saveRows }) =>
-    ({ comparisons, create, finish, saveMetadata, saveRows })));
+  const store = useReagentStore(useShallow(({ comparisons, create, finish, reviewZones, saveMetadata, saveRows }) =>
+    ({ comparisons, create, finish, reviewZones, saveMetadata, saveRows })));
   const role = useAuthStore((s) => s.user)?.role;
   const canEdit = canWrite(role);
   const admin = isAdmin(role) && !isLanStation();
@@ -183,8 +183,9 @@ export function ReagentPage() {
   const lotIssue = reagentLotIssue(current.lot_old, current.lot_new);
   const coverageBlocked = !!lotIssue || !!draft || savingIds.has(comparisonId) || !!listState.error;
   const unsavedRows = !sameRows(rowsDraft, current.rows);
+  const zonePending = reagentZonePending(current);
   const closed = current.review?.state === 'closed';
-  const canRecordChange = closed && canEdit && canRecord && latestForLot && latestForLot.id === current.id
+  const canRecordChange = closed && !zonePending && canEdit && canRecord && latestForLot && latestForLot.id === current.id
     && result?.passScreen && current.scope.length > 0;
   const changeReason = listState.error ? 'Cần tải lại hồ sơ.'
     : !canEdit || !canRecord ? 'Tài khoản chưa có đủ quyền ghi đổi lô.'
@@ -206,6 +207,7 @@ export function ReagentPage() {
     const message = `${current.reagent} · Lô ${current.lot_old} → ${current.lot_new}\n`
       + (current.scope.length ? `Áp dụng: ${reagentScopeText(current.scope)}\n` : '')
       + `${outcome} · ${result.N} cặp · Bias ${fmt(result.bias, 3)}%\n`
+      + (result.needsReview ? `${reagentZoneText(result)}\nQuản trị viên cần xem xét trước khi ghi đổi lô.\n` : '')
       + (canLink && !current.inventory_lot_id ? '\nChưa liên kết kho. Sau khi chốt, bạn sẽ không thể gắn lô kho vào hồ sơ này.\n' : '')
       + `\nSau khi chốt, hồ sơ chỉ có thể xem lại.`;
     if (!await confirmDialog(message, { title: 'Chốt hồ sơ so sánh?', confirmLabel: 'Xác nhận chốt', danger: false })) return;
@@ -217,6 +219,18 @@ export function ReagentPage() {
       return;
     }
     showToast('Đã chốt hồ sơ so sánh · ' + outcome);
+  }
+
+  async function reviewCurrent() {
+    if (!admin || !result) return;
+    const reason = await reasonDialog({
+      title: 'Xem xét Bias theo vùng nồng độ', label: 'Lý do đồng ý dùng lô mới', minLength: 5, confirmLabel: 'Đồng ý dùng lô',
+      message: `${current.reagent} · Lô ${current.lot_old} → ${current.lot_new}. Ngưỡng ${result.biasT}%. ${reagentZoneText(result)}.`,
+    });
+    if (!reason) return;
+    const saved = await store.reviewZones(comparisonId, current.edit_version, reason);
+    if (saved.ok) showToast('Đã ghi quyết định xem xét');
+    else await errorDialog(saved.error.message, { title: 'Chưa ghi được quyết định' });
   }
 
   const meta = async (data: ReagentDetails | { coverageConfirmed: boolean } | { testIds: string[] }, base = current.edit_version) => {
@@ -312,7 +326,7 @@ export function ReagentPage() {
     ? screeningLabel(current) : '';
   const showCloseIssue = showCoverage && canUpdate && !lotIssue && closeIssue &&
     (current.coverage_confirmed || (current.inventory_lot_id && !current.scope.length));
-  const tone = shown?.passScreen ? 'ok' : shown?.enoughN && shown.bias != null && !shown.passBias ? 'rej' : 'warn';
+  const tone = shown?.passScreen && !zonePending ? 'ok' : shown?.enoughN && shown.bias != null && !shown.passBias ? 'rej' : 'warn';
   return (
     <div className={pageClass}>
       {header}
@@ -389,7 +403,7 @@ export function ReagentPage() {
                 </label>
                 {lotIssue && <span className="field-error">{lotIssue}</span>}
               </div>}
-              {closed && <div className="rc-change-hint"><InfoIcon /><span>{canRecordChange && !listState.error
+              {closed && !zonePending && <div className="rc-change-hint"><InfoIcon /><span>{canRecordChange && !listState.error
                 ? <><b>Có thể ghi đổi lô.</b> Đối chiếu phê duyệt theo SOP trước khi ghi.</>
                 : <><b>Chưa thể ghi đổi lô.</b> {changeReason}</>}</span></div>}
               {writable && <>
@@ -398,6 +412,10 @@ export function ReagentPage() {
                   busyLabel="Đang chốt…" onClick={closeCurrent}>
                   <RowActionIcon kind="lock" />Chốt hồ sơ
                 </AsyncButton>
+              </>}
+              {zonePending && closed && <>
+                <span className="rc-close-hint">Có vùng nồng độ chạm hoặc vượt ngưỡng Bias. Quản trị viên cần xem xét trên máy chính trước khi ghi đổi lô.</span>
+                {admin && <AsyncButton className="btn teal rc-main-action" disabled={!!listState.error} busyLabel="Đang ghi…" onClick={reviewCurrent}>Xem xét</AsyncButton>}
               </>}
               {canRecordChange && <button type="button" className="btn teal rc-main-action" disabled={!!listState.error}
                 onClick={() => navigate('/events?lot=' + encodeURIComponent(current.inventory_lot_id)

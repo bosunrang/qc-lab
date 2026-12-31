@@ -24,11 +24,11 @@ import { AsyncButton } from '../components/AsyncButton';
 const AUTO_VERIFY_MAX = 5000;
 
 export function AuditPage() {
-  const { result, revision, error, filtering, query, actors, actorKey, period, from, to, load, setQuery, setActor,
+  const { result, revision, error, filtering, query, actors, actorKey, types, type, period, from, to, load, setQuery, setActor, setType,
     setRange, setPage, clearFilters, exportCsv, verifyChainNow } = useAuditStore(useShallow(s => ({
       result: s.result, revision: s.revision, error: s.error, filtering: s.filtering, query: s.query, actors: s.actors, actorKey: s.actorKey,
       period: s.period, from: s.from, to: s.to, load: s.load, setQuery: s.setQuery,
-      setActor: s.setActor, setRange: s.setRange, setPage: s.setPage,
+      types: s.types, type: s.type, setType: s.setType, setActor: s.setActor, setRange: s.setRange, setPage: s.setPage,
       clearFilters: s.clearFilters, exportCsv: s.exportCsv, verifyChainNow: s.verifyChainNow,
     })));
   const { today, clockError, refreshDay } = useBusinessDay();
@@ -43,7 +43,7 @@ export function AuditPage() {
   useEffect(() => { void load(true); }, [load]);
   useEffect(() => {
     if (tableWrap.current) tableWrap.current.scrollTop = 0;
-  }, [result.page, actorKey, period, from, to, query]);
+  }, [result.page, actorKey, type, period, from, to, query]);
   useEffect(() => {
     if (period === 'today' && today && today !== from) setRange('today', today, today);
   }, [period, today, from, setRange]);
@@ -101,8 +101,11 @@ export function AuditPage() {
     setRange('range', range.from, range.to);
   }
 
-  const hasFilter = !!(query || actorKey || period !== 'all');
+  const hasFilter = !!(query || actorKey || type || period !== 'all');
   const { labels, codes } = auditActorLabels(actors);
+  // Loại đang chọn vẫn hiện khi mọi dòng của nó vừa được lưu trữ.
+  const typeOptions = [...new Set(type ? [...types, type] : types)]
+    .map(value => ({ value, label: auditActionLabel(value) })).sort((a, b) => a.label.localeCompare(b.label, 'vi'));
   const sizeWarning = auditSizeWarning(result.total);
   const warning = chain && !chain.ok
     ? chain.brokenIndex < 0 ? chain.reason : `Nhật ký có dấu hiệu bị sửa ở dòng thứ ${chain.brokenIndex + 1}. ${chain.reason}`
@@ -139,6 +142,10 @@ export function AuditPage() {
               {actors.map(a => <option key={a.actor_key} value={a.actor_key}>
                 {labels.get(a.actor_key)}
               </option>)}
+            </select>
+            <select className="audit-actor" aria-label="Lọc theo hành động" value={type} onChange={e => setType(e.target.value)}>
+              <option value="">Tất cả hành động</option>
+              {typeOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
             <input className="search-input" type="search" aria-label="Tìm trong nhật ký hoạt động"
               value={query} onChange={e => setQuery(e.target.value)} placeholder="Tìm theo nội dung…" />
