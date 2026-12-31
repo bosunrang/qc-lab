@@ -829,7 +829,7 @@ test('kho chung · thêm hàng, 51 lô, xuất theo hạn, thẻ kho và bảo t
     await table.getByText('00100',{exact:true}).waitFor({state:'detached'});
     assert.equal(await table.locator('tbody tr').count(),9);
     await lotFilter.selectOption('empty');
-    assert.deepEqual(await table.locator('tbody td:nth-child(3)').allInnerTexts(),['00100']);
+    assert.deepEqual(await table.locator('tbody td:nth-child(4)').allInnerTexts(),['00100']);
     assert.equal(await table.locator('tbody td:nth-child(9)').innerText(),'0');
     const emptyStock = (await exportExcel('lo-het-ton')).getWorksheet('Tồn kho theo lô');
     assert.match(emptyStock.getCell('A2').value,/Lô hết tồn.*0010/);
