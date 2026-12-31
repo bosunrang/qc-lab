@@ -131,6 +131,15 @@ test('đợt báo cáo ngoại kiểm: bộ lọc máy riêng mặc định tấ
     await sharedRow(data.machines[1].name).waitFor();
     assert.equal(await topMachine.inputValue(), data.machines[0].id, 'bộ lọc danh sách không đổi máy của z-score');
     assert.equal(await list.locator('tbody>tr').count(), 2);
+    const machineRow = sharedRow(data.machines[1].name);
+    await machineRow.scrollIntoViewIfNeeded();
+    await machineRow.getByRole('button', { name: /Phiếu tổng hợp.*Chưa ký/ }).waitFor();
+    await machineRow.getByRole('button', { name: /Máy khí máu 2.*Chưa ký/ }).click();
+    await page.locator('.eqa-report-editor').getByRole('heading', { name: 'Máy khí máu 2', exact: true }).waitFor();
+    assert.equal(await page.locator('#eqa-report-round').inputValue(), data.rounds[0].id);
+    await page.getByRole('group', { name: 'Chế độ xem ngoại kiểm' }).getByRole('button', { name: 'Tổng quan', exact: true }).click();
+    assert.equal(await reportMachine.inputValue(), data.machines[1].id);
+    await list.getByRole('button', { name: 'Kết quả', exact: true }).click();
     assert.deepEqual(await sharedRow(data.machines[1].name).locator('td').allInnerTexts().then(cells => cells.slice(1, 6)), ['Máy khí máu 2', '3', '1', '1', '1']);
     await reportMachine.selectOption(data.machines[0].id);
     assert.equal(await list.locator('tbody>tr').count(), 2);

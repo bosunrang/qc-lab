@@ -174,6 +174,7 @@ export function EqaRoundControls({ scope, mode, roundId, instrumentId, disabled,
       query.set(key, value);
     } else query.set(mode + key, value);
     query.delete('case');
+    if (query.toString() === scope.params.toString()) return;
     onChange();
     setParams(query, { replace: true });
   }

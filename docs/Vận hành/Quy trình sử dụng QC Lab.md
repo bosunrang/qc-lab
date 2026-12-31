@@ -508,7 +508,10 @@ Thẻ có bốn chế độ: **Tổng quan**, **Lịch**, **Báo cáo** và **Kh
 1. **Lịch** → **Thêm đợt**: chương trình, loại mẫu, đợt, năm, ngày chạy, hạn nộp, người phụ trách, máy. App nhắc từ 7 ngày trước hạn và nhắc khi đăng nhập trong 3 ngày cuối.
 2. Chạy mẫu như mẫu bệnh nhân, nộp kết quả cho trung tâm, rồi bấm **Ghi nhận nộp**.
 3. Khi có báo cáo: **Tổng quan** → **Nhập báo cáo PDF** → chọn máy, năm, mã mẫu → **Xem trước** → ghép tên xét nghiệm → **Ghi đợt**. Đối chiếu số trên màn hình với PDF trước khi ghi.
-4. **Báo cáo**: ghi phần xem xét sơ khởi và phân tích, rồi **Ký xem xét** (cần quyền duyệt hồ sơ).
+4. Mở **Báo cáo** và chọn đợt. Ở ô **Máy xét nghiệm**, chọn **Tất cả máy** để xem phiếu tổng hợp hoặc chọn tên máy để xem phiếu riêng. Cũng có thể bấm vào trạng thái ký trong bảng **Đợt báo cáo** ở **Tổng quan**.
+   - Kiểm tra tên phiếu và đợt trên bản xem trước. Dùng **Phóng to** để đọc toàn bộ phiếu, **Thu nhỏ** để trở về biểu mẫu.
+   - Nhập nhận xét **Sơ khởi**, mở **Truyền đạt & đề xuất CAR** để ghi nội dung truyền đạt. Người có quyền duyệt hồ sơ bấm **Ký phiếu** theo đúng phạm vi và xác nhận đợt, máy, phần xem xét. Sau đó làm tương tự với **Phân tích**.
+   - Trạng thái ký, bản nháp và **Lịch sử ký** tách riêng theo từng phiếu. Mở lịch sử để đọc bản đã ký, bấm **Trở về bản đang sửa** để tiếp tục.
 5. **Khắc phục**: lập hồ sơ cho kết quả không chấp nhận hoặc có tín hiệu lặp lại. Hồ sơ mở ở thẻ Khắc phục sự cố và luôn xử lý theo CAPA.
 6. Cuối năm in **Tổng kết năm**.
 

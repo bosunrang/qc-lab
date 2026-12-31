@@ -14,7 +14,8 @@ import { ClassTag, numText, roundLabel, RoundStatusTag, TrendTags } from './shar
 import { needsAction } from '../../../main/domain/eqa/schedule';
 import { EqaWorkBar } from './EqaWorkBar';
 import { EqaAdvanced } from './EqaAdvanced';
-import { EqaScopeControls, useEqaScope, type EqaNavigationContext, type EqaSelection } from './useEqaScope';
+import { EqaReportLink } from './EqaReportScopes';
+import { eqaContextParams, EqaScopeControls, useEqaScope, type EqaNavigationContext, type EqaSelection } from './useEqaScope';
 import { useEqaGrid, useEqaRead, useEqaRevision } from './useEqaRead';
 import { useEqaResultFilter, type EqaResultFilterValue } from './EqaResultFilter';
 import { EqaResultInspector } from './EqaResultInspector';
@@ -61,6 +62,14 @@ export function EqaOverview({ onOpen, onOpenSchedule, onOpenTest }: {
   function changeFilter(value: EqaResultFilterValue) {
     setFilter(value);
     if (selected) scope.clearSelection();
+  }
+  const [showCounts, setShowCounts] = useState(false);
+  function openReport(roundId: string, machineId: string) {
+    const next = eqaContextParams(scope.params, scope.context);
+    next.set('view', 'baocao');
+    next.set('reportRound', roundId);
+    next.set('reportMachine', machineId);
+    setParams(next);
   }
   const requestedRoundMachine = scope.params.get('roundMachine') ?? '';
   const roundMachine = scope.machines.some((machine) => machine.id === requestedRoundMachine) ? requestedRoundMachine : '';
@@ -139,12 +148,11 @@ export function EqaOverview({ onOpen, onOpenSchedule, onOpenTest }: {
       </section>
       {selected && <EqaResultInspector selection={selected} onOpenRound={openScopedRound} onClose={scope.clearSelection} onOpenTest={() => onOpenTest(selected.testId, { ...scope.context, resultId: selected.resultId, roundId: selected.roundId })} />}
     </div>
-    {loaded && !error && rounds.length > 0 && <section ref={attentionRef} className="panel eqa-attention-panel" aria-label="Xét nghiệm cần chú ý">
+    {loaded && !error && rounds.length > 0 && (attentionView.error || !attentionView.data || scopedAttention.length > 0) && <section ref={attentionRef} className="panel eqa-attention-panel" aria-label="Xét nghiệm cần chú ý">
       <div className="panel-head table-title"><h2>Tín hiệu ở đợt mới nhất <span className="count">{attentionView.data === undefined ? '—' : scopedAttention.length}</span></h2></div>
       <div className="eqa-section-body">
         {attentionView.error ? <EmptyState size="compact" title="Không tải được tín hiệu chuỗi" action={<button className="btn ghost sm" onClick={attentionView.retry}>Thử lại</button>}>{attentionView.error}</EmptyState>
           : attentionView.data === undefined ? <EmptyState size="compact" title="Đang tải tín hiệu chuỗi…" />
-          : !scopedAttention.length ? <EmptyState size="compact" title="Không có tín hiệu ở đợt mới nhất của phạm vi này">Đánh giá trên lịch sử cùng chương trình của máy đang chọn.</EmptyState>
           : <>
             <p className="eqa-note">Đánh giá đợt mới nhất theo lịch sử cùng chương trình. Chưa kết luận nguyên nhân hoặc tình trạng xử lý.</p>
             <div className="eqa-table-wrap"><table className="eqa-table"><thead><tr><th>Xét nghiệm</th><th>Đợt / mẫu</th><th className="eqa-center">z</th><th className="eqa-center">Đánh giá</th><th className="eqa-center">Tín hiệu</th><th aria-label="Thao tác" /></tr></thead><tbody>
@@ -155,6 +163,10 @@ export function EqaOverview({ onOpen, onOpenSchedule, onOpenTest }: {
     </section>}
     <section className="panel" aria-label="Danh sách đợt ngoại kiểm"><div className="panel-head table-title"><h2>Đợt báo cáo <span className="count">{!loaded || error ? '—' : visible.length}</span></h2>
       <div className="eqa-filters">
+        <div className="dayseg" role="group" aria-label="Nội dung danh sách đợt">
+          <button type="button" className={showCounts ? '' : 'on'} aria-pressed={!showCounts} onClick={() => setShowCounts(false)}>Phiếu xem xét</button>
+          <button type="button" className={showCounts ? 'on' : ''} aria-pressed={showCounts} onClick={() => setShowCounts(true)}>Kết quả</button>
+        </div>
         {hasCancelled && <label className="eqa-toggle"><input type="checkbox" checked={showCancelled} onChange={(e) => {
           const value = e.target.checked;
           setCancelledState({ requested: requestedCancelled, value });
@@ -177,8 +189,17 @@ export function EqaOverview({ onOpen, onOpenSchedule, onOpenTest }: {
         : !visible.length ? <EmptyState title={rounds.length ? 'Chưa có đợt ngoại kiểm trong phạm vi này' : 'Chưa có đợt ngoại kiểm nào'}>
             {hasCancelled && !showCancelled && 'Chọn “Hiện đợt đã huỷ” để tra cứu lịch sử.'}
           </EmptyState>
-        : <div className="eqa-table-wrap eqa-round-list"><table className="eqa-table eqa-center-rest"><thead><tr><th>Chương trình / đợt</th><th>Máy</th><th>Kết quả</th><th>Chấp nhận</th><th>Cảnh báo</th><th>Không chấp nhận</th><th>Ngày báo cáo</th><th>Trạng thái</th><th aria-label="Thao tác" /></tr></thead><tbody>
-          {visible.map(({ round: r, instrument: i }) => <tr key={`${r.id}:${i.instrument_id}`}><td><b className="eqa-strong">{roundLabel(r)}</b><span className="eqa-sub">{r.program_name}</span></td><td className="eqa-wrap">{i.instrument_name}</td><td className="table-emphasis">{i.total}</td><td className="table-emphasis">{i.ok}</td><td className="table-emphasis">{i.warn}</td><td className="table-emphasis">{i.rej}</td><td>{vnDate(i.report_date, '—')}</td><td><RoundStatusTag status={r.status} /></td><td><button className="btn ghost sm" onClick={() => onOpen(r.id, undefined, { year, programId, instrumentId: i.instrument_id })}>Xem</button></td></tr>)}
+        : <div className="eqa-table-wrap eqa-round-list"><table className="eqa-table eqa-center-rest"><thead><tr><th>Chương trình / đợt</th><th>Máy</th><th>Kết quả</th>
+          {showCounts && <><th>Chấp nhận</th><th>Cảnh báo</th><th>Không chấp nhận</th></>}
+          <th>Ngày báo cáo</th>
+          {showCounts ? <th>Trạng thái</th> : <><th>Phiếu tổng hợp</th><th>Phiếu theo máy</th></>}<th aria-label="Thao tác" /></tr></thead><tbody>
+          {visible.map(({ round: r, instrument: i }) => <tr key={`${r.id}:${i.instrument_id}`}><td><b className="eqa-strong">{roundLabel(r)}</b><span className="eqa-sub">{r.program_name}</span></td><td className="eqa-wrap">{i.instrument_name}</td><td className="table-emphasis">{i.total}</td>
+            {showCounts && <><td className="table-emphasis">{i.ok}</td><td className="table-emphasis">{i.warn}</td><td className="table-emphasis">{i.rej}</td></>}
+            <td>{vnDate(i.report_date, '—')}</td>
+            {showCounts || r.status !== 'open' ? <td colSpan={showCounts ? 1 : 2}><RoundStatusTag status={r.status} /></td>
+              : ['', i.instrument_id].map(id => <td key={id}><EqaReportLink scope={scope} id={id} roundId={r.id}
+                  roundLabel={roundLabel(r)} revision={revision + scope.today} onOpen={() => openReport(r.id, id)} /></td>)}
+            <td><button className="btn ghost sm" onClick={() => onOpen(r.id, undefined, { year, programId, instrumentId: i.instrument_id })}>Xem</button></td></tr>)}
         </tbody></table></div>}
     </div></section>
     {importing && <EqaImportModal onClose={() => setImporting(false)} onImported={(id, instrumentId) => {

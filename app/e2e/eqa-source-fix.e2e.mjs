@@ -87,12 +87,14 @@ test('sửa mã mẫu gõ sai, chặn cùng PDF ở năm khác và hỏi lại n
     await page.getByRole('button', { name: 'Báo cáo', exact: true }).click();
     await page.selectOption('#eqa-report-machine', machine);
     const editor = page.getByRole('complementary', { name: 'Chỉnh sửa nội dung xem xét' });
+    await editor.getByRole('heading', { name: 'Máy AU480', exact: true }).waitFor();
     const received = editor.getByLabel('Ngày nhận báo cáo', { exact: true });
     await received.fill('20/10/2026');
     await received.press('Tab');
     await editor.locator('[name=conclusion]').fill('Đã kiểm tra mẫu Glucose đạt yêu cầu.');
+    await editor.locator('.eqa-review-extra summary').click();
     await editor.locator('[name=communication]').fill('Thông báo đến tổ sinh hoá.');
-    const sign = editor.getByRole('button', { name: 'Ký xem xét', exact: true });
+    const sign = editor.getByRole('button', { name: /^Ký phiếu / });
     const reviews = () => page.evaluate(async (scope) => (await window.qcApi.getEqaReport(scope)).reviews.map(r => r.received_date),
       { programId: round.programId, year: round.year, roundId: round.id, instrumentId: machine });
     const ask = page.getByRole('dialog', { name: 'Kiểm tra ngày nhận báo cáo' });
@@ -104,6 +106,7 @@ test('sửa mã mẫu gõ sai, chặn cùng PDF ở năm khác và hỏi lại n
     assert.deepEqual(await reviews(), [], 'chưa đồng ý thì chưa ký');
     await sign.click();
     await ask.getByRole('button', { name: 'Ký với ngày này', exact: true }).click();
+    await page.locator('.eqa-history-toggle').click();
     await page.getByRole('region', { name: 'Lịch sử phiếu xem xét' }).getByRole('button', { name: 'Xem xét sơ khởi', exact: true }).waitFor();
     assert.deepEqual(await reviews(), ['2026-10-20']);
     assert.deepEqual(errors, []);

@@ -78,7 +78,8 @@ test('ngoại kiểm: tổng quan gọn, lọc đúng xét nghiệm và chi ti�
     const toolbar = page.locator('.eqa-scope-controls');
     const work = page.getByRole('region', { name: 'Công việc ngoại kiểm' });
     await work.getByRole('button', { name: 'Đợt chưa xem xét 10', exact: true }).waitFor();
-    await checkColors(page, '.eqa-work-bar [aria-label^="Hồ sơ đang xử lý"]', { 'border-left-color': '--warning-accent' });
+    await checkColors(page, '.eqa-work-bar [aria-label^="Hồ sơ đang xử lý"]:disabled', { 'border-left-color': '--surface-border' });
+    await checkColors(page, '.eqa-work-bar [aria-label^="Đợt chưa xem xét"]:enabled', { 'border-left-color': '--warning-accent' });
     await work.screenshot({ path: path.join(shots, 'eqa-work-cards.png') });
     const importButton = toolbar.getByRole('button', { name: 'Nhập báo cáo PDF', exact: true });
     assert.deepEqual(await summary.locator('.eqa-summary-count>b').allTextContents(), ['25', '3', '2']);

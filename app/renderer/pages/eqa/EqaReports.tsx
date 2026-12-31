@@ -17,6 +17,7 @@ import { loadPrintIdentity } from '../../lib/print-document';
 import { buildEqaPaperBody, buildEqaReportDocx, buildEqaReportHtml, EQA_REVIEW_LABELS } from '../../lib/eqa-report-document';
 import { useEqaRead, useEqaRevision } from './useEqaRead';
 import { EqaRoundControls, useEqaReportScope, useEqaScope } from './useEqaScope';
+import { ReportBadge, reportName } from './EqaReportScopes';
 import { EqaReviewEditor } from './EqaReviewEditor';
 import { EqaReviewHistory } from './EqaReviewHistory';
 import { EqaAnnualModal } from './EqaAnnualModal';
@@ -77,7 +78,9 @@ export function EqaReports() {
     if (sameEqaReportDraft(next, base)) remove(draftKey); else put(draftKey, next);
   }
   async function resetDraft() {
-    if (await confirmDialog('Bỏ các thay đổi chưa ký của phần xem xét đang mở?', { title: 'Bỏ bản nháp', intent: 'discard', confirmLabel: 'Bỏ thay đổi' })) remove(draftKey);
+    if (!await confirmDialog('Bỏ các thay đổi chưa ký của phần xem xét đang mở?', { title: 'Bỏ bản nháp', intent: 'discard', confirmLabel: 'Bỏ thay đổi' })) return false;
+    remove(draftKey);
+    return true;
   }
   function useFreshData() {
     if (!report) return;
@@ -129,26 +132,56 @@ export function EqaReports() {
   const previewEdits = selectedId ? [] : previewDrafts;
   const model = previewReport ? eqaPaperModel(previewReport, previewEdits) : null;
   const ready = loaded && !storeError && !!report && !!previewReport && !!identity.data && !view.error && !identity.error && (!selectedId || !saved.error);
-  const latest = report?.reviews[0];
+  const [expanded, setExpanded] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const label = reportName(scope, instrumentId);
+  // Router có thể cập nhật URL trễ một nhịp. Gỡ ngay biểu mẫu cũ khi người dùng đổi phạm vi.
+  const [changingFrom, setChangingFrom] = useState<URLSearchParams | null>(null);
+  if (changingFrom && changingFrom !== params) setChangingFrom(null);
+  const resetView = () => {
+    setChangingFrom(params);
+    setSelection(null);
+    setExpanded(false);
+    setHistoryOpen(false);
+  };
 
   return <div className="eqa-reports">
-    <EqaRoundControls scope={scope} mode="report" roundId={roundId} instrumentId={instrumentId} disabled={busy} onChange={() => setSelection(null)}
+    <EqaRoundControls scope={scope} mode="report" roundId={roundId} instrumentId={instrumentId} disabled={busy} onChange={resetView}
       action={<button type="button" className="btn ghost" disabled={!scope.programId || busy || !!storeError || !!selectedId}
         title="Tổng hợp các đợt hiện hành trong năm của chương trình và máy đã chọn" onClick={() => setAnnual(true)}>Tổng kết năm</button>} />
     {annual && <EqaAnnualModal scope={{ programId: scope.programId, year: scope.year, instrumentId }} onClose={() => setAnnual(false)} />}
     {storeError || (scope.programId && (view.error || identity.error)) ? <div className="alert rej" role="alert">{storeError || view.error || identity.error}<button type="button" className="btn ghost sm" onClick={() => { void load(); view.retry(); identity.retry(); }}>Thử lại</button></div>
       : loaded && missingRound ? <EmptyState title="Đợt báo cáo không còn trong phạm vi">Chọn lại đợt báo cáo hoặc xem xét hệ thống cả năm.</EmptyState>
-      : !loaded || (scope.programId && (!report || !identity.data)) ? <EmptyState size="compact" title="Đang tổng hợp báo cáo…" />
-      : !scope.programId || !report?.totals.total || !identity.data || !draft ? <EmptyState title="Chưa có kết quả để lập báo cáo">{instrumentId ? 'Máy đã chọn chưa có kết quả trong phạm vi này. Chọn máy khác hoặc Tất cả máy để xem báo cáo.' : 'Nhập báo cáo PDF ở tab Tổng quan để bắt đầu xem xét.'}</EmptyState>
+      : changingFrom === params || !loaded || (scope.programId && (!report || !identity.data)) ? <EmptyState size="compact" title="Đang tổng hợp báo cáo…" />
+      : !scope.programId || !report?.totals.total || !identity.data || !draft ? <EmptyState title="Chưa có kết quả để lập báo cáo">{instrumentId ? 'Máy đã chọn chưa có kết quả trong phạm vi này. Chọn máy khác hoặc Phiếu tổng hợp để xem báo cáo.' : 'Nhập báo cáo PDF ở tab Tổng quan để bắt đầu xem xét.'}</EmptyState>
       : <>
         {stale && !selectedId && <div className="alert warn" role="alert">Dữ liệu nguồn hoặc chữ ký đã thay đổi. Đối chiếu bản nháp với phiếu mới trước khi ký hoặc xuất.<button type="button" className="btn ghost sm" disabled={busy} onClick={useFreshData}>Giữ nội dung, dùng số liệu mới</button></div>}
-        <div className="eqa-report-workspace">
-          {previewReport && editorDraft ? <EqaReviewEditor key={selectedId || draftKey} report={previewReport} draft={editorDraft} readOnly={!!selectedId} dirty={!selectedId && dirty} stale={!selectedId && stale} canSign={canSign} busy={busy} onChange={update}
+        <div className={'eqa-report-workspace' + (expanded ? ' is-expanded' : '')}>
+          <div className="eqa-report-side" hidden={expanded}>
+          {previewReport && editorDraft ? <EqaReviewEditor label={label} key={selectedId || draftKey} report={previewReport} draft={editorDraft} readOnly={!!selectedId} dirty={!selectedId && dirty} stale={!selectedId && stale} canSign={canSign} busy={busy} onChange={update}
             pendingPreliminary={previewEdits.some(d => d.kind === 'preliminary_review')}
-            onKind={(k) => { if (!selectedId && k !== 'system_review') setPhase(k); }} onBusy={setSaving} onSaved={() => { remove(draftKey); view.retry(); }} onReset={() => void resetDraft()} onRefresh={view.retry} />
+            onKind={(k) => { if (!selectedId && k !== 'system_review') setPhase(k); }} onBusy={setSaving} onSaved={() => { remove(draftKey); view.retry(); }} onReset={resetDraft} onRefresh={view.retry} />
             : <section className="panel eqa-report-editor" role="complementary" aria-label="Thông tin phiếu xem xét đã lưu"><div className="panel-head"><h2>Thông tin phiếu đã lưu</h2><span className="tag none">Chỉ xem</span></div><div className="eqa-report-editor-body"><EmptyState size="compact" title={saved.error ? 'Không tải được thông tin phiếu đã lưu' : 'Đang tải thông tin phiếu…'} /></div></section>}
+          <EqaReviewHistory label={label} open={historyOpen} onToggle={() => setHistoryOpen(v => !v)}
+            reviews={report.reviews} selectedId={selectedId} disabled={busy} onSelect={id => setSelection({ scopeKey, id })} />
+          </div>
           <section className="panel eqa-report-preview" aria-label="Xem trước báo cáo">
-            <div className="panel-head eqa-preview-heading"><div className="eqa-preview-title"><h2>Xem trước biểu mẫu</h2><p className="eqa-paper-status" role="status">{selectedId ? <span className="tag none">Phiếu đã lưu</span> : previewDrafts.length ? <span className="tag warn">Bản nháp · chưa ký</span> : latest ? <span className={`tag ${latest.current ? 'ok' : 'warn'}`} title={EQA_REVIEW_LABELS[latest.kind]}>{latest.current ? 'Đã xem xét' : 'Cần xem xét lại'}</span> : <span className="tag none">Chưa ký xem xét</span>}</p></div><div className="eqa-report-actions"><button type="button" className="btn teal" disabled={busy || !ready || !previewReport?.totals.total || !model?.canExport || (!selectedId && stale)} onClick={() => void exportReport('pdf')}><PrintIcon />In PDF</button><button type="button" className="btn ghost" disabled={busy || !ready || !previewReport?.totals.total || !model?.canExport || (!selectedId && stale)} onClick={() => void exportReport('word')}>Xuất Word</button></div></div>
+            <div className="panel-head eqa-preview-heading">
+              <div className="eqa-preview-title">
+                <h2>Xem trước · {label}</h2>
+                <p className="eqa-paper-status" role="status">{selectedId ? <span className="tag none">Phiếu đã lưu</span>
+                  : previewDrafts.length ? <span className="tag warn">Bản nháp · chưa ký</span> : <ReportBadge report={report} />}</p>
+              </div>
+              <div className="eqa-report-actions">
+                <button type="button" className="btn ghost" aria-pressed={expanded} onClick={() => setExpanded(v => !v)}>
+                  <svg className="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d={expanded ? 'M9 3v6H3m12-6v6h6M3 15h6v6m6 0v-6h6' : 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6'} />
+                  </svg>{expanded ? 'Thu nhỏ' : 'Phóng to'}
+                </button>
+                <button type="button" className="btn ghost" disabled={busy || !ready || !previewReport?.totals.total || !model?.canExport || (!selectedId && stale)} onClick={() => void exportReport('pdf')}><PrintIcon />In PDF</button>
+                <button type="button" className="btn ghost" disabled={busy || !ready || !previewReport?.totals.total || !model?.canExport || (!selectedId && stale)} onClick={() => void exportReport('word')}>Xuất Word</button>
+              </div>
+            </div>
             {selectedId && <div className="eqa-preview-context">
               <p className="eqa-paper-status" role="status">{selectedReview && <span>{EQA_REVIEW_LABELS[selectedReview.kind]} · {selectedReview.actor_name} · {new Date(selectedReview.decided_at).toLocaleString('vi-VN')}{!selectedReview.current && ' · Căn cứ cũ'}</span>}</p>
               <BackButton label="Trở về bản đang sửa" disabled={busy} onBack={() => setSelection(null)} />
@@ -158,7 +191,6 @@ export function EqaReports() {
               : !previewReport ? <EmptyState size="compact" title="Đang tải phiếu đã lưu…" />
               : <div key={selectedId || 'draft'} className="eqa-paper-viewport"><article className="eqa-paper" aria-label="Phiếu xem xét ngoại kiểm một trang" dangerouslySetInnerHTML={{ __html: buildEqaPaperBody(identity.data, previewReport, previewEdits) }} /></div>}
           </section>
-          <EqaReviewHistory reviews={report.reviews} selectedId={selectedId} disabled={busy} onSelect={(id) => setSelection({ scopeKey, id })} />
         </div>
       </>}
   </div>;

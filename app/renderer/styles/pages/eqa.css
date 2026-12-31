@@ -51,6 +51,9 @@
 .eqa-sub{display:block;margin-top:var(--space-0-5);color:var(--text-tertiary);font-size:var(--text-xs);}
 td .eqa-sub{font-size:var(--table-note-size);font-weight:var(--table-note-weight);}
 .eqa-wrap{min-width:180px;white-space:normal;overflow-wrap:anywhere;}
+.eqa-round-list .eqa-report-link{position:relative;border-color:transparent;background:transparent;gap:var(--space-2);color:var(--accent-text);}
+.eqa-round-list .eqa-report-link:hover{background:var(--accent-surface);}
+.eqa-overview-head .eqa-work-bar>.nce-summary-card:disabled{border-left-color:var(--surface-border);}
 .eqa-round-list{container:qc-table / inline-size;}
 @container qc-table (max-width:1060px){
   .eqa-round-list .eqa-table{min-width:760px;}
@@ -285,8 +288,7 @@ main:has(.eqa-round,.eqa-page.is-test-detail,.eqa-corrective){padding-bottom:var
 .eqa-evidence-detail-body{display:grid;gap:var(--space-3);padding-bottom:var(--space-3);}
 .eqa-evidence-table th{white-space:normal;}
 .eqa-corrective-dossier{min-width:0;}
-.eqa-reports{display:flex;flex-direction:column;min-height:0;height:calc(100dvh - var(--page-header-h) - var(--page-header-gap) - var(--space-6) - var(--control-h-compact) - var(--space-4));}
-.eqa-reports>.eqa-scope-controls,.eqa-reports>.alert{flex:none;}
+.eqa-reports{container:eqa-report / inline-size;min-width:0;}
 .eqa-panel-stack{display:grid;gap:var(--panel-stack-gap);min-width:0;grid-template-columns:minmax(0,1fr);}
 .eqa-panel-stack p{margin:var(--space-2) 0 0;color:var(--text-secondary);}
 .eqa-panel-stack .panel{min-width:0;margin:0;}
@@ -348,20 +350,48 @@ body:has(.eqa-analysis-layer) main:has(.eqa-overview){overflow-anchor:none;}
   .eqa-bias-stats>div+div{border-left:0;padding-left:0;}
 }
 .eqa-reports>.eqa-scope-controls .eqa-scope-machine{flex-basis:180px;}
-.eqa-report-workspace{display:grid;flex:1;min-height:0;grid-template-columns:minmax(280px,320px) minmax(0,1fr) minmax(240px,280px);gap:var(--panel-stack-gap) var(--space-5);align-items:stretch;}
+.eqa-report-workspace{display:grid;grid-template-columns:clamp(324px,35%,460px) minmax(0,1fr);gap:var(--panel-stack-gap);align-items:start;}
+.eqa-report-side:not([hidden]){display:grid;min-width:0;gap:var(--panel-stack-gap);}
+.eqa-report-workspace.is-expanded{grid-template-columns:minmax(0,1fr);}
+.eqa-report-workspace.is-expanded .eqa-paper{font-size:var(--text-base);max-width:1000px;margin-inline:auto;}
+.eqa-signed-summary{display:grid;gap:var(--field-gap);overflow-wrap:anywhere;}
+.eqa-signed-summary>div:first-child{border-left:var(--space-1) solid var(--accent);padding:var(--space-3);background:var(--surface-section-header);border-radius:var(--radius-md);}
+.eqa-signed-summary p{margin:var(--space-1) 0 0;white-space:pre-wrap;}
+.eqa-review-extra summary{cursor:pointer;list-style:none;background:var(--surface-section-header);border-radius:var(--radius-md);padding:var(--space-2) var(--space-3);font-weight:var(--weight-semibold);}
+.eqa-review-extra summary::after{content:'';float:right;width:var(--space-2);height:var(--space-2);border-right:1px solid;border-bottom:1px solid;transform:translateY(var(--space-1)) rotate(45deg);margin-right:var(--space-1);}
+.eqa-review-extra[open] summary::after{transform:translateY(var(--space-2)) rotate(225deg);}
+.eqa-review-extra[open] .eqa-review-form{margin-top:var(--field-gap);}
+.eqa-report-editor>.panel-head{flex-wrap:wrap;overflow-wrap:anywhere;}
+.eqa-report-editor .eqa-review-fields .field{margin:0;min-width:0;}
+.eqa-report-editor .eqa-editor-footer{flex-wrap:wrap;}
+.eqa-editor-footer .btn{white-space:normal;overflow-wrap:anywhere;}
+.eqa-editor-footer .btn:last-child{margin-left:auto;}
+.eqa-report-preview.panel{overflow:visible;}
+.eqa-report-preview .eqa-preview-heading{padding-inline:var(--space-3);flex-wrap:wrap;gap:var(--toolbar-gap);border-radius:var(--radius-md) var(--radius-md) 0 0;}
+.eqa-report-preview .eqa-paper-viewport{border-radius:0 0 var(--radius-md) var(--radius-md);}
+.eqa-review-history .eqa-history-toggle{position:relative;justify-content:flex-start;text-align:left;gap:var(--space-2);min-height:var(--toolbar-h);padding-inline:var(--panel-padding);border:0;white-space:normal;overflow-wrap:anywhere;}
+.eqa-history-toggle svg{margin-left:auto;width:var(--icon);height:var(--icon);flex:none;}
+.eqa-history-toggle[aria-expanded=true] svg{transform:rotate(180deg);}
+@container eqa-report (width < 830px){
+  .eqa-report-workspace{grid-template-columns:minmax(0,1fr);}
+  .eqa-reports .eqa-scope-controls .field{min-width:0;max-width:100%;}
+  .eqa-reports .eqa-scope-controls .eqa-scope-program{flex-basis:220px;}
+  .eqa-report-preview .eqa-paper-viewport,.eqa-report-preview .eqa-paper{padding:var(--space-3);}
+}
+
 .eqa-report-editor{display:flex;flex-direction:column;min-height:0;margin-bottom:0;overflow:hidden;}
 .eqa-report-editor>.panel-head:first-child{flex:none;margin:0;}
-.eqa-report-editor-body{display:grid;flex:1;grid-auto-rows:max-content;align-content:start;gap:var(--field-gap);padding:var(--panel-padding);min-height:0;overflow-y:auto;}
+.eqa-report-editor-body{display:grid;flex:1;grid-auto-rows:max-content;align-content:start;gap:var(--field-gap);padding:var(--panel-padding);min-height:0;}
 .eqa-review-phases{width:100%;}
 .eqa-review-phases>button{flex:1;}
 .eqa-review-fields{display:grid;gap:var(--field-gap);min-width:0;margin:0;padding:0;border:0;}
 .eqa-editor-footer{display:flex;flex:none;justify-content:space-between;gap:var(--space-2);padding:var(--space-3) var(--panel-padding);border-top:1px solid var(--surface-divider);background:var(--surface);}
 .eqa-report-preview{display:flex;flex-direction:column;min-width:0;min-height:0;margin-bottom:0;}
 .eqa-report-preview>.panel-head:first-child{flex:none;margin:0;}
-.eqa-preview-heading .eqa-report-actions{flex-wrap:nowrap;}
+.eqa-preview-heading .eqa-report-actions .btn{padding-inline:var(--space-2-5);}
 .eqa-preview-title{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;min-width:0;}
-.eqa-preview-title h2{flex:none;}
-.eqa-paper-viewport{flex:1;min-height:0;overflow:auto;padding:var(--space-4);background:var(--surface-sunken);}
+.eqa-preview-title h2{overflow-wrap:anywhere;}
+.eqa-paper-viewport{min-height:0;padding:var(--space-4);background:var(--surface-sunken);}
 .eqa-preview-context{background:var(--surface-section-header);display:flex;flex:none;justify-content:space-between;align-items:center;gap:var(--space-2);flex-wrap:wrap;padding:var(--space-3) var(--panel-header-px);border-bottom:1px solid var(--surface-divider);}
 .eqa-report-preview>.alert{margin:var(--space-3) var(--space-4);}
 .eqa-paper-status{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;min-width:0;margin:0;font-size:var(--text-sm);color:var(--text-secondary);}
@@ -724,11 +754,6 @@ body:has(.eqa-analysis-layer) main:has(.eqa-overview){overflow-anchor:none;}
 .eqa-series-plot{min-width:0;}
 .eqa-chart-legend{margin:0;}
 .eqa-chart-unrated{border-radius:var(--radius-full);background:var(--chart-point-neutral);}
-@media (max-width:1500px){
-  .eqa-report-workspace{grid-template-columns:minmax(280px,360px) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(160px,220px);}
-  .eqa-report-editor{grid-row:1/3;}
-  .eqa-review-history{grid-column:2;grid-row:2;}
-}
 @media (max-height:800px),(max-width:1100px){
   .eqa-corrective>:is(.eqa-scope-controls,.eqa-corrective-summary){margin-bottom:var(--space-2-5);}
   :is(.eqa-corrective-summary,.eqa-work-bar)>.nce-summary-card{column-gap:var(--space-2);padding-inline:var(--space-3);}
@@ -742,12 +767,6 @@ body:has(.eqa-analysis-layer) main:has(.eqa-overview){overflow-anchor:none;}
   .eqa-corrective-list>.eqa-results-scroll{margin-block:var(--space-2);}
   .eqa-corrective-inspector>.eqa-section-body{padding-block:var(--space-2);}
   .eqa-corrective-resize{display:none;}
-  .eqa-report-workspace{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;}
-  .eqa-report-editor,.eqa-review-history{grid-column:auto;grid-row:auto;}
-  .eqa-review-history{max-height:360px;}
-  .eqa-reports{height:auto;}
-  .eqa-report-editor-body{overflow:visible;}
-  .eqa-paper-viewport{overflow:visible;}
   .eqa-review-workspace{grid-template-columns:minmax(0,1fr);}
   .eqa-review-workspace .eqa-inspector .eqa-section-body{grid-template-columns:repeat(2,minmax(0,1fr));}
   .eqa-review-workspace .eqa-inspector-title,.eqa-review-workspace .eqa-result-score{grid-column:1/-1;}
