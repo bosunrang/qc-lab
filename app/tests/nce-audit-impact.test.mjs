@@ -198,7 +198,7 @@ test('12a · chuông Tổng quan và lọc hồ sơ nhận riêng hạn hành đ
   const { useDashboardStore } = await server.ssrLoadModule('/store/dashboard-store.ts');
   const overdue = () => filterNceRecords(n.listNce(), 'overdue', user.userId).length;
   async function bell() {
-    globalThis.window = { qcApi: { listTestSummaries: w.listTestSummaries, listNce: n.listNce, listTests: c.listTests, listPanels: c.listPanels } };
+    globalThis.window = { qcApi: { listTestSummaries: w.listTestSummaries, listNceSummary: () => n.listNceSummary(user), listTests: c.listTests, listPanels: c.listPanels } };
     try { await useDashboardStore.getState().load(day(0)); } finally { delete globalThis.window; }
     const { error, testSummaries, overdueActions } = useDashboardStore.getState();
     assert.equal(error, null);

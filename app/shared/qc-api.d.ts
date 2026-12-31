@@ -644,6 +644,12 @@ export interface NceRecordRow {
   overdue_action_days?: number; overdue_review_days?: number; review_due_today?: boolean;
 }
 
+export interface NceSummaryRow extends Pick<NceRecordRow, 'id' | 'nce_id' | 'test_id' | 'status' | 'due_date' | 'owner_name'
+  | 'overdue_days' | 'overdue_action_days' | 'overdue_review_days' | 'review_due_today'> {
+  /** Rỗng khi người đọc không có quyền mở Khắc phục sự cố. */
+  description: string;
+}
+
 export interface NceRunRow {
   id: string; nce_record_id: string; test_id: string; date: string; run_id: string;
   role: 'trigger' | 'repeat_reject' | 'rerun'; snapshot_json: string;
@@ -1456,6 +1462,8 @@ export interface QcApi {
   removeSigmaPeriod(input: { data: { id: string; expectedRevision: string } }): Promise<IpcResult<{ id: string }>>;
   listNceQueue(): Promise<NceQueueRowView[]>;
   listNce(): Promise<NceRecordRow[]>;
+  /** Tóm tắt cho Tổng quan, không cần quyền mở Khắc phục sự cố. */
+  listNceSummary(): Promise<NceSummaryRow[]>;
   getNce(id: string): Promise<NceDossierView | null>;
   listNceUsers(): Promise<NceUserOption[]>;
   getNceConfig(): Promise<NceConfigView>;

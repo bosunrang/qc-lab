@@ -17,11 +17,12 @@ import { sha256Hex } from '../domain/sha256';
 import { validateCompletionCorrection } from '../domain/nce/actions';
 import { riskClassificationProblem, validateRiskMatrix } from '../domain/nce/risk-matrix';
 import type {
-  EqaNceEvidence, NceConfigView, NceDossierView, NceInstrumentEvent, NceQueueRowView, NceRecordRow, NceReleasePreview, NceUserOption,
+  EqaNceEvidence, NceConfigView, NceDossierView, NceInstrumentEvent, NceQueueRowView, NceRecordRow, NceReleasePreview, NceSummaryRow, NceUserOption,
 } from '../../shared/qc-api';
 import { cleanId, uid } from '../domain/text-utils';
 import { isoLocalDate } from '../domain/local-date';
 import { canUserAccessPage, canWriteRole, roleOf } from '../domain/page-roles';
+import { pagePermsOf } from './access-gate';
 import type { NceDossier, NceMissing, NceRunKey, NceRunSnapshot } from '../domain/nce/types';
 import { canDoNceOperation, nextNceStatus, type NceEditOperation, type NceTransition } from '../domain/nce/state';
 import { changedReleaseFindings } from '../domain/nce/checklist';
@@ -410,6 +411,17 @@ export function createNceHandlers(db: Db) {
   }
 
   function listNce(): NceRecordRow[] { return listNceRows(db, isoLocalDate(), createCapaReader(db), loadObservation); }
+
+  /** Chỉ chép các trường được phép, để cột thêm về sau không tự lộ ra Tổng quan. */
+  function listNceSummary(actor: Actor): NceSummaryRow[] {
+    const user = db.prepare('SELECT role,page_perms_json FROM users WHERE id=? AND active=1').get(actor.userId);
+    const canOpen = !!user && canUserAccessPage('actions', { role: user.role, pagePerms: pagePermsOf(user.page_perms_json) });
+    return listNce().map(r => ({
+      id: r.id, nce_id: r.nce_id, test_id: r.test_id, status: r.status, due_date: r.due_date, owner_name: r.owner_name,
+      overdue_days: r.overdue_days, overdue_action_days: r.overdue_action_days, overdue_review_days: r.overdue_review_days,
+      review_due_today: r.review_due_today, description: canOpen ? r.description : '',
+    }));
+  }
 
   function listNceQueue(): NceQueueRowView[] {
     const names = new Map((db.prepare('SELECT id, name FROM tests').all() as { id: string; name: string }[]).map((t) => [t.id, t.name]));
@@ -1205,7 +1217,7 @@ export function createNceHandlers(db: Db) {
   });
 
   return {
-    listNce, listNceQueue, getNce, listNceUsers, getNceConfig, previewNceRelease,
+    listNce, listNceSummary, listNceQueue, getNce, listNceUsers, getNceConfig, previewNceRelease,
     createNce, attachNceRun, updateNce, addNceAction, updateNceAction, completeNceAction, cancelNceAction,
     recordNceTechnicalAssessment, recordNcePatientImpact, releaseNce, reviewNceEffectiveness, submitNce, approveNce, returnNce, cancelNce, saveNceConfig,
   };

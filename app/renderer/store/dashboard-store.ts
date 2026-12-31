@@ -42,7 +42,7 @@ export const useDashboardStore = create<DashboardState>((set) => ({
 async function loadDashboard() {
   const [allSummaries, nceRecords, tests, panels] = await Promise.all([
     window.qcApi.listTestSummaries(),
-    window.qcApi.listNce(),
+    window.qcApi.listNceSummary(),
     window.qcApi.listTests(),
     window.qcApi.listPanels(),
   ]);

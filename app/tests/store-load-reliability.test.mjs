@@ -44,7 +44,7 @@ function setup(t, method) {
   const previousWindow = globalThis.window;
   const pending = [];
   globalThis.window = { qcApi: {
-    listTestSummaries: async () => [], listNce: async () => [], listLots: async () => [],
+    listTestSummaries: async () => [], listNceSummary: async () => [], listLots: async () => [],
     listTests: async () => [{ id: 'old', active: 1 }, { id: 'new', active: 1 }],
     listPanels: async () => [{ active: 1, testIds: ['old', 'new'] }],
     listEqaRounds: async () => [], listEqaSchedule: async () => [], listEqaPrograms: async () => [],

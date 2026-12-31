@@ -144,7 +144,7 @@ const DATA_API_NAMES = [
   'listRuleScopes', 'listLots', 'listLotGroups', 'listPanels', 'listLotTransitions',
   'listTeaRefs', 'queryPoints', 'getEntryWindow', 'getMachineQcDay', 'listEntryHistoryPoints', 'listVoidedEntryPoints', 'listParallelEntryColumns',
   'listPreviousEntryLotSeries', 'listTestSummaries', 'analyzeLevel', 'listRuleSettings', 'listArchivedBlocks', 'getWestgardLotScope',
-  'listArchivedGroupTests', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listSigmaPeriods', 'listSigmaCohorts', 'getSigmaEqaBias', 'listNce', 'listNceQueue', 'getNce', 'listNceUsers', 'getNceConfig',
+  'listArchivedGroupTests', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listSigmaPeriods', 'listSigmaCohorts', 'getSigmaEqaBias', 'listNce', 'listNceSummary', 'listNceQueue', 'getNce', 'listNceUsers', 'getNceConfig',
   'listInstrumentEvents', 'listReagentComparisons', 'listReagentOperators', 'listEqaRounds', 'listEqaSchedule', 'listEqaPrograms', 'listEqaAssignees', 'getEqaRound', 'getEqaReport', 'getEqaSeries', 'getEqaWorkload', 'getEqaInstrumentGrid', 'listEqaAttention', 'listEqaCorrective', 'getEqaCorrectiveEvidence', 'getLabProfile', 'getLoginBrand', 'getStorageInfo', 'getReportTemplateSettings', 'getWestgardPrintForm', 'getReagentPrintForm',
   'getFirebaseSettings', 'listPeriodLocks', 'listIqcReportLotGroups', 'listIqcReportLotGroupsBatch', 'queryIqcReport', 'queryReport', 'getQcMonthlyReview', 'backupStatus', 'getLisSettings', 'getSessionLock', 'touchSession',
 ] as const satisfies readonly DataApiName[];
@@ -181,8 +181,8 @@ async function invokeOperation(name: string, operation: AnyOperation, ctx: CallC
  * môi trường chạy. */
 export function createBusinessOperations(h: BusinessHandlers): OperationTable<BusinessApiName> {
   const { auth, config, audit, entry, westgard, sigma, nce, inventory, reagent, instrumentEvent, eqa, settings, report, lis } = h;
-  // Bản tóm tắt phục vụ Tổng quan/Báo cáo vẫn mở cho người chỉ xem đã đăng
-  // nhập. Hồ sơ chi tiết, hàng chờ và danh sách nhân sự chỉ dành cho NCE.
+  // Bản tóm tắt phục vụ Tổng quan vẫn mở cho người chỉ xem đã đăng nhập.
+  // Danh sách đầy đủ, hồ sơ chi tiết, hàng chờ và nhân sự chỉ dành cho NCE.
   const nceReader = (ctx: CallContext) => {
     const actor = ctx.actor();
     if (!canWriteRole(actor.role)) throw new Error('Bạn không có quyền xem hồ sơ chi tiết khắc phục sự cố.');
@@ -285,7 +285,8 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     renameSigmaPeriod: { channel: 'sigma:renamePeriod', lan: true, run: (ctx, input) => sigma.renamePeriod(input, ctx.actor()) },
     removeSigmaPeriod: { channel: 'sigma:removePeriod', lan: false, run: (ctx, input) => sigma.removePeriod(input, ctx.actor()) },
 
-    listNce: { channel: 'nce:list', lan: true, run: (ctx) => { ctx.actor(); return nce.listNce(); } },
+    listNce: { channel: 'nce:list', lan: true, run: (ctx) => { nceReader(ctx); return nce.listNce(); } },
+    listNceSummary: { channel: 'nce:listSummary', lan: true, run: (ctx) => nce.listNceSummary(ctx.actor()) },
     listNceQueue: { channel: 'nce:listQueue', lan: true, run: (ctx) => { nceReader(ctx); return nce.listNceQueue(); } },
     getNce: { channel: 'nce:get', lan: true, run: (ctx, id) => nce.getNce(id, nceReader(ctx)) },
     listNceUsers: { channel: 'nce:listUsers', lan: true, run: (ctx) => { nceReader(ctx); return nce.listNceUsers(); } },

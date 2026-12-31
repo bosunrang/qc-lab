@@ -147,3 +147,24 @@ test('ND04, ND05, NK02: bỏ qua bản giống nhau, ghi mã thẻ trước sau 
     assert.equal(get(), null);
   } finally { dispose(); }
 });
+
+test('F11 · Tổng quan chỉ đưa nội dung hồ sơ NCE cho người mở được Khắc phục sự cố', t => {
+  const { nce, edit, seed, assign } = setup(t);
+  const viewer = { userId: 'xem', name: 'Người chỉ xem', username: 'xem', role: 'viewer' };
+  seed(viewer);
+  const { record } = assign();
+  const [full] = nce.listNceSummary(staff);
+  assert.equal(full.description, record.description);
+
+  must(edit({ pagePerms: ['dash', 'inventory'] }));
+  for (const user of [staff, viewer]) {
+    const [row] = nce.listNceSummary(user);
+    // Liệt kê đủ khoá: thêm trường vào tóm tắt phải là quyết định có chủ ý.
+    assert.deepEqual(Object.keys(row).sort(), ['description', 'due_date', 'id', 'nce_id', 'overdue_action_days', 'overdue_days',
+      'overdue_review_days', 'owner_name', 'review_due_today', 'status', 'test_id']);
+    assert.deepEqual(row, { ...full, description: '' });
+    assert.ok(!JSON.stringify(row).includes(record.correction));
+  }
+  must(edit({ pagePerms: null }));
+  assert.equal(nce.listNceSummary(staff)[0].description, record.description, 'cấp lại quyền thì đọc được ngay');
+});

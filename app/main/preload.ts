@@ -104,6 +104,7 @@ const api = {
   renameSigmaPeriod: (input: unknown) => ipcRenderer.invoke('sigma:renamePeriod', input),
   removeSigmaPeriod: (input: unknown) => ipcRenderer.invoke('sigma:removePeriod', input),
   listNce: () => ipcRenderer.invoke('nce:list'),
+  listNceSummary: () => ipcRenderer.invoke('nce:listSummary'),
   listNceQueue: () => ipcRenderer.invoke('nce:listQueue'),
   getNce: (id: string) => ipcRenderer.invoke('nce:get', id),
   listNceUsers: () => ipcRenderer.invoke('nce:listUsers'),

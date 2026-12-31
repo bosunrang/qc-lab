@@ -1,4 +1,4 @@
-import type { AutoBackupStatus, EqaScheduleRow, NceRecordRow, QcPanel, ShiftReminder, Test, TestSummary } from '../../shared/qc-api';
+import type { AutoBackupStatus, EqaScheduleRow, NceSummaryRow, QcPanel, ShiftReminder, Test, TestSummary } from '../../shared/qc-api';
 import { autoBackupDue } from '../../main/domain/auto-backup';
 import { needsAction } from '../../main/domain/eqa/schedule';
 import { compareIsoDate, compareRunId } from '../../main/domain/sort-order';
@@ -39,7 +39,7 @@ export interface DashboardMissingTargetItem { key: string; test: DashboardTestIt
 export interface DashboardExpiringLot { key: string; lotId: string | null; lot: string; level: number; days: number; count: number }
 
 export interface DashboardOverdueInfo { overdue: boolean; days: number; label: string; owner: string }
-export interface OverdueAction extends NceRecordRow { testName: string; overdueDays: number; overdueLabel: string; owner: string }
+export interface OverdueAction extends NceSummaryRow { testName: string; overdueDays: number; overdueLabel: string; owner: string }
 
 export function operationalDashboardSummaries(summaries: TestSummary[], tests: Test[], panels: QcPanel[]): TestSummary[] {
   const activeTests = new Set(tests.filter(test => test.active !== 0).map(test => test.id));
@@ -55,8 +55,8 @@ export function operationalDashboardSummaries(summaries: TestSummary[], tests: T
 
 
 /** Thông tin hiển thị cho hồ sơ quá hạn. Số ngày do main tính
- * (`NceRecordRow.overdue_days`); ở đây chỉ dựng nhãn và người phụ trách. */
-export function dashboardNceOverdue(record: Pick<NceRecordRow, 'overdue_days' | 'owner_name' | 'overdue_action_days' | 'overdue_review_days' | 'review_due_today'> | null | undefined): DashboardOverdueInfo {
+ * (`NceSummaryRow.overdue_days`); ở đây chỉ dựng nhãn và người phụ trách. */
+export function dashboardNceOverdue(record: Pick<NceSummaryRow, 'overdue_days' | 'owner_name' | 'overdue_action_days' | 'overdue_review_days' | 'review_due_today'> | null | undefined): DashboardOverdueInfo {
   const general = Number(record?.overdue_days) || 0;
   const action = record?.overdue_action_days ?? 0, review = record?.overdue_review_days ?? 0;
   const days = Math.max(general, action, review);

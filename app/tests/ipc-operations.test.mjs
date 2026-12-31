@@ -99,9 +99,9 @@ test('preload khớp đúng bảng thao tác: cùng tên hàm, cùng kênh, khô
 
 test('NCE: đọc tóm tắt cần đăng nhập; người chỉ xem không đọc hồ sơ chi tiết hay xem trước', async () => {
   const { business, lan } = setup();
-  assert.throws(() => business.listNce.run(sessionContext(() => null)), /Chưa đăng nhập/);
-  assert.deepEqual(business.listNce.run(sessionContext(() => viewer)), [], 'giữ quyền xem tóm tắt của Tổng quan và Báo cáo');
-  for (const name of ['getNce', 'listNceQueue', 'listNceUsers', 'getNceConfig', 'previewNceRelease']) {
+  assert.throws(() => business.listNceSummary.run(sessionContext(() => null)), /Chưa đăng nhập/);
+  assert.deepEqual(business.listNceSummary.run(sessionContext(() => viewer)), [], 'giữ quyền xem tóm tắt của Tổng quan');
+  for (const name of ['listNce', 'getNce', 'listNceQueue', 'listNceUsers', 'getNceConfig', 'previewNceRelease']) {
     assert.throws(() => business[name].run(sessionContext(() => viewer), 'không-tồn-tại'), /không có quyền xem hồ sơ chi tiết/, name);
     // Qua LAN, lỗi của thao tác đọc gói kèm `readFailed` để client ném lại (GV5).
     if (name !== 'previewNceRelease') {
@@ -117,7 +117,7 @@ test('mỗi kênh chỉ đăng ký một lần, và handler IPC chạy bằng ph
   addTech(db);
   const handlers = new Map();
   registerIpcOperations({ handle: (channel, fn) => handlers.set(channel, fn) }, tables, sessionContext(() => session.get()));
-  assert.equal(handlers.size, 204);
+  assert.equal(handlers.size, 205);
   for (const channel of ['dashboard:reminders', 'settings:reminderOptions', 'settings:saveReminderOption']) assert.ok(handlers.has(channel));
   assert.ok(handlers.has('reagent:listOperators'));
   for (const channel of ['clock:businessDay', 'westgard:getLotScope', 'westgard:printForm', 'reagent:printForm', 'report:queryIqcReport', 'config:saveTargetMatrix']) assert.ok(handlers.has(channel), channel);
@@ -155,7 +155,7 @@ test('máy trạm LAN chỉ nhập liệu: danh sách mở là tường minh', (
     'listArchivedBlocks', 'listArchivedGroupTests', 'listEntryHistoryPoints', 'listEqaAssignees', 'listEqaAttention', 'listEqaCorrective', 'listEqaPrograms', 'listEqaRounds', 'listEqaSchedule',
     // Sổ sự kiện máy (2026-12-29): KTV ghi tại máy trạm cạnh máy xét nghiệm, cùng nhóm nhập liệu.
     'listInstrumentEvents', 'listInstruments',
-    'listIqcReportLotGroups', 'listIqcReportLotGroupsBatch', 'listLotGroups', 'listLotTransitions', 'listLots', 'listNce', 'listNceQueue', 'listNceUsers',
+    'listIqcReportLotGroups', 'listIqcReportLotGroupsBatch', 'listLotGroups', 'listLotTransitions', 'listLots', 'listNce', 'listNceQueue', 'listNceSummary', 'listNceUsers',
     'listPanels', 'listParallelEntryColumns', 'listPeriodLocks', 'listPlannedTargets',
     'listPreviousEntryLotSeries', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listReagentComparisons',
     // Máy trạm chỉ đọc tên hiển thị để chọn người thực hiện so sánh.

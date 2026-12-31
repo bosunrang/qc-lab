@@ -82,10 +82,12 @@ test('quyền theo trang được chặn ở main, không chỉ ẩn menu', () =
   for (const channel of ['inventory:read', 'inventory:save', 'inventory:admin', 'inventory:preview', 'inventory:import', 'sigma:listPeriods', 'reagent:saveRows', 'report:queryReport', 'report:getMonthlyReviewSignedCopy', 'nce:get', 'eqa:listRounds', 'eqa:listAssignees']) {
     assert.throws(() => gate.guard(channel, ktv), (error) => error instanceof AccessError && error.code === 'forbidden', channel);
   }
-  // Tóm tắt NCE vẫn đọc được: Tổng quan và Báo cáo dùng nó.
-  assert.doesNotThrow(() => gate.guard('nce:list', ktv));
+  // F11: danh sách đầy đủ theo quyền Khắc phục sự cố, tóm tắt theo quyền Tổng quan.
+  for (const channel of ['nce:list', 'nce:listSummary']) assert.throws(() => gate.guard(channel, ktv), AccessError, channel);
   db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(['dash']), 'ktv');
   assert.doesNotThrow(() => gate.guard('entry:getMachineQcDay', ktv));
+  assert.doesNotThrow(() => gate.guard('nce:listSummary', ktv));
+  assert.throws(() => gate.guard('nce:list', ktv), AccessError);
   assert.throws(() => gate.guard('entry:getWindow', ktv), AccessError);
   assert.throws(() => gate.guard('entry:addPoint', ktv), AccessError);
   db.prepare('UPDATE users SET page_perms_json=? WHERE id=?').run(JSON.stringify(['eqa']), 'ktv');

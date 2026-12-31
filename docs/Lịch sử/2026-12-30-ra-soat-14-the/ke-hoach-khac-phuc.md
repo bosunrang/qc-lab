@@ -306,7 +306,7 @@ Các mục N4.2–N4.5 là kiểm soát vận hành theo báo cáo, không cộn
 
 - [ ] F01–F06 có kết quả trước và sau ở cả hàm tính hoặc kiểm tra, thao tác ghi và lần đọc lại. Không còn ca P1 chưa xử lý trong phạm vi dự kiến phát hành.
 - [ ] F07 tái dựng được dữ liệu trước và sau. F08–F10 có bằng chứng kiểm tra đúng dữ liệu và lịch sử. S01 cùng Q1–Q5 có quyết định áp dụng hoặc giữ quy tắc hiện hành với biện pháp kiểm soát được ghi nhận. Không ngầm coi việc chưa quyết định là đồng ý.
-- [ ] Năm luồng trên đạt. Ngày 30/12/2026 còn luồng 4 chưa đạt vì [F11](#ket-qua-nam-luong). Các khác biệt có chủ đích giữa tỷ lệ đạt, số điểm chấp nhận và CV theo lô được giải thích theo [báo cáo nghiệp vụ](nghiep-vu.md). Không ép các tập dữ liệu khác phạm vi có cùng tổng.
+- [x] Năm luồng trên đạt trên dữ liệu thử ngày 31/12/2026, sau khi sửa [F11](#ket-qua-nam-luong). Các khác biệt có chủ đích giữa tỷ lệ đạt, số điểm chấp nhận và CV theo lô được giải thích theo [báo cáo nghiệp vụ](nghiep-vu.md). Không ép các tập dữ liệu khác phạm vi có cùng tổng.
 - [ ] Chạy `npm test`, `npm run typecheck`, `npm run build` sau mỗi đợt có sửa mã. Ở mốc nghiệm thu tính toán chạy thêm `npm run validate` để lưu [biên bản thẩm định](../../VALIDATION.md). Ghi các ca mới ngoài phạm vi bộ thẩm định riêng. Kết quả của đợt N1–N3 nằm ở [kết quả triển khai](#ket-qua-n1-n3).
 
 <a id="g1"></a>
@@ -446,7 +446,7 @@ Chạy qua hàm ghi và hàm đọc thật của máy chính, trên SQLite tạm
 | 4 · Tổng quan đến Phân công | 17/18 | Nhắc việc, thu quyền, khoá tài khoản và bàn giao đúng. **Chưa đạt** ở phần không tiết lộ nội dung thẻ bị giới hạn, xem F11 |
 | 5 · Sao lưu đến Phục hồi | 20/20 | Dữ liệu tạo bằng bản `77ec9f58` mở bằng bản mới giữ nguyên từng dòng. Lược đồ 31 nâng lên 32 được. Sau phục hồi, số liệu, chữ ký, quyết định, bản in tháng, Excel và phiếu so sánh khớp bản lưu |
 
-**F11 · Hồ sơ NCE lộ cho người không có quyền Khắc phục sự cố.** KTV đã bị thu quyền vẫn đọc được `nce:list`. Kênh này trả cả dòng hồ sơ, gồm mô tả, xử lý tức thời và nguyên nhân. Với hồ sơ quá hạn hoặc đến hạn rà soát mà không gắn xét nghiệm, Tổng quan còn dùng mô tả làm tiêu đề. Lỗi có từ trước đợt sửa này. Mã hiện ghi rõ là cố ý cho mọi thẻ đọc tóm tắt NCE, nên cần quyết định phạm vi trước khi sửa. Đề xuất chỉ trả mã hồ sơ, xét nghiệm, trạng thái, hạn và người phụ trách khi người dùng không có quyền mở thẻ.
+**F11 · Hồ sơ NCE lộ cho người không có quyền Khắc phục sự cố · Đã sửa 31/12/2026.** Trước sửa, KTV đã bị thu quyền vẫn đọc được `nce:list`. Kênh này trả cả dòng hồ sơ, gồm mô tả, xử lý tức thời và nguyên nhân. Với hồ sơ quá hạn hoặc đến hạn rà soát mà không gắn xét nghiệm, Tổng quan còn dùng mô tả làm tiêu đề. Lỗi có từ trước đợt sửa này. Sau sửa, `nce:list` cần quyền Khắc phục sự cố. Tổng quan dùng `nce:listSummary`, chỉ trả mã hồ sơ, xét nghiệm, trạng thái, hạn và người phụ trách. Mô tả chỉ kèm khi người đọc mở được thẻ. Chạy lại luồng 4 đạt 18/18.
 
 **Giữ theo quy tắc hiện hành.** Bảo trì làm sớm hơn mốc chưa làm hết nhắc cho tới khi quản trị dời mốc. Việc này chờ Q4.
 
@@ -466,5 +466,5 @@ Dùng một dòng cho mỗi mã và mỗi lần kiểm tra lại. Chỉ chuyển
 | F08 | Chưa phân công | Đã sửa mã, chờ nghiệm thu | Q2 chờ PXN xác nhận | `GL-012` và `gl-012` là một lô ở cả ba thẻ. `012` và `12` vẫn là hai lô | [inventory](../../../app/tests/inventory.test.mjs) | Chưa duyệt |
 | F09 | Chưa phân công | Đã sửa mã, chờ nghiệm thu | Sau `77ec9f58` | Hai tiến trình ghi chung thư mục, mỗi nguồn giữ đủ 7 bản | [auto-backup](../../../app/tests/auto-backup.test.mjs) | Chưa duyệt |
 | F10 | Chưa phân công | Đã sửa mã, chờ nghiệm thu | Sau `77ec9f58` | Tệp đang chép của nguồn khác còn nguyên, nguồn chỉ dọn tệp dở của chính mình | [auto-backup](../../../app/tests/auto-backup.test.mjs) | Chưa duyệt |
-| F11 | Chưa phân công | Chưa sửa, chờ quyết định phạm vi | Có từ trước `77ec9f58` | Kỳ vọng người không có quyền Khắc phục sự cố không đọc được nội dung hồ sơ. Thực tế đọc được mô tả và nguyên nhân | [Luồng 4](#ket-qua-nam-luong) | Chưa duyệt |
+| F11 | Chưa phân công | Đã sửa mã, chờ nghiệm thu | Phạm vi được duyệt 31/12/2026 | Người không có quyền Khắc phục sự cố chỉ thấy mã hồ sơ, xét nghiệm, trạng thái, hạn và người phụ trách. Danh sách đầy đủ bị máy chính từ chối | [users-review-december](../../../app/tests/users-review-december.test.mjs) · [access-gate](../../../app/tests/access-gate.test.mjs) | Chưa duyệt |
 | S01 | Chưa phân công | Đã có hướng xử lý, chưa sửa mã | [Quyết định 31/12/2026](#quyet-dinh-n4), chưa có số SOP | Ca đối dấu và ca độ dốc 1,12 phải được yêu cầu xem xét. Hiện cả hai vẫn ghi được đổi lô | [Kiểm chứng](#quyet-dinh-n4) | Chưa duyệt |

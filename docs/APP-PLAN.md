@@ -440,6 +440,9 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   hết hạn và bảo trì quá hạn thuộc Cần xử lý.
   Nút Xem QC trên trang chính và trong khung Công việc trong ca mở bảng
   nhập đúng tháng, cuộn tới và đánh dấu điểm QC của dòng đã chọn.
+  Tổng quan đọc NCE qua `listNceSummary`, chỉ gồm mã, xét nghiệm, trạng thái,
+  hạn và người phụ trách. Mô tả chỉ kèm khi người đọc mở được Khắc phục sự cố.
+  Danh sách đầy đủ `listNce` theo quyền thẻ đó.
   Danh sách và chuông cập nhật khi hồ sơ NCE thay đổi. Lịch ngoại kiểm
   cập nhật cả khi đổi tên máy. Người chỉ có quyền Tổng quan vẫn xem được
   mức và trạng thái xét nghiệm nhưng không có liên kết sang Nhập QC.

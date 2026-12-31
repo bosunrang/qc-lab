@@ -231,7 +231,8 @@ Khai trong `app/shared/qc-api.d.ts`; mọi lệnh ghi qua `writeCommand()`.
 | Kênh | Loại | Ghi chú |
 | --- | --- | --- |
 | `listNceQueue` | đọc | lần chạy bị loại chưa thuộc hồ sơ đã đóng, tính ở main (sửa R-07, R-17) |
-| `listNce` | đọc | dòng tóm tắt + `overdue_days`, `next_step` |
+| `listNce` | đọc | mọi trường của hồ sơ + `overdue_days`, `next_step`. Từ 31/12/2026 cần quyền Khắc phục sự cố |
+| `listNceSummary` | đọc | tóm tắt cho Tổng quan: mã, xét nghiệm, trạng thái, hạn, người phụ trách. Có mô tả khi người đọc mở được Khắc phục sự cố |
 | `getNce` | đọc | toàn bộ hồ sơ: bản ghi, lần chạy, hành động, quyết định, lịch sử, `missing[]` |
 | `previewNceRelease` | đọc | đánh giá thử lần chạy rerun ứng viên |
 | `createNce`, `attachNceRun`, `updateNce` | ghi | `updateNce` chỉ nhận các trường được sửa ở trạng thái hiện tại |
