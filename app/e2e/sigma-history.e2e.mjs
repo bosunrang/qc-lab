@@ -184,6 +184,29 @@ test('Sigma: lọc rỗng không thao tác nhầm kỳ và thêm kỳ mở đún
       'MU phải lấy mức vừa lưu, không dùng CV 1.25 của lần hiển thị trước');
     await page.getByRole('button', { name: 'Huỷ', exact: true }).click();
     assert.equal(await cv.inputValue(), '2.34');
+    // Đổi tháng ngay khi rời ô, trước khi phản hồi lưu quay về từ máy chính.
+    const changeMonthOnBlur = () => cv.evaluate(field => {
+      field.blur();
+      const month = document.querySelector('.sg-period-history-filter select');
+      month.value = '01';
+      month.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await cv.fill('-3');
+    await changeMonthOnBlur();
+    const alert = page.getByRole('alertdialog');
+    assert.match(await alert.innerText(), /CV IQC phải là số dương/);
+    await alert.getByRole('button', { name: 'Đã hiểu' }).click();
+    await page.getByRole('button', { name: 'Nhập lại -3', exact: true }).click();
+    assert.equal(await filter.inputValue(), '');
+    assert.equal(await table.locator('.is-selected .sg-pick-period').innerText(), '03/' + year);
+    assert.equal(await cv.inputValue(), '-3');
+    await cv.fill('2.35');
+    await changeMonthOnBlur();
+    await table.locator('.is-selected .sg-pick-period', { hasText: '01/' + year }).waitFor();
+    assert.equal(await filter.inputValue(), '01');
+    assert.equal(Number(await cv.inputValue()), 1);
+    await filter.selectOption('03');
+    assert.equal(await cv.inputValue(), '2.35');
     assert.deepEqual(errors, []);
   } finally {
     await app.close();

@@ -2,7 +2,7 @@ import { formatMuRatio, formatSigma } from './sigma-scale';
 import type { SigmaLevelResult, SigmaPeriodView } from '../../shared/qc-api';
 import { designBlockedReason, formatSigmaPeriod as shortPeriod, levelAt, savedTea, sigmaDesignEligible, sigmaLevels as levelsOf, sigmaOf, teaText } from './sigma-workflow';
 import { TEA_SOURCES } from './sigma-tea';
-import { drawMdcChart, mdcNotes, drawPeriodCharts, gradeLabel, qcDesign, SIGMA_GRADE_LEGEND, zone } from './sigma-summary-export';
+import { drawMdcChart, drawPeriodCharts, gradeLabel, qcDesign, SIGMA_GRADE_LEGEND, zone } from './sigma-summary-export';
 import { DOCUMENT_CSS, documentHeader, escapeHtml, signatureBlock, type PrintIdentity } from './print-document';
 
 interface SigmaReportHeader extends PrintIdentity {
@@ -107,12 +107,16 @@ function comparisonSetupTable(input: SigmaComparisonPrintInput, periods: SigmaPe
   return `<table class="setup"><tbody>${fields.map(([label, value]) => `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>`).join('')}</tbody></table>`;
 }
 
-/** "0,73% · Ricos…": TEa và nguồn đã lưu cùng kỳ. */
-function savedTeaLabel(period: SigmaPeriodView, level: number): string {
-  const saved = savedTea(period), tea = saved.levels.find(item => item.level === level)?.tea;
-  if (tea == null) return '—';
+/** Sắp mức một lần cho cả ba phụ lục. Ghép TEa đã lưu theo số mức thực,
+ * kể cả khi một kỳ thiếu mức ở giữa. */
+function appendixLevels(period: SigmaPeriodView) {
+  const saved = savedTea(period);
   const source = TEA_SOURCES.find(item => item.value === saved.source)?.label ?? saved.source;
-  return percentLabel(tea) + (source ? ' · ' + source : '');
+  const byLevel = new Map(period.levels.map(level => [level.level, level]));
+  return saved.levels.map(({ level, tea }) => ({
+    level: byLevel.get(level)!,
+    savedLabel: tea == null ? '—' : percentLabel(tea) + (source ? ' · ' + source : ''),
+  }));
 }
 
 function cvSource(level: SigmaLevelResult): string {
@@ -182,14 +186,14 @@ function chartsSection(periods: SigmaPeriodView[]): string {
     ? `<img src="data:image/png;base64,${png}" alt="${alt}">` : `<p class="empty-chart">${empty}</p>`;
   const charts = drawPeriodCharts(periods, levels);
   const title = 'Biểu đồ Sigma – so sánh các mức QC';
-  const [firstNote, ...remainingNotes] = mdcNotes(periods, levels);
+  const { png, notes: [firstNote, ...remainingNotes] } = drawMdcChart(periods, levels);
   const note = (text: string) => `<p class="note">${escapeHtml(text)}</p>`;
   const sigma = charts.length ? charts.map(({ png, range }) => {
     const heading = range ? title + ' · ' + escapeHtml(range) : title;
     return `<div class="chart"><h3>${heading}</h3>${image(png, heading, '')}</div>`;
   }).join('') : `<div class="chart"><h3>${title}</h3><p class="empty-chart">Chưa có kỳ Sigma đủ dữ liệu để vẽ biểu đồ.</p></div>`;
   return '<section class="charts"><h2>Biểu đồ Sigma &amp; MDC</h2>' + sigma
-    + `<div class="chart"><h3>Biểu đồ quyết định phương pháp (MDC)</h3>${image(drawMdcChart(periods, levels), 'Biểu đồ quyết định phương pháp MDC', 'Chưa có TEa, CV IQC và Bias EQA/EQC đầy đủ để vẽ biểu đồ MDC.')}${firstNote ? note(firstNote) : ''}</div>`
+    + `<div class="chart"><h3>Biểu đồ quyết định phương pháp (MDC)</h3>${image(png, 'Biểu đồ quyết định phương pháp MDC', 'Chưa có TEa, CV IQC và Bias EQA/EQC đầy đủ để vẽ biểu đồ MDC.')}${firstNote ? note(firstNote) : ''}</div>`
     + remainingNotes.map(note).join('') + '</section>';
 }
 
@@ -206,13 +210,13 @@ function muCells(level: SigmaLevelResult): string[] {
 /** Báo cáo một kỳ: thiết lập, bảng tổng hợp kiểu Excel, biểu đồ; các bảng
  * truy vết (số liệu kỳ, thiết kế QC, MU) để ở phụ lục các trang sau. */
 export function buildSigmaPeriodPrintHtml(input: SigmaPeriodPrintInput): string {
-  const levels = [...input.period.levels].sort((left, right) => left.level - right.level);
-  const dataRows = levels.map((level) => [
-    `Mức ${level.level}`, percentLabel(level.tea), savedTeaLabel(input.period, level.level), conversionMean(level, input.unit),
+  const levels = appendixLevels(input.period);
+  const dataRows = levels.map(({ level, savedLabel }) => [
+    `Mức ${level.level}`, percentLabel(level.tea), savedLabel, conversionMean(level, input.unit),
     percentLabel(level.cv), cvSource(level), percentLabel(level.biasEqa), biasSource(level), level.eqaRounds.length > 1 && level.biasRms != null ? `${number(level.biasRms)}%` : '—', level.teaCriterion || '—',
   ]);
-  const designRows = levels.map((level) => [`Mức ${level.level}`, formatSigma(level.sigma?.sigma, true), ...designCells(level)]);
-  const muRows = levels.map((level) => [`Mức ${level.level}`, ...muCells(level)]);
+  const designRows = levels.map(({ level }) => [`Mức ${level.level}`, formatSigma(level.sigma?.sigma, true), ...designCells(level)]);
+  const muRows = levels.map(({ level }) => [`Mức ${level.level}`, ...muCells(level)]);
   return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${escapeHtml(input.title)}</title><style>${REPORT_CSS}</style></head><body>${reportHeader(input, `${input.testName}${input.unit ? ` (${input.unit})` : ''} · ${periodLabel(input.period.period)}`)}
   <h2>Thiết lập phân tích</h2>${setupTable(input)}
   <h2>Kết quả theo mức QC</h2>${summaryTables(input.testName, [input.period])}${DPMO_NOTE}${gradeLegend()}
@@ -227,11 +231,12 @@ export function buildSigmaPeriodPrintHtml(input: SigmaPeriodPrintInput): string 
  * dòng, các phụ lục gộp ô kỳ theo các mức QC trong cùng kỳ. */
 export function buildSigmaComparisonPrintHtml(input: SigmaComparisonPrintInput): string {
   const periods = [...input.periods].sort((left, right) => left.period.localeCompare(right.period));
-  const groups = (row: (level: SigmaLevelResult, period: SigmaPeriodView) => string[]) => periods.map((period) => ({
-    period: periodLabel(period.period),
-    rows: [...period.levels].sort((left, right) => left.level - right.level).map((level) => [`Mức ${level.level}`, ...row(level, period)]),
+  const appendix = periods.map(period => ({ period: periodLabel(period.period), levels: appendixLevels(period) }));
+  const groups = (row: (level: SigmaLevelResult, savedLabel: string) => string[]) => appendix.map(({ period, levels }) => ({
+    period,
+    rows: levels.map(({ level, savedLabel }) => [`Mức ${level.level}`, ...row(level, savedLabel)]),
   }));
-  const sourceGroups = groups((level, period) => [percentLabel(level.tea), savedTeaLabel(period, level.level), conversionMean(level, input.unit), level.teaCriterion || '—', cvSource(level), biasSource(level), level.eqaRounds.length > 1 && level.biasRms != null ? `${number(level.biasRms)}%` : '—']);
+  const sourceGroups = groups((level, savedLabel) => [percentLabel(level.tea), savedLabel, conversionMean(level, input.unit), level.teaCriterion || '—', cvSource(level), biasSource(level), level.eqaRounds.length > 1 && level.biasRms != null ? `${number(level.biasRms)}%` : '—']);
   const designGroups = groups((level) => [formatSigma(level.sigma?.sigma, true), ...designCells(level)]);
   const muGroups = groups((level) => muCells(level));
   const today = new Intl.DateTimeFormat('vi-VN').format(new Date());

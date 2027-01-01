@@ -25,7 +25,7 @@ import { loadPrintIdentity } from '../lib/print-document';
 import { confirmDialog, errorDialog } from '../state/dialog-store';
 import type { SigmaCohortView, SigmaPeriodView, Test } from '../../shared/qc-api';
 import { resolveSigmaTea, sigmaOperationalTeaSource, sigmaLabLevelTeas, teaCriterionText, type SigmaTeaSource } from '../lib/sigma-tea';
-import { governingSigmaLevel, sigmaOf, teaText } from '../lib/sigma-workflow';
+import { governingSigmaLevel, teaText } from '../lib/sigma-workflow';
 import { AddSigmaPeriodModal } from './sigma/AddSigmaPeriodModal';
 import { SigmaPeriodTable } from './sigma/SigmaPeriodTable';
 import { createPercentCommit, levelPayload, levelsForCohorts, levelsPayloadFrom } from './sigma/sigma-period-changes';
@@ -157,7 +157,6 @@ export function SigmaPage() {
   // nên phải cùng một định nghĩa "mức đang chạy" với Nhập QC và Westgard.
   const operationalLevels = levels.filter((l) => l.operational !== 0).map((l) => l.level).sort((a, b) => a - b);
   const hasSingleOperationalLevel = operationalLevels.length === 1;
-  const hasChartData = periods.some(period => period.levels.some(level => sigmaOf(level) !== null));
   // Thiết kế QC chung phải lấy mức IQC hợp lệ có Sigma thấp nhất: đó là mức
   // chi phối nguy cơ. Không lấy CV nhập tay hay cohort chưa đủ 30 điểm.
   const governingLevel = governingSigmaLevel(displayPeriod, operationalLevels);
@@ -336,7 +335,8 @@ export function SigmaPage() {
 
       <div className="panel">
         <SigmaPeriodHeader history={history} stale={stale}
-          onAdd={openAddPeriod}
+          onFilter={change => void afterViewing(() => history.filterBy(change))}
+          onAdd={openAddPeriod && (() => void afterViewing(openAddPeriod))}
           onRemove={admin ? () => afterEdit(removePeriodRow) : undefined}
           onPrint={() => afterEdit(printPeriod)} onExport={() => afterEdit(exportPeriod)}
           onPrintAll={() => afterAllEdits(printAllPeriods)} onExportAll={() => afterAllEdits(exportAllPeriods)} />
@@ -369,7 +369,7 @@ export function SigmaPage() {
           onEdit={level => void afterLevelEdit(level.level, setMuModal)} />
       </>}
 
-      {history.hasPeriods && <SigmaChartsPanel periods={periods} hasChartData={hasChartData} />}
+      {history.hasPeriods && <SigmaChartsPanel periods={periods} />}
 
       {biasModal && (
         <BiasModal

@@ -1,5 +1,5 @@
 import { formatMuRatio, formatSigma } from '../../lib/sigma-scale';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { SigmaRuleCheck } from './SigmaRuleCheck';
 // Các khối chỉ hiển thị của trang Six Sigma: tình trạng kỳ đang xem, thiết kế
 // QC theo Westgard Sigma Rules, độ không đảm bảo đo và biểu đồ. Tách khỏi
@@ -7,7 +7,7 @@ import { SigmaRuleCheck } from './SigmaRuleCheck';
 // đều do main process tính, các khối này chỉ trình bày.
 import { SigmaTrendChart, SigmaMdcChart } from '../../components/SigmaCharts';
 import { EmptyState } from '../../components/EmptyState';
-import { designBlockedReason, sigmaDesignEligible } from '../../lib/sigma-workflow';
+import { designBlockedReason, sigmaChartData, sigmaDesignEligible } from '../../lib/sigma-workflow';
 import { designRunText, formatDpmo, missingSigmaInputs, sigmaZone, vnPeriod } from './shared';
 import type { SigmaLevelResult, SigmaPeriodView } from '../../../shared/qc-api';
 
@@ -123,7 +123,10 @@ export function SigmaMuPanel({ period, unit, writable, onEdit }: {
   );
 }
 
-export function SigmaChartsPanel({ periods, hasChartData }: { periods: SigmaPeriodView[]; hasChartData: boolean }) {
+// Đổi dòng, bộ lọc hay trang chỉ tác động đến bảng. Biểu đồ theo toàn
+// bộ lịch sử chỉ cần dựng lại khi danh sách kỳ thay đổi.
+export const SigmaChartsPanel = memo(function SigmaChartsPanel({ periods }: { periods: SigmaPeriodView[] }) {
+  const data = sigmaChartData(periods);
   return (
     <div className="panel">
       <h2 className="panel-title">Biểu đồ Sigma &amp; MDC · Tất cả các kỳ</h2>
@@ -131,15 +134,15 @@ export function SigmaChartsPanel({ periods, hasChartData }: { periods: SigmaPeri
         <div className="sg-chart-box">
           <h3>Xu hướng Sigma theo kỳ</h3>
           <div className="chart-inner">
-            <SigmaTrendChart periods={periods} />
+            <SigmaTrendChart {...data} />
           </div>
         </div>
         <div className="sg-chart-box">
           <h3>Biểu đồ Quyết định Phương pháp (MDC)</h3>
-          {hasChartData && <div className="hint">X = CV/TEa (%), Y = |Bias|/TEa (%). Điểm nhiều màu có các mức trùng nhau. Bấm vào điểm để xem từng kỳ.</div>}
-          <div className="chart-inner"><SigmaMdcChart periods={periods} /></div>
+          {data.rows.length > 0 && <div className="hint">X = CV/TEa (%), Y = |Bias|/TEa (%). Điểm nhiều màu có các mức trùng nhau. Bấm vào điểm để xem từng kỳ.</div>}
+          <div className="chart-inner"><SigmaMdcChart {...data} /></div>
         </div>
       </div>
     </div>
   );
-}
+});

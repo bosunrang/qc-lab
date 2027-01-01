@@ -25,6 +25,14 @@ export function sigmaLevels(periods: readonly SigmaPeriodView[], mode: 'all' | '
   return [...levels].sort((a, b) => a - b);
 }
 
+/** Hai biểu đồ dùng chung thứ tự kỳ, bỏ các kỳ chưa có kết quả.
+ * Danh sách gốc vẫn giữ đủ kỳ để hiển thị trong bảng và xuất báo cáo. */
+export function sigmaChartData(periods: readonly SigmaPeriodView[]) {
+  const rows = periods.filter(period => period.levels.some(level => sigmaOf(level) !== null))
+    .sort((a, b) => a.period.localeCompare(b.period));
+  return { rows, levels: sigmaLevels(rows, 'chart') };
+}
+
 export function teaText(period: SigmaPeriodView): string | number {
   const available = period.levels.map(level => level.tea).filter((tea): tea is number => Number.isFinite(tea));
   if (available.length && available.length < period.levels.length) return 'Thiếu theo mức';
@@ -94,6 +102,21 @@ export function parseEqaDraft(rounds: EqaDraftRow[]) {
 }
 export function mdcRatios(level: SigmaLevelResult) {
   const tea = level.sigma?.tea;
-  if (tea == null || tea <= 0 || level.cv == null || level.biasEqa == null || !Number.isFinite(level.sigma?.sigma)) return null;
-  return { cvRatio: level.cv / tea * 100, biasRatio: Math.abs(level.biasEqa) / tea * 100 };
+  if (tea == null || !Number.isFinite(tea) || tea <= 0 || level.cv == null || level.biasEqa == null || sigmaOf(level) === null) return null;
+  const cvRatio = level.cv / tea * 100, biasRatio = Math.abs(level.biasEqa) / tea * 100;
+  return Number.isFinite(cvRatio) && Number.isFinite(biasRatio) ? { cvRatio, biasRatio } : null;
+}
+
+/** Giữ số mức và chỉ số kỳ gốc khi một kỳ thiếu dữ liệu. Màn hình và bản
+ * xuất dùng cùng tập điểm, chỉ khác kích thước vùng vẽ. */
+export function mdcSeries(periods: readonly SigmaPeriodView[], levels: readonly number[]) {
+  return levels.map(level => ({
+    level,
+    points: periods.flatMap((period, periodIndex) => {
+      const levelData = levelAt(period, level);
+      if (!levelData) return [];
+      const ratios = mdcRatios(levelData);
+      return ratios ? [{ ...ratios, level, periodIndex, period: period.period, levelData }] : [];
+    }),
+  }));
 }

@@ -1,13 +1,12 @@
 // Biểu đồ Six Sigma/MDC dựng bằng SVG React thuần. Không thao tác DOM toàn
 // cục hoặc innerHTML; dữ liệu là SigmaPeriodView từ IPC/SQLite.
 import { useMemo, useState, type ReactNode } from 'react';
-import { mdcAxis, mdcBounds, mdcMarkers, mdcSectors } from '../lib/mdc-layout';
-import { formatSigmaPeriod as periodLabel, levelAt, mdcRatios, sigmaLevels } from '../lib/sigma-workflow';
+import { mdcBounds, mdcPlot, mdcSectors } from '../lib/mdc-layout';
+import { formatSigmaPeriod as periodLabel, mdcSeries, sigmaOf, type sigmaChartData } from '../lib/sigma-workflow';
 import { SIGMA_BOUND_LINES, formatSigma, sigmaLineColor } from '../lib/sigma-scale';
 import { EmptyState } from './EmptyState';
 import { levelDash } from '../lib/qc-marker';
 import { chartLevelColor, CHART_SURFACE, SIGMA_CHART_COLORS } from '../lib/chart-colors';
-import type { SigmaPeriodView } from '../../shared/qc-api';
 
 // Hai biểu đồ dùng chung vùng vẽ. Lề ngoài dành cho số trên trục Y và nhãn 3σ, 6σ.
 const W = 1000, H = 275, L = 45, R = 16, T = 23, B = 42;
@@ -32,13 +31,7 @@ function ChartAxes({ xTitle, yTitle }: { xTitle?: string; yTitle: string }) {
   </>;
 }
 
-/** Chỉ kỳ có ít nhất một mức đã tính Sigma mới xuất hiện trên biểu đồ; kỳ mới
- * chưa nhập CV/Bias không tạo một biểu đồ trống. */
-function validPeriods(periods: SigmaPeriodView[]): SigmaPeriodView[] {
-  return [...periods]
-    .sort((a, b) => a.period.localeCompare(b.period))
-    .filter((period) => period.levels.some((level) => Number.isFinite(level.sigma?.sigma)));
-}
+type ChartData = ReturnType<typeof sigmaChartData>;
 
 function periodTitle(period: string): string { return `Kỳ ${periodLabel(period)}`; }
 
@@ -73,12 +66,10 @@ function levelSlices(levels: number[], x: number, y: number, r: number, ring = f
   });
 }
 
-export function SigmaTrendChart({ periods }: { periods: SigmaPeriodView[] }) {
-  const rows = useMemo(() => validPeriods(periods), [periods]);
-  const levels = useMemo(() => sigmaLevels(rows, 'chart'), [rows]);
+export function SigmaTrendChart({ rows, levels }: ChartData) {
   if (!rows.length) return <EmptyChart kind="trend" />;
 
-  const values = rows.flatMap(period => period.levels.flatMap(level => Number.isFinite(level.sigma?.sigma) ? [level.sigma!.sigma] : []));
+  const values = rows.flatMap(period => period.levels.map(sigmaOf)).filter(value => value !== null);
   const minSigma = Math.min(0, Math.floor(Math.min(...values))), maxSigma = Math.max(8, Math.ceil(Math.max(...values)));
   const ticks = Array.from({ length: 5 }, (_, index) => minSigma + (maxSigma - minSigma) * index / 4);
   const chartPad = 34;
@@ -88,8 +79,8 @@ export function SigmaTrendChart({ periods }: { periods: SigmaPeriodView[] }) {
   const label3 = py(3);
   const label6 = Math.min(py(6), label3 - 21);
   const columns = rows.map((row, index) => row.levels.flatMap(item => {
-    const sigma = item.sigma?.sigma;
-    return sigma != null && Number.isFinite(sigma)
+    const sigma = sigmaOf(item);
+    return sigma != null
       ? [{ x: px(index), y: py(sigma), level: item.level, sigma, period: row.period }] : [];
   }));
   const band = (from: number, to: number, fill: string) => <rect key={`${from}-${to}`} x={L} y={py(to)} width={width} height={py(from) - py(to)} fill={fill} />;
@@ -132,28 +123,19 @@ export function SigmaTrendChart({ periods }: { periods: SigmaPeriodView[] }) {
   </ChartFrame></div>;
 }
 
-export function SigmaMdcChart({ periods }: { periods: SigmaPeriodView[] }) {
-  const rows = useMemo(() => validPeriods(periods), [periods]);
-  const levels = useMemo(() => sigmaLevels(rows, 'chart'), [rows]);
+export function SigmaMdcChart({ rows, levels }: ChartData) {
+  // Rê chuột hoặc ghim điểm chỉ đổi thông tin đang đọc, không tính lại
+  // khoảng cách giữa mọi cặp điểm trong toàn bộ lịch sử.
+  const { series, groups, bounds, xAxis: x, yAxis: y, px, py } = useMemo(() => {
+    const series = mdcSeries(rows, levels);
+    const plot = mdcPlot(series, rows.length, L, H - B, width, height);
+    const bounds = mdcBounds(SIGMA_BOUND_LINES, plot.px, plot.py, 13, plot.groups);
+    return { ...plot, series, bounds };
+  }, [rows, levels]);
   const [hover, setHover] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string | null>(null);
-  if (!rows.length) return <EmptyChart kind="mdc" />;
-
-  const series = levels.map(level => ({
-    level, color: chartLevelColor(level), points: rows.flatMap((period, periodIndex) => {
-      const levelData = levelAt(period, level);
-      const ratios = levelData ? mdcRatios(levelData) : null;
-      return levelData && ratios ? [{ ...ratios, level, periodIndex, period: period.period, levelData }] : [];
-    }),
-  }));
-  const points = series.flatMap(s => s.points);
-  const x = mdcAxis(Math.max(0, ...points.map(p => p.cvRatio)), 60);
-  const y = mdcAxis(Math.max(0, ...points.map(p => p.biasRatio)), 100);
-  const px = (value: number) => L + value / x.max * width;
-  const py = (value: number) => H - B - value / y.max * height;
-  const groups = mdcMarkers(points, rows.length, px, py);
+  if (!groups.length) return <EmptyChart kind="mdc" />;
   const tip = groups.find(group => group.key === (pinned ?? hover));
-  const bounds = mdcBounds(SIGMA_BOUND_LINES, px, py, 13, groups);
   const toggle = (key: string) => setPinned(current => current === key ? null : key);
   return <div className="sg-svg-chart" onKeyDown={event => {
     if (event.key === 'Escape') { setPinned(null); setHover(null); }
@@ -162,8 +144,8 @@ export function SigmaMdcChart({ periods }: { periods: SigmaPeriodView[] }) {
     {x.ticks.map((value) => <text key={value} x={px(value)} y={H - B + 15} fontSize="var(--text-xs)" fill="var(--text-tertiary)" textAnchor="middle">{value}</text>)}
     {bounds.map(({ sigma, color, endX, endY }) =>
       <line key={sigma} x1={px(0)} y1={py(100)} x2={endX} y2={endY} stroke={color} strokeWidth="1" strokeLinecap="round" />)}
-    {series.map(({ level, color, points }, levelIndex) => <g key={level} data-qc-level={level}>
-      {points.length > 1 && <polyline points={points.map(p => `${px(p.cvRatio)},${py(p.biasRatio)}`).join(' ')} fill="none" stroke={color} strokeWidth="1.4" strokeDasharray={levelStroke(level)} />}
+    {series.map(({ level, points }, levelIndex) => <g key={level} data-qc-level={level}>
+      {points.length > 1 && <polyline points={points.map(p => `${px(p.cvRatio)},${py(p.biasRatio)}`).join(' ')} fill="none" stroke={chartLevelColor(level)} strokeWidth="1.4" strokeDasharray={levelStroke(level)} />}
       <Legend level={level} index={levelIndex} />
     </g>)}
     {bounds.map(({ sigma, color, label, x, y }) =>

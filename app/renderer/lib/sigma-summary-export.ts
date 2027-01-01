@@ -5,9 +5,8 @@ import { XLSX_COLOR } from '../../main/domain/report-palette';
 import type { SigmaLevelResult, SigmaPeriodView, Test } from '../../shared/qc-api';
 import { CHART_INK, CHART_MUTED_TEXT, CHART_SURFACE, SIGMA_CHART_COLORS, chartLevelColor } from './chart-colors';
 import { levelDash } from './qc-marker';
-import { mdcAxis, mdcBounds, mdcMarkers, mdcSectors } from './mdc-layout';
-import { designBlockedReason, formatSigmaPeriod as periodLabel, levelAt, mdcRatios, savedTea, sigmaDesignEligible, sigmaLevels, sigmaOf, teaText } from './sigma-workflow';
-export { levelAt, sigmaOf, teaText } from './sigma-workflow';
+import { mdcBounds, mdcPlot, mdcSectors } from './mdc-layout';
+import { designBlockedReason, formatSigmaPeriod as periodLabel, levelAt, mdcSeries, savedTea, sigmaDesignEligible, sigmaLevels, sigmaOf, teaText } from './sigma-workflow';
 import { SIGMA_BOUND_LINES, SIGMA_NO_DATA, formatSigma, sigmaPresentation, sigmaGrade, sigmaLineColor } from './sigma-scale';
 import { TEA_SOURCES } from './sigma-tea';
 import { sigmaFilenames } from './report-filenames';
@@ -188,43 +187,22 @@ export function drawPeriodCharts(periods: SigmaPeriodView[], levels: number[]) {
   return charts;
 }
 
-function mdcPoints(periods: SigmaPeriodView[], levels: number[]) {
-  return levels.flatMap(level => periods.flatMap((period, periodIndex) => {
-    const levelData = levelAt(period, level);
-    const ratios = levelData ? mdcRatios(levelData) : null;
-    return ratios ? [{ ...ratios, level, periodIndex }] : [];
-  }));
-}
-
-function mdcLayout(periods: SigmaPeriodView[], levels: number[]) {
-  const points = mdcPoints(periods, levels);
+/** Dựng ảnh và ghi chú từ cùng một lần nhóm điểm. Độ gần nhau phụ thuộc
+ * vào kích thước ảnh nên không dùng lại kết quả nhóm của màn hình. */
+export function drawMdcChart(periods: SigmaPeriodView[], levels: number[]) {
   const width = 760, height = 380, left = 58, right = 18, top = 42, bottom = 50, renderScale = 4;
   const plotWidth = width - left - right, plotHeight = height - top - bottom;
-  const xAxis = mdcAxis(Math.max(0, ...points.map(point => point.cvRatio)), 60);
-  const yAxis = mdcAxis(Math.max(0, ...points.map(point => point.biasRatio)), 100);
-  const px = (value: number) => left + value / xAxis.max * plotWidth;
-  const py = (value: number) => height - bottom - value / yAxis.max * plotHeight;
-  const groups = mdcMarkers(points, periods.length, px, py);
-  return { points, groups, width, height, left, right, top, bottom, renderScale, plotWidth, plotHeight, xAxis, yAxis, px, py };
-}
-
-export function mdcNotes(periods: SigmaPeriodView[], levels: number[]) {
+  const series = mdcSeries(periods, levels);
+  const { groups, xAxis, yAxis, px, py } = mdcPlot(series, periods.length, left, height - bottom, plotWidth, plotHeight);
   const percent = (value: number) => value.toLocaleString('vi-VN', { maximumFractionDigits: 6 }) + '%';
-  const { groups } = mdcLayout(periods, levels);
   const notes = groups.filter(group => group.levels.length > 1)
     .map(group => `Điểm trùng · Mức ${group.levels.join(', ')} · CV/TEa ${percent(group.cvRatio)} · |Bias|/TEa ${percent(group.biasRatio)} · ${group.members.length} kết quả`);
   const near = new Set(groups.filter(g => g.nearby).map(g => g.nearbyLevels.join(', ')));
   for (const ids of near) notes.push(`Điểm gần nhau · Mức ${ids} · Đối chiếu từng kỳ trong bảng kết quả.`);
-  return notes;
-}
-
-/** Dùng cùng tỷ lệ CV/TEa và |Bias|/TEa với biểu đồ MDC trong ứng dụng. */
-export function drawMdcChart(periods: SigmaPeriodView[], levels: number[]): string | null {
-  if (typeof document === 'undefined') return null;
-  const { points, groups, width, height, left, right, top, bottom, renderScale, plotWidth, plotHeight, xAxis, yAxis, px, py } = mdcLayout(periods, levels);
-  if (!points.length) return null;
+  const chart = { width, height, notes, png: null as string | null };
+  if (!groups.length || typeof document === 'undefined') return chart;
   const canvas = document.createElement('canvas'); canvas.width = width * renderScale; canvas.height = height * renderScale;
-  const context = canvas.getContext('2d'); if (!context) return null;
+  const context = canvas.getContext('2d'); if (!context) return chart;
   context.scale(renderScale, renderScale); context.fillStyle = CHART_SURFACE; context.fillRect(0, 0, width, height);
   context.fillStyle = CHART_SURFACE; context.strokeStyle = SIGMA_CHART_COLORS.frame; context.strokeRect(left, top, plotWidth, plotHeight);
   context.strokeStyle = SIGMA_CHART_COLORS.mdcGrid; context.lineWidth = .7; context.fillStyle = CHART_MUTED_TEXT; context.font = '10px Arial'; context.textAlign = 'right';
@@ -239,14 +217,13 @@ export function drawMdcChart(periods: SigmaPeriodView[], levels: number[]): stri
     context.strokeStyle = color; context.lineWidth = 1;
     context.beginPath(); context.moveTo(px(0), py(100)); context.lineTo(endX, endY); context.stroke();
   }
-  for (const level of levels) {
-    const series = points.filter(point => point.level === level);
-    if (series.length < 2) continue;
+  for (const { level, points } of series) {
+    if (points.length < 2) continue;
     context.strokeStyle = chartLevelColor(level);
     context.lineWidth = 1.4;
     context.setLineDash(levelDash(level - 1));
     context.beginPath();
-    series.forEach((point, index) => index ? context.lineTo(px(point.cvRatio), py(point.biasRatio)) : context.moveTo(px(point.cvRatio), py(point.biasRatio)));
+    points.forEach((point, index) => index ? context.lineTo(px(point.cvRatio), py(point.biasRatio)) : context.moveTo(px(point.cvRatio), py(point.biasRatio)));
     context.stroke();
   }
   context.restore();
@@ -298,7 +275,8 @@ export function drawMdcChart(periods: SigmaPeriodView[], levels: number[]): stri
   context.setLineDash([]);
   context.fillStyle = SIGMA_CHART_COLORS.axisText; context.font = 'bold 10px Arial'; context.textAlign = 'center'; context.fillText('CV / TEa (%)', left + plotWidth / 2, height - 7);
   context.save(); context.translate(14, top + plotHeight / 2); context.rotate(-Math.PI / 2); context.fillText('|BIAS| / TEa (%)', 0, 0); context.restore();
-  return canvas.toDataURL('image/png').split(',')[1] || null;
+  chart.png = canvas.toDataURL('image/png').split(',')[1] || null;
+  return chart;
 }
 
 function download(bytes: ArrayBuffer, filename: string): void {
@@ -410,24 +388,22 @@ export async function exportSigmaReportXlsx(input: SigmaReportInput): Promise<st
       explanationCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
     });
     let chartRow = legendStart + legend.length + 3;
-    for (const { png, width, height, range } of drawPeriodCharts(periods, levels)) {
+    function addChart(title: string, png: string, width: number, height: number) {
       sheet.mergeCells(chartRow, 1, chartRow, lastColumn);
-      sheet.getCell(chartRow, 1).value = 'BIỂU ĐỒ SIGMA – SO SÁNH CÁC MỨC QC' + (range ? ' · ' + range : '');
+      sheet.getCell(chartRow, 1).value = title;
       sheet.getCell(chartRow, 1).font = { name: 'Arial', size: 10, bold: true, color: { argb: XLSX_COLOR.sigmaHead } };
       const image = workbook.addImage({ base64: png, extension: 'png' });
       sheet.addImage(image, { tl: { col: 0, row: chartRow }, ext: { width, height } });
       // Excel tính chiều cao hàng bằng point, kích thước ảnh bằng pixel ở 96 dpi.
       chartRow += Math.ceil(height * 72 / 96 / sheet.properties.defaultRowHeight) + 2;
     }
-    const mdcChart = drawMdcChart(periods, levels);
-    if (mdcChart) {
-      sheet.mergeCells(chartRow, 1, chartRow, lastColumn);
-      sheet.getCell(chartRow, 1).value = 'BIỂU ĐỒ QUYẾT ĐỊNH PHƯƠNG PHÁP (MDC)';
-      sheet.getCell(chartRow, 1).font = { name: 'Arial', size: 10, bold: true, color: { argb: XLSX_COLOR.sigmaHead } };
-      const image = workbook.addImage({ base64: mdcChart, extension: 'png' });
-      sheet.addImage(image, { tl: { col: 0, row: chartRow }, ext: { width: 760, height: 380 } });
-      chartRow += Math.ceil(380 * 72 / 96 / sheet.properties.defaultRowHeight) + 2;
-      for (const note of mdcNotes(periods, levels)) {
+    for (const { png, width, height, range } of drawPeriodCharts(periods, levels)) {
+      addChart('BIỂU ĐỒ SIGMA – SO SÁNH CÁC MỨC QC' + (range ? ' · ' + range : ''), png, width, height);
+    }
+    const mdc = drawMdcChart(periods, levels);
+    if (mdc.png) {
+      addChart('BIỂU ĐỒ QUYẾT ĐỊNH PHƯƠNG PHÁP (MDC)', mdc.png, mdc.width, mdc.height);
+      for (const note of mdc.notes) {
         sheet.mergeCells(chartRow, 1, chartRow, lastColumn);
         const cell = sheet.getCell(chartRow, 1);
         cell.value = note;

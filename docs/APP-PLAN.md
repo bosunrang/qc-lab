@@ -852,10 +852,12 @@ mức của dữ liệu lịch sử để các kỳ thiếu mức vẫn thẳng 
 giữ cột kỳ ở mép trái. Chọn dòng để đổi kỳ cho Tình trạng, Thiết kế QC và MU.
 Tiêu đề mỗi mức hiển thị TEa% và Mean dùng để quy đổi (nếu có) của kỳ
 đang chọn. Chỉ dòng được chọn hiện ô CV, Bias và thông tin nguồn theo từng mức QC.
-Rời ô để lưu. Khi chuyển dòng, mở MU, xem căn cứ Bias, nạp lô, xoá kỳ
-hoặc xuất báo cáo, chờ lần lưu CV/Bias đang diễn ra. Đối chiếu mã kỳ,
+Rời ô để lưu. Khi chuyển dòng, đổi trang, lọc tháng hoặc năm, thêm kỳ, mở MU,
+xem căn cứ Bias, nạp lô, xoá kỳ hoặc xuất báo cáo, chờ lần lưu CV/Bias
+đang diễn ra. Đối chiếu mã kỳ,
 xét nghiệm và phiên bản vừa lưu với danh sách tính theo TEa vận hành.
-Nếu lưu thất bại hoặc xung đột thì dừng thao tác đang chờ. Tạo kỳ thành
+Nếu lưu thất bại hoặc xung đột thì dừng thao tác đang chờ, giữ nguyên
+bộ lọc và kỳ đang sửa để người dùng đối chiếu số chưa lưu. Tạo kỳ thành
 công chọn ngay kỳ đó. Xuất riêng dùng kỳ đang chọn. Xuất tổng hợp dùng
 tất cả các kỳ của xét nghiệm, kể cả khi lọc hoặc phân trang.
 

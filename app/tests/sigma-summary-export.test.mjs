@@ -13,7 +13,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 import { levelDash } from '../renderer/lib/qc-marker.ts';
-const { drawPeriodCharts, drawMdcChart, mdcNotes } = await import('../renderer/lib/sigma-summary-export.ts');
+const { drawPeriodCharts, drawMdcChart } = await import('../renderer/lib/sigma-summary-export.ts');
 const source = (path) => readFileSync(resolve(import.meta.dirname, path), 'utf8');
 
 // Ghi lại lệnh vẽ của chính hàm xuất báo cáo trước khi mã hoá PNG.
@@ -207,14 +207,14 @@ test('xuất Sigma phân biệt báo cáo kỳ, bảng dữ liệu thô và so s
   assert.match(exporter, /function drawMdcChart\(periods: SigmaPeriodView\[\], levels: number\[\]\)/);
   assert.match(exporter, /const label = `Mức \$\{level\}`/);
   assert.doesNotMatch(exporter, /Mỗi màu là một mức QC/);
-  assert.match(exporter, /mdcRatios\(levelData\)/);
+  assert.match(exporter, /mdcSeries\(periods, levels\)/);
   assert.match(exporter, /renderScale = 4/);
   assert.match(exporter, /BIỂU ĐỒ SIGMA – SO SÁNH CÁC MỨC QC/);
   assert.match(exporter, /BIỂU ĐỒ QUYẾT ĐỊNH PHƯƠNG PHÁP \(MDC\)/);
   assert.match(exporter, /color: \{ argb: XLSX_COLOR\.sigmaHead \}/);
   assert.match(exporter, /chartRow \+= Math\.ceil\(height .*sheet\.properties\.defaultRowHeight\)/);
   assert.match(exporter, /workbook\.addImage\(\{ base64: png, extension: 'png' \}\)/);
-  assert.match(exporter, /workbook\.addImage\(\{ base64: mdcChart, extension: 'png' \}\)/);
+  assert.match(exporter, /addChart\([^\n]+mdc\.png, mdc\.width, mdc\.height\)/);
 });
 
 test('trạng thái trống Sigma dùng thông báo hệ thống và cho phép thêm kỳ khi có quyền', () => {
@@ -237,11 +237,11 @@ test('MDC · 4–6 mức và 12–24 kỳ trùng điểm giữ đủ các phần
       p.cv = 30;
       p.biasEqa = 40;
     }
-    drawMdcChart(periods, ids);
+    const { notes, png } = drawMdcChart(periods, ids);
+    assert.ok(png);
     const { arcs, labels, lines } = images.pop();
     assert.deepEqual(arcs.map(a => a.color), ids.map(chartLevelColor));
     assert.ok(arcs.every(a => Math.abs(a.end - a.start - 2 * Math.PI / n) < 1e-9));
-    const notes = mdcNotes(periods, ids);
     assert.equal(notes.length, 1);
     assert.ok(notes[0].includes('Mức ' + ids.join(', ')) && notes[0].includes((n * months) + ' kết quả'));
     for (const id of ids) {
@@ -266,11 +266,12 @@ test('MDC · điểm trên biên và ở góc giữ nguyên tọa độ, vẽ ng
     p.cv = [30, 30, 15][i];
     p.biasEqa = [0, 10, 10][i];
   }
-  drawMdcChart(periods, [1, 2, 3]);
+  const chart = drawMdcChart(periods, [1, 2, 3]);
   const { arcs, width, height } = images.pop();
+  assert.deepEqual([chart.width, chart.height], [width, height]);
   assert.deepEqual(arcs.map(a => [a.x, a.y]), [[742, 330], [742, 42], [400, 42]]);
   assert.ok(arcs.every(a => !a.clipped && a.x + a.radius < width && a.y - a.radius > 0 && a.y + a.radius < height));
-  assert.deepEqual(mdcNotes(periods, [1, 2, 3]), []);
+  assert.deepEqual(chart.notes, []);
 });
 
 test('Sigma sát 0, 3, 4, 5, 6 không bị làm tròn thành ngưỡng trên thẻ, ô số và ảnh xuất', async t => {
@@ -296,11 +297,11 @@ test('MDC xuất Excel và PDF phân biệt điểm gần nhau với điểm th�
   const ids = [1, 2];
   const periods = fixture(1, ids, [2.99666667, 3]);
   periods[0].levels.forEach((item, i) => Object.assign(item, { cv: 3, biasEqa: i ? 11 : 11.01, sigma: { tea: 20, sigma: i ? 3 : 2.99666667 } }));
-  drawMdcChart(periods, ids);
+  const chart = drawMdcChart(periods, ids);
   const { strokes, arcs } = images.pop();
   for (const color of ids.map(chartLevelColor)) assert.ok(strokes.includes(color));
   assert.equal(new Set(arcs.filter(a => ids.map(chartLevelColor).includes(a.color)).map(a => a.y)).size, 2);
-  const notes = mdcNotes(periods, ids).join(' ');
+  const notes = chart.notes.join(' ');
   assert.match(notes, /Điểm gần nhau · Mức 1, 2/);
   assert.doesNotMatch(notes, /Điểm trùng/);
 });

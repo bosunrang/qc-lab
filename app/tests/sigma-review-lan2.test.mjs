@@ -202,7 +202,9 @@ test('SG18: MDC vẽ đúng vị trí thật của điểm ngoài thang mặc đ
   // CV/TEa = 95%, |Bias|/TEa = 130% → Sigma −0,32. Thang cũ kẹp về (60; 100),
   // tức vẽ đúng lên đường 0σ.
   const level = { level: 1, tea: 10, cv: 9.5, biasEqa: 13, sigma: { tea: 10, sigma: (10 - 13) / 9.5 } };
-  const svg = renderToStaticMarkup(React.createElement(components.SigmaMdcChart, { periods: [{ id: 'p', period: '2026-08', tea: 10, levels: [level] }] }));
+  const renderMdc = item => renderToStaticMarkup(React.createElement(components.SigmaMdcChart,
+    workflow.sigmaChartData([{ id: 'p', period: '2026-08', tea: 10, levels: [item] }])));
+  const svg = renderMdc(level);
   const [circle] = [...svg.matchAll(/<circle[^>]*cx="([^"]+)"[^>]*cy="([^"]+)"/g)].map((m) => [Number(m[1]), Number(m[2])]);
   assert.ok(Math.abs(circle[0] - (45 + 939 * 0.95)) < 1e-6, `cx thật, không phải mép: ${circle[0]}`);
   assert.ok(Math.abs(circle[1] - (233 - 210 * 130 / 150)) < 1e-6, `cy thật, không phải mép: ${circle[1]}`);
@@ -211,7 +213,7 @@ test('SG18: MDC vẽ đúng vị trí thật của điểm ngoài thang mặc đ
 
   // Dữ liệu trong thang thì giữ nguyên khung 0–60 / 0–100 như trước.
   const normal = { level: 1, tea: 10, cv: 2, biasEqa: 1, sigma: { tea: 10, sigma: 4.5 } };
-  const plain = renderToStaticMarkup(React.createElement(components.SigmaMdcChart, { periods: [{ id: 'p', period: '2026-08', tea: 10, levels: [normal] }] }));
+  const plain = renderMdc(normal);
   assert.match(plain, />60</); assert.match(plain, />100</);
   assert.doesNotMatch(plain, />150</);
 });

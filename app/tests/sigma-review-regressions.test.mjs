@@ -425,7 +425,7 @@ test('SG12 and supplementary: units, draft preview, no clipped trend, and shared
   assert.match(printReport, /mu\?\.complete \? number\(mu\.U, 4\) : '—'/);
   assert.match(page, /saveOwnedPeriod\(biasModal.period/); assert.match(page, /saveOwnedPeriod\(muModal.period/);
   const charts = readFileSync(new URL('../renderer/components/SigmaCharts.tsx', import.meta.url), 'utf8');
-  assert.match(charts, /mdcRatios\(levelData\)/);
+  assert.match(charts, /mdcSeries\(rows,/);
   assert.doesNotMatch(charts, /Math\.max\(0, Math\.min\(8/);
   assert.match(charts, /formatSigma\(p.sigma\)/);
   assert.match(charts, /<title>\{label\}/);
@@ -462,7 +462,7 @@ test('Sigma và MDC giữ màu, kiểu nét và độ đục với 4–6 mức h
       levels: ids.map(level => ({ level, tea: 10, cv: level, biasEqa: month, sigma: { tea: 10, sigma: (10 - month) / level } })),
     }));
     for (const chart of Object.values(components)) {
-      const svg = renderToStaticMarkup(React.createElement(chart, { periods }));
+      const svg = renderToStaticMarkup(React.createElement(chart, helpers.sigmaChartData(periods)));
       const groups = [...svg.matchAll(/<g data-qc-level="(\d+)">(.+?)<\/g><\/g>/g)];
       assert.deepEqual(groups.map(m => Number(m[1])), ids);
       for (const [, id, body] of groups) {
@@ -484,14 +484,39 @@ test('Sigma và MDC giữ màu, kiểu nét và độ đục với 4–6 mức h
   }
 });
 
+test('Biểu đồ Sigma sắp kỳ từ cũ đến mới, bỏ kỳ trống và giữ nguyên lịch sử gốc', () => {
+  const data = [
+    { period: '2026-11', levels: [{ level: 2, sigma: { sigma: 0 } }] },
+    { period: '2026-10', levels: [{ level: 3, sigma: null }] },
+    { period: '2026-09', levels: [{ level: 1, sigma: { sigma: -1 } }] },
+  ];
+  const chart = helpers.sigmaChartData(data);
+  assert.deepEqual(chart.rows.map(row => row.period), ['2026-09', '2026-11']);
+  assert.deepEqual(chart.levels, [1, 2]);
+  assert.deepEqual(data.map(row => row.period), ['2026-11', '2026-10', '2026-09']);
+  assert.deepEqual(helpers.sigmaChartData([data[1]]), { rows: [], levels: [] });
+});
+
+test('MDC giữ đúng kỳ và mức khi thiếu dữ liệu, không để một tỷ lệ không hữu hạn làm hỏng cả biểu đồ', () => {
+  const valid = { level: 3, cv: 1, biasEqa: -2, sigma: { tea: 8, sigma: 6 } };
+  const periods = [
+    { period: '2026-09', levels: [{ ...valid, level: 1, cv: NaN }] },
+    { period: '2026-10', levels: [{ ...valid, level: 1, biasEqa: Infinity }, valid] },
+    { period: '2026-11', levels: [{ ...valid, sigma: { tea: Infinity, sigma: 6 } }] },
+  ];
+  const [first, third] = helpers.mdcSeries(periods, [1, 3]);
+  assert.deepEqual(first.points, []);
+  assert.deepEqual(third.points, [{ cvRatio: 12.5, biasRatio: 25, period: '2026-10', periodIndex: 1, level: 3, levelData: valid }]);
+});
+
 test('actual React SVG: MDC levels have distinct correct positions; trend retains negative and >8 Sigma', async () => {
   const { components, React, renderToStaticMarkup } = await loadSigmaCharts();
   const levels = [2, 8].map((tea, index) => ({ level: index + 1, tea, cv: 1, biasEqa: 0.5, sigma: { tea, sigma: tea - 0.5 } }));
-  const mdc = renderToStaticMarkup(React.createElement(components.SigmaMdcChart, { periods: [{ id: 'p', period: '2026-08', tea: 4, levels }] }));
+  const mdc = renderToStaticMarkup(React.createElement(components.SigmaMdcChart, helpers.sigmaChartData([{ id: 'p', period: '2026-08', tea: 4, levels }])));
   const x = [...mdc.matchAll(/<circle[^>]*cx="([^"]+)"/g)].map(match => Number(match[1]));
   assert.equal(x.length, 2); assert.equal(x[0], 827.5); assert.equal(x[1], 240.625);
   const periods = [-2, 0, 8, 20].map((sigma, i) => ({ id: `${i}`, period: `2026-0${i + 1}`, levels: [{ level: 1, sigma: { sigma } }] }));
-  const trend = renderToStaticMarkup(React.createElement(components.SigmaTrendChart, { periods }));
+  const trend = renderToStaticMarkup(React.createElement(components.SigmaTrendChart, helpers.sigmaChartData(periods)));
   const y = [...trend.matchAll(/<circle[^>]*cy="([^"]+)"/g)].map(match => Number(match[1]));
   assert.equal(new Set(y).size, 4); assert.match(trend, /Sigma -2\.00/); assert.match(trend, /Sigma 20\.00/);
 });
@@ -525,7 +550,7 @@ test('MDC · sáu mức cùng vị trí có sáu phần màu và một nút mở
       period: new Date(Date.UTC(2025, i, 1)).toISOString().slice(0, 7),
       levels: ids.map(level => ({ level, cv: xmax / 100, biasEqa: level % 2 ? .5 : -.5, sigma: { tea: 1, sigma: 50 / xmax } })),
     }));
-    const svg = renderToStaticMarkup(React.createElement(components.SigmaMdcChart, { periods }));
+    const svg = renderToStaticMarkup(React.createElement(components.SigmaMdcChart, helpers.sigmaChartData(periods)));
     assert.deepEqual([...svg.matchAll(/<path [^>]*fill="([^"]+)"/g)].map(m => m[1]), ids.map(chartLevelColor));
     assert.equal(svg.match(/class="sg-mdc-point"/g)?.length, 1);
     assert.match(svg, /Mức 1, 2, 3, 4, 5, 6 · 144 kết quả/);
@@ -543,7 +568,7 @@ test('Xu hướng 24 kỳ tách nhãn ngưỡng và giữ mọi mức cùng tọ
     id: String(i), period: new Date(Date.UTC(2025, i, 1)).toISOString().slice(0, 7),
     levels: [6, 6, 3, 3, -3.5, 65].map((sigma, j) => ({ level: j + 1, sigma: { sigma } })),
   }));
-  const svg = renderToStaticMarkup(React.createElement(components.SigmaTrendChart, { periods }));
+  const svg = renderToStaticMarkup(React.createElement(components.SigmaTrendChart, helpers.sigmaChartData(periods)));
   const titles = [...svg.matchAll(/<title>([^<]+)<\/title>/g)].map(m => m[1]);
   assert.equal(titles.length, 96);
   for (let level = 1; level <= 6; level++) {
@@ -559,7 +584,7 @@ test('MDC và xu hướng phân biệt điểm sát ngưỡng cách nhau chưa t
   const { components, React, renderToStaticMarkup, chartLevelColor } = await loadSigmaCharts();
   const levels = [11.01, 11].map((biasEqa, i) => ({ level: i + 1, cv: 3, biasEqa, sigma: { tea: 20, sigma: (20 - biasEqa) / 3 } }));
   for (const chart of [components.SigmaMdcChart, components.SigmaTrendChart]) {
-    const svg = renderToStaticMarkup(React.createElement(chart, { periods: [{ id: 'p', period: '2026-08', levels }] }));
+    const svg = renderToStaticMarkup(React.createElement(chart, helpers.sigmaChartData([{ id: 'p', period: '2026-08', levels }])));
     const ys = [...svg.matchAll(/<circle[^>]*cy="([^"]+)"/g)].map(m => +m[1]);
     assert.equal(ys.length, 2);
     const gap = Math.abs(ys[1] - ys[0]);

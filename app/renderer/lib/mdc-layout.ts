@@ -39,6 +39,18 @@ export function mdcAxis(observed: number, floor: number) {
   return { max, ticks };
 }
 
+/** Cùng thang trục cho SVG và ảnh xuất. Chỉ xét các điểm gần nhau sau
+ * khi chuyển sang toạ độ của khung vẽ tương ứng. */
+export function mdcPlot<T extends MdcValue>(series: { points: T[] }[], periodCount: number,
+  left: number, baseline: number, width: number, height: number) {
+  const points = series.flatMap(row => row.points);
+  const xAxis = mdcAxis(Math.max(0, ...points.map(p => p.cvRatio)), 60);
+  const yAxis = mdcAxis(Math.max(0, ...points.map(p => p.biasRatio)), 100);
+  const px = (value: number) => left + value / xAxis.max * width;
+  const py = (value: number) => baseline - value / yAxis.max * height;
+  return { xAxis, yAxis, px, py, groups: mdcMarkers(points, periodCount, px, py) };
+}
+
 // Ưu tiên chân đường, lùi dần dọc theo đường khi thiếu chỗ. Mỗi nhãn
 // có khoảng đệm cho viền chữ. Không dịch đường quyết định hoặc điểm QC.
 export function mdcBounds(lines: ReadonlyArray<[number, string]>, px: (x: number) => number,

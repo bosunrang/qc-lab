@@ -109,7 +109,7 @@ function fakePeriod(period, sigmas, tea = 0.73) {
 const IDENTITY = { labName: 'Phòng xét nghiệm', labDept: '', labAddress: '', logoData: '', form: { formCode: 'BM-SS-01', version: '1.0', effectiveDate: '' } };
 
 test('TEa thiếu theo mức và Mean quy đổi dùng chung căn cứ giữa bảng, Excel và PDF', async () => {
-  const { teaText } = await import('../renderer/lib/sigma-summary-export.ts');
+  const { teaText } = await import('../renderer/lib/sigma-workflow.ts');
   const { buildSigmaComparisonPrintHtml, buildSigmaPeriodPrintHtml } = await import('../renderer/lib/sigma-print-report.ts');
   const period = fakePeriod('2026-11', [4, null], 2);
   assert.equal(teaText(period), 2);
@@ -197,6 +197,8 @@ test('Excel Sigma đọc lại tệp thật, kiểm tra tương phản tiêu đ�
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(Buffer.from(await file.arrayBuffer()));
     const sheet = workbook.worksheets[0], legend = periods.length + 5;
+    assert.equal(sheet.getCell('A4').alignment.horizontal, 'center');
+    assert.equal(sheet.getCell('A4').alignment.vertical, 'middle');
     assert.equal(sheet.getCell('D3').text, 'TEa lúc lưu kỳ (%)');
     assert.equal(sheet.getCell('D4').value, 0.5);
     assert.match(JSON.stringify(sheet.getCell('D4').note), /Ricos/);
