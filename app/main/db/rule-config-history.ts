@@ -19,7 +19,6 @@
 // (kể cả điểm đã huỷ), nên mọi mức của một lần chạy dùng cùng một phiên bản.
 // Vì không lần chạy đã có nào đổi kết luận, không cần chặn theo kỳ đã khoá.
 import type { Db } from './sqlite-like';
-import { readGlobalRules } from './rule-settings';
 import { parseRuleActions, parseRuleScopes, serializeRuleActions, serializeRuleScopes, type RuleActionsMap, type RuleScopesMap } from '../domain/rule-config';
 import { qcRunKey } from '../domain/sort-order';
 import { uid } from '../domain/text-utils';
@@ -55,13 +54,12 @@ export function recordRuleConfigChange(db: Db, scope: string, before: RuleConfig
 
 /** Các phiên bản cấu hình của một xét nghiệm theo thứ tự thời gian, ghép từ
  * lịch sử cấu hình chung và của riêng xét nghiệm. Phiên bản đầu luôn có
- * `afterEntrySeq: null`. Trạng thái SAU lần đổi cuối của mỗi phạm vi lấy từ
- * cột hiện hành (`app_meta`, `tests`) — đó là giá trị các màn hình cấu hình
- * đang hiện, và là nguồn đúng khi phạm vi chưa từng được ghi lịch sử. */
+ * `afterEntrySeq: null`. Cấu hình chung cũ chỉ áp dụng trước mốc nâng cấp 33.
+ * Luật hiện hành lấy từ thiết lập riêng và mặc định theo số mức QC. */
 export function ruleConfigVersions(db: Db, testId: string): RuleConfigVersion[] {
   const test = db.prepare('SELECT rule_actions_json, rule_scopes_json FROM tests WHERE id=?').get(testId) as { rule_actions_json: string; rule_scopes_json: string } | undefined;
   const current = {
-    globalRules: readGlobalRules(db),
+    globalRules: {} as RuleActionsMap,
     actions: parseRuleActions(test?.rule_actions_json),
     scopes: parseRuleScopes(test?.rule_scopes_json),
   };

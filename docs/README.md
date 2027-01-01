@@ -14,7 +14,7 @@
 
 | Phân hệ | Nội dung cần tra cứu |
 | --- | --- |
-| Phân tích Westgard | [Luật theo số mức QC và xử lý khi đổi lô](<Nghiệp vụ/WESTGARD-REVIEW-2026-09-22-lan2.md>) · [Mốc bắt đầu lại chuỗi sau sự cố và rà soát ban đầu](<Nghiệp vụ/WESTGARD-REVIEW-2026-09-22.md>) |
+| Phân tích Westgard | [Rà soát liên mức, CUSUM và kết luận lô lịch sử](<Nghiệp vụ/WESTGARD-REVIEW-2027-01-01.md>) · [Luật theo số mức QC và xử lý khi đổi lô](<Nghiệp vụ/WESTGARD-REVIEW-2026-09-22-lan2.md>) · [Mốc bắt đầu lại chuỗi sau sự cố và rà soát ban đầu](<Nghiệp vụ/WESTGARD-REVIEW-2026-09-22.md>) |
 | Six Sigma & Sai số | [Bias từ ngoại kiểm](<Nghiệp vụ/SIGMA-REVIEW-2026-11-17.md>) · [TEa vận hành và TEa theo mức](<Nghiệp vụ/SIGMA-REVIEW-2026-09-22-lan2.md>) · [Rà soát công thức và ca kiểm thử](<Nghiệp vụ/SIGMA-REVIEW-2026-09-22.md>) |
 | Phân tích ngoại kiểm | [Quy trình và quyết định nghiệp vụ EQA](<Nghiệp vụ/EQA-REVIEW-2026-10-28.md>) · [Thiết kế phân hệ](<Nghiệp vụ/EQA-PLAN-2026-10-28.md>) |
 | Khắc phục sự cố | [Trạng thái, dữ liệu và ca nghiệm thu NCE](<Nghiệp vụ/NCE-REDESIGN-2026-10-12.md>) · [Căn cứ, thuật ngữ và nguyên tắc NCE/CAPA](<Nghiệp vụ/NCE-PLAN-2026-09-27.md>) |

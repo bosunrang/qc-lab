@@ -8,6 +8,8 @@ import { makeOperationalQc } from './helpers/operational-fixture.mjs';
 import { ensureUser, must } from './helpers/nce-flow.mjs';
 const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
+const { verifyAuditChain } = require('../../app-dist/main/domain/audit-chain.js');
+const { rowToAuditEntry } = require('../../app-dist/main/db/audit-row.js');
 const { applySchema, SCHEMA_VERSION } = require('../../app-dist/main/db/schema.js');
 const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handlers.js');
 const { createEntryHandlers } = require('../../app-dist/main/ipc/entry-handlers.js');
@@ -68,7 +70,9 @@ test('nâng schema 17: lần chạy cũ giữ kết luận 6x, lần chạy mớ
   downgradeToV16(db, { '1-2s': true, '1-3s': true, '2-2s': true, 'R4s': true, '3-1s': false, '4-1s': true, '6x': true, '8x': false, '9x': false, '10x': true, '12x': false, '7T': true, '2of3-2s': false });
   applySchema(db);
   assert.equal(db.prepare("SELECT value FROM app_meta WHERE key='schemaVersion'").get().value, String(SCHEMA_VERSION));
-  assert.deepEqual(JSON.parse(db.prepare("SELECT value FROM app_meta WHERE key='westgardRules'").get().value), { '7T': true }, 'chỉ giữ luật đã đặt khác mặc định cũ');
+  assert.equal(db.prepare("SELECT 1 FROM app_meta WHERE key='westgardRules'").get(), undefined);
+  assert.ok(db.prepare("SELECT rules_json FROM rule_config_history WHERE scope='global'").all()
+    .some(row => row.rules_json === JSON.stringify({ '7T': true })), 'thiết lập cũ còn trong lịch sử');
   const oldVerdict = verdictOf(oldRun);
   assert.equal(oldVerdict.verdict, 'rej', 'lần chạy đã có giữ kết luận Loại bỏ');
   assert.ok(oldVerdict.rules.includes('6x'));
@@ -83,4 +87,28 @@ test('nâng schema 17 trên CSDL chưa có điểm QC và chưa cấu hình lu�
   applySchema(db);
   assert.equal(db.prepare("SELECT 1 FROM app_meta WHERE key='westgardRules'").get(), undefined);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM rule_config_history WHERE scope='global'").get().n, 0);
+});
+
+test('Nâng cấp 33 giữ kết luận cũ và luật riêng, chỉ bỏ cấu hình chung cho lần chạy mới', () => {
+  const { db, addRun, verdictOf, testId } = setup();
+  const wg = createWestgardHandlers(db);
+  must(wg.saveRuleAction(testId, '7T', 'alert', admin));
+  const old = addRun([3.5, 0]);
+  db.prepare("UPDATE app_meta SET value='32' WHERE key='schemaVersion'").run();
+  db.prepare("INSERT INTO app_meta(key,value) VALUES('westgardRules',?)").run(JSON.stringify({ '1-3s': 'inactive' }));
+  applySchema(db);
+  const logs = db.prepare('SELECT * FROM activity ORDER BY seq').all();
+  assert.match(logs.at(-1).detail, /^Bỏ cấu hình luật dùng chung\. Trước đó đặt: 1-3s không dùng\./);
+  assert.equal(verifyAuditChain(logs.map(rowToAuditEntry)).ok, true, 'chuỗi nhật ký vẫn liền');
+  assert.equal(verdictOf(old).verdict, 'warn');
+  const rules = wg.listRuleSettings(2, testId).assay.rules;
+  assert.equal(rules.find(r => r.id === '7T').action, 'alert');
+  assert.equal(rules.find(r => r.id === '1-3s').action, 'reject');
+  const fresh = addRun([-3.5, 0]);
+  assert.equal(verdictOf(fresh).verdict, 'rej');
+  applySchema(db);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM activity WHERE username=?').get('upgrade').n, 1, 'chỉ ghi một lần');
+  assert.equal(verdictOf(old).verdict, 'warn');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM rule_config_history WHERE scope='global'").get().n, 2);
+  db.close();
 });

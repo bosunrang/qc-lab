@@ -190,7 +190,9 @@ export interface RuleScopeItem {
   /** Giá trị mà ô "Phạm vi SOP khuyến nghị" thực sự rơi về, đã tính theo số
    * mức ĐANG VẬN HÀNH của chính xét nghiệm này (main tự đếm). */
   defaultScope: 'within' | 'across' | 'both';
-  /** Giá trị mà ô "Theo cấu hình chung" thực sự rơi về. */
+  /** `false`: phạm vi đang áp không có kênh nào chạy được với số mức hiện tại. */
+  runnable: boolean;
+  /** Giá trị mà ô "Mặc định Westgard" thực sự rơi về. */
   defaultAction: 'inactive' | 'alert' | 'reject';
   /** Hành động HIỆU LỰC sau khi tính ghi đè riêng của xét nghiệm. */
   action: 'inactive' | 'alert' | 'reject';
@@ -237,6 +239,14 @@ export interface TestDraft {
   instrumentIds?: string[]; assignmentIds?: string[]; analyteId?: string; preserveExistingAssignments?: boolean;
   teaSource?: string; operationalTeaSource?: string; teaRefKey?: string; method?: string; reagent?: string;
   cusumOn?: boolean; cusumK?: number; cusumH?: number; active?: boolean;
+  /** Luật đổi trong form, ghi cùng giao dịch với xét nghiệm. `expected` là cấu
+   * hình lúc mở form, bỏ trống khi thêm mới. */
+  rules?: TestRuleChanges & { expected?: { actions: string; scopes: string } };
+}
+/** Chuỗi rỗng bỏ thiết lập riêng để về mặc định. */
+export interface TestRuleChanges {
+  actions?: Record<string, RuleScopeItem['action'] | ''>;
+  scopes?: Record<string, RuleScopeItem['scope'] | ''>;
 }
 export interface TestLevelDraft {
   level?: number; mean?: number | null; sd?: number | null; low?: number | null; high?: number | null; qcLotId?: string;
@@ -495,14 +505,18 @@ export interface EntryWindow {
   dayNotes?: Record<string, string[]>;
 }
 
-/** Trạng thái CHUNG của 1 luật Westgard (toàn phòng xét nghiệm, không riêng
- * xét nghiệm nào) — panel "Cấu hình chung của luật" trang Phân tích Westgard. */
-/** `custom`: luật đã đặt riêng ở cấu hình chung; không thì theo mặc định số mức QC (WG-26). */
-/** `defaultOn` là trạng thái sau khi khôi phục mặc định, theo số mức QC đang xem. */
+/** Bộ mặc định theo số mức QC, chỉ đọc. */
 export interface RuleSetting { id: string; desc: string; on: boolean; defaultOn: boolean; custom: boolean; fix: string; alert: boolean; }
 export interface RuleSettings { version: string; rules: RuleSetting[] }
-/** Mọi thay đổi của cấu hình luật chung trong một lần lưu. `reset` áp trước, `changes` áp sau. */
-export interface RuleSettingsInput { expectedVersion: string; data: { reset?: boolean; changes: Record<string, boolean> } }
+export interface TestRuleSettings {
+  testId: string; testName: string; instrumentId: string; instrumentName: string;
+  levelCount: number; version: string;
+  rules: (Pick<RuleScopeItem, 'id' | 'desc' | 'action' | 'defaultAction' | 'runnable'> & { custom: boolean })[];
+}
+export interface TestRuleActionsInput {
+  testId: string; expectedVersion: string;
+  data: { changes: Record<string, RuleScopeItem['action'] | ''> };
+}
 
 /** Một xét nghiệm chỉ xuất hiện một lần trong mỗi nhóm, dù có nhiều mức QC. */
 export interface ArchivedGroupTest { group_id: string; id: string; label: string }
@@ -1457,8 +1471,8 @@ export interface QcApi {
   analyzeLevel(testId: string, level: number): Promise<LevelAnalysis>;
   saveRuleAction(testId: string, ruleId: string, action: 'inactive' | 'alert' | 'reject' | ''): Promise<IpcResult<{ ruleId: string; action: 'inactive' | 'alert' | 'reject' | '' }>>;
   /** `levelCount`: số mức QC của xét nghiệm đang xem, để hiện mặc định đúng nhóm. */
-  listRuleSettings(levelCount?: number): Promise<RuleSettings>;
-  saveRuleSettings(input: RuleSettingsInput): Promise<IpcResult<{ version: string }>>;
+  listRuleSettings(levelCount?: number, testId?: string): Promise<RuleSettings & { assay?: TestRuleSettings }>;
+  saveTestRuleActions(input: TestRuleActionsInput): Promise<IpcResult<{ version: string }>>;
   listArchivedBlocks(testId: string, groupId: string): Promise<ArchivedBlock[]>;
   getWestgardLotScope(testId: string, scopeId: string): Promise<WestgardLotScope>;
   /** Bỏ trống mã nhóm để lọc theo máy trên toàn bộ nhóm đã dừng hoặc lưu trữ. */

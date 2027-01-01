@@ -6,6 +6,7 @@ import type { RuleAction } from './rule-config';
 import { compareQcRunKey, qcRunKey } from './sort-order';
 import { qcEpochOf, type QcCut } from './qc-cuts';
 import { sampleMoments } from './stable-stats';
+import { cusumParameters } from './cusum-parameters';
 
 export interface StatsResult { n: number; m: number; sd: number; cv: number }
 
@@ -101,6 +102,8 @@ export interface RuleFunctions {
   actionOf: (rule: string) => RuleAction;
   within: (rule: string) => boolean;
   across: (rule: string) => boolean;
+  /** Số mức QC của xét nghiệm lúc nhập lần chạy, kể cả mức chưa có điểm. */
+  levelCount: number;
 }
 
 export function westgard(
@@ -268,7 +271,7 @@ export interface MultiWestgardResult<T extends QcPointLike = QcPointLike> extend
  * caller ghép kết quả đơn mức và liên mức mà không dựa vào index toàn cục. */
 export function westgardMultiByPoint<T extends QcPointLike>(
   levelSets: readonly MultiLevelSet<T>[], isOn: (rule: string) => boolean = () => true,
-  at?: (point: T) => RuleFunctions,
+  at?: (point: T) => RuleFunctions, levelCount = 0,
 ): MultiWestgardResult<T> {
   // Tách riêng luồng chính và chạy song song, kể cả sau duyệt chuyển lô.
   // Kênh từng mức ở trên vẫn theo trọn lịch sử của lô còn được sử dụng.
@@ -290,13 +293,17 @@ export function westgardMultiByPoint<T extends QcPointLike>(
   const flags = new Map<T, string[]>() as MultiWestgardResult<T>;
   flags.support = new Map();
   flags.evidence = new Map();
-  for (const group of contexts.values()) evaluateAcross(group, flags, isOn, at);
+  for (const group of contexts.values()) evaluateAcross(group, flags, isOn, at, levelCount);
   return flags;
 }
 
+// 2-2s liên mức chỉ xét trong cùng lần chạy. Các luật còn lại có thể
+// nối nhiều lần chạy nhưng phải có đủ mức trong chính cửa sổ kích hoạt.
+const ACROSS_RUN_RULES = WG_RUN_RULES.filter(([rule]) => rule !== '2-2s');
+
 function evaluateAcross<T extends QcPointLike>(
   levelSets: readonly MultiLevelSet<T>[], flags: MultiWestgardResult<T>,
-  isOn: (rule: string) => boolean, at?: (point: T) => RuleFunctions,
+  isOn: (rule: string) => boolean, at: ((point: T) => RuleFunctions) | undefined, levelCount: number,
 ): void {
   type Item = { p: T; z: number; level: number; run: string; targetKey: string; material: string; epoch: number };
   const support = flags.support;
@@ -326,9 +333,17 @@ function evaluateAcross<T extends QcPointLike>(
       if (hi.z > 2 && lo.z < -2 && hi.z - lo.z > 4) add([lo, hi], 'R4s');
     }
     if (enabled('2-2s')) { if (pos2.length >= 2) add(pos2, '2-2s'); if (neg2.length >= 2) add(neg2, '2-2s'); }
-    if (items.length >= 3 && new Set(items.map(item => item.level)).size >= 3) {
-      if (enabled('2of3-2s')) { if (pos2.length >= 2) add(pos2, '2of3-2s'); if (neg2.length >= 2) add(neg2, '2of3-2s'); }
-      if (enabled('3-1s')) { const pos1 = items.filter((item) => item.z > 1), neg1 = items.filter((item) => item.z < -1); if (pos1.length >= 3) add(pos1, '3-1s'); if (neg1.length >= 3) add(neg1, '3-1s'); }
+    // Xét nghiệm từ 3 mức: hai mức đã vượt cùng phía thì kết quả của mức
+    // còn thiếu không đổi được kết luận, nên không chờ nhập đủ mức.
+    const levels = Math.max(at?.(items[0].p).levelCount ?? levelCount, new Set(items.map(item => item.level)).size);
+    if (levels >= WG_RULE_BY_ID['2of3-2s'].scopeMin && enabled('2of3-2s')) {
+      for (const hits of [pos2, neg2]) if (new Set(hits.map(item => item.level)).size >= 2) add(hits, '2of3-2s');
+    }
+    if (enabled('3-1s')) {
+      for (const sign of [1, -1]) {
+        const hits = items.filter(item => sign * item.z > 1);
+        if (new Set(hits.map(item => item.level)).size >= WG_RULE_BY_ID['3-1s'].scopeMin) add(hits, '3-1s');
+      }
     }
   }
   let epoch = 0;
@@ -346,13 +361,14 @@ function evaluateAcross<T extends QcPointLike>(
     for (const item of items) { item.epoch = epoch; seq.push(item); }
   }
   runs.clear();
+  const scanRules = at ? ACROSS_RUN_RULES : ACROSS_RUN_RULES.filter(([id]) => isOn(id));
   for (let start = 0; start < seq.length;) {
     const currentEpoch = seq[start].epoch;
     let end = start + 1;
     while (end < seq.length && seq[end].epoch === currentEpoch) end++;
     const zs = new Array<number>(end - start);
     for (let i = start; i < end; i++) zs[i - start] = seq[i].z;
-    wgScanRuns(zs, WG_RUN_RULES.filter(([rule]) => rule !== '2-2s'), isOn, (indices, rule) => {
+    wgScanRuns(zs, scanRules, isOn, (indices, rule) => {
       const items = indices.map(index => seq[index + start]), trigger = items.at(-1)!;
       for (const item of items) addRule(item.run === trigger.run ? flags : support, item.p, rule);
       // Cửa sổ kế tiếp có thể chỉ trả về chỉ số cuối. Lưu riêng các lần
@@ -366,7 +382,17 @@ function evaluateAcross<T extends QcPointLike>(
         prior[rule] = [...new Set([...(prior[rule] ?? []), ...keys])];
         flags.evidence.set(item.p, prior);
       }
-    }, at && ((index, rule) => at(seq[index + start].p).across(rule)));
+    }, (index, rule) => {
+      const last = start + index;
+      if (at && !at(seq[last].p).across(rule)) return false;
+      const { run, scopeMin } = WG_RULE_BY_ID[rule];
+      const levels = new Set<number>();
+      for (let i = last; i > last - run![0]; i--) {
+        levels.add(seq[i].level);
+        if (levels.size >= scopeMin) return true;
+      }
+      return false;
+    });
     start = end;
   }
 }
@@ -401,7 +427,7 @@ export function combinedWestgardByPoint<T extends QcPointLike>(
   levelSets: readonly MultiLevelSet<T>[], within: (rule: string) => boolean, across: (rule: string) => boolean,
   actionOf?: (rule: string) => RuleAction,
   cuts: readonly QcCut[] = [],
-  at?: (point: T) => RuleFunctions,
+  at?: (point: T) => RuleFunctions, levelCount = 0,
 ): Map<T, CombinedPointFlag> {
   // Mốc cắt sau sự cố (`qc-cuts.ts`): không ghép bằng chứng qua ranh giới,
   // và không thay đổi kết luận của giai đoạn trước mốc.
@@ -418,10 +444,10 @@ export function combinedWestgardByPoint<T extends QcPointLike>(
       }
     }
     const merged = new Map<T, CombinedPointFlag>();
-    for (const sets of epochs.values()) for (const [point, flag] of combinedWestgardByPoint(sets, within, across, actionOf, [], at)) merged.set(point, flag);
+    for (const sets of epochs.values()) for (const [point, flag] of combinedWestgardByPoint(sets, within, across, actionOf, [], at, levelCount)) merged.set(point, flag);
     return merged;
   }
-  const cross = westgardMultiByPoint(levelSets, across, at);
+  const cross = westgardMultiByPoint(levelSets, across, at, levelCount);
   const out = new Map<T, CombinedPointFlag>();
   for (const set of levelSets) {
     const result = westgardByPoint(set.pts, set.mean, set.sd, within, actionOf, at && (index => at(set.pts[index])));
@@ -518,8 +544,8 @@ function cusumSide() {
   };
 }
 
-export function cusumScan(
-  points: readonly QcPointLike[], mean: unknown, sd: unknown, k = 0.5, h = 4, maWindow = 0,
+export function cusumScan<T extends QcPointLike>(
+  points: readonly T[], mean: unknown, sd: unknown, k = 0.5, h = 4, maWindow = 0,
   /** Trả `true` để ĐẶT LẠI C+/C− (và MA) NGAY TRƯỚC điểm này — dùng cho mốc
    * "sự cố đã khắc phục xong và được kết luận hiệu quả".
    *
@@ -529,14 +555,12 @@ export function cusumScan(
    * nhiều điểm nữa — đo được: drift 8 điểm ở +1,5SD rồi trở lại hoàn toàn
    * bình thường vẫn để lại 8 điểm mang cờ. Đó đúng là lớp lỗi "đã khắc phục
    * xong vẫn đỏ mãi" mà trang Tổng quan đã tránh có chủ đích. */
-  resetBefore?: (point: QcPointLike, index: number) => boolean,
+  resetBefore?: (point: T, index: number) => boolean,
+  accepted?: ReadonlySet<T>,
 ): CusumResult {
   const meanN = qcNumber(mean);
   const sdN = qcNumber(sd);
-  const kAbs = Math.abs(Number(k));
-  const kFinal = Number.isFinite(kAbs) && kAbs > 0 ? kAbs : 0.5;
-  const hAbs = Math.abs(Number(h));
-  const hFinal = Number.isFinite(hAbs) && hAbs > 0 ? hAbs : 4;
+  const { k: kFinal, h: hFinal } = cusumParameters(k, h);
   const window = maWindow ? Math.max(1, Math.round(Number(maWindow)) || 5) : 0;
   let cPos = 0;
   let cNeg = 0;
@@ -558,6 +582,15 @@ export function cusumScan(
       positive.reset(); negative.reset();
       cPos = 0; cNeg = 0; maSum = 0; maCount = 0; queue.length = 0;
       targetKey = target.key;
+    }
+    // Lần bị loại vẫn có thể là mốc đổi dải hoặc bắt đầu giai đoạn mới.
+    // Chỉ giữ trạng thái sau khi xét mốc, không đưa điểm vào MA hoặc phát tín hiệu.
+    if (accepted && !accepted.has(p)) {
+      cPosArr.push(cPos);
+      cNegArr.push(cNeg);
+      flags.push('ok');
+      if (window) ma.push(maCount ? maSum / maCount : NaN);
+      return;
     }
     const z = target.z;
     if (Number.isFinite(z)) {

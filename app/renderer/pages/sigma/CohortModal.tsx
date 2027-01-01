@@ -5,6 +5,7 @@ import { confirmDialog, errorDialog } from '../../state/dialog-store';
 import { cohortStatusLabel, cohortStatusTone, vnDate, vnPeriod } from './shared';
 import type { SigmaCohortView, SigmaPeriodView } from '../../../shared/qc-api';
 import { AsyncButton } from '../../components/AsyncButton';
+import type { CohortChoices } from './sigma-period-changes';
 
 function usable(cohort: SigmaCohortView): cohort is SigmaCohortView & { cv: number } {
   return cohort.n >= 2 && cohort.cv != null && Number.isFinite(cohort.cv) && cohort.cv > 0;
@@ -12,7 +13,7 @@ function usable(cohort: SigmaCohortView): cohort is SigmaCohortView & { cv: numb
 
 export function CohortModal({ period, cohorts, onClose, onSubmit }: {
   period: SigmaPeriodView; cohorts: SigmaCohortView[]; onClose: () => void;
-  onSubmit: (choices: Record<number, (SigmaCohortView & { cv: number }) | undefined>, cohortReviewed: boolean) => Promise<{ ok: boolean; error?: { message: string } }>;
+  onSubmit: (choices: CohortChoices, cohortReviewed: boolean) => Promise<{ ok: boolean; error?: { message: string } }>;
 }) {
   const byLevel = useMemo(() => new Map(period.levels.map((level) => [level.level, cohorts.filter((cohort) => cohort.level === level.level)])), [period.levels, cohorts]);
   const [choices, setChoices] = useState<Record<number, string | undefined>>(() => Object.fromEntries(period.levels.map(level => {
@@ -20,7 +21,7 @@ export function CohortModal({ period, cohorts, onClose, onSubmit }: {
     const choice = level.sourceLot ? available?.find(c => c.lot === level.sourceLot) : available?.at(-1);
     return [level.level, choice?.lot];
   })));
-  const selected: Record<number, (SigmaCohortView & { cv: number }) | undefined> = {};
+  const selected: CohortChoices = {};
   const changed: string[] = [], kept: string[] = [];
   for (const { level } of period.levels) {
     const cohort = byLevel.get(level)?.find(c => c.lot === choices[level]);

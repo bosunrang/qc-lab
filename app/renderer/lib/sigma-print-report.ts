@@ -1,7 +1,7 @@
 import { formatMuRatio, formatSigma } from './sigma-scale';
 import type { SigmaLevelResult, SigmaPeriodView } from '../../shared/qc-api';
-import { designBlockedReason, sigmaDesignEligible } from './sigma-workflow';
-import { drawMdcChart, mdcNotes, drawPeriodCharts, levelAt, qcDesign, SIGMA_GRADE_LEGEND, sigmaOf, teaText, zone } from './sigma-summary-export';
+import { designBlockedReason, formatSigmaPeriod as shortPeriod, levelAt, sigmaDesignEligible, sigmaLevels as levelsOf, sigmaOf, teaText } from './sigma-workflow';
+import { drawMdcChart, mdcNotes, drawPeriodCharts, qcDesign, SIGMA_GRADE_LEGEND, zone } from './sigma-summary-export';
 import { DOCUMENT_CSS, documentHeader, escapeHtml, signatureBlock, type PrintIdentity } from './print-document';
 
 interface SigmaReportHeader extends PrintIdentity {
@@ -40,11 +40,6 @@ function conversionMean(level: SigmaLevelResult, unit: string): string {
   const mean = level.teaConversion ? level.teaConversion.targetMean : level.targetMean;
   if (mean == null) return '—';
   return (mean.toLocaleString(VI, { maximumFractionDigits: 6 }) + ' ' + (level.teaConversion?.unit || unit)).trim();
-}
-
-/** "2026-11" → "11/2026" (cột Kỳ của bảng tổng hợp, giống Excel). */
-function shortPeriod(period: string): string {
-  return /^\d{4}-\d{2}$/.test(period) ? `${period.slice(5)}/${period.slice(0, 4)}` : period;
 }
 
 function periodLabel(period: string): string {
@@ -132,10 +127,6 @@ function designCells(level: SigmaLevelResult): [string, string, string] {
 }
 
 const LEVEL_COLUMNS = ['Sigma', 'Xếp loại', 'CV (%)', 'Bias (%)', 'DPMO', 'Yield (%)', 'Thiết kế QC'];
-
-function levelsOf(periods: SigmaPeriodView[]): number[] {
-  return Array.from(new Set(periods.flatMap((period) => period.levels.map((level) => level.level)))).sort((left, right) => left - right);
-}
 
 /** Màu nền/chữ của một bậc, lấy từ `zone()` của bản Excel (ARGB → #RRGGBB). */
 function gradeStyle(sigma: number | null): string {

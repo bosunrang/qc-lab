@@ -1,50 +1,43 @@
-import { formatSigma } from '../lib/sigma-scale';
-// Six Sigma — thiết lập nguồn TEa, trạng thái cấu hình, không gian làm việc
-// theo kỳ (CV/Bias có nguồn gốc theo từng mức QC), modal Bias% có cảnh
-// báo lệch dấu và modal MU ba thành phần. Hộp thoại, khối hiển thị và hàm
-// thuần nằm ở `pages/sigma/`. Bộ chọn luôn lấy toàn bộ danh mục
-// Cấu hình chung — không tạo hay bật/tắt xét nghiệm riêng trong Sigma.
+// Điều phối xét nghiệm, nguồn TEa và các thao tác theo kỳ của Six Sigma.
+// Bảng, hộp thoại, lựa chọn kỳ và hàng đợi lưu nằm trong pages/sigma/.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useCatalog } from '../lib/useCatalog';
 import { useNavigate } from 'react-router-dom';
 import { useManageStore } from '../store/manage-store';
-import { useSigmaStore, type SigmaLevelSaveInput } from '../store/sigma-store';
+import { useSigmaStore, type SigmaSaveInput } from '../store/sigma-store';
 import { useStoreInvalidation } from '../lib/useStoreInvalidation';
 import { useAuthStore } from '../store/auth-store';
 import { canWrite, isAdmin } from '../lib/permissions';
 import { hasUserCapability } from '../../main/domain/capabilities';
-import { CalcIcon, ChevronDownIcon, DownloadIcon, InfoIcon, SpreadsheetIcon } from '../components/BtnIcons';
-import { PrintIcon } from '../components/PrintIcon';
-import { RowActionButton } from '../components/RowActionButton';
+import { ChevronDownIcon, InfoIcon } from '../components/BtnIcons';
 import { PageHeader } from '../components/PageHeader';
 import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
 import { EmptyState } from '../components/EmptyState';
 import { TestPicker } from '../components/TestPicker';
 import { MachineFilter, useMachineFilter } from '../components/MachineFilter';
 import { useTestSelection } from '../lib/useTestSelection';
-import { ResizeHandle, useStoredWidth } from '../components/ResizeHandle';
 import { printHtmlToPdf } from '../lib/export';
 import { sigmaFilenames } from '../lib/report-filenames';
-import { exportSigmaReportXlsx, teaText } from '../lib/sigma-summary-export';
+import { exportSigmaReportXlsx } from '../lib/sigma-summary-export';
 import { buildSigmaComparisonPrintHtml, buildSigmaPeriodPrintHtml } from '../lib/sigma-print-report';
 import { loadPrintIdentity } from '../lib/print-document';
 import { confirmDialog, errorDialog } from '../state/dialog-store';
-import type { SigmaCohortView, SigmaLevelResult, SigmaPeriodView, Test } from '../../shared/qc-api';
+import type { SigmaCohortView, SigmaPeriodView, Test } from '../../shared/qc-api';
 import { resolveSigmaTea, sigmaOperationalTeaSource, sigmaLabLevelTeas, teaCriterionText, type SigmaTeaSource } from '../lib/sigma-tea';
-import { governingSigmaLevel } from '../lib/sigma-workflow';
+import { governingSigmaLevel, sigmaOf, teaText } from '../lib/sigma-workflow';
 import { AddSigmaPeriodModal } from './sigma/AddSigmaPeriodModal';
-import { SigmaPercentInput } from './sigma/SigmaPercentInput';
-import { createSigmaEditQueue, type SigmaEditResult } from './sigma/sigma-edit-queue';
+import { SigmaPeriodTable } from './sigma/SigmaPeriodTable';
+import { createPercentCommit, levelPayload, levelsForCohorts, levelsPayloadFrom } from './sigma/sigma-period-changes';
+import { useSigmaPeriodActions, type PeriodLevel } from './sigma/useSigmaPeriodActions';
+import { SigmaPeriodHeader, useSigmaHistory } from './sigma/SigmaPeriodHeader';
 import { SigmaTeaFields, type TeaConfigPatch } from './sigma/SigmaTeaFields';
 import { BiasModal } from './sigma/BiasModal';
 import { CohortModal } from './sigma/CohortModal';
 import { MuModal } from './sigma/MuModal';
 import { SigmaChartsPanel, SigmaMuPanel, SigmaQcDesignPanel, SigmaStatusPanel } from './sigma/SigmaPanels';
 import { ImprovementCard } from './sigma/ImprovementCard';
-import { TEA_SOURCES, editablePercent, groupedNumber, isKnownTeaSource, missingSigmaInputs, sigmaZone, vnDate, vnPeriod } from './sigma/shared';
-
-const HISTORY_MIN_WIDTH = 180, HISTORY_MAX_WIDTH = 480;
+import { TEA_SOURCES, isKnownTeaSource, vnPeriod } from './sigma/shared';
 
 export function SigmaPage() {
   const { tests: catalogTests, teaRefs, loadTests, instruments } = useManageStore(useShallow((s) => ({
@@ -71,31 +64,17 @@ export function SigmaPage() {
   const { selectedId: testId, select: setTestId } = useTestSelection({ machineId: machineFilter.value, items: tests, idOf: item => item.id });
   const currentTest = useRef(testId);
   currentTest.current = testId;
-  /** Kỳ được chọn điều khiển workspace, thiết kế QC và MU. `null` rơi về kỳ mới
-   * nhất; khi đổi xét nghiệm, danh sách kỳ và lựa chọn đều phải được đặt lại. */
-  const [selectedPeriodId, setSelectedPeriodId] = useState<string | null>(null);
-  const [historyMonthFilter, setHistoryMonthFilter] = useState('');
-  const [historyYearFilter, setHistoryYearFilter] = useState('');
-  const periodWorkspaceRef = useRef<HTMLDivElement>(null);
-  const [historyCollapsed, setHistoryCollapsed] = useState(false);
-  const periodHistoryRef = useRef<HTMLDivElement>(null);
-  const [storedHistoryWidth, setHistoryWidth] = useStoredWidth('qclab.sigmaPeriodHistoryWidth', 208);
-  const historyWidth = Math.max(HISTORY_MIN_WIDTH, Math.min(HISTORY_MAX_WIDTH, storedHistoryWidth ?? 208));
-  // Giới hạn danh sách theo bề ngang khung để chừa chỗ cho bảng số liệu.
-  const historyMaxNow = () => Math.max(HISTORY_MIN_WIDTH, Math.min(HISTORY_MAX_WIDTH,
-    (periodWorkspaceRef.current?.clientWidth ?? 1067) * .45));
-  function resizeHistory(width: number) {
-    setHistoryWidth(Math.round(Math.max(HISTORY_MIN_WIDTH, Math.min(width, historyMaxNow()))));
-  }
-  const [biasModal, setBiasModal] = useState<{ period: SigmaPeriodView; level: SigmaLevelResult } | null>(null);
-  const [muModal, setMuModal] = useState<{ period: SigmaPeriodView; level: SigmaLevelResult } | null>(null);
+  const history = useSigmaHistory(testId, periods);
+  const displayPeriod = history.selected;
+  const { beginEdit, afterEdit, afterAllEdits, afterLevelEdit, isDisplayed } = useSigmaPeriodActions(testId, displayPeriod);
+  const [biasModal, setBiasModal] = useState<PeriodLevel | null>(null);
+  const [muModal, setMuModal] = useState<PeriodLevel | null>(null);
   const [cohortModal, setCohortModal] = useState<{ period: SigmaPeriodView; cohorts: SigmaCohortView[] } | null>(null);
   const [addPeriodOpen, setAddPeriodOpen] = useState(false);
   const [teaSaving, setTeaSaving] = useState(false);
   const [teaReset, setTeaReset] = useState(0);
-  // Đổi xét nghiệm: bỏ lựa chọn kỳ, bộ lọc lịch sử và mọi hộp thoại đang mở.
+  // Không giữ hộp thoại của xét nghiệm trước khi đổi máy hoặc xét nghiệm.
   useEffect(() => {
-    setSelectedPeriodId(null); setHistoryMonthFilter(''); setHistoryYearFilter('');
     setBiasModal(null); setMuModal(null); setCohortModal(null); setAddPeriodOpen(false);
   }, [testId]);
   const navigate = useNavigate();
@@ -175,48 +154,20 @@ export function SigmaPage() {
   // nên phải cùng một định nghĩa "mức đang chạy" với Nhập QC và Westgard.
   const operationalLevels = levels.filter((l) => l.operational !== 0).map((l) => l.level).sort((a, b) => a - b);
   const hasSingleOperationalLevel = operationalLevels.length === 1;
-  const historyYears = Array.from(new Set(periods.map((period) => period.period.slice(0, 4)))).sort((left, right) => right.localeCompare(left));
-  // Giữ lựa chọn hiển thị đúng khi kỳ cuối cùng của năm vừa bị xoá.
-  if (historyYearFilter && !historyYears.includes(historyYearFilter)) historyYears.push(historyYearFilter);
-  const filteredPeriods = periods.filter((period) =>
-    (!historyMonthFilter || period.period.slice(5, 7) === historyMonthFilter)
-    && (!historyYearFilter || period.period.slice(0, 4) === historyYearFilter),
-  );
-  const displayPeriod = filteredPeriods.find((period) => period.id === selectedPeriodId)
-    ?? filteredPeriods[filteredPeriods.length - 1];
-  const hideHistory = historyCollapsed && !!displayPeriod;
-  const displayed = useRef(displayPeriod);
-  const [beginEdit] = useState(createSigmaEditQueue);
-  displayed.current = displayPeriod;
-  const displayPeriodId = displayPeriod?.id;
-  useEffect(() => {
-    if (displayPeriodId && selectedPeriodId !== displayPeriodId) setSelectedPeriodId(displayPeriodId);
-  }, [displayPeriodId, selectedPeriodId]);
-  const hasChartData = periods.some((period) => period.levels.some((level) => Number.isFinite(level.sigma?.sigma)));
+  const hasChartData = periods.some(period => period.levels.some(level => sigmaOf(level) !== null));
   // Thiết kế QC chung phải lấy mức IQC hợp lệ có Sigma thấp nhất: đó là mức
   // chi phối nguy cơ. Không lấy CV nhập tay hay cohort chưa đủ 30 điểm.
   const governingLevel = governingSigmaLevel(displayPeriod, operationalLevels);
 
-  function levelPayload(level: SigmaLevelResult): SigmaLevelSaveInput {
-    return {
-      // `teaSnapshot` chứ KHÔNG phải `tea`: `tea` là giá trị đã giải để hiển
-      // thị, có thể đến từ bậc dự phòng (nguồn khác nguồn chốt của kỳ). Gửi nó
-      // lại là đóng băng một TEa không nguồn gốc vào hồ sơ chỉ vì người dùng
-      // sửa CV. Kỳ chưa có snapshot thì cứ để trống và tiếp tục được giải lại.
-      level: level.level, tea: level.teaSnapshot ?? undefined, targetMean: level.targetMean ?? undefined, cv: level.cv ?? undefined, biasEqa: level.biasEqa ?? undefined,
-      eqaRounds: level.eqaRounds.map(round => ({ ...round })), uCref: level.uCref ?? undefined, uCal: level.uCal ?? undefined,
-      muBiasMode: level.muBiasMode ?? (level.mu?.includeBias === false ? 'exclude' : 'include'), cvSource: level.cvSource, cohortN: level.cohortN ?? undefined,
-      sourceLot: level.sourceLot, sourceStart: level.sourceStart, sourceEnd: level.sourceEnd, cohortStatus: level.cohortStatus,
-    };
-  }
-
-  function levelsPayloadFrom(period: SigmaPeriodView, overrideLevel: number, patch: Partial<SigmaLevelSaveInput>): SigmaLevelSaveInput[] {
-    return period.levels.map((level) => ({ ...levelPayload(level), ...(level.level === overrideLevel ? patch : {}) }));
-  }
-
-  function saveOwnedPeriod(period: SigmaPeriodView, levels: SigmaLevelSaveInput[], sharedEqaRounds?: Array<{ lab: number; target: number; eqaResultId?: string; label?: string }>, eqaWindowMonths?: number) {
+  function saveOwnedPeriod(period: SigmaPeriodView, levels: SigmaSaveInput['levels'],
+    sharedEqaRounds?: SigmaSaveInput['sharedEqaRounds'], eqaWindowMonths?: number) {
     if (stale) return Promise.resolve(staleView);
-    if (period.testId !== currentTest.current || useSigmaStore.getState().loading || useSigmaStore.getState().error) return Promise.resolve({ ok: false as const, error: { code: 'stale-sigma-view', message: 'Xét nghiệm hoặc dữ liệu đang xem đã thay đổi. Vui lòng tải lại kỳ trước khi lưu.' } });
+    const view = useSigmaStore.getState();
+    if (period.testId !== currentTest.current || view.loading || view.error) {
+      return Promise.resolve({ ok: false as const, error: {
+        code: 'stale-sigma-view', message: 'Xét nghiệm hoặc dữ liệu đang xem đã thay đổi. Vui lòng tải lại kỳ trước khi lưu.',
+      } });
+    }
     // Nếu mã nguồn TEa đã lưu không còn hợp lệ, dùng nguồn cấu hình hiện hành
     // để tiếp tục sửa kỳ. Snapshot TEa hợp lệ của kỳ vẫn được giữ nguyên.
     const saved = period.savedTea ?? { tea: period.tea, source: period.teaSource };
@@ -241,7 +192,7 @@ export function SigmaPage() {
     const error = await exportSigmaReportXlsx({ test, instrumentName, periods: [period], mode: 'period' });
     if (error) await errorDialog(error, { title: 'Không xuất được báo cáo kỳ' });
   }
-  async function exportAllPeriods() {
+  async function exportAllPeriods(periods: SigmaPeriodView[]) {
     if (!test) return;
     const error = await exportSigmaReportXlsx({ test, instrumentName, periods, mode: 'comparison' });
     if (error) await errorDialog(error, { title: 'Không xuất được báo cáo các kỳ' });
@@ -265,7 +216,7 @@ export function SigmaPage() {
     }), sigmaFilenames(test.name, [period], 'period', instrumentName).pdf, { pageNumbers: true });
     if (error) await errorDialog(error);
   }
-  async function printAllPeriods() {
+  async function printAllPeriods(periods: SigmaPeriodView[]) {
     if (!test) return;
     const identity = await loadPrintIdentity('sigma');
     const error = await printHtmlToPdf(buildSigmaComparisonPrintHtml({
@@ -279,15 +230,7 @@ export function SigmaPage() {
     if (error) await errorDialog(error);
   }
 
-  async function commitCv(period: SigmaPeriodView, level: number, value: string): Promise<SigmaEditResult> {
-    const previous = period.levels.find(item => item.level === level)!;
-    if (value === editablePercent(previous.cv) || (value !== '' && Number(value) === previous.cv)) return true;
-    if (previous.cvSource === 'iqc-cohort' && !await confirmDialog('Chuyển CV sang nhập tay? Nguồn lô và xác nhận rà soát IQC của mức này sẽ được gỡ.', { title: 'Đổi nguồn CV', confirmLabel: 'Chuyển sang nhập tay' })) return false;
-    const result = await saveOwnedPeriod(period,
-      levelsPayloadFrom(period, level, { cv: value === '' ? undefined : Number(value), cvSource: 'manual', cohortN: undefined, sourceLot: '', sourceStart: '', sourceEnd: '', cohortStatus: '' }));
-    if (!result.ok) { await errorDialog(result.error.message); return result.error.code === 'stale-sigma-period' ? 'conflict' : false; }
-    return result.data;
-  }
+  const commitPercent = createPercentCommit(saveOwnedPeriod, confirmDialog, errorDialog);
 
   /** Kỳ mới chụp cấu hình đang hiệu lực tại thời điểm tạo. Người dùng có thể
    * chọn trực tiếp một kỳ trước đó, thay vì phải thêm kỳ hiện tại rồi đổi tên
@@ -305,15 +248,6 @@ export function SigmaPage() {
     });
   }
 
-  async function commitBias(period: SigmaPeriodView, level: number, value: string): Promise<SigmaEditResult> {
-    const previous = period.levels.find(item => item.level === level)!;
-    if (value === editablePercent(previous.biasEqa) || (value !== '' && Number(value) === previous.biasEqa)) return true;
-    if (previous.eqaRounds.length && !await confirmDialog('Thay các vòng EQA bằng Bias nhập tay? Để giữ chi tiết từng vòng, hãy dùng nút Chi tiết.', { title: 'Đổi nguồn Bias', confirmLabel: 'Chuyển sang nhập tay' })) return false;
-    const result = await saveOwnedPeriod(period,
-      levelsPayloadFrom(period, level, { biasEqa: value === '' ? undefined : Number(value), eqaRounds: [], replaceEqaWithManual: previous.eqaRounds.some(r => r.eqaResultId) }));
-    if (!result.ok) { await errorDialog(result.error.message); return result.error.code === 'stale-sigma-period' ? 'conflict' : false; }
-    return result.data;
-  }
 
   const header = <>
     <PageHeader title="Six Sigma & Sai số" />
@@ -357,12 +291,14 @@ export function SigmaPage() {
     </>;
   }
 
+  const openAddPeriod = writable && operationalLevels.length > 0 ? () => setAddPeriodOpen(true) : undefined;
+
   async function openCohorts(period: SigmaPeriodView) {
     try {
       const cohorts = await loadCohorts(period.testId, period.period, period.levels.map((level) => level.level));
-      if (displayed.current?.id === period.id && displayed.current.revision === period.revision) setCohortModal({ period, cohorts });
+      if (isDisplayed(period)) setCohortModal({ period, cohorts });
     } catch {
-      if (displayed.current?.id === period.id) await errorDialog('Không tải được dữ liệu IQC theo lô. Vui lòng thử lại.');
+      if (isDisplayed(period)) await errorDialog('Không tải được dữ liệu IQC theo lô. Vui lòng thử lại.');
     }
   }
 
@@ -395,118 +331,42 @@ export function SigmaPage() {
       </div>
       {displayPeriod && <ImprovementCard levels={displayPeriod.levels} />}
 
-      {testId && (
-        <div className="panel">
-          <div className="sg-data-head">
-            <h2 className="panel-title">Số liệu theo kỳ</h2>
-            {periods.length > 0 && <div className="sg-data-head-actions">
-              {displayPeriod && <button type="button" className="btn ghost" aria-expanded={!hideHistory}
-                aria-controls="sg-period-history" onClick={() => setHistoryCollapsed(value => !value)}>
-                {hideHistory ? 'Hiện lịch sử kỳ' : 'Ẩn lịch sử kỳ'}
-              </button>}
-              {writable && operationalLevels.length > 0 && <button className="btn teal" onClick={() => setAddPeriodOpen(true)}>+ Thêm kỳ</button>}
-            </div>}
+      <div className="panel">
+        <SigmaPeriodHeader history={history} stale={stale}
+          onAdd={openAddPeriod}
+          onRemove={admin ? () => afterEdit(removePeriodRow) : undefined}
+          onPrint={() => afterEdit(printPeriod)} onExport={() => afterEdit(exportPeriod)}
+          onPrintAll={() => afterAllEdits(printAllPeriods)} onExportAll={() => afterAllEdits(exportAllPeriods)} />
+        {operationalLevels.length === 0 && (
+          <div className="alert warn sg-historical-level-note">
+            Chỉ còn dữ liệu Sigma lịch sử; xét nghiệm hiện không có mức QC đang vận hành. Không thể tạo kỳ mới để tránh sinh mức QC giả.
+            {admin && <button className="btn teal sm" onClick={() => navigate('/manage', { state: { tab: 'targets' } })}>Cấu hình Mean/SD</button>}
           </div>
-          {operationalLevels.length === 0 && (
-            <div className="alert warn sg-historical-level-note">
-              Chỉ còn dữ liệu Sigma lịch sử; xét nghiệm hiện không có mức QC đang vận hành. Không thể tạo kỳ mới để tránh sinh mức QC giả.
-              {admin && <button className="btn teal sm" onClick={() => navigate('/manage', { state: { tab: 'targets' } })}>Cấu hình Mean/SD</button>}
-            </div>
-          )}
-          {periods.length > 0 ? <div ref={periodWorkspaceRef} className="sg-period-workspace"
-            style={{ gridTemplateColumns: hideHistory ? 'minmax(0,1fr)' : `clamp(${HISTORY_MIN_WIDTH}px,${historyWidth}px,45%) var(--space-2) minmax(0,1fr)` }}>
-            <div ref={periodHistoryRef} id="sg-period-history" hidden={hideHistory} className="sg-period-history" role="navigation" aria-label="Lịch sử kỳ Sigma">
-              <div className="sg-period-history-filter">
-                <select value={historyMonthFilter} onChange={(event) => setHistoryMonthFilter(event.target.value)} aria-label="Lọc lịch sử theo kỳ" title="Lọc theo kỳ">
-                  <option value="">Tất cả</option>
-                  {Array.from({ length: 12 }, (_, index) => index + 1).map((value) => <option key={value} value={String(value).padStart(2, '0')}>{String(value).padStart(2, '0')}</option>)}
-                </select>
-                <select value={historyYearFilter} onChange={(event) => setHistoryYearFilter(event.target.value)} aria-label="Lọc lịch sử theo năm" title="Lọc theo năm">
-                  <option value="">Tất cả năm</option>
-                  {historyYears.map((year) => <option key={year} value={year}>{year}</option>)}
-                </select>
-              </div>
-              <div className="sg-period-history-list">
-                {/* Lịch sử hiện kỳ mới nhất trước; giữ thứ tự gốc cho biểu đồ và kỳ mặc định. */}
-                {[...filteredPeriods].reverse().map((p) => {
-                  const complete = p.levels.length > 0 && p.levels.every((lv) => lv.sigma != null);
-                  return <button type="button" key={p.id} className={`sg-period-history-item${p.id === displayPeriod.id ? ' is-selected' : ''}`}
-                    aria-pressed={p.id === displayPeriod.id} onClick={() => setSelectedPeriodId(p.id)}>
-                    <b>Kỳ {vnPeriod(p.period)}</b>
-                    <span>{p.levels.some(lv => lv.cvIssue) ? 'Cần rà soát CV' : complete ? p.levels.map((lv) => `M${lv.level} σ ${formatSigma(lv.sigma?.sigma)}`).join(' · ') : 'Chưa đủ dữ liệu Sigma'}</span>
-                  </button>;
-                })}
-              </div>
-            </div>
-            {!hideHistory && <ResizeHandle targetRef={periodHistoryRef} label="Độ rộng danh sách kỳ Sigma"
-              value={historyWidth} min={HISTORY_MIN_WIDTH} max={HISTORY_MAX_WIDTH} maxNow={historyMaxNow} onResize={resizeHistory} />}
-            {displayPeriod ? <section className="sg-period-workbench" key={displayPeriod.id} aria-label={`Chi tiết kỳ ${vnPeriod(displayPeriod.period)}`}>
-              <div className="sg-level-matrix-wrap">
-                <div className="sg-level-matrix" role="table" aria-label={`Dữ liệu Sigma kỳ ${vnPeriod(displayPeriod.period)}`}>
-                  <div className="sg-level-matrix-head" role="row"><span role="columnheader">Mức QC</span><span role="columnheader">CV IQC</span><span role="columnheader">Bias EQA/EQC</span><span role="columnheader">Sigma</span></div>
-                  {displayPeriod.levels.map((lv) => {
-                    const zone = sigmaZone(lv.sigma?.sigma);
-                    const cvSource = lv.cvSource === 'iqc-cohort' ? `Lô ${lv.sourceLot || '—'} · n=${lv.cohortN ?? 0}` : 'Nhập tay';
-                    const biasSource = lv.eqaRounds.length ? `${lv.eqaRounds.length} ${lv.eqaRounds.some((r) => r.eqaResultId) ? 'mẫu ngoại kiểm' : 'vòng EQA'} · TB có dấu` : 'Nhập tay';
-                    const conversion = lv.teaConversion;
-                    const mean = conversion ? conversion.targetMean : lv.targetMean;
-                    const meanText = mean != null ? `${groupedNumber(mean, 0, 6)} ${conversion?.unit || test?.unit || ''}`.trim() : 'Chưa lưu Mean';
-                    return <div className="sg-level-row" role="row" key={lv.level}>
-                      <div className="sg-level-identity" role="cell">
-                        <b>Mức {lv.level}</b>
-                        <span>{conversion ? 'TEa% quy đổi' : 'TEa%'}: {lv.tea != null ? `${lv.tea.toFixed(2)}%` : 'Chưa có'}</span>
-                        {(conversion || displayPeriod.teaSource === 'clia') && <span>{conversion ? 'Mean quy đổi' : 'Mean mục tiêu'}: {meanText}</span>}
-                      </div>
-                      <div className="sg-level-cell" role="cell">
-                        <div className="sg-level-input-row"><SigmaPercentInput key={`cv-${displayPeriod.id}-${lv.level}`} kind="cv" period={displayPeriod} level={lv.level} value={lv.cv} disabled={!writable || lv.targetMean === 0} beginEdit={beginEdit} onCommit={commitCv} />{writable && <button className="btn ghost" title={`Chọn CV IQC theo lô cho Kỳ ${vnPeriod(displayPeriod.period)}`} onClick={() => openCohorts(displayPeriod)}><DownloadIcon />Nạp lô</button>}</div>
-                        <span className="sg-level-source" title={lv.cvSource === 'iqc-cohort' ? `CV lấy từ lô ${lv.sourceLot}, ${lv.cohortN ?? 0} điểm (${vnDate(lv.sourceStart)}–${vnDate(lv.sourceEnd)})` : undefined}>{cvSource}</span>
-                        {lv.eqaSourceIssue && <span className="sg-level-source" role="alert">{lv.eqaSourceIssue} Đang hiển thị Bias đã lưu.</span>}
-                        {lv.cvSource === 'iqc-cohort' && <span className="sg-level-source">{lv.cohortStale ? 'Dữ liệu nền đã đổi — cần nạp lại' : lv.cohortReviewed ? `Đã rà soát: ${lv.cohortReviewBy}` : 'Chưa xác nhận rà soát IQC'}</span>}
-                      </div>
-                      <div className="sg-level-cell" role="cell">
-                        <div className="sg-level-input-row"><SigmaPercentInput key={`bias-${displayPeriod.id}-${lv.level}`} kind="bias" period={displayPeriod} level={lv.level} value={lv.biasEqa} disabled={!writable} beginEdit={beginEdit} onCommit={commitBias} />{writable && <button className="btn ghost" title={`Nhập hoặc rà soát các vòng EQA/EQC cho mức ${lv.level}`} onClick={() => setBiasModal({ period: displayPeriod, level: lv })}><CalcIcon />Chi tiết</button>}</div>
-                        <span className="sg-level-source">{biasSource}</span>
-                      </div>
-                      <div className="sg-level-cell sg-level-sigma" role="cell">
-                        <b style={{ color: zone.c }}>{formatSigma(lv.sigma?.sigma)}</b>
-                        <span style={{ color: zone.c }}>{lv.sigma ? zone.label : lv.cvIssue ?? `Thiếu ${missingSigmaInputs(lv).join(', ')}`}</span>
-                      </div>
-                    </div>;
-                  })}
-                </div>
-              </div>
-              <div className="sg-period-workbench-foot">
-                <button className="btn teal" title={`Tạo bản in PDF riêng kỳ ${vnPeriod(displayPeriod.period)}`} disabled={stale} onClick={() => printPeriod(displayPeriod)}><PrintIcon />PDF kỳ này</button>
-                <button className="btn ghost" title={`Xuất Excel riêng kỳ ${vnPeriod(displayPeriod.period)}`} disabled={stale} onClick={() => exportPeriod(displayPeriod)}><SpreadsheetIcon />Excel kỳ này</button>
-                {admin && <RowActionButton kind="delete" label={`Xoá kỳ ${vnPeriod(displayPeriod.period)}`} onClick={() => removePeriodRow(displayPeriod)} />}
-              </div>
-            </section> : <EmptyState size="compact" title="Không có kỳ phù hợp"
-              action={<button className="btn ghost sm" onClick={() => { setHistoryMonthFilter(''); setHistoryYearFilter(''); }}>Xoá bộ lọc</button>}>
-              Chọn tháng hoặc năm khác để xem số liệu.
-            </EmptyState>}
-          </div> : <EmptyState
-            title={operationalLevels.length > 0 ? 'Chưa có kỳ đánh giá' : 'Chưa có mức QC đang vận hành'}
-            action={writable && operationalLevels.length > 0 && <button className="btn teal" onClick={() => setAddPeriodOpen(true)}>+ Thêm kỳ</button>}
-          >{operationalLevels.length === 0
-            ? 'Cần cấu hình ít nhất một mức QC đang vận hành trước khi thêm kỳ đánh giá.'
-            : writable
+        )}
+        {displayPeriod ? <SigmaPeriodTable periods={history.visible} selected={displayPeriod} writable={writable} unit={test.unit}
+          beginEdit={beginEdit} onCommit={commitPercent}
+          onSelect={id => void afterEdit(() => history.select(id))}
+          onCohorts={() => void afterEdit(openCohorts)}
+          onBias={number => void afterLevelEdit(number, setBiasModal)} />
+          : periods.length > 0 ? <EmptyState size="compact" title="Không có kỳ phù hợp"
+            action={<button className="btn ghost sm" onClick={history.clear}>Xoá bộ lọc</button>}>
+            Chọn tháng hoặc năm khác để xem số liệu.
+          </EmptyState> : <EmptyState
+            title="Chưa có kỳ đánh giá"
+            action={openAddPeriod && <button className="btn teal" onClick={openAddPeriod}>+ Thêm kỳ</button>}>
+            {writable
               ? 'Thêm kỳ đánh giá để ghi nhận CV IQC, Bias EQA/EQC và theo dõi Sigma.'
               : 'Liên hệ người có quyền ghi để thêm kỳ đánh giá.'}
           </EmptyState>}
-          {periods.length > 0 && (
-            <div className="sg-data-foot">
-              <button className="btn teal" title="Tạo bản in PDF tổng hợp để so sánh Sigma giữa các kỳ" disabled={stale} onClick={printAllPeriods}><PrintIcon />PDF tổng hợp các kỳ</button>
-              <button className="btn ghost" title="Xuất báo cáo Excel tổng hợp để so sánh Sigma giữa các kỳ" disabled={stale} onClick={exportAllPeriods}><SpreadsheetIcon />Excel tổng hợp các kỳ</button>
-            </div>
-          )}
-        </div>
-      )}
+      </div>
 
-      {testId && displayPeriod && <SigmaQcDesignPanel period={displayPeriod} governingLevel={governingLevel} hasSingleOperationalLevel={hasSingleOperationalLevel} />}
+      {displayPeriod && <>
+        <SigmaQcDesignPanel period={displayPeriod} governingLevel={governingLevel} hasSingleOperationalLevel={hasSingleOperationalLevel} />
+        <SigmaMuPanel period={displayPeriod} unit={test.unit} writable={writable}
+          onEdit={level => void afterLevelEdit(level.level, setMuModal)} />
+      </>}
 
-      {testId && displayPeriod && <SigmaMuPanel period={displayPeriod} unit={test?.unit || ''} writable={writable} onEdit={(level) => setMuModal({ period: displayPeriod, level })} />}
-
-      {testId && periods.length > 0 && <SigmaChartsPanel periods={periods} hasChartData={hasChartData} />}
+      {history.hasPeriods && <SigmaChartsPanel periods={periods} hasChartData={hasChartData} />}
 
       {biasModal && (
         <BiasModal
@@ -535,9 +395,7 @@ export function SigmaPage() {
           onSubmit={async (period) => {
             const result = await addPeriod(period);
             if (result.ok && currentTest.current === testId) {
-              setSelectedPeriodId(result.data.id);
-              if (historyMonthFilter && historyMonthFilter !== period.slice(5, 7)) setHistoryMonthFilter('');
-              if (historyYearFilter && historyYearFilter !== period.slice(0, 4)) setHistoryYearFilter('');
+              history.selectAdded(result.data);
               setAddPeriodOpen(false);
             }
             return result;
@@ -559,12 +417,7 @@ export function SigmaPage() {
       )}
       {cohortModal && (
         <CohortModal period={cohortModal.period} cohorts={cohortModal.cohorts} onClose={() => setCohortModal(null)} onSubmit={async (choices, cohortReviewed) => {
-          const levels = levelsPayloadFrom(cohortModal.period, -1, {}).map((level) => {
-            const cohort = choices[level.level];
-            return cohort
-              ? { ...level, refreshCohort: true, cohortReviewed, cohortFingerprint: cohort.fingerprint, targetMean: cohort.targetMean ?? undefined, cv: cohort.cv, cvSource: 'iqc-cohort' as const, cohortN: cohort.n, sourceLot: cohort.lot, sourceStart: cohort.start, sourceEnd: cohort.end, cohortStatus: cohort.status }
-              : level;
-          });
+          const levels = levelsForCohorts(cohortModal.period, choices, cohortReviewed);
           const result = await saveOwnedPeriod(cohortModal.period, levels);
           if (result.ok) setCohortModal(null);
           return result;

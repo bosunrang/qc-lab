@@ -3,7 +3,6 @@
 // Đổi luật chỉ áp cho lần chạy nhập SAU thời điểm đổi: lần chạy đã có — kể cả
 // của hôm nay — và điểm nhập lùi ngày giữ cấu hình đang hiệu lực lúc đó.
 import assert from 'node:assert/strict';
-import { resetRules, saveRules, setRule } from './helpers/global-rules.mjs';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
@@ -84,8 +83,8 @@ test('W02: thêm M3 giữ nguyên 2-2s, hàng chờ NCE và số mức của l�
   assert.equal(testRuleActionOf(db, assay.id)('2-2s'), 'inactive');
   const next = add(today, 'R1', 105);
   add(today, 'R1', 105, 2);
-  assert.deepEqual(flagOf(next).rules, ['1-2s'], 'chưa nhập M3 vẫn dùng bộ luật ba mức cho lần chạy mới');
-  assert.equal(unrecordedRejectedRuns(db).size, 1);
+  assert.deepEqual(flagOf(next).rules, ['1-2s', '2of3-2s'], 'chưa nhập M3 vẫn dùng bộ luật ba mức cho lần chạy mới');
+  assert.equal(unrecordedRejectedRuns(db).size, 2);
 });
 
 test('W02: ba kết quả M1 đã đạt không bị áp hồi tố 3-1s khi thêm M3', (t) => {
@@ -121,11 +120,11 @@ test('W03: gắn bằng chứng 2-2s theo phiên bản của điểm kích hoạ
 });
 
 test('W03: bật lại 2-2s giữa chuỗi dài chỉ dùng đúng cửa sổ mới nhất làm bằng chứng', (t) => {
-  const { westgard, add, flagOf } = fixture(t);
-  must(setRule(westgard, '2-2s', false, admin), 'tắt 2-2s');
+  const { westgard, assay, add, flagOf } = fixture(t);
+  must(westgard.saveRuleAction(assay.id, '2-2s', 'inactive', admin), 'tắt 2-2s');
   const first = add(lastWeek, 'R1', 105);
   const prior = add(yesterday, 'R1', 105);
-  must(setRule(westgard, '2-2s', true, admin), 'bật lại 2-2s');
+  must(westgard.saveRuleAction(assay.id, '2-2s', '', admin), 'bật lại 2-2s');
   const trigger = add(today, 'R1', 105);
   assert.deepEqual(flagOf(first).supportRules, []);
   assert.deepEqual(flagOf(prior).supportRules, ['2-2s']);
@@ -136,7 +135,7 @@ test('W03: bật lại 2-2s giữa chuỗi dài chỉ dùng đúng cửa sổ m�
 test('W03: nhập muộn bằng chứng thuộc phiên bản đã tắt 2-2s vẫn theo luật của lần kích hoạt', (t) => {
   const { westgard, entry, assay, add, flagOf } = fixture(t);
   const trigger = add(today, 'R1', 105);
-  must(setRule(westgard, '2-2s', false, admin), 'tắt 2-2s');
+  must(westgard.saveRuleAction(assay.id, '2-2s', 'inactive', admin), 'tắt 2-2s');
   const data = { testId: assay.id, level: 1, date: yesterday, runId: 'R1', val: 105 };
   const rejected = entry.addPoint({ data }, admin);
   assert.equal(rejected.error?.code, 'retro-reason-required', 'bắt buộc giải trình khi đổi kết luận hồi tố');
@@ -180,10 +179,10 @@ test('mốc theo thứ tự nhập: lần chạy đã có của hôm nay giữ c
   assert.equal(verdictOf(backdated), 'warn', 'kết luận của điểm nhập lùi ngày được đưa ra sau khi đổi');
 });
 
-test('cấu hình chung: tắt 1-3s chỉ áp cho lần chạy sau; bật lại cũng vậy', (t) => {
+test('cấu hình xét nghiệm: tắt 1-3s chỉ áp cho lần chạy sau; bật lại cũng vậy', (t) => {
   const { db, westgard, assay, add, flagOf, verdictOf } = fixture(t);
   const before = add(lastWeek, 'R1', HIGH);
-  assert.equal(setRule(westgard, '1-3s', false, admin).ok, true);
+  assert.equal(westgard.saveRuleAction(assay.id, '1-3s', 'inactive', admin).ok, true);
   add(yesterday, 'R1', QUIET); add(yesterday, 'R2', QUIET);
   // Điểm của hôm qua nhưng nhập SAU khi tắt → cấu hình mới.
   const during = add(yesterday, 'R3', LOW);
@@ -192,7 +191,7 @@ test('cấu hình chung: tắt 1-3s chỉ áp cho lần chạy sau; bật lại 
   const off = add(today, 'R3', LOW);
   assert.ok(!flagOf(off).rules.includes('1-3s'), '1-3s đã tắt cho lần chạy sau thời điểm đổi');
   assert.equal(verdictOf(off), 'warn', 'chỉ còn 1-2s');
-  assert.equal(setRule(westgard, '1-3s', true, admin).ok, true);
+  assert.equal(westgard.saveRuleAction(assay.id, '1-3s', '', admin).ok, true);
   add(today, 'R4', QUIET); add(today, 'R5', QUIET);
   const on = add(today, 'R6', HIGH);
   assert.equal(verdictOf(before), 'rej');
@@ -206,8 +205,7 @@ test('lưu lại đúng cấu hình đang dùng không ghi phiên bản hay nh�
   const rows = () => db.prepare('SELECT COUNT(*) AS n FROM rule_config_history').get().n;
   const audits = () => listActivity(db).length;
   const start = audits();
-  assert.equal(setRule(westgard, '1-3s', true, admin).ok, true);
-  assert.equal(resetRules(westgard, admin).ok, true);
+  must(westgard.saveTestRuleActions({ testId: assay.id, expectedVersion: westgard.listRuleSettings(1, assay.id).assay.version, data: { changes: { '1-3s': '' } } }, admin));
   assert.equal(westgard.saveRuleAction(assay.id, '1-3s', '', admin).ok, true);
   assert.equal(config.saveRuleScope(assay.id, '2-2s', '', admin).ok, true);
   assert.equal(rows(), 0);
@@ -243,61 +241,132 @@ test('N4.6: đổi nhiều luật chỉ ghi một phiên bản và một dòng n
   const { db, westgard, assay, add, verdictOf, flagOf } = fixture(t);
   const old = add(lastWeek, 'R1', HIGH);
   const start = listActivity(db).length;
-  must(saveRules(westgard, { changes: { '1-3s': false, '10x': true, '1-2s': false } }, admin), 'lưu ba luật');
+  must(westgard.saveTestRuleActions({ testId: assay.id, expectedVersion: westgard.listRuleSettings(1, assay.id).assay.version,
+    data: { changes: { '1-3s': 'inactive', '10x': 'reject', '1-2s': 'inactive' } } }, admin), 'lưu ba luật');
   assert.equal(ruleConfigVersions(db, assay.id).length, 2);
   assert.equal(listActivity(db).length, start + 1);
   const [entry] = listActivity(db, 1);
-  assert.equal(entry.target, 'Westgard');
-  assert.match(entry.detail, /^Luật 1-3s chuyển thành tắt, 10x chuyển thành bật, 1-2s chuyển thành tắt \(cấu hình chung\)\./);
+  assert.equal(entry.target, 'Glucose · Máy');
+  assert.match(entry.detail, /Luật 1-3s: .*không dùng.*Luật 10x: .*loại bỏ.*Luật 1-2s: .*không dùng/);
   assert.equal(verdictOf(old), 'rej');
   add(today, 'R1', QUIET); add(today, 'R2', QUIET);
   assert.deepEqual(flagOf(add(today, 'R3', LOW)).rules, []);
 });
 
-test('N4.6: một luật sai hoặc lỗi giữa lần ghi thì không luật nào bị đổi', (t) => {
-  const { db, westgard } = fixture(t);
-  const before = westgard.listRuleSettings();
-  for (const changes of [{ '1-3s': false, 'khong-co': true, '10x': true }, { '1-3s': false, '1-2s': 'false', '10x': true }, { toString: false }]) {
-    assert.equal(saveRules(westgard, { changes }, admin).ok, false);
-  }
-  assert.equal(saveRules(westgard, { reset: 'true' }, admin).ok, false);
-  db.exec("CREATE TRIGGER fail_history BEFORE INSERT ON rule_config_history WHEN NEW.boundary_entry_seq IS NOT NULL BEGIN SELECT RAISE(ABORT,'injected'); END");
-  assert.throws(() => saveRules(westgard, { changes: { '1-3s': false, '10x': true } }, admin), /injected/);
-  assert.deepEqual(westgard.listRuleSettings(), before);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM rule_config_history').get().n, 0);
-});
-
-test('N4.6: hai cửa sổ cùng sửa thì bản lưu sau bị báo xung đột, kể cả khi khôi phục', (t) => {
-  const { westgard } = fixture(t);
-  const { version } = westgard.listRuleSettings();
-  const saved = must(saveRules(westgard, { changes: { '10x': true } }, admin, version), 'cửa sổ thứ nhất');
-  const current = westgard.listRuleSettings();
+test('N4.6: hai cửa sổ cùng sửa thì bản lưu sau bị báo xung đột, kể cả khi khôi phục', t => {
+  const { westgard, assay } = fixture(t);
+  const read = () => westgard.listRuleSettings(1, assay.id).assay;
+  const save = (changes, expectedVersion) => westgard.saveTestRuleActions({ testId: assay.id, expectedVersion, data: { changes } }, admin);
+  const { version } = read();
+  const saved = must(save({ '10x': 'inactive' }, version));
+  const current = read();
   assert.equal(saved.version, current.version);
-  for (const data of [{ changes: { '1-3s': false } }, { reset: true }, { changes: { '10x': true } }]) {
-    assert.equal(saveRules(westgard, data, admin, version).error?.code, 'stale');
+  for (const changes of [{ '1-3s': 'alert' }, { '10x': '' }, { '10x': 'inactive' }]) {
+    assert.equal(save(changes, version).error?.code, 'stale');
   }
-  assert.equal(westgard.saveRuleSettings({ data: { changes: { '1-3s': false } } }, admin).error?.code, 'stale', 'thiếu phiên bản');
-  assert.deepEqual(westgard.listRuleSettings(), current);
-  assert.equal(saveRules(westgard, { changes: { '1-3s': false } }, admin, current.version).ok, true);
+  assert.equal(save({ '1-3s': 'inactive' }).error?.code, 'stale', 'thiếu phiên bản');
+  assert.deepEqual(read(), current);
+  must(save({ '1-3s': 'inactive' }, current.version));
 });
 
-test('N4.6: khôi phục về mặc định của từng nhóm số mức, giữ luật riêng của xét nghiệm và kết luận cũ', (t) => {
-  const { db, westgard, assay, add, verdictOf } = fixture(t);
-  const defaults = [2, 3].map(levels => westgard.listRuleSettings(levels));
-  must(westgard.saveRuleAction(assay.id, '1-2s', 'reject', admin), 'luật riêng');
-  must(saveRules(westgard, { changes: { '1-3s': false, '10x': true, '12x': true } }, admin), 'đổi luật chung');
-  const during = add(today, 'R1', HIGH);
-  const verdict = verdictOf(during);
-  for (const [i, levels] of [2, 3].entries()) {
-    for (const rule of westgard.listRuleSettings(levels).rules) assert.equal(rule.defaultOn, defaults[i].rules.find(r => r.id === rule.id).on);
-  }
-  must(resetRules(westgard, admin), 'khôi phục');
-  assert.deepEqual([2, 3].map(levels => westgard.listRuleSettings(levels)), defaults);
-  assert.match(listActivity(db, 1)[0].detail, /về mặc định\. Trước đó đặt riêng: 1-3s tắt, 10x bật, 12x bật\./);
-  assert.equal(JSON.parse(db.prepare('SELECT rule_actions_json FROM tests WHERE id=?').get(assay.id).rule_actions_json)['1-2s'], 'reject');
-  assert.equal(verdictOf(during), verdict);
-  // Khôi phục kèm thay đổi mới vẫn là một lần ghi, chỉ giữ luật khác mặc định.
-  must(saveRules(westgard, { changes: { '1-3s': false } }, admin), 'đổi lại');
-  must(saveRules(westgard, { reset: true, changes: { '1-3s': true, '10x': true } }, admin), 'khôi phục kèm đổi');
-  assert.deepEqual(westgard.listRuleSettings().rules.filter(r => r.custom).map(r => r.id), ['10x']);
+test('Westgard: một lần lưu chỉ đổi hành động của đúng xét nghiệm trên đúng máy', t => {
+  const { db, config, assay, westgard, add, verdictOf, addThirdLevel } = fixture(t, 2);
+  const secondMachine = must(config.saveInstrument({ data: { name: 'Máy khác' } }, admin));
+  const other = must(config.saveTest({ data: { name: 'Glucose', instrumentId: secondMachine.id, unit: 'mmol/L' } }, admin));
+  const read = (id = assay.id) => westgard.listRuleSettings(3, id).assay;
+  const rule = id => read().rules.find(r => r.id === id);
+  const save = (changes, expectedVersion = read().version, testId = assay.id, actor = admin) =>
+    westgard.saveTestRuleActions({ testId, expectedVersion, data: { changes } }, actor);
+  must(config.saveRuleScope(assay.id, '2-2s', 'within', admin));
+  const before = read(), unchanged = read(other.id), shared = westgard.listRuleSettings(2);
+  assert.equal(before.levelCount, 2);
+  assert.equal(rule('2-2s').defaultAction, 'reject');
+  const old = add(yesterday, 'a', 107);
+  const versions = () => ruleConfigVersions(db, assay.id).length;
+  const n = versions();
+  const changes = { '1-3s': 'alert', '6x': 'reject', '2-2s': 'inactive' };
+  assert.equal(save(changes, before.version, other.id).error.code, 'stale');
+  assert.equal(save(changes, before.version, assay.id, { ...admin, role: 'tech' }).ok, false);
+  assert.equal(save({ ...changes, '9x': 'bad' }).error.code, 'invalid-action');
+  assert.equal(save({ ...changes, fake: '' }).error.code, 'invalid-rule');
+  assert.deepEqual(read(), before);
+  const result = must(save(changes));
+  assert.equal(result.version, read().version);
+  assert.equal(versions(), n + 1);
+  assert.equal(rule('1-3s').action, 'alert');
+  assert.equal(rule('6x').custom, true);
+  assert.equal(rule('2-2s').action, 'inactive');
+  assert.equal(config.listRuleScopes(assay.id).find(r => r.id === '2-2s').scope, 'within');
+  assert.equal(config.listRuleScopes(assay.id).find(r => r.id === '6x').action, 'reject');
+  assert.deepEqual(westgard.listRuleSettings(2), shared);
+  assert.deepEqual(read(other.id), unchanged);
+  assert.equal(verdictOf(old), 'rej');
+  assert.equal(verdictOf(add(today, 'b', 107)), 'warn');
+  assert.equal(save(changes, before.version).error.code, 'stale');
+  must(save(changes));
+  assert.equal(versions(), n + 1);
+  must(westgard.saveRuleAction(assay.id, '7T', 'alert', admin));
+  assert.equal(save({ '7T': '' }, result.version).error.code, 'stale');
+  const prior = read().version;
+  addThirdLevel();
+  assert.equal(rule('2-2s').defaultAction, 'inactive');
+  assert.equal(save({ '6x': '' }, prior).error.code, 'stale');
+  must(save({ '6x': '' }));
+  assert.equal(rule('6x').custom, false);
+  assert.equal(rule('6x').action, 'inactive');
+  assert.equal(rule('7T').custom, true);
+});
+
+test('Westgard: lỗi ghi lịch sử luật riêng phải hoàn tác toàn bộ thay đổi', t => {
+  const { db, assay, westgard } = fixture(t);
+  const current = () => westgard.listRuleSettings(1, assay.id).assay;
+  const before = current();
+  db.exec("CREATE TRIGGER fail_test_history BEFORE INSERT ON rule_config_history BEGIN SELECT RAISE(ABORT,'injected'); END");
+  assert.throws(() => westgard.saveTestRuleActions({
+    testId: assay.id, expectedVersion: before.version, data: { changes: { '6x': 'alert', '1-3s': 'inactive' } },
+  }, admin), /injected/);
+  assert.deepEqual(current(), before);
+});
+
+test('Form xét nghiệm: luật sai hoặc đã bị người khác đổi thì cả lần lưu không được ghi', t => {
+  const { db, config, westgard, assay } = fixture(t, 2);
+  const row = () => db.prepare('SELECT * FROM tests WHERE id=?').get(assay.id);
+  const expected = () => ({ actions: row().rule_actions_json, scopes: row().rule_scopes_json });
+  const save = (name, rules) => config.saveTest({ id: assay.id, data: { name, instrumentId: assay.instrument_id, unit: 'mmol/L', rules } }, admin);
+  const before = row(), logs = () => db.prepare('SELECT COUNT(*) AS n FROM activity').get().n, n = logs();
+
+  const wrongScope = save('Tên mới', { actions: { '1-3s': 'inactive' }, scopes: { '3-1s': 'across' }, expected: expected() });
+  assert.equal(wrongScope.error.code, 'scope-needs-levels');
+  assert.deepEqual(row(), before);
+  assert.equal(logs(), n);
+
+  const opened = expected();
+  must(westgard.saveRuleAction(assay.id, '10x', 'inactive', admin));
+  assert.equal(save('Tên mới', { actions: { '10x': 'alert' }, expected: opened }).error.code, 'stale');
+  assert.equal(save('Tên mới', { actions: { '10x': 'alert' } }).error.code, 'stale', 'thiếu cấu hình lúc mở form');
+  assert.equal(row().name, 'Glucose');
+  assert.equal(save('Tên mới').ok, true, 'không đổi luật thì vẫn lưu được thông tin khác');
+
+  const versions = ruleConfigVersions(db, assay.id).length;
+  must(save('Tên mới', { actions: { '1-3s': 'alert', '10x': '' }, scopes: { '2-2s': 'within' }, expected: expected() }));
+  assert.deepEqual([JSON.parse(row().rule_actions_json), JSON.parse(row().rule_scopes_json)], [{ '1-3s': 'alert' }, { '2-2s': 'within' }]);
+  assert.equal(ruleConfigVersions(db, assay.id).length, versions + 1, 'một lần lưu, một phiên bản');
+});
+
+test('Form xét nghiệm nhiều máy: luật sai thì không tạo xét nghiệm nào; gán thêm máy giữ luật máy cũ', t => {
+  const { db, config, assay } = fixture(t);
+  const second = must(config.saveInstrument({ data: { name: 'Máy 2' } }, admin));
+  const count = () => db.prepare('SELECT COUNT(*) AS n FROM tests').get().n;
+  const data = { name: 'Ure', unit: 'mmol/L', instrumentIds: [assay.instrument_id, second.id] };
+  assert.equal(config.saveTest({ data: { ...data, rules: { scopes: { 'R4s': 'across' } } } }, admin).error.code, 'scope-needs-levels');
+  assert.equal(count(), 1);
+  const made = must(config.saveTest({ data: { ...data, rules: { actions: { '6x': 'alert' } } } }, admin));
+  const actionsOf = id => JSON.parse(db.prepare('SELECT rule_actions_json FROM tests WHERE id=?').get(id).rule_actions_json);
+  assert.deepEqual(made.assignment_ids.map(actionsOf), [{ '6x': 'alert' }, { '6x': 'alert' }]);
+
+  const row = db.prepare('SELECT * FROM tests WHERE id=?').get(assay.id);
+  const added = must(config.saveTest({ id: assay.id, data: { name: 'Glucose', unit: 'mmol/L', instrumentIds: [assay.instrument_id, second.id],
+    assignmentIds: [assay.id], preserveExistingAssignments: true,
+    rules: { actions: { '7T': 'alert' }, expected: { actions: row.rule_actions_json, scopes: row.rule_scopes_json } } } }, admin));
+  assert.deepEqual(added.assignment_ids.map(id => [id === assay.id, actionsOf(id)]), [[true, {}], [false, { '7T': 'alert' }]]);
 });

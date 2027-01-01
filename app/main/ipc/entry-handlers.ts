@@ -240,9 +240,8 @@ export function createEntryHandlers(db: Db, options: {
       voidedPoints: listVoidedPoints(testId, chartFrom, chartTo) };
   }
 
-  /** Tôn trọng cả hai tầng cấu hình bật/tắt luật: chung toàn phòng xét nghiệm và
-   * ghi đè riêng xét nghiệm, xem `makeIsOnLayered()`) — CÙNG một hàm isOn mà
-   * trang Westgard dùng, để verdict không lệch nhau giữa hai trang. */
+  /** Dùng chung cách đánh giá với trang Westgard, kể cả phiên bản luật
+   * có hiệu lực lúc nhập từng lần chạy. */
   function queryPoints(testId: string, level: number): QcPointView[] {
     return pointViewsOf(activeEvaluation(testId), level);
   }

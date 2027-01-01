@@ -2,13 +2,14 @@
    app/renderer/styles/pages/*.css; token và component nền nằm ở tokens.css
    + app.css theo hệ Clinical Precision. */
 
-/* Hướng dẫn mở tại chỗ trong Sigma và hồ sơ khắc phục sự cố. */
-:is(.sg-tea-guide,.nce-technical-prefill)>summary,.sg-mu-help-toggle{
+/* Hướng dẫn trong Sigma, Westgard và hồ sơ khắc phục sự cố. */
+.sg-mu-help-toggle,.wg-guide-trigger{padding:0;border:0;background:transparent;}
+:is(.sg-tea-guide,.nce-technical-prefill)>summary,.sg-mu-help-toggle,.wg-guide-trigger{
   display:flex;align-items:center;gap:var(--space-1-5);width:fit-content;min-height:var(--control-h-sm);
   list-style:none;cursor:pointer;color:var(--text-accent);font-size:var(--text-sm);font-weight:var(--weight-semibold);
 }
 :is(.sg-tea-guide,.nce-technical-prefill)>summary::-webkit-details-marker{display:none;}
-:is(.sg-tea-guide,.nce-technical-prefill)>summary:hover,.sg-mu-help-toggle:hover{color:var(--accent-hover);text-decoration:underline;}
+:is(.sg-tea-guide,.nce-technical-prefill)>summary:hover,.sg-mu-help-toggle:hover,.wg-guide-trigger:hover{color:var(--accent-hover);text-decoration:underline;}
 :is(.sg-tea-guide,.nce-technical-prefill)[open]>summary [data-icon="chevron-down"],.sg-mu-help-toggle[aria-expanded=true] [data-icon="chevron-down"]{transform:rotate(180deg);}
 :is(.sg-sigma-note-list,.nce-prefill-body){
   display:grid;gap:var(--space-1);margin-top:var(--space-1);padding-left:calc(var(--icon) + var(--space-1-5));

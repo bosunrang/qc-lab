@@ -1,5 +1,4 @@
 import { teaVersion } from './helpers/tea-config.mjs';
-import { setRule } from './helpers/global-rules.mjs';
 // Hồi quy cho lượt rà Six Sigma lần 2 (SG13…SG19) — xem
 // `docs/Nghiệp vụ/SIGMA-REVIEW-2026-09-22-lan2.md`. Các ca này giữ hành vi
 // đã chốt sau khi khắc phục.
@@ -151,7 +150,7 @@ test('SG16: đổi cấu hình luật Westgard không gỡ hiệu lực rà soá
   assert.equal(before.cohortReviewed, true);
   assert.ok(before.qualityDesign);
 
-  assert.equal(setRule(westgardHandlers, '9x', true, actor).ok, true);
+  assert.equal(westgardHandlers.saveRuleAction(assay.id, '9x', 'reject', actor).ok, true);
   assert.equal(westgardHandlers.saveRuleAction(assay.id, '6x', 'alert', actor).ok, true);
   const afterRules = read();
   assert.equal(afterRules.cohortStale, false, 'luật mới không đổi kết luận Westgard của lần chạy trước');
@@ -190,15 +189,14 @@ test('SG18: MDC vẽ đúng vị trí thật của điểm ngoài thang mặc đ
   const vm = await import('node:vm');
   const React = require('react');
   const { renderToStaticMarkup } = require('react-dom/server');
-  const workflow = readFileSync(new URL('../renderer/lib/sigma-workflow.ts', import.meta.url), 'utf8');
+  const workflow = await import('../renderer/lib/sigma-workflow.ts');
   const { stripTypeScriptTypes } = require('node:module');
-  const { mdcRatios } = vm.runInNewContext(stripTypeScriptTypes(workflow.replace(/^import .*;\r?$/gm, '').replace(/export /g, '')) + '\n({mdcRatios})');
   // Thang bậc Sigma dùng chung, bơm vào biểu đồ vì import đã bị bỏ khi dựng.
   const sigmaScale = vm.runInNewContext(stripTypeScriptTypes(readFileSync(new URL('../renderer/lib/sigma-scale.ts', import.meta.url), 'utf8').replace(/export /g, '')) + '\n({SIGMA_BOUND_LINES, sigmaLineColor})');
   const source = readFileSync(new URL('../renderer/components/SigmaCharts.tsx', import.meta.url), 'utf8').replace(/^import .*;\r?$/gm, '');
   const transformed = await transformWithOxc(source, 'SigmaCharts.tsx', { jsx: { runtime: 'classic' } });
   const components = vm.runInNewContext(transformed.code.replace(/export /g, '') + '\n({SigmaMdcChart})', {
-    React, useMemo: React.useMemo, useState: React.useState, mdcRatios, ...sigmaScale, ...chartColors, ...await import('../renderer/lib/mdc-layout.ts'), levelDash,
+    React, useMemo: React.useMemo, useState: React.useState, ...workflow, periodLabel: workflow.formatSigmaPeriod, ...sigmaScale, ...chartColors, ...await import('../renderer/lib/mdc-layout.ts'), levelDash,
   });
 
   // CV/TEa = 95%, |Bias|/TEa = 130% → Sigma −0,32. Thang cũ kẹp về (60; 100),

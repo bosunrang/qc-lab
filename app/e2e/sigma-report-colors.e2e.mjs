@@ -117,6 +117,7 @@ async function downloadWorkbook(app, page, excel) {
       item.once('done', (_event, state) => resolve(state));
     }));
   }, excel);
+  await page.getByRole('button', { name: 'Xuất báo cáo', exact: true }).click();
   await page.getByRole('button', { name: 'Excel tổng hợp các kỳ', exact: true }).click();
   assert.equal(await app.evaluate(() => globalThis.sigmaDownload), 'completed');
 }
@@ -126,6 +127,7 @@ async function printComparison(app, page, output) {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath });
   }, output);
   const printed = app.waitForEvent('window').then(win => win.waitForEvent('close'));
+  await page.getByRole('button', { name: 'Xuất báo cáo', exact: true }).click();
   await page.getByRole('button', { name: 'PDF tổng hợp các kỳ', exact: true }).click();
   await printed;
 }
@@ -163,6 +165,25 @@ test('Excel và PDF tổng hợp 24 kỳ, sáu mức QC có Sigma âm giữ đ�
     }, seed);
     await openPage(page, 'Six Sigma & Sai số');
     await page.locator('.sg-mdc-point').first().waitFor();
+    const table = page.locator('.sg-period-table');
+    assert.equal(await table.locator('th[scope="colgroup"]').count(), 6);
+    assert.equal(await table.locator('tbody tr').count(), 12);
+    const scroll = page.locator('.sg-period-scroll');
+    const position = await scroll.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      const month = el.querySelector('td.sg-month');
+      const inputs = el.querySelectorAll('tbody input.sg-number').length;
+      el.scrollLeft = el.scrollWidth;
+      const pinnedLeft = Math.abs(month.getBoundingClientRect().left - bounds.left) < 2;
+      el.scrollLeft = 0;
+      return { pinnedLeft, inputs };
+    });
+    assert.deepEqual(position, { pinnedLeft: true, inputs: 12 });
+    const pages = page.getByRole('navigation', { name: 'Phân trang kỳ Sigma' });
+    await pages.getByRole('button', { name: 'Trang sau' }).click();
+    assert.equal(await table.locator('.is-selected .sg-pick-period').innerText(), '12/2025');
+    await pages.getByRole('button', { name: 'Trang trước' }).click();
+    assert.equal(await table.locator('.is-selected .sg-pick-period').innerText(), '12/2026');
     const setup = await page.locator('.sg-top-grid').boundingBox();
     const status = await page.locator('.sg-status-panel').boundingBox();
     const improvement = await page.locator('.sg-improvement-card').boundingBox();

@@ -1,5 +1,37 @@
 import type { SigmaCohortView, SigmaLevelResult, SigmaPeriodView } from '../../shared/qc-api';
 
+export function formatSigmaPeriod(period: string): string {
+  return /^\d{4}-\d{2}$/.test(period) ? `${period.slice(5)}/${period.slice(0, 4)}` : period;
+}
+
+export function levelAt(period: SigmaPeriodView, number: number) {
+  return period.levels.find(level => level.level === number);
+}
+
+export function sigmaOf(level: SigmaLevelResult | undefined): number | null {
+  const value = level?.sigma?.sigma;
+  return value != null && Number.isFinite(value) ? value : null;
+}
+
+/** Ghép theo số mức thực, kể cả khi một kỳ thiếu mức ở giữa. Bảng và báo
+ * cáo giữ cả mức chưa đủ dữ liệu. Chú giải biểu đồ chỉ liệt kê mức có điểm. */
+export function sigmaLevels(periods: readonly SigmaPeriodView[], mode: 'all' | 'chart' = 'all'): number[] {
+  const levels = new Set<number>();
+  for (const period of periods) {
+    for (const level of period.levels) {
+      if (mode === 'all' || sigmaOf(level) !== null) levels.add(level.level);
+    }
+  }
+  return [...levels].sort((a, b) => a - b);
+}
+
+export function teaText(period: SigmaPeriodView): string | number {
+  const available = period.levels.map(level => level.tea).filter((tea): tea is number => Number.isFinite(tea));
+  if (available.length && available.length < period.levels.length) return 'Thiếu theo mức';
+  const values = [...new Set(available)];
+  return values.length === 1 ? values[0] : values.length > 1 ? 'Theo mức QC' : '—';
+}
+
 /** Mức có đủ điều kiện dùng cho thiết kế QC hay không — đọc kết quả của main,
  * không dò lại điều kiện. `listPeriods()` chỉ để `qualityDesign` khác `null`
  * khi CV lấy từ IQC theo lô, cohort `eligible`, đã rà soát, dữ liệu nền chưa
@@ -32,7 +64,8 @@ export function governingSigmaLevel(period: SigmaPeriodView | undefined, operati
   const recorded = new Set(period.levels.map(level => level.level));
   if (operationalLevels.length < 2 || recorded.size !== operationalLevels.length
     || !operationalLevels.every(level => recorded.has(level))) return undefined;
-  return [...period.levels].sort((a, b) => a.sigma!.sigma - b.sigma!.sigma)[0];
+  if (period.levels.some(level => sigmaOf(level) === null)) return undefined;
+  return period.levels.reduce((lowest, level) => level.sigma!.sigma < lowest.sigma!.sigma ? level : lowest);
 }
 /** Dòng nháp của hộp thoại Bias; dòng lấy từ ngoại kiểm giữ mã kết quả và nhãn (SB-7). */
 export interface EqaDraftRow { lab: string; target: string; eqaResultId?: string; label?: string }

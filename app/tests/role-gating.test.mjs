@@ -1,5 +1,4 @@
 import { confirmLock } from './helpers/confirm-lock.mjs';
-import { resetRules, setRule } from './helpers/global-rules.mjs';
 // Kiểm chứng end-to-end RANH GIỚI QUYỀN THẬT ở main process: mọi handler
 // ghi phải chặn đúng vai trò, và khi bị chặn thì KHÔNG được đụng vào DB lẫn
 // nhật ký hoạt động (chặn nằm TRƯỚC writeAudit — nếu đảo thứ tự, mỗi lần một
@@ -116,17 +115,19 @@ assertForbidden(reagent.removeComparison({ id: comparison.id }, tech), 'KTV remo
 assertForbidden(reagent.reviewZones({ id: comparison.id }, tech), 'KTV reviewReagentZones');
 assertForbidden(settings.saveLabProfile({ data: { name: 'Khoa cua KTV' } }, tech), 'KTV saveLabProfile');
 assertForbidden(audit.archive({ data: { months: 12 } }, tech), 'KTV archiveActivity');
-// Luật Westgard CHUNG là cấu hình của cả phòng: chỉ quản trị viên (người dùng
-// chốt 2026-09-26); luật riêng từng xét nghiệm ở mục 3 thì KTV vẫn sửa được.
-assertForbidden(setRule(westgard, '1-2s', false, tech), 'KTV saveRuleSetting');
-assertForbidden(resetRules(westgard, tech), 'KTV resetRuleSettings');
-assert.equal(westgard.listRuleSettings().rules.find((rule) => rule.id === '1-2s').on, true, 'KTV bị chặn thì luật chung không đổi');
+// Chỉ quản trị viên được sửa hoặc bỏ thiết lập riêng.
+const setAction = (action, actor) => westgard.saveTestRuleActions({
+  testId: test.id, expectedVersion: westgard.listRuleSettings(1, test.id).assay.version,
+  data: { changes: { '1-2s': action } },
+}, actor);
+assertForbidden(setAction('inactive', tech), 'KTV lưu luật');
+assertForbidden(setAction('', tech), 'KTV khôi phục luật');
 
 // ── 5) admin: làm được cả 2 nhóm ──────────────────────────────────────────
 assert.equal(config.saveTestLevel({ testId: test.id, data: { level: 1, mean: 5, sd: 0.2, qcLotId: operational.lotIds[0] } }, admin).ok, true, 'admin phai luu duoc Mean/SD');
 assert.equal(confirmLock(report, { ym: '2026-10' }, admin).ok, true, 'admin phai khoa duoc ky bao cao');
-assert.equal(setRule(westgard, '1-2s', false, admin).ok, true, 'admin phai tat duoc luat chung');
-assert.equal(resetRules(westgard, admin).ok, true, 'admin phai khoi phuc duoc luat chung');
+assert.equal(setAction('inactive', admin).ok, true, 'admin phai tat duoc luat rieng');
+assert.equal(setAction('', admin).ok, true, 'admin phai khoi phuc duoc luat rieng');
 assert.equal(settings.saveLabProfile({ data: { name: 'Khoa Xet nghiem' } }, admin).ok, true, 'admin phai luu duoc ho so PXN');
 assert.equal(entry.addPoint({ data: { testId: test.id, level: 1, date: '2026-09-03', val: 5.1, runId: 'r1' } }, admin).ok, true, 'admin phai them duoc diem QC');
 

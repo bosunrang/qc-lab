@@ -220,8 +220,8 @@ test('Sáu mức Z trùng nhau mở đủ thông tin và chú giải lô dài xu
     await chart.waitFor();
     await chart.scrollIntoViewIfNeeded();
     const { width, height } = await chart.boundingBox();
-    await page.locator('.wg-lj-overlap').waitFor();
-    // Một hàng chú thích trên, nhãn ngày dưới. Chú thích trùng điểm nằm ngoài canvas.
+    assert.doesNotMatch(await page.locator('.wg-multi-panel').innerText(), /Khoảng xem áp dụng|Vòng nhiều màu/);
+    // Không hiện ghi chú dưới biểu đồ, vẫn xem được từng điểm trùng khi rê chuột.
     await chart.hover({ position: { x: width / 2 - 11, y: 34 + (height - 34 - 26) * 2.25 / 6.5 } });
     const tip = page.locator('.qc-chart-readings');
     const text = await tip.innerText();

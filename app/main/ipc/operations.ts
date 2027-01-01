@@ -264,11 +264,10 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     getBusinessClock: { channel: 'clock:businessDay', lan: true, run: () => businessClock() },
     listTestSummaries: { channel: 'westgard:listTestSummaries', lan: true, run: () => westgard.listTestSummaries() },
     analyzeLevel: { channel: 'westgard:analyzeLevel', lan: true, run: (_ctx, testId, level) => westgard.analyzeLevel(testId, level) },
-    // Ba dòng cấu hình luật dưới đây chỉ cần quyền ghi nhưng vẫn là việc quản
-    // trị, nên không mở qua LAN.
+    // Chỉ quản trị viên trên máy chính được ghi cấu hình luật.
     saveRuleAction: { channel: 'westgard:saveRuleAction', lan: false, run: (ctx, testId, ruleId, action) => westgard.saveRuleAction(testId, ruleId, action, ctx.actor()) },
-    listRuleSettings: { channel: 'westgard:listRuleSettings', lan: true, run: (_ctx, levelCount) => westgard.listRuleSettings(levelCount) },
-    saveRuleSettings: { channel: 'westgard:saveRuleSettings', lan: false, run: (ctx, input) => westgard.saveRuleSettings(input, ctx.actor()) },
+    listRuleSettings: { channel: 'westgard:listRuleSettings', lan: true, run: (_ctx, levelCount, testId) => westgard.listRuleSettings(levelCount, testId) },
+    saveTestRuleActions: { channel: 'westgard:saveTestRuleActions', lan: false, run: (ctx, input) => westgard.saveTestRuleActions(input, ctx.actor()) },
     listArchivedBlocks: { channel: 'westgard:listArchivedBlocks', lan: true, run: (_ctx, testId, groupId) => westgard.listArchivedBlocks(testId, groupId) },
     getWestgardLotScope: { channel: 'westgard:getLotScope', lan: true, run: (_ctx, testId, scopeId) => westgard.getWestgardLotScope(testId, scopeId) },
     listArchivedGroupTests: { channel: 'westgard:listArchivedGroupTests', lan: true, run: (_ctx, groupId) => westgard.listArchivedGroupTests(groupId) },

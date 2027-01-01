@@ -6,7 +6,8 @@ import type { SigmaLevelResult, SigmaPeriodView, Test } from '../../shared/qc-ap
 import { CHART_INK, CHART_MUTED_TEXT, CHART_SURFACE, SIGMA_CHART_COLORS, chartLevelColor } from './chart-colors';
 import { levelDash } from './qc-marker';
 import { mdcAxis, mdcBounds, mdcMarkers, mdcSectors } from './mdc-layout';
-import { mdcRatios } from './sigma-workflow';
+import { formatSigmaPeriod as periodLabel, levelAt, mdcRatios, sigmaLevels, sigmaOf, teaText } from './sigma-workflow';
+export { levelAt, sigmaOf, teaText } from './sigma-workflow';
 import { SIGMA_BOUND_LINES, SIGMA_NO_DATA, formatSigma, sigmaPresentation, sigmaGrade, sigmaLineColor } from './sigma-scale';
 import { sigmaFilenames } from './report-filenames';
 import { safeSheetName } from '../../main/domain/xlsx-sheet-name';
@@ -38,16 +39,6 @@ function columnName(index: number): string {
 }
 
 function numberOrBlank(value: number | null | undefined): number | '' { return Number.isFinite(value) ? Number(value) : ''; }
-export function levelAt(period: SigmaPeriodView, level: number): SigmaLevelResult | undefined { return period.levels.find((item) => item.level === level); }
-export function sigmaOf(level: SigmaLevelResult | undefined): number | null { return Number.isFinite(level?.sigma?.sigma) ? Number(level!.sigma!.sigma) : null; }
-function periodLabel(period: string): string { return /^\d{4}-\d{2}$/.test(period) ? `${period.slice(5, 7)}/${period.slice(0, 4)}` : period; }
-
-export function teaText(period: SigmaPeriodView): string | number {
-  const available = period.levels.map(level => level.tea).filter((tea): tea is number => Number.isFinite(tea));
-  if (available.length && available.length < period.levels.length) return 'Thiếu theo mức';
-  const values = Array.from(new Set(available));
-  return values.length === 1 ? values[0] : values.length > 1 ? 'Theo mức QC' : '—';
-}
 
 export function qcDesign(level: SigmaLevelResult | undefined): string {
   if (level?.cvIssue) return level.targetMean === 0 ? 'Mean đích = 0' : 'Rà soát CV';
@@ -314,7 +305,7 @@ export async function exportSigmaReportXlsx(input: SigmaReportInput): Promise<st
   try {
     const { default: ExcelJS } = await import('exceljs');
     const periods = [...input.periods].sort((left, right) => left.period.localeCompare(right.period));
-    const levels = Array.from(new Set(periods.flatMap((period) => period.levels.map((level) => level.level)))).sort((left, right) => left - right);
+    const levels = sigmaLevels(periods);
     if (!periods.length || !levels.length) return 'Chưa có dữ liệu Six Sigma để xuất báo cáo.';
     const workbook = new ExcelJS.Workbook(); workbook.creator = 'QC Lab'; workbook.created = new Date();
     const columnsPerLevel = 7, baseColumns = 3, lastColumn = baseColumns + levels.length * columnsPerLevel, lastName = columnName(lastColumn);

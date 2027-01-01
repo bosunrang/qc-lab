@@ -294,7 +294,7 @@ export function QcChart({ mode, points, cusum, mean, sd, lot, decimals = 2, heig
     eventHits.current = [];
     setEventHover(null);
     if (mode === 'lj') eventHits.current = drawLJ(ctx, width, renderHeight, points, mean, sd, decimals, comparison, events);
-    else drawCusum(ctx, width, renderHeight, cusum || { cPos: [], cNeg: [], flags: [] });
+    else drawCusum(ctx, width, renderHeight, points, cusum || { cPos: [], cNeg: [], flags: [] });
   }, [mode, points, cusum, mean, sd, decimals, comparison, events]);
   // Tooltip đọc props mới nhất qua ref để hàm xử lý giữ một tham chiếu.
   const argsRef = useRef({ mode, points, cusum, mean, sd, lot, comparison });
@@ -308,12 +308,14 @@ export function QcChart({ mode, points, cusum, mean, sd, lot, decimals = 2, heig
     const { mode, points, cusum } = argsRef.current;
     if (!canvas || mode !== 'cusum' || !points.length || !cusum?.cPos.length) return;
     const rect = canvas.getBoundingClientRect();
-    const padL = 56, padR = 78, markPad = 10;
+    const padL = LJ_PAD_LEFT, padR = LJ_PAD_RIGHT, markPad = 10;
     const chartWidth = Math.max(1, rect.width - padL - padR - markPad * 2);
     const rawIndex = Math.round(((event.clientX - rect.left - padL - markPad) / chartWidth) * (points.length - 1));
     const index = Math.max(0, Math.min(points.length - 1, rawIndex));
     const number = (value: number | undefined) => Number.isFinite(value) ? (value as number).toFixed(2) : '—';
-    canvas.title = `${vnDate(points[index].date, points[index].date)}\nCUSUM+: ${number(cusum.cPos[index])}\nCUSUM−: ${number(cusum.cNeg[index])}\nMA(5): ${number(cusum.ma?.[index])}${cusum.flags[index] === 'rej' ? '\nVượt ngưỡng h' : '\nTrong tầm kiểm soát'}`;
+    const status = points[index].accepted === false ? 'Điểm không tham gia tính CUSUM'
+      : cusum.flags[index] === 'rej' ? 'CUSUM đạt ngưỡng cảnh báo' : 'CUSUM chưa đạt ngưỡng cảnh báo';
+    canvas.title = `${vnDate(points[index].date, points[index].date)}\nCUSUM+: ${number(cusum.cPos[index])}\nCUSUM−: ${number(cusum.cNeg[index])}\nMA(5): ${number(cusum.ma?.[index])}\n${status}`;
   }, [canvasRef]);
 
   const updateLjTooltip = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
@@ -381,8 +383,8 @@ export function QcChart({ mode, points, cusum, mean, sd, lot, decimals = 2, heig
 /** Hình học biểu đồ: chừa 56px bên trái cho bậc SD,
  * 78px bên phải cho giá trị thật, 34px trên cho tiêu đề, 48px dưới cho ngày;
  * trục Y phủ ±3.25SD (rộng hơn ±3 để dải "ngoài 3SD" có chỗ hiện). */
-function geometry(width: number, height: number, count: number, mean: number, sd: number, extent = 3.25, padR = 78) {
-  const padL = 56, padT = 34, padB = 48;
+function geometry(width: number, height: number, count: number, mean: number, sd: number, extent = 3.25, padR = LJ_PAD_RIGHT) {
+  const padL = LJ_PAD_LEFT, padT = 34, padB = 48;
   const cw = width - padL - padR, ch = height - padT - padB, markPad = 10;
   const top = mean + extent * sd, bottom = mean - extent * sd;
   const y = (value: number) => padT + ((top - value) / (top - bottom)) * ch;
@@ -390,6 +392,9 @@ function geometry(width: number, height: number, count: number, mean: number, sd
   const x = (index: number) => (count <= 1 ? padL + cw / 2 : padL + markPad + (index / (count - 1)) * (cw - markPad * 2));
   return { padL, padT, cw, ch, markPad, y, clampY, x };
 }
+
+const LJ_PAD_LEFT = 56;
+const LJ_PAD_RIGHT = 78;
 
 /** Canvas cần chuỗi font đã phân giải. Đọc một lần cho mỗi lượt vẽ,
  * kể cả khi canvas xuất ảnh chưa được gắn vào trang. */
@@ -713,14 +718,14 @@ export interface QcMultiLevelSeries { level: number; lot?: string; label?: strin
 
 /** Biểu đồ "Levey-Jennings tổng hợp" — quy đổi mọi mức về Z-score để so sánh
  * trên cùng trục, mỗi mức một màu. Trục X dùng ngày chung của mọi mức.
- * Chú thích mức trên màn hình thay cho tiêu đề đã có ở đầu bảng. */
-export function QcMultiChart({ series, height = 220, responsiveHeight = false, className, decimals = 2, events }: {
+ * Chỉ vẽ tiêu đề khi thanh công cụ chưa hiển thị tên biểu đồ. */
+export function QcMultiChart({ series, height = 220, responsiveHeight = false, className, decimals = 2, events, chartTitle }: {
+  chartTitle?: string;
   series: QcMultiLevelSeries[]; height?: number; responsiveHeight?: boolean; className?: string; decimals?: number; events?: readonly InstrumentEventRow[];
 }) {
   const [ljHover, setLjHover] = useState<LjHover | null>(null);
   const [eventHover, setEventHover] = useState<EventHover | null>(null);
   const eventHits = useRef<EventHit[]>([]);
-  const [overlap, setOverlap] = useState(false);
   const legend = useRef<ReturnType<typeof multiLegend> | null>(null);
   const plotted = useRef<LjMark[]>([]);
   const { canvasRef, wrapRef } = useCanvasDraw(height, responsiveHeight, (ctx, width, renderHeight) => {
@@ -729,10 +734,9 @@ export function QcMultiChart({ series, height = 220, responsiveHeight = false, c
     plotted.current = chart.marks;
     eventHits.current = chart.eventHits;
     setEventHover(null);
-    setOverlap(chart.overlap);
     setLjHover(null);
-  }, [series, events], (ctx, width) => {
-    legend.current = multiLegend(ctx, width, series, true);
+  }, [series, events, chartTitle], (ctx, width) => {
+    legend.current = multiLegend(ctx, width, series, true, chartTitle);
     // Giữ chiều cao vùng dữ liệu, chỉ bỏ phần dưới ngày từng dùng để vẽ chú thích mức.
     return legend.current.extra - 22;
   });
@@ -755,7 +759,6 @@ export function QcMultiChart({ series, height = 220, responsiveHeight = false, c
     <div ref={wrapRef} style={{ width: '100%' }}>
       <canvas ref={canvasRef} className={className} onPointerMove={updateLjTooltip} onPointerLeave={() => { setLjHover(null); setEventHover(null); }}
         style={{ width: '100%', height: 'auto', display: 'block' }} />
-      {overlap && <div className="wg-lj-overlap">Vòng nhiều màu: các mức trùng vị trí</div>}
       <LjTooltip hit={ljHover} decimals={decimals} />
       <EventTooltip hit={eventHover} />
     </div>
@@ -792,12 +795,17 @@ function drawMulti(ctx: CanvasRenderingContext2D, width: number, height: number,
 
   ctx.fillStyle = CHART_SURFACE; ctx.fillRect(0, 0, width, height + legend.extra);
   if (legend.above) {
-    // Vẽ từ tâm vùng dữ liệu. Hàng đầu dùng chỗ của tiêu đề cũ, chỉ các
-    // hàng tiếp theo mới đẩy vùng dữ liệu xuống, không co trục Z.
+    // Căn chú thích theo mép trái vùng dữ liệu. Chỉ các hàng bổ sung mới đẩy biểu đồ xuống.
     ctx.save();
-    ctx.translate(padL + cw / 2, 0);
     ctx.font = fonts.title;
-    drawLevelLegend(ctx, series, dashes, legend, padT - legend.gap - legend.halfFont);
+    const titleY = padT - legend.gap - legend.halfFont;
+    if (legend.title) {
+      ctx.fillStyle = LJ.ink;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(legend.title, padL + cw / 2, titleY);
+    }
+    drawLevelLegend(ctx, series, dashes, legend, titleY + legend.offset);
     ctx.restore();
     ctx.translate(0, legend.extra);
   }
@@ -923,35 +931,35 @@ function multiPointY(point: QcChartPoint, { padT, ch, clampY }: Pick<ReturnType<
 }
 
 // Đo bằng phông thật trước khi đặt chiều cao bitmap, kể cả khi in ở 300 DPI.
-function multiLegend(ctx: CanvasRenderingContext2D, width: number, series: QcMultiLevelSeries[], above = false) {
+function multiLegend(ctx: CanvasRenderingContext2D, width: number, series: QcMultiLevelSeries[], above = false, title = '') {
   const fonts = chartFonts();
   ctx.font = fonts.title;
-  let lx = 16, row = 0;
-  const rowEnds: number[] = [];
+  const left = above ? LJ_PAD_LEFT : 16;
+  const maxLabelWidth = width - left - 29 - 16;
+  let lx = left, row = 0;
   const items = series.map((s, li) => {
     const label = s.label || `Mức ${s.level}`;
     const length = ctx.measureText(label).width;
-    if (lx > 16 && lx + 29 + length > width - 16) { lx = 16; row++; }
+    if (lx > left && lx + 29 + length > width - 16) { lx = left; row++; }
     const lines = [''];
-    if (length <= width - 61) lines[0] = label;
+    if (length <= maxLabelWidth) lines[0] = label;
     else for (const char of label) {
-      if (lines.at(-1) && ctx.measureText(lines.at(-1) + char).width > width - 61) lines.push('');
+      if (lines.at(-1) && ctx.measureText(lines.at(-1) + char).width > maxLabelWidth) lines.push('');
       lines[lines.length - 1] += char;
     }
     const item = { lx, row, lines, li };
-    if (above) rowEnds[row] = lx + 29 + (lines.length === 1 ? length : Math.max(...lines.map(line => ctx.measureText(line).width)));
     row += lines.length - 1;
     lx += 29 + length + 18;
     return item;
   });
-  if (above) {
-    for (const item of items) item.lx -= (16 + rowEnds[item.row]) / 2;
-  }
   const root = getComputedStyle(document.documentElement);
   const gap = parseFloat(root.getPropertyValue('--space-3'));
   const halfFont = Math.ceil(parseFloat(root.getPropertyValue('--text-sm')) / 2);
+  // Nếu chú thích chạm tiêu đề, đưa cả nhóm mức xuống một dòng và giữ nguyên chiều cao vùng vẽ.
+  const center = (width + LJ_PAD_LEFT - LJ_PAD_RIGHT) / 2;
+  const offset = above && title && (row > 0 || lx > center - ctx.measureText(title).width / 2) ? 20 : 0;
   // Bản in cần thêm một dòng dưới trục ngày cho ghi chú khi các mức trùng nhau.
-  return { items, above, gap, halfFont, extra: (row + (!above && series.length > 1 ? 1 : 0)) * 20 };
+  return { items, above, title, offset, gap, halfFont, extra: offset + (row + (!above && series.length > 1 ? 1 : 0)) * 20 };
 }
 
 type LevelMark = { x: number; y: number; level: number };
@@ -977,7 +985,12 @@ function markSharedLevels(ctx: CanvasRenderingContext2D, marks: LevelMark[]) {
   return overlap;
 }
 
-// Cờ 'rej' của chuỗi CUSUM chỉ báo vượt h, không phải kết luận Westgard.
+function cusumParameterText(value: number) {
+  const fixed = value.toFixed(2);
+  return Number(fixed) === value ? fixed : String(value);
+}
+
+// Cờ 'rej' của chuỗi CUSUM chỉ báo đạt h, không phải kết luận Westgard.
 function drawCusumMark(ctx: CanvasRenderingContext2D, x: number, y: number, signal: boolean, color: string) {
   ctx.fillStyle = signal ? CUSUM_COLORS.signal : color;
   traceMarker(ctx, signal ? 'triangle' : 'circle', x, y, signal ? markerSize('warn') : 3);
@@ -1004,7 +1017,7 @@ function zeroNotice(ctx: CanvasRenderingContext2D, left: number, width: number, 
   ctx.fillText('Các nhánh CUSUM đang trùng tại 0.00', left + width / 2, y - 10, width);
 }
 
-function drawCusum(ctx: CanvasRenderingContext2D, width: number, height: number, cs: QcChartCusum) {
+function drawCusum(ctx: CanvasRenderingContext2D, width: number, height: number, points: QcChartPoint[], cs: QcChartCusum) {
   const fonts = chartFonts();
   const padL = 56, padR = 78, padT = 34, padB = 32, markPad = 10;
   const cw = width - padL - padR, ch = height - padT - padB;
@@ -1019,7 +1032,7 @@ function drawCusum(ctx: CanvasRenderingContext2D, width: number, height: number,
   ctx.fillStyle = CHART_SURFACE; ctx.fillRect(0, 0, width, height);
   ctx.font = fonts.title;
   ctx.fillStyle = LJ.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-  ctx.fillText(`CUSUM xu hướng (k=${k.toFixed(2)}, h=${h.toFixed(2)})`, padL + cw / 2, padT - 8);
+  ctx.fillText(`CUSUM xu hướng (k=${cusumParameterText(k)}, h=${cusumParameterText(h)})`, padL + cw / 2, padT - 8);
 
   ctx.font = fonts.label; ctx.textBaseline = 'middle';
   for (const v of [h, 0, -h]) {
@@ -1040,6 +1053,9 @@ function drawCusum(ctx: CanvasRenderingContext2D, width: number, height: number,
     return;
   }
   const x = (i: number) => (n <= 1 ? padL + cw / 2 : padL + markPad + (i / (n - 1)) * (cw - markPad * 2));
+  ctx.fillStyle = LJ.label; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  for (const tick of ticksOf(points)) ctx.fillText(tick.label, x(tick.index), padT + ch + 10);
+
   // Khi có nhiều tháng dữ liệu, giữ biểu đồ nhẹ nhưng không bao giờ bỏ điểm
   // vượt ngưỡng.
   const maxPoints = Math.max(80, Math.floor(Math.max(240, cw / 2) / 3));
@@ -1073,7 +1089,7 @@ function drawCusum(ctx: CanvasRenderingContext2D, width: number, height: number,
     const flagged = cs.flags[i] === 'rej';
     for (const [value, color] of [[cs.cPos[i], CUSUM_COLORS.pos], [cs.cNeg[i], CUSUM_COLORS.neg]] as const) {
       if (!Number.isFinite(value)) continue;
-      drawCusumMark(ctx, x(i), clampY(value), flagged && Math.abs(value) >= h - 1e-9, color);
+      drawCusumMark(ctx, x(i), clampY(value), flagged && Math.abs(value) >= h, color);
     }
   });
   ctx.restore();
@@ -1085,27 +1101,28 @@ export interface QcMultiCusumSeries { level: number; points: QcChartPoint[]; cus
  * đó; biểu đồ này chỉ dùng chung trục thời gian/giá trị để đối chiếu, tuyệt
  * đối không gộp hai chuỗi vào cùng một phép tính CUSUM. */
 export function QcMultiCusumChart({ series, height = 300, responsiveHeight = false, className }: { series: QcMultiCusumSeries[]; height?: number; responsiveHeight?: boolean; className?: string }) {
-  const { canvasRef, wrapRef } = useCanvasDraw(height, responsiveHeight, (ctx, width, renderHeight) => drawMultiCusum(ctx, width, renderHeight, series), [series]);
-  return <div ref={wrapRef} style={{ width: '100%' }}><canvas ref={canvasRef} className={className} style={{ width: '100%', height: responsiveHeight ? 'auto' : height, display: 'block' }} /></div>;
+  const header = useRef<ReturnType<typeof multiCusumHeader> | null>(null);
+  const { canvasRef, wrapRef } = useCanvasDraw(height, responsiveHeight, (ctx, width, renderHeight) => {
+    if (header.current) drawMultiCusum(ctx, width, renderHeight + header.current.extra, series, header.current);
+  }, [series], (ctx, width) => {
+    header.current = multiCusumHeader(ctx, width, series);
+    return header.current.extra;
+  });
+  return <div ref={wrapRef} style={{ width: '100%' }}><canvas ref={canvasRef} className={className} style={{ width: '100%', height: 'auto', display: 'block' }} /></div>;
 }
 
-function drawMultiCusum(ctx: CanvasRenderingContext2D, width: number, height: number, series: QcMultiCusumSeries[]) {
+function drawMultiCusum(ctx: CanvasRenderingContext2D, width: number, height: number, series: QcMultiCusumSeries[],
+  header = multiCusumHeader(ctx, width, series)) {
   const fonts = chartFonts();
-  // Giữ hai nhánh của mỗi mức cạnh nhau. Chú giải tự xuống hàng dưới trục ngày.
-  const padL = 56, padR = 78, padT = 34, markPad = 10;
+  const { padL, cw, h, title, columns, slot, titleY, legendY, rowHeight } = header;
+  const padT = 34 + header.extra, padB = 32, markPad = 10;
+  const ch = height - padT - padB;
   const branches = ['pos', 'neg'] as const;
   const label = (level: number, branch: 'pos' | 'neg') => `M${level}${branch === 'pos' ? '+' : '−'}`;
   const dash = (branch: 'pos' | 'neg') => branch === 'pos' ? [] : [5, 3];
-  ctx.font = fonts.label;
-  const slot = 32 + Math.ceil(ctx.measureText('M6+').width);
-  const columns = Math.max(1, Math.floor((width - 16) / (2 * slot)));
-  const padB = 52 + 19 * Math.ceil(series.length / columns);
-  const cw = width - padL - padR, ch = height - padT - padB;
   const keyOf = qcRunKey;
   const runKeys = Array.from(new Set(series.flatMap((s) => s.points.map(keyOf)))).sort(compareQcRunKey);
   const indexOf = new Map(runKeys.map((key, index) => [key, index]));
-  const h = series.find((s) => s.cusum.h != null)?.cusum.h ?? 4;
-  const k = series.find((s) => s.cusum.k != null)?.cusum.k ?? 0.5;
   const values = series.flatMap(s => [...s.cusum.cPos, ...s.cusum.cNeg]);
   const allBranchesAtZero = branchesAtZero(values);
   const yMax = cusumExtent(h, ch, [...values, ...series.flatMap(s => s.cusum.ma ?? [])]);
@@ -1114,9 +1131,9 @@ function drawMultiCusum(ctx: CanvasRenderingContext2D, width: number, height: nu
   const x = (index: number) => runKeys.length <= 1 ? padL + cw / 2 : padL + markPad + (index / (runKeys.length - 1)) * (cw - markPad * 2);
 
   ctx.fillStyle = CHART_SURFACE; ctx.fillRect(0, 0, width, height);
-  ctx.font = fonts.title; ctx.fillStyle = LJ.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-  ctx.fillText(`CUSUM tổng hợp theo mức (k=${k.toFixed(2)}, h=${h.toFixed(2)})`, padL + cw / 2, padT - 8);
-  ctx.font = fonts.label; ctx.textBaseline = 'middle';
+  ctx.font = fonts.title; ctx.fillStyle = LJ.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(title, padL + cw / 2, titleY, Math.max(1, width - 32));
+  ctx.font = fonts.label;
   for (const value of [h, 0, -h]) {
     const yy = y(value); ctx.strokeStyle = value === 0 ? LJ.mean : CUSUM_COLORS.limit; ctx.lineWidth = value === 0 ? 1.8 : 1.6;
     ctx.setLineDash(value === 0 ? [] : [4, 3]); ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(padL + cw, yy); ctx.stroke(); ctx.setLineDash([]);
@@ -1141,7 +1158,7 @@ function drawMultiCusum(ctx: CanvasRenderingContext2D, width: number, height: nu
     points.forEach((point) => {
       for (const value of [point.pos, point.neg]) {
         if (!Number.isFinite(value)) continue;
-        const signal = point.flag === 'rej' && Math.abs(value) >= h - 1e-9;
+        const signal = point.flag === 'rej' && Math.abs(value) >= h;
         marks.push({ x: point.x, y: clampY(value), level: item.level, signal });
       }
     });
@@ -1152,27 +1169,41 @@ function drawMultiCusum(ctx: CanvasRenderingContext2D, width: number, height: nu
   }
   ctx.restore();
   ctx.fillStyle = LJ.label; ctx.font = fonts.label; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-  if (markSharedLevels(ctx, marks)) {
-    ctx.textBaseline = 'middle';
-    ctx.fillText('Vòng nhiều màu: các nhánh trùng vị trí', width / 2, padT + ch + 30);
-    ctx.textBaseline = 'top';
-  }
+  markSharedLevels(ctx, marks);
   const ticks = Math.min(5, runKeys.length);
   const tickIndices = ticks === 1 ? [0] : [...new Set(Array.from({ length: ticks }, (_, i) => Math.round((i * (runKeys.length - 1)) / (ticks - 1))))];
   for (const index of tickIndices) { const date = runKeys[index].split('\u0000')[0]; ctx.fillText(vnDayMonth(date, date.slice(0, 5)), x(index), padT + ch + 10); }
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   series.forEach((item, index) => {
     const row = Math.floor(index / columns);
-    const count = Math.min(columns, series.length - row * columns);
-    const ly = height - padB + 60 + row * 19;
+    const ly = legendY + row * rowHeight;
     branches.forEach((field, i) => {
-      const lx = width / 2 + (2 * (index % columns) + i - count) * slot;
+      const lx = padL + (2 * (index % columns) + i) * slot;
       ctx.strokeStyle = chartLevelColor(item.level); ctx.lineWidth = 2.5; ctx.setLineDash(dash(field));
       ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + 17, ly); ctx.stroke();
       ctx.fillStyle = LJ.ink; ctx.fillText(label(item.level, field), lx + 21, ly);
     });
   });
   ctx.setLineDash([]);
+}
+
+function multiCusumHeader(ctx: CanvasRenderingContext2D, width: number, series: QcMultiCusumSeries[]) {
+  const fonts = chartFonts();
+  const padL = 56, padR = 78, cw = width - padL - padR;
+  const h = series.find(s => s.cusum.h != null)?.cusum.h ?? 4;
+  const k = series.find(s => s.cusum.k != null)?.cusum.k ?? 0.5;
+  const title = `CUSUM tổng hợp theo mức (k=${cusumParameterText(k)}, h=${cusumParameterText(h)})`;
+  ctx.font = fonts.title;
+  const titleWidth = ctx.measureText(title).width;
+  ctx.font = fonts.label;
+  const slot = 32 + Math.ceil(Math.max(ctx.measureText('M6+').width, ctx.measureText('M6−').width));
+  // Giữ hai nhánh của mỗi mức cạnh nhau. Nếu chạm tiêu đề, đưa chú giải
+  // xuống dòng ngay dưới tiêu đề và tăng chiều cao để giữ nguyên vùng vẽ.
+  const columns = Math.max(1, Math.floor(cw / (2 * slot)));
+  const separate = series.length * 2 * slot > (cw - titleWidth) / 2;
+  const rowHeight = 20, titleY = 17;
+  const extra = separate ? rowHeight * Math.ceil(series.length / columns) : 0;
+  return { padL, cw, h, title, columns, slot, titleY, legendY: titleY + (separate ? rowHeight : 0), rowHeight, extra };
 }
 
 

@@ -51,6 +51,14 @@ test('Sigma: máy trạm không ghi đè kỳ đã đổi khi đang sửa MU ho�
     const stationCv = station.getByRole('spinbutton', { name: 'CV IQC mức 1', exact: true });
     assert.equal(Number(await cv.inputValue()), 2);
     assert.equal(Number(await stationCv.inputValue()), 2);
+    const month = period.split('-').reverse().join('/');
+    for (const [client, allowed] of [[page, true], [station, false]]) {
+      await client.locator('.sg-data-head .more-actions-trigger').click();
+      await client.getByRole('button', { name: 'Lọc theo tháng và năm' }).waitFor();
+      const remove = client.getByRole('button', { name: 'Xoá kỳ ' + month, exact: true });
+      assert.equal(await remove.isVisible(), allowed, 'Chỉ quản trị viên thấy nút xoá đúng tháng đang chọn');
+      await client.keyboard.press('Escape');
+    }
     await station.locator('summary').filter({ hasText: 'Độ không đảm bảo đo (MU)' }).click();
     const editMu = station.getByRole('row').filter({ has: station.getByRole('cell', { name: 'Mức 1', exact: true }) })
       .getByRole('button', { name: /^(Sửa|Nhập) MU$/ });

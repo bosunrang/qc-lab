@@ -274,8 +274,9 @@ Muốn quay về dải cũ, dùng **Hoàn dải nhà sản xuất** (lý do từ
 
 1. Ở **Thiết lập phân tích**, chọn xét nghiệm và **Nhóm lô QC** (đang vận hành, lịch sử hoặc song song).
 2. Xem biểu đồ **Levey-Jennings** hoặc **Xu hướng CUSUM**, từng mức hoặc tổng hợp.
-3. Đọc bảng điểm: kết luận, luật vi phạm, loại sai số. Đổi khoảng ngày chỉ đổi phần hiển thị, không đổi kết luận.
-4. Bấm **In PDF** hoặc **Xuất Excel** khi cần lưu.
+3. Bấm ô có biểu tượng lịch ở góc phải biểu đồ. Chọn 7, 14, 30, 60, 90 ngày hoặc **Toàn bộ**. Chọn **Tuỳ chỉnh** để nhập **Từ ngày** và **Đến ngày**. Levey-Jennings mặc định xem 30 ngày gần nhất của nhóm lô đang vận hành.
+4. Đọc kết luận, luật vi phạm và loại sai số trong **Bảng điểm QC** dưới biểu đồ Levey-Jennings. Đổi khoảng ngày chỉ đổi phần hiển thị, không đổi kết luận.
+5. Bấm **In PDF** hoặc **Xuất Excel** khi cần lưu.
 
 ### 6.1. Các luật
 
@@ -294,14 +295,22 @@ Muốn quay về dải cũ, dùng **Hoàn dải nhà sản xuất** (lý do từ
 | 7T | 7 điểm liên tiếp cùng tăng hoặc cùng giảm trong một mức | Hệ thống | Không |
 
 - Các luật đếm nhiều điểm xét cả trong từng mức và giữa các mức, trừ 7T (chỉ trong một mức) và 2of3-2s (mặc định xét các mức trong cùng lần chạy). Phạm vi này đổi được theo xét nghiệm.
+- Xét nghiệm từ 3 mức: hai mức cùng phía vượt 2SD thì lần chạy bị loại ngay theo 2of3-2s, kể cả khi chưa nhập mức còn lại.
 - "Vượt" là lớn hơn hẳn. Điểm đúng bằng 2SD chưa vi phạm 1-2s.
 - Một mức bị loại thì **cả lần chạy** bị loại.
 - Chuỗi nhiều điểm bắt đầu lại khi đổi Mean/SD và từ lần QC xác minh đã cho hoạt động trở lại.
-- Quản trị viên đổi luật dùng chung ở **Cấu hình chung của luật** trên máy chính, hoặc đặt riêng cho từng xét nghiệm ở Danh mục xét nghiệm. Tích hoặc bỏ tích các luật cần đổi rồi bấm **Lưu** một lần. Bấm **Huỷ** để bỏ thay đổi. **Khôi phục** đưa về mặc định theo số mức QC và cũng cần bấm **Lưu**.
+- QC Lab tự chọn bộ luật mặc định theo số mức QC đang vận hành. Dòng **Luật áp dụng** hiển thị các luật đang bật cho xét nghiệm đã chọn.
+- Để đặt ngoại lệ, quản trị viên trên máy chính chọn đúng máy và xét nghiệm trong **Phân tích Westgard**, sau đó bấm **Cấu hình xét nghiệm**. Kiểm tra tên xét nghiệm, máy và số mức QC ở đầu bảng.
+- Cột **Mặc định** cho biết hành động theo số mức QC. Trong **Thiết lập riêng**, chọn **Không dùng**, **Cảnh báo** hoặc **Loại bỏ** cho luật cần đổi. Các luật còn lại tiếp tục theo mặc định.
+- Chọn **Mặc định Westgard** để bỏ ngoại lệ của một luật. Để bỏ toàn bộ hành động riêng của xét nghiệm này, bấm **Bỏ thiết lập riêng**, kiểm tra danh sách rồi bấm **Đưa vào bản nháp**. Phạm vi từng mức và liên mức được giữ nguyên.
+- Bấm **Xem thay đổi**, kiểm tra lần cuối rồi bấm **Lưu cho** kèm tên xét nghiệm. Có thể bấm **Huỷ** rồi **Bỏ thay đổi** để bỏ nháp. Danh mục xét nghiệm cũng hiển thị các thiết lập đã lưu.
+- Khi nâng cấp từ bản có cấu hình luật chung, các lần chạy mới dùng bộ mặc định theo số mức QC và ngoại lệ riêng đã lưu. Các lần chạy đã nhập giữ bộ luật có hiệu lực khi nhập.
 
 ### 6.2. CUSUM
 
 CUSUM cộng dồn độ lệch nhỏ để thấy trôi dần sớm hơn luật từng điểm. CUSUM chỉ báo tín hiệu, không tự loại điểm.
+
+Mặc định CUSUM hiển thị **Toàn bộ** lô. Khi xét nghiệm có từ hai mức QC, dùng ô chọn bên trái bộ lọc ngày để chuyển giữa **Tổng hợp** và **Từng mức**. Hai chế độ dùng chung khoảng xem. Khi chuyển sang Levey-Jennings rồi quay lại, mỗi biểu đồ giữ khoảng ngày riêng. Điểm đầu tiên trong khoảng vẫn giữ giá trị cộng dồn đã tính trước khi lọc.
 
 ```text
 C+ = max(0; C+ trước + Z − k)
@@ -320,12 +329,12 @@ Báo tín hiệu khi C+ ≥ h hoặc C− ≤ −h        (mặc định k = 0,5
 ### 7.1. Các bước cho một kỳ
 
 1. Chọn xét nghiệm ở **Thiết lập phân tích**, kiểm tra **Nguồn TEa vận hành**.
-2. Ở **Số liệu theo kỳ**, bấm **+ Thêm kỳ** (Tháng hoặc Năm).
-3. **CV**: bấm **Chọn dữ liệu CV IQC theo lô**, chọn lô cho từng mức, bấm **Dùng dữ liệu đã chọn**, rồi **Xác nhận rà soát IQC**. Có thể nhập tay, khi đó app ghi nguồn là "Nhập tay" và không gắn với lô nào.
-4. **Bias**: mở **Chi tiết** → **Lấy từ ngoại kiểm**, hoặc thêm từng vòng, rồi **Áp dụng Bias%**.
+2. Ở **Số liệu theo kỳ**, bấm **+ Thêm kỳ** hoặc chọn dòng cần sửa. Chỉ dòng đang chọn hiện các ô nhập CV% và Bias% theo từng mức QC. Dùng **… → Lọc theo tháng và năm** để tìm kỳ cũ.
+3. Bấm biểu tượng **Nạp lô** (mũi tên xuống) trong ô **CV%**, chọn lô cho từng mức, bấm **Dùng dữ liệu đã chọn**, rồi **Xác nhận rà soát IQC**. Nếu nhập CV bằng tay, ứng dụng ghi nguồn là "Nhập tay" và bỏ liên kết lô của mức đó sau khi bạn xác nhận.
+4. Bấm biểu tượng **Chi tiết** (máy tính) trong ô **Bias%**. Chọn **Lấy từ ngoại kiểm** hoặc thêm từng vòng, rồi bấm **Áp dụng Bias%**. Các ô CV và Bias nhập tay tự lưu khi bạn rời ô.
 5. Đọc Sigma, **Tình trạng**, **Thiết kế QC theo Westgard Sigma Rules** và **Khuyến nghị cải thiện**.
 6. Nếu cần MU, mở phần **Độ không đảm bảo đo (MU)**, bấm **Nhập MU** ở dòng của mức, nhập số liệu rồi **Áp dụng ngân sách MU**.
-7. Xuất PDF hoặc Excel cho kỳ này hoặc tổng hợp các kỳ.
+7. Chọn dòng của kỳ cần báo cáo, bấm **Xuất báo cáo** và chọn PDF hoặc Excel. Bản tổng hợp bao gồm mọi kỳ của xét nghiệm, kể cả các kỳ ngoài bộ lọc.
 
 ### 7.2. TEa
 

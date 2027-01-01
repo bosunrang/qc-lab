@@ -57,6 +57,7 @@ test('Westgard, Six Sigma và báo cáo ngày chọn máy cụ thể và phân b
     assert.equal(await machine.locator('option[value=""]').count(), 0);
     assert.equal(await count.innerText(), '(1)');
     assert.equal(await input.inputValue(), 'Glucose E2E');
+    await page.getByRole('heading', { name: 'Bảng điểm QC', exact: true }).waitFor();
     await page.locator('.wg-table').first().waitFor();
     await page.locator('.wg-export-actions button:enabled').first().waitFor();
     await input.fill('Sodium');
@@ -80,7 +81,7 @@ test('Westgard, Six Sigma và báo cáo ngày chọn máy cụ thể và phân b
     const sigma = page.locator('#sgTestSelect');
     const noLevel = page.locator('#sgTestSelectNoLevel');
     const sigmaCount = page.locator('#sgTestCount');
-    const period = page.locator('.sg-period-workbench');
+    const period = page.locator('.sg-period-table');
     await period.waitFor();
     for (const width of [600, 1024, 1366, 1920]) {
       await resizeAndWaitForLayout(page, width, 900);

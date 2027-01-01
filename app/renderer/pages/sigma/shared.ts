@@ -1,6 +1,7 @@
 // Hằng và hàm thuần dùng chung của trang Six Sigma. Tách khỏi `SigmaPage.tsx`
 // ngày 2026-09-26 (kế hoạch kiến trúc D.7), giữ nguyên thứ tự khai báo.
 import { vnDate as formatVnDate } from '../../lib/format';
+import { formatSigmaPeriod } from '../../lib/sigma-workflow';
 import type { SigmaCohortView, SigmaLevelResult } from '../../../shared/qc-api';
 import { TEA_SOURCES, type SigmaTeaSource } from '../../lib/sigma-tea';
 import { SIGMA_NO_DATA, sigmaGrade } from '../../lib/sigma-scale';
@@ -26,15 +27,10 @@ export function formatDpmo(value: unknown): string {
 
 /** Định dạng kỳ ISO thành nhãn tiếng Việt, ví dụ `2026-09` → `09/2026`. */
 export function vnPeriod(period: string): string {
-  const m = /^(\d{4})-(\d{2})$/.exec(period || '');
-  return m ? `${m[2]}/${m[1]}` : (period || '?');
+  return formatSigmaPeriod(period) || '?';
 }
 
 export const vnDate = (date: string) => formatVnDate(date, '—');
-/** Chỉ rút gọn khi hiển thị trong control; giá trị lưu và tính Sigma vẫn giữ
- * nguyên độ chính xác. Dùng chung cả lúc khôi phục sau khi lưu lỗi để ô không
- * bất ngờ hiện lại một dãy thập phân dài. */
-export function editablePercent(value: number | null | undefined): string { return value != null ? value.toFixed(2) : ''; }
 /** Sigma = (TEa − |Bias|) / CV cần ĐỦ BA đầu vào. Thiếu cái nào thì phải nói
  * đích danh cái đó: thông báo cũ ("Chưa nhập CV hoặc Bias được chọn" /
  * "Chưa đủ dữ liệu") không hề nhắc TEa, nên khi CV và Bias đã nhập đủ mà TEa

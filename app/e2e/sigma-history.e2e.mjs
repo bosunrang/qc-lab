@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bootstrapAndLogin, launchApp, openPage, seedOperationalTest } from './helpers.mjs';
+import { checkColors } from './ui-roles.mjs';
 
 async function checkMuLayout(budget) {
   const cells = budget.locator('tr > :last-child, tr input');
@@ -38,21 +39,49 @@ test('Sigma: lọc rỗng không thao tác nhầm kỳ và thêm kỳ mở đún
     }, testId);
     const year = today.slice(0, 4);
     await openPage(page, 'Six Sigma & Sai số');
-    const filter = page.getByLabel('Lọc lịch sử theo kỳ', { exact: true });
-    const detail = page.locator('.sg-period-workbench');
-    await detail.waitFor();
+    const filter = page.getByLabel('Lọc lịch sử theo tháng', { exact: true });
+    const table = page.getByRole('table', { name: 'Số liệu Sigma theo kỳ' });
+    await table.waitFor();
+    assert.equal(await table.locator('tbody input').count(), 4);
+    const actions = table.locator('.is-selected .sg-percent-field > input + button');
+    assert.deepEqual(await actions.evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label'))),
+      ['Nạp lô', 'Chi tiết', 'Nạp lô', 'Chi tiết']);
+    assert.ok(await actions.evaluateAll(buttons => buttons.every(b =>
+      b.title && b.querySelector('svg') && !b.textContent.trim() && b.offsetHeight === b.previousElementSibling.offsetHeight
+    )), 'Mỗi biểu tượng nằm trong khung ô số, có chú thích và cao bằng phần nhập');
     const viewport = page.viewportSize();
     await page.setViewportSize({ width: 1024, height: 768 });
-    const selected = await detail.getAttribute('aria-label');
-    await page.getByRole('button', { name: 'Ẩn lịch sử kỳ' }).click();
-    assert.ok(await filter.isHidden());
-    assert.ok(await detail.locator('.sg-level-matrix-wrap').evaluate(el => el.scrollWidth <= el.clientWidth));
-    await page.getByRole('button', { name: 'Hiện lịch sử kỳ' }).click();
+    assert.deepEqual(await table.locator('thead .sg-month, th[scope="colgroup"] .sg-level-name').allTextContents(), ['Kỳ', 'Mức 1', 'Mức 2']);
+    assert.deepEqual(await table.locator('thead tr:last-child th').allTextContents(), ['CV%', 'Bias%', 'Sigma', 'CV%', 'Bias%', 'Sigma']);
+    const sizes = await page.locator('.sg-period-scroll').evaluate(el => ({
+      width: el.clientWidth, table: el.scrollWidth, cells: [...el.querySelectorAll('td')].map(cell => cell.offsetWidth),
+    }));
+    assert.ok(sizes.table <= sizes.width, JSON.stringify(sizes));
+    await page.locator('.sg-data-head .more-actions-trigger').click();
+    await page.getByRole('button', { name: 'Lọc theo tháng và năm' }).click();
     assert.ok(await filter.isVisible());
-    assert.equal(await detail.getAttribute('aria-label'), selected);
+    const yearFilter = page.getByLabel('Lọc lịch sử theo năm', { exact: true });
+    assert.deepEqual(await page.locator('.sg-period-history-filter option:checked').allTextContents(), ['Tất cả tháng', 'Tất cả năm']);
+    const toolbar = await page.locator('.sg-data-head-actions').evaluate(el => {
+      const controls = [...el.querySelectorAll('select, .more-actions-trigger')].map(control => control.getBoundingClientRect());
+      return controls.map(rect => [rect.top - controls[0].top, rect.height]);
+    });
+    assert.deepEqual(toolbar, [[0, 36], [0, 36], [0, 36]], 'Tháng và năm thẳng hàng với nút tuỳ chọn');
+    await yearFilter.selectOption(year);
+    assert.equal(await yearFilter.inputValue(), year);
     if (viewport) await page.setViewportSize(viewport);
     assert.match(await page.locator('.sg-design-table tbody').textContent(), /Thiếu TEa/);
+    assert.equal(await table.locator('.is-selected .sg-pick-period').innerText(), '01/' + year);
     const cv = page.getByLabel('CV IQC mức 1', { exact: true });
+    const ring = { 'outline-color': '--focus-ring', 'outline-width': '--focus-ring-width', 'outline-offset': '--focus-ring-offset-inset' };
+    for (const field of [cv, page.getByLabel('Bias EQA mức 1', { exact: true })]) {
+      await field.click();
+      await checkColors(page, '.sg-percent-field:has(input:focus-visible)', ring);
+      assert.equal(await field.evaluate(el => getComputedStyle(el).outlineStyle), 'none', 'Không có viền vuông bên trong ô số');
+      await field.press('Tab');
+      await checkColors(page, '.sg-percent-action:focus-visible', ring);
+      assert.equal(await field.evaluate(el => getComputedStyle(el.parentElement).outlineStyle), 'none', 'Khi Tab tới biểu tượng chỉ nút có viền');
+    }
     await cv.focus();
     await cv.press('Control+a');
     await cv.press('-');
@@ -114,10 +143,10 @@ test('Sigma: lọc rỗng không thao tác nhầm kỳ và thêm kỳ mở đún
     await page.getByRole('button', { name: 'Huỷ', exact: true }).click();
     await filter.selectOption('02');
     await page.getByRole('button', { name: 'Xoá bộ lọc' }).waitFor();
-    assert.equal(await detail.count(), 0);
+    assert.equal(await table.count(), 0);
     assert.equal(await page.locator('#sgStatus, .sg-design-table, .sg-mu-summary-table').count(), 0);
     await page.getByRole('button', { name: 'Xoá bộ lọc' }).click();
-    assert.match(await detail.getAttribute('aria-label'), new RegExp('01/' + year));
+    assert.equal(await table.locator('.is-selected .sg-pick-period').innerText(), '01/' + year);
 
     await filter.selectOption('01');
     await page.getByRole('button', { name: '+ Thêm kỳ', exact: true }).click();
@@ -126,12 +155,35 @@ test('Sigma: lọc rỗng không thao tác nhầm kỳ và thêm kỳ mở đún
     assert.equal(await page.getByLabel('Năm kỳ mới').inputValue(), year);
     await month.selectOption('03');
     await page.getByRole('button', { name: 'Thêm kỳ', exact: true }).click();
-    await page.locator('.sg-period-workbench[aria-label*="03/"]').waitFor();
+    await table.locator('.is-selected .sg-pick-period', { hasText: '03/' + year }).waitFor();
     assert.equal(await filter.inputValue(), '');
     assert.equal(await cv.inputValue(), '');
+    await cv.fill('1.25');
+    await table.getByRole('button', { name: 'Chọn kỳ 01/' + year }).click();
+    await table.locator('.is-selected .sg-pick-period', { hasText: '01/' + year }).waitFor();
+    assert.equal(await table.locator('tbody tr:not(.is-selected) input').count(), 0);
+    assert.equal(await table.locator('tbody tr:not(.is-selected) td').nth(1).innerText(), '1.25');
+    assert.equal(await table.locator('.is-selected .sg-pick-period').innerText(), '01/' + year);
+    await page.getByRole('button', { name: 'Xuất báo cáo', exact: true }).click();
+    assert.ok(await page.getByRole('button', { name: 'PDF kỳ 01/' + year }).isVisible());
+    await page.keyboard.press('Escape');
+    await table.getByRole('button', { name: 'Chọn kỳ 03/' + year }).click();
+    assert.equal(await cv.inputValue(), '1.25');
+    assert.equal(await table.getByLabel('CV IQC mức 2').inputValue(), '');
     const periods = await page.evaluate(id => window.qcApi.listSigmaPeriods(id), testId);
     assert.deepEqual(periods.map(p => p.period), [year + '-01', year + '-03']);
     assert.equal(periods[0].levels[0].cv, 1);
+    // Gửi hai sự kiện trong cùng lượt để yêu cầu mở MU đến trước phản hồi lưu CV.
+    await cv.fill('2.34');
+    await cv.evaluate(field => {
+      field.blur();
+      document.querySelector('.sg-mu-summary-table button').click();
+    });
+    await budget.waitFor();
+    assert.equal(await budget.locator('tbody tr:first-child td:last-child').innerText(), '2.340',
+      'MU phải lấy mức vừa lưu, không dùng CV 1.25 của lần hiển thị trước');
+    await page.getByRole('button', { name: 'Huỷ', exact: true }).click();
+    assert.equal(await cv.inputValue(), '2.34');
     assert.deepEqual(errors, []);
   } finally {
     await app.close();

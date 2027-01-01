@@ -44,7 +44,7 @@ const CHANNEL_PAGES: Readonly<Record<string, readonly string[]>> = {
   'entry:addPoint': ['entry'], 'entry:voidPoint': ['entry'], 'entry:setDayNote': ['entry'],
   'entry:voidPointAssessment': ['entry'], 'entry:getWindow': ['entry'], 'entry:getMachineQcDay': ['dash'],
   'entry:applyLabRange': ['entry'], 'entry:revertManufacturerRange': ['entry'], 'entry:rangeCandidate': ['entry'],
-  'westgard:saveRuleAction': ['manage'], 'westgard:saveRuleSettings': ['westgard'],
+  'westgard:saveRuleAction': ['manage'], 'westgard:saveTestRuleActions': ['westgard'],
   'westgard:listPreviousLotLevels': ['westgard'], 'westgard:printForm': ['westgard'],
   'westgard:getLotScope': ['westgard'],
   // Tổng quan đọc tóm tắt NCE đã lược nội dung; Cài đặt sửa cấu hình NCE.

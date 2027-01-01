@@ -96,7 +96,9 @@ test('Điểm trong khoảng xem ghép đúng ngày và lần chạy khi thiếu
     await checkAligned(10);
     // Ngày mới nhất ở dòng đầu trang 1, cùng ngày thì lần chạy sau đứng trước.
     assert.ok((await first.locator('tbody td:first-child').first().innerText()).startsWith(dateText));
-    assert.deepEqual(await first.locator('.qc-point-run').allTextContents(), ['Lần 10', 'Lần 2', 'Lần 1']);
+    const dates = await first.locator('tbody td:first-child').allInnerTexts();
+    assert.deepEqual(dates.slice(0, 3), [dateText + '-10', dateText + '-2', dateText + '-1']);
+    assert.ok(dates.slice(3).every(date => date.length === 10));
     assert.equal(await first.locator('tbody tr').first().locator('td').nth(1).innerText(), '—');
     assert.equal(await second.locator('tbody tr').nth(1).locator('button').count(), 0);
     assert.equal(await second.locator('tbody tr').nth(1).locator('td').nth(3).innerText(), '—');
@@ -135,6 +137,7 @@ test('Điểm trong khoảng xem ghép đúng ngày và lần chạy khi thiếu
     assert.equal(await page.locator('.qc-sheet-title').count(), 1);
     await checkAligned(10);
     const firstRun = first.locator('tbody tr').nth(2);
+    assert.equal(await firstRun.locator('td').first().innerText(), dateText + '-1');
     assert.equal(await firstRun.locator('td').nth(3).innerText(), 'Đã huỷ');
     assert.equal(await firstRun.locator('button').count(), 0);
     assert.equal(await first.locator('.qc-table-count').innerText(), '11 điểm trong khoảng');

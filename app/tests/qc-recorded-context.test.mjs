@@ -1,5 +1,4 @@
 import test from 'node:test';
-import { setRule } from './helpers/global-rules.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
@@ -49,8 +48,8 @@ const september = day => '2026-09-' + String(day).padStart(2, '0');
 test('Q01 · thêm điểm đúng Mean cũng có thể đổi kết luận kỳ trước với 2of3-2s', t => {
   const f = fixture(t);
   const rules = createWestgardHandlers(f.db);
-  must(setRule(rules, '2-2s', false, actor));
-  must(setRule(rules, '2of3-2s', true, actor));
+  must(rules.saveRuleAction(f.testId, '2-2s', 'inactive', actor));
+  must(rules.saveRuleAction(f.testId, '2of3-2s', 'reject', actor));
   f.parallel();
   must(f.add('2026-10-30', 105, 1, 'B1'));
   must(f.add('2026-10-31', 105, 1, 'B1'));

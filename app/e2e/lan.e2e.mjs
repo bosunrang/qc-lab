@@ -110,15 +110,11 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     await station.evaluate(() => { location.hash = '#/method'; });
     await station.waitForFunction(() => location.hash === '#/dashboard');
 
-    // Cấu hình luật Westgard chung chỉ đổi trên máy chính: máy trạm thấy trạng
-    // thái từng luật nhưng ô tick bị khoá, không có nút Khôi phục; máy chính
-    // (cùng quyền ghi) vẫn đổi được.
-    const stationRules = station.locator('.wg-rules input[type="checkbox"]');
+    // Máy trạm chỉ xem tóm tắt, không mở màn hình sửa luật.
     await openPage(station, 'Phân tích Westgard');
-    await stationRules.first().waitFor();
-    assert.ok(await stationRules.count() > 0);
-    for (const box of await stationRules.all()) assert.equal(await box.isDisabled(), true, 'máy trạm không đổi được luật chung');
-    assert.equal(await station.getByRole('button', { name: 'Khôi phục mặc định' }).count(), 0);
+    await station.locator('.wg-rule-summary').waitFor();
+    assert.equal(await station.locator('.wg-rules button').count(), 0);
+    assert.equal(await station.getByRole('button', { name: 'Bỏ thiết lập riêng' }).count(), 0);
     await station.locator('.wg-rules', { hasText: 'Chỉ đổi được trên máy chính.' }).waitFor();
     // Xuất Excel trên máy trạm: trình duyệt của máy trạm tự tạo tệp và tải về,
     // không nhờ hộp thoại lưu tệp của máy chính (thao tác đó là `lan: false`).
@@ -136,13 +132,13 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     assert.ok(download.bytes > 1000, `tệp Excel có nội dung (${download.bytes} byte)`);
     assert.equal(await station.locator('.modal, [role="dialog"]').count(), 0, 'không có hộp thoại báo lỗi');
 
-    const ruleDenied = await station.evaluate(() => window.qcApi.saveRuleSettings({ expectedVersion: '', data: { changes: { '1-2s': false } } }));
+    const ruleDenied = await station.evaluate(() => window.qcApi.saveTestRuleActions({ testId: 'A', expectedVersion: '', data: { changes: { '1-2s': 'inactive' } } }));
     assert.equal(ruleDenied.ok, false, 'gọi thẳng API từ máy trạm vẫn bị máy chủ từ chối');
     await openPage(page, 'Phân tích Westgard');
-    const mainRules = page.locator('.wg-rules input[type="checkbox"]');
-    await mainRules.first().waitFor();
-    assert.equal(await mainRules.first().isDisabled(), false, 'máy chính đổi được luật chung');
-    assert.equal(await page.getByRole('button', { name: 'Khôi phục mặc định' }).count(), 1);
+    const mainRules = page.locator('.wg-rules').getByRole('button', { name: 'Cấu hình xét nghiệm' });
+    await mainRules.click();
+    await page.getByRole('button', { name: 'Bỏ thiết lập riêng' }).waitFor();
+    await page.locator('.wg-config').getByRole('button', { name: 'Huỷ' }).click();
     assert.equal(await page.locator('.wg-rules', { hasText: 'Chỉ đổi được trên máy chính.' }).count(), 0);
 
     // Thao tác quản trị gọi thẳng qua API của máy trạm vẫn bị máy chủ từ chối.
@@ -185,13 +181,13 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     const unchanged = await page.evaluate(async (id) => (await window.qcApi.listTests()).find((item) => item.id === id), seeded.testId);
     assert.equal(unchanged.unit, 'mmol/L', 'máy chủ không nhận thay đổi bị chặn');
 
-    // Ngay trên máy chính, KTV cũng không đổi được luật chung: chỉ quản trị viên.
+    // Ngay trên máy chính, KTV cũng không đổi được luật xét nghiệm: chỉ quản trị viên.
     await page.getByRole('button', { name: 'Đăng xuất' }).first().click();
     await login(page, TECH);
     await openPage(page, 'Phân tích Westgard');
-    await mainRules.first().waitFor();
-    assert.equal(await mainRules.first().isDisabled(), true, 'KTV trên máy chính không đổi được luật chung');
-    assert.equal(await page.getByRole('button', { name: 'Khôi phục mặc định' }).count(), 0);
+    await page.locator('.wg-rule-summary').waitFor();
+    assert.equal(await mainRules.count(), 0, 'KTV trên máy chính không đổi được luật xét nghiệm');
+    assert.equal(await page.getByRole('button', { name: 'Bỏ thiết lập riêng' }).count(), 0);
     await page.locator('.wg-rules', { hasText: 'Chỉ quản trị viên đổi được.' }).waitFor();
 
     // Hết giờ không thao tác: máy trạm khoá theo đồng hồ máy chủ, mở lại thì biểu

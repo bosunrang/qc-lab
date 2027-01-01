@@ -215,7 +215,7 @@ button.entry-tree-expand svg{transform:rotate(180deg);}
 /* Xếp các mức cạnh nhau khi đủ 340px mỗi thẻ, chia đều chiều rộng còn lại. */
 .qc-table-grid{display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--panel-content-gap);}
 .qc-table-grid+.table-pagination.is-footer{padding-inline:0;}
-.qc-point-run{display:block;overflow-wrap:anywhere;}
+.qc-point-run{display:block;white-space:normal;overflow-wrap:anywhere;}
 .qc-table-card .qc-point-empty td:not(:first-child){color:var(--text-tertiary);}
 .qc-table-card{display:block;flex:1 1 340px;overflow:auto;overscroll-behavior-x:contain;scrollbar-gutter:auto;padding-bottom:0;contain:paint;}
 /* Giữ đủ chỗ cho ngày và nhãn kết luận khi hai mức QC đặt cạnh nhau. */
@@ -229,7 +229,8 @@ button.entry-tree-expand svg{transform:rotate(180deg);}
 .qc-table-card th,.qc-table-card td{text-align:center;}
 .qc-table-card td{font-size:var(--table-body-size);}
 .qc-table-card td.num,.qc-table-card th.num{text-align:center;font-variant-numeric:tabular-nums;}
-.qc-table-card th:first-child{width:max(104px,17%);}
+.qc-table-card th:first-child{width:120px;}
+.qc-table-card td:first-child{white-space:nowrap;}
 .qc-table-card th:nth-child(4){width:max(100px,17%);}
 .qc-table-card th:nth-child(6){width:86px;white-space:nowrap;}
 /* Ghim nút huỷ khi thẻ hẹp, giữ màu nền theo kết luận của hàng. */

@@ -176,7 +176,7 @@ CSS nguồn và trên Electron. Khi thêm bảng, kiểm tra cả chữ bên tro
 - Khung con có bộ lọc dùng chiều cao thanh công cụ và giữ lề ngang 16 px. Tiêu đề hộp thoại có nút đóng 32 px, đệm dọc `--modal-header-py` 16 px mỗi bên và viền dưới 1 px.
 - Dùng chung lề tên cột ở cả bảng gọn và bảng chính. Khi thiếu chỗ, cho chữ xuống dòng hoặc cuộn trong vùng bảng. Không ghi đè token hệ thống theo trang.
 - Khi thêm kiểu tiêu đề, khai báo vai trò trong `app/tests/helpers/ui-roles.mjs`. Kiểm thử CSS và phép đo trên Electron cùng dùng danh sách này.
-- Tiêu đề ngoài viền bảng như **Điểm đã huỷ trong khoảng** và **So sánh dải kiểm soát** dùng nền trắng, căn chữ sát mép trái bảng và đơn vị sát mép phải. Dùng quy tắc chung trong `app.css` và đăng ký selector trong `standaloneTableHeadings`. Tiêu đề nằm trong cùng khung viền như **Mean/SD đã dùng** giữ nền tiêu đề khung. Hàng tên cột luôn dùng `--table-head-bg`.
+- Tiêu đề ngoài viền bảng như **Điểm đã huỷ trong khoảng** và **So sánh dải kiểm soát** dùng nền trắng, căn chữ sát mép trái bảng và đơn vị sát mép phải. Dùng quy tắc chung trong `app.css` và đăng ký selector trong `standaloneTableHeadings`. Tiêu đề nằm trong cùng khung viền như **Mean/SD đã dùng** giữ nền tiêu đề khung. Hàng tên cột dùng `--table-head-bg`. Riêng bảng **Số liệu theo kỳ** của Sigma dùng chung nền `--table-title-bg` cho cả hai hàng tiêu đề.
 - Thanh công cụ có viền riêng như **Tài khoản người dùng**, bộ chọn phạm vi ngoại kiểm và thanh chuyển thẻ dùng nền trắng chung trong `styles/pages.css`. Đăng ký selector trong `standaloneToolbars` để kiểm tra cả CSS nguồn và giao diện trên Electron. Thanh công cụ chung viền với bảng như **Hoạt động gần đây** giữ nền tiêu đề bảng.
 - Khi thêm dải lọc hoặc thao tác riêng dưới tiêu đề, đăng ký selector trong `panelContentSurfaces` cùng tệp để kiểm tra nền nội dung. Các nút và lựa chọn bên trong giữ màu theo trạng thái.
 
@@ -222,8 +222,10 @@ tiêu đề trang và đáy cửa sổ một khoảng bằng `--page-header-gap`
 sách máy và xét nghiệm cuộn bên trong danh mục. Khi ẩn danh mục, khung
 chờ giữ nguyên chiều cao và mở rộng theo chiều ngang.
 
-Ô tìm danh mục và thanh lọc điểm Westgard cách tiêu đề 8 px
-(`--panel-header-py`). Kiểm thử Electron đo cả khi ẩn và hiện các phần này.
+Ô tìm danh mục cách tiêu đề 8 px (`--panel-header-py`). Trong Bảng điểm QC
+của Westgard, bộ lọc nằm bên phải tiêu đề. Từ mép dưới tiêu đề đến khung
+từng mức là 16 px (`--panel-content-gap`). Bảng trong mỗi mức nối sát
+phần thống kê khi không có cảnh báo xen giữa.
 
 Đăng ký selector và mốc đo trong `panelSpacing` tại
 `app/tests/helpers/ui-roles.mjs`. Kiểm thử CSS kiểm tra nguồn token.
@@ -367,8 +369,9 @@ tràn cột, thiếu dữ liệu hoặc làm phiếu một trang sang trang th�
   Các đường này giữ tương phản ít nhất 3:1 trên nền cột đang xem
   `--chart-column-hover-bg`.
 - CUSUM tổng hợp dùng cùng màu cho hai nhánh của một mức. Nhánh dương
-  dùng nét liền, nhánh âm dùng nét đứt. Chú giải có hàng riêng dưới
-  trục ngày. Đường giới hạn ±h dùng `--chart-limit-line`, tương phản
+  dùng nét liền, nhánh âm dùng nét đứt. Chú giải căn trái phía trên vùng vẽ,
+  cùng hàng với tiêu đề giữa biểu đồ nếu đủ chỗ. Khi xuống dòng, hai nhánh
+  của mỗi mức vẫn nằm cạnh nhau. Đường giới hạn ±h dùng `--chart-limit-line`, tương phản
   ít nhất 3:1 trên nền trắng. Cả hai chế độ CUSUM chừa khoảng trống cho
   ký hiệu cực trị ở hai đầu trục và thông báo khi hai nhánh cùng bằng 0.
   Tam giác vàng báo vượt h, độc lập với kết luận của điểm theo Westgard.

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { resetRules, setRule } from './helpers/global-rules.mjs';
 import { test } from 'node:test';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
@@ -23,8 +22,109 @@ function fixture() {
   for (const level of [1, 2]) config.saveTestLevel({ testId: item.id, data: { level, mean: 100, sd: 2, qcLotId: `l${level}` } }, actor);
   const insert = db.prepare('INSERT INTO qc_points(id,test_id,level,date,run_id,val,lot,qc_mean,qc_sd,voided) VALUES (?,?,?,?,?,?,?,?,?,0)');
   function point(id, level, date, run, z, mean = 100, sd = 2) { insert.run(id, item.id, level, date, run, mean + z * sd, `L${level}`, mean, sd); }
-  return { db, item, point, wg: createWestgardHandlers(db), entry: createEntryHandlers(db) };
+  return { db, config, item, point, wg: createWestgardHandlers(db), entry: createEntryHandlers(db) };
 }
+
+test('Luật chỉ liên mức không được loại một chuỗi chỉ có M1, kể cả khi đã khai báo M2', t => {
+  const { db, item, point, wg, entry } = fixture();
+  t.after(() => db.close());
+  db.prepare('UPDATE tests SET rule_scopes_json=? WHERE id=?').run(JSON.stringify({ '4-1s': 'across' }), item.id);
+  for (let run = 1; run <= 4; run++) point('p' + run, 1, '2026-09-01', String(run), 1.2);
+  const first = wg.analyzeLevel(item.id, 1).points;
+  assert.equal(first[3].verdict, 'ok');
+  assert.ok(first.every(p => p.accepted && !p.supportRules.includes('4-1s')));
+  assert.equal(entry.queryPoints(item.id, 1).find(p => p.id === 'p4').verdict, 'ok');
+  point('other', 2, '2026-09-01', '4', 1.2);
+  const mixed = wg.analyzeLevel(item.id, 1).points;
+  assert.equal(mixed[3].verdict, 'rej');
+  assert.equal(wg.analyzeLevel(item.id, 2).points[0].verdict, 'rej');
+  assert.deepEqual(mixed.filter(p => p.supportRules.includes('4-1s')).map(p => p.id), ['p2', 'p3']);
+});
+
+test('Cửa sổ liên mức cần đủ mức ngay trong cửa sổ, độc lập kênh từng mức', () => {
+  for (const [rule, n] of [['3-1s', 3], ['4-1s', 4], ['6x', 6], ['8x', 8], ['9x', 9], ['10x', 10], ['12x', 12]]) {
+    const only = id => id === rule;
+    const rows = Array.from({ length: n }, (_, i) => ({ runId: String(i + 1), val: 1.25 }));
+    const sets = [{ level: 1, mean: 0, sd: 1, pts: rows }, { level: 2, mean: 0, sd: 1, pts: [{ runId: '0', val: 0 }] }];
+    assert.equal(westgardMultiByPoint(sets, only).size, 0, rule);
+    assert.equal(westgardByPoint(rows, 0, 1, only).F.at(-1).level, 'rej', rule);
+  }
+  const set = (level, runs) => ({ level, mean: 0, sd: 1, pts: runs.map(runId => ({ runId, val: 1.25 })) });
+  assert.equal(westgardMultiByPoint([set(1, ['1', '2']), set(2, ['1'])], r => r === '3-1s').size, 0);
+  const lots = [1, 1, 2, 3].map((level, i) => ({ ...set(level, ['1']), key: 'lot' + i }));
+  lots[3].pts[0].val = 0;
+  assert.equal(westgardMultiByPoint(lots, r => r === '3-1s').size, 0, 'hai lô M1 không thay thế M3');
+  lots[3].pts[0].val = 1.5;
+  assert.equal(westgardMultiByPoint(lots, r => r === '3-1s').size, 4);
+});
+
+test('CUSUM nhận ra lần đổi dải dù mọi điểm ở dải giữa đều bị loại', t => {
+  const { db, item, point, wg } = fixture();
+  t.after(() => db.close());
+  db.prepare('UPDATE tests SET cusum_on=1, cusum_k=0.5, cusum_h=2 WHERE id=?').run(item.id);
+  point('a', 1, '2026-09-01', '1', 1.75);
+  point('b', 1, '2026-09-01', '2', 4, 110);
+  point('c', 1, '2026-09-01', '3', 1.25);
+  const { points, cusum } = wg.analyzeLevel(item.id, 1);
+  assert.deepEqual(points.map(p => p.accepted), [true, false, true]);
+  assert.deepEqual(cusum.cPos, [1.25, 0, 0.75]);
+  assert.deepEqual(cusum.ma, [1.75, NaN, 1.25]);
+  assert.equal(points[2].cusumSignal, null);
+  assert.equal(wg.listTestSummaries()[0].levels[0].latestVerdict, 'ok');
+});
+
+test('Mốc NCE đặt lại cả C− và MA ngay tại lần đầu bị loại, không đợi điểm đạt', t => {
+  const { db, item, point, wg } = fixture();
+  t.after(() => db.close());
+  db.prepare('UPDATE tests SET cusum_on=1 WHERE id=?').run(item.id);
+  point('a', 1, '2026-09-01', '1', -1.5);
+  point('b', 1, '2026-09-02', '1', -4);
+  point('c', 1, '2026-09-02', '2', -1.25);
+  assert.deepEqual(wg.analyzeLevel(item.id, 1).cusum.cNeg, [-1, -1, -1.75]);
+  db.prepare("INSERT INTO nce_records(id,nce_id,source,test_id,detected_at,status) VALUES ('n','n','iqc',?,'2026-09-01','closed')").run(item.id);
+  db.prepare("INSERT INTO nce_cuts(id,nce_record_id,test_id,date,run_id) VALUES ('cut','n',?,'2026-09-01',NULL)").run(item.id);
+  const { cusum } = wg.analyzeLevel(item.id, 1);
+  assert.deepEqual(cusum.cNeg, [-1, 0, -0.75]);
+  assert.deepEqual(cusum.ma, [-1.5, NaN, -1.25]);
+});
+
+test('CUSUM báo cả hai hướng khi đồng thời đạt +h và −h, không tự loại điểm', t => {
+  const { db, item, point, wg } = fixture();
+  t.after(() => db.close());
+  db.prepare('UPDATE tests SET cusum_on=1, cusum_k=0.5, cusum_h=1 WHERE id=?').run(item.id);
+  [1.75, 1.75, 1.75, -1.75].forEach((z, i) => point('p' + i, 1, '2026-09-01', String(i + 1), z));
+  const { points, cusum } = wg.analyzeLevel(item.id, 1);
+  assert.equal(cusum.cPos[3], 1.5);
+  assert.equal(cusum.cNeg[3], -1.25);
+  assert.equal(points[3].accepted, true);
+  assert.equal(points[3].cusumSignal, 'CUSUM ±h');
+  assert.equal(points[3].errorType, 'SE — Sai số hệ thống');
+  assert.deepEqual(wg.listTestSummaries()[0].levels[0].latestRules, ['CUSUM ±h']);
+});
+
+test('Tham số CUSUM âm trong dữ liệu cũ dùng cùng mặc định với Danh mục', t => {
+  const { db, item, point, wg } = fixture();
+  t.after(() => db.close());
+  db.prepare('UPDATE tests SET cusum_on=1, cusum_k=-2, cusum_h=-1 WHERE id=?').run(item.id);
+  point('a', 1, '2026-09-01', '1', 1.5);
+  const { cusum } = wg.analyzeLevel(item.id, 1);
+  assert.deepEqual([cusum.k, cusum.h, cusum.cPos[0]], [0.5, 4, 1]);
+});
+
+test('Không có SD hợp lệ ở cả điểm và lô thì chưa đánh giá, không tự đánh dấu loại cả lần chạy', t => {
+  const { db, item, point, wg } = fixture();
+  t.after(() => db.close());
+  point('a', 1, '2026-09-01', '1', 0, 100, 0);
+  db.prepare('UPDATE test_levels SET sd=0 WHERE test_id=? AND level=1').run(item.id);
+  const current = wg.analyzeLevel(item.id, 1).points[0];
+  const archived = wg.listArchivedBlocks(item.id, 'g')[0].analysis.points[0];
+  for (const p of [current, archived]) {
+    assert.equal(p.verdict, 'none');
+    assert.equal(p.accepted, false);
+    assert.equal(p.runRejected, false);
+    assert.equal(p.targetSd, null);
+  }
+});
 
 test('WG01: archived values use each point target, not the last lot target', () => {
   const { db, item, point, wg } = fixture();
@@ -126,22 +226,23 @@ test('WG11: shared chart run axis distinguishes same-day runs and orders numeric
   assert.equal(keys.length, 3); assert.deepEqual(keys.map(k => k.split('\u0000')[1]), ['run1', 'run2', 'run10']);
 });
 
-test('WG13: a failed audit rolls back global, reset, and per-test rule writes', () => {
+test('WG13: a failed audit rolls back batch, reset, and per-test rule writes', () => {
   const { db, item, wg } = fixture();
-  const before = wg.listRuleSettings();
+  const save = action => wg.saveTestRuleActions({ testId: item.id, expectedVersion: wg.listRuleSettings(2, item.id).assay.version, data: { changes: { '1-3s': action } } }, actor);
+  const before = wg.listRuleSettings(2, item.id);
   db.exec("CREATE TRIGGER fail_audit BEFORE INSERT ON activity BEGIN SELECT RAISE(ABORT,'injected audit failure'); END");
-  assert.throws(() => setRule(wg, '1-3s', false, actor), /injected/);
-  assert.deepEqual(wg.listRuleSettings(), before);
+  assert.throws(() => save('inactive'), /injected/);
+  assert.deepEqual(wg.listRuleSettings(2, item.id), before);
   assert.throws(() => wg.saveRuleAction(item.id, '1-3s', 'inactive', actor), /injected/);
   assert.equal(db.prepare('SELECT rule_actions_json FROM tests WHERE id=?').get(item.id).rule_actions_json, '{}');
   // Khôi phục khi đã là mặc định không ghi gì (GV2), nên đặt sẵn một cấu
   // hình khác mặc định để lần khôi phục phải ghi rồi bị huỷ.
-  db.prepare("INSERT INTO app_meta(key,value) VALUES('westgardRules',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ '1-3s': false }));
-  const customized = wg.listRuleSettings();
-  assert.throws(() => resetRules(wg, actor), /injected/);
-  assert.deepEqual(wg.listRuleSettings(), customized);
+  db.prepare("UPDATE tests SET rule_actions_json=? WHERE id=?").run(JSON.stringify({ '1-3s': 'inactive' }), item.id);
+  const customized = wg.listRuleSettings(2, item.id);
+  assert.throws(() => save(''), /injected/);
+  assert.deepEqual(wg.listRuleSettings(2, item.id), customized);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM rule_config_history').get().n, 0, 'lịch sử cấu hình cũng được huỷ cùng lần ghi');
-  assert.equal(setRule(wg, '1-3s', 'false', actor).ok, false);
+  assert.equal(save('false').ok, false);
   db.close();
 });
 
@@ -192,4 +293,40 @@ test('WG16: archived concurrent lots with the same level retain each material in
   assert.equal(flags.has(normalM2), false);
 });
 
+test('2of3-2s: xét nghiệm 3 mức bị loại ngay khi hai mức vượt cùng phía, không chờ mức thứ ba', t => {
+  const { db, config, item, point, wg } = fixture();
+  t.after(() => db.close());
+  db.exec("INSERT INTO qc_lots(id,group_id,lot_no,level) VALUES ('l3','g','L3',3)");
+  config.saveTestLevel({ testId: item.id, data: { level: 3, mean: 100, sd: 2, qcLotId: 'l3' } }, actor);
+  const verdicts = () => [1, 2, 3].map(level => wg.analyzeLevel(item.id, level).points.map(p => p.verdict).join());
+  point('a', 1, '2026-09-01', '1', 2.5);
+  assert.deepEqual(verdicts(), ['warn', '', ''], 'một mức vượt chưa đủ căn cứ loại');
+  point('b', 2, '2026-09-01', '1', 2.5);
+  assert.deepEqual(verdicts(), ['rej', 'rej', '']);
+  assert.deepEqual(wg.analyzeLevel(item.id, 2).points[0].rules, ['1-2s', '2of3-2s']);
+  point('c', 3, '2026-09-01', '1', 0);
+  assert.deepEqual(verdicts(), ['rej', 'rej', 'ok'], 'nhập mức còn lại không đổi kết luận');
+  point('d', 1, '2026-09-02', '1', 2.5);
+  point('e', 2, '2026-09-02', '1', -2.1);
+  assert.ok(!wg.analyzeLevel(item.id, 1).points[1].rules.includes('2of3-2s'), 'khác phía');
+});
 
+test('2of3-2s liên mức không chạy ở xét nghiệm 2 mức; hai lô cùng mức không tính là hai mức', () => {
+  const set = (level, z, key) => ({ level, key, mean: 0, sd: 1, pts: [{ runId: '1', val: z }] });
+  const only = rule => rule === '2of3-2s';
+  const two = [set(1, 2.5), set(2, 2.5)];
+  assert.equal(westgardMultiByPoint(two, only).size, 0);
+  assert.equal(westgardMultiByPoint(two, only, undefined, 2).size, 0);
+  assert.equal(westgardMultiByPoint(two, only, undefined, 3).size, 2);
+  assert.equal(westgardMultiByPoint([set(1, 2.5, 'x'), set(1, 2.5, 'y'), set(2, 0), set(3, 0)], only).size, 0);
+});
+
+test('Luật đang bật nhưng không có kênh chạy được với số mức hiện tại phải được đánh dấu', t => {
+  const { db, item, wg } = fixture();
+  t.after(() => db.close());
+  const runnable = id => wg.listRuleSettings(undefined, item.id).assay.rules.find(r => r.id === id).runnable;
+  db.prepare('UPDATE tests SET rule_scopes_json=? WHERE id=?').run(JSON.stringify({ '2-2s': 'across', '4-1s': 'both' }), item.id);
+  assert.deepEqual(['R4s', '2-2s', '4-1s', '1-3s'].map(runnable), [true, true, true, true]);
+  db.prepare('UPDATE test_levels SET qc_lot_id=NULL WHERE test_id=? AND level=2').run(item.id);
+  assert.deepEqual(['R4s', '2-2s', '4-1s', '1-3s'].map(runnable), [false, false, true, true]);
+});

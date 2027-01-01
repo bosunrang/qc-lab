@@ -1,3 +1,4 @@
+import { alignPointCards } from '../../lib/align-point-cards';
 import { entryVerdict } from '../../lib/entry-verdict';
 import { qcMeasurement } from '../../lib/westgard-view';
 // "Điểm trong khoảng xem": bảng chi tiết từng cột kèm thống kê tích luỹ, nút
@@ -44,7 +45,7 @@ function EntryPointCard({ card, rows, decimals, writable, onVoid }: PointTablePr
           <tbody>
             {rows.map(run => {
               const p = points.get(run.key);
-              const date = <td title={run.runId}>{vnDate(run.date)}{run.label && <span className="hint qc-point-run">{run.label}</span>}</td>;
+              const date = <td title={run.runId}>{run.text}{run.detail && <span className="hint qc-point-run">{run.detail}</span>}</td>;
               if (!p) return (
                 <tr key={run.key} className="qc-point-empty">
                   {date}<td className="num">—</td><td className="num">—</td>
@@ -74,48 +75,6 @@ function EntryPointCard({ card, rows, decimals, writable, onVoid }: PointTablePr
   );
 }
 
-// Luật, ghi chú loại và tên lô có thể xuống dòng ở một mức. Chỉ đồng bộ
-// các thẻ nằm cạnh nhau, đo chiều cao tự nhiên trước khi áp cho cả hàng.
-function alignPointCards(container: HTMLDivElement) {
-  const cards = Array.from(container.querySelectorAll<HTMLElement>('.qc-table-card'), card => ({
-    card, rows: Array.from(card.querySelectorAll<HTMLElement>('h4, .qc-cumulative, .qc-cumulative-source, tr')),
-  }));
-  let width = 0;
-  function align() {
-    width = container.clientWidth;
-    for (const { rows } of cards) for (const row of rows) row.style.removeProperty('height');
-    const lines = new Map<number, HTMLElement[][]>();
-    for (const { card, rows } of cards) {
-      const top = card.offsetTop;
-      const line = lines.get(top) ?? [];
-      line.push(rows);
-      lines.set(top, line);
-    }
-    const updates = new Map<HTMLElement, number>();
-    for (const line of lines.values()) {
-      if (line.length < 2) continue;
-      line[0].forEach((_, index) => {
-        const heights = line.map(rows => rows[index].getBoundingClientRect().height);
-        const max = Math.max(...heights);
-        line.forEach((rows, i) => {
-          if (heights[i] < max) updates.set(rows[index], max);
-        });
-      });
-    }
-    updates.forEach((height, row) => { row.style.height = `${height}px`; });
-  }
-  align();
-  const observer = new ResizeObserver(() => {
-    if (container.clientWidth !== width) align();
-  });
-  observer.observe(container);
-  document.fonts.addEventListener('loadingdone', align);
-  return () => {
-    observer.disconnect();
-    document.fonts.removeEventListener('loadingdone', align);
-  };
-}
-
 function PointTables({ cards, rows, ...props }: PointTableProps & Pick<PointRuns, 'cards' | 'rows'>) {
   const grid = useRef<HTMLDivElement>(null);
   const [selectedPage, setSelectedPage] = useState(1);
@@ -127,7 +86,7 @@ function PointTables({ cards, rows, ...props }: PointTableProps & Pick<PointRuns
   useLayoutEffect(() => {
     const container = grid.current;
     if (!container || cards.length < 2) return;
-    return alignPointCards(container);
+    return alignPointCards(container, '.qc-table-card', 'h4, .qc-cumulative, .qc-cumulative-source, tr');
   }, [cards, page, props.decimals, props.writable]);
 
   return (

@@ -211,11 +211,12 @@ test('xuất Sigma phân biệt báo cáo kỳ, bảng dữ liệu thô và so s
 test('trạng thái trống Sigma dùng thông báo hệ thống và cho phép thêm kỳ khi có quyền', () => {
   const page = source('../renderer/pages/SigmaPage.tsx');
 
-  assert.match(page, /<EmptyState\s+title=\{operationalLevels\.length > 0 \? 'Chưa có kỳ đánh giá'/);
-  assert.match(page, /Chưa có kỳ đánh giá/);
-  assert.match(page, /Cần cấu hình ít nhất một mức QC đang vận hành trước khi thêm kỳ đánh giá/);
+  assert.match(page, /const noLevels = !operationalLevels\.length && !periods\.length;/);
+  assert.match(page, /if \(noLevels\)[\s\S]*Xét nghiệm này chưa có mức QC/);
+  assert.match(page, /<EmptyState\s+title="Chưa có kỳ đánh giá"/);
   assert.match(page, /Thêm kỳ đánh giá để ghi nhận CV IQC, Bias EQA\/EQC và theo dõi Sigma/);
-  assert.match(page, /action=\{writable && operationalLevels\.length > 0 && <button className="btn teal" onClick=\{\(\) => setAddPeriodOpen\(true\)\}>\+ Thêm kỳ<\/button>\}/);
+  assert.match(page, /const openAddPeriod = writable && operationalLevels\.length > 0 \? \(\) => setAddPeriodOpen\(true\) : undefined/);
+  assert.match(page, /action=\{openAddPeriod && <button className="btn teal" onClick=\{openAddPeriod\}>\+ Thêm kỳ<\/button>\}/);
 });
 
 test('MDC · 4–6 mức và 12–24 kỳ trùng điểm giữ đủ các phần màu, nhãn và chú giải nét', t => {

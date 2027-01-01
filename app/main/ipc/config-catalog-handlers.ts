@@ -12,15 +12,14 @@ import { preparePlannedChanges } from './config-lot-handlers';
 import { parallelTransitionConflict } from './parallel-columns';
 import { cleanId, cleanText, uid, sameText } from '../domain/text-utils';
 import { validateInstrument, validateTest, validateTestLevel, appendMeanSdHistory, validatePanel, type InstrumentInput, type TestInput, type PreparedTest, type TestLevelInput, type PanelInput } from '../domain/manage-validation';
-import { parseRuleScopes, serializeRuleScopes, parseRuleActions, effectiveRuleConfigList, NOT_RETROACTIVE_NOTE, type RuleScopesMap } from '../domain/rule-config';
-import { WG_RULE_REGISTRY, isAllowedRuleScope, type RuleScope } from '../domain/westgard-rules';
-import { readGlobalRules } from '../db/rule-settings';
-import { recordRuleConfigChange } from '../db/rule-config-history';
+import { parseRuleScopes, parseRuleActions, effectiveRuleConfigList } from '../domain/rule-config';
+import type { RuleScope } from '../domain/westgard-rules';
 import { countOperationalLevels, listOperationalLevels } from '../db/operational-levels';
 import { isoLocalDate } from '../domain/local-date';
 import { type IpcResult, nowIso } from './shared';
 import { sha256Hex } from '../domain/sha256';
 import { checkEditVersion, writeCommand, type WriteSteps, type WriteTx } from './write-command';
+import { RuleChangeError, applyRuleChanges, planRuleChanges } from './rule-changes';
 import { commitKeepingRejectedRuns } from './pending-runs-guard';
 import { nceRequiringLevel } from '../db/nce-evaluation';
 import { isLotGroupInUse } from '../db/lot-groups';
@@ -247,6 +246,11 @@ export function createCatalogConfigHandlers(db: Db) {
         ? `Gán thêm máy cho xét nghiệm "${prepared[0].data.name}"`
         : `${existingAssignments.length ? 'Cập nhật' : 'Tạo'} xét nghiệm "${prepared[0].data.name}" trên ${savedIds.length} máy`;
       tx.audit(action, `${detail}${sourceChanges.length ? `; nguồn TEa vận hành: ${sourceChanges.join('; ')}` : ''}${preserved ? `; giữ TEa của ${preserved} kỳ cũ` : ''}`, prepared[0].data.name);
+      if (input.data.rules) {
+        // Khi gán thêm máy, cấu hình của các máy đã có được giữ nguyên.
+        const kept = new Set(preserveExisting ? existingAssignments.map(row => String(row.id)) : []);
+        applyRuleChanges(db, tx, savedIds.filter(id => !kept.has(id)), input.data.rules, w.actor.name || w.actor.username);
+      }
       tx.changed(preserved ? ['tests', 'test_levels', 'sigma_data'] : ['tests', 'test_levels'], savedIds);
       const representativeId = input.id && savedIds.includes(input.id) ? input.id : savedIds[0];
       return db.prepare('SELECT * FROM tests WHERE id=?').get(representativeId) as Test;
@@ -256,6 +260,25 @@ export function createCatalogConfigHandlers(db: Db) {
   }
 
   const saveTest = writeCommand(db, 'saveTest', 'admin', (w, input: { id?: string; data: TestInput }): IpcResult<Test> => {
+    const expected = input.data.rules?.expected;
+    if (input.id && input.data.rules) {
+      // Mở form rồi người khác đổi luật thì báo lại, không ghi đè.
+      const row = db.prepare('SELECT rule_actions_json, rule_scopes_json FROM tests WHERE id=?').get(input.id) as
+        { rule_actions_json: string; rule_scopes_json: string } | undefined;
+      if (row) checkEditVersion(JSON.stringify([expected?.actions, expected?.scopes]), JSON.stringify([row.rule_actions_json, row.rule_scopes_json]));
+    }
+    try {
+      return saveTestWithRules(w, input);
+    } catch (error) {
+      if (error instanceof RuleChangeError) return { ok: false, error: { code: error.code, message: error.message } };
+      throw error;
+    }
+  });
+
+  /** Xét nghiệm và luật Westgard của nó ghi trong một giao dịch: luật không
+   * lưu được thì xét nghiệm cũng không đổi. */
+  function saveTestWithRules(w: WriteSteps, input: { id?: string; data: TestInput }): IpcResult<Test> {
+    const changedBy = w.actor.name || w.actor.username;
     if (Array.isArray(input.data.instrumentIds)) return saveTestAssignments(w, input);
     const id = input.id || '';
     const knownInstrumentIds = new Set((db.prepare('SELECT id FROM instruments').all() as { id: string }[]).map(r => r.id));
@@ -292,9 +315,11 @@ export function createCatalogConfigHandlers(db: Db) {
           }
           assertNoLostRejectedRuns(db, pendingBefore, active ? 'Đổi máy của xét nghiệm này' : 'Ngừng sử dụng xét nghiệm này');
           tx.audit('Sửa xét nghiệm', `Cập nhật xét nghiệm "${name}"${source !== existing.operational_tea_source ? `; nguồn TEa vận hành: ${existing.operational_tea_source || 'tự động'} → ${source || 'tự động'}` : ''}${preserved ? `; giữ TEa của ${preserved} kỳ cũ` : ''}`, name);
+          if (input.data.rules) applyRuleChanges(db, tx, [id], input.data.rules, changedBy);
           tx.changed(['tests', ...(removedPanelMemberships ? ['qc_panels', 'qc_panel_tests'] : []), ...(preserved ? ['sigma_data'] : [])], [id]);
         });
       } catch (e) {
+        if (e instanceof RuleChangeError) throw e;
         return { ok: false, error: { code: e instanceof LostRejectedRunsError ? e.code : 'save-failed', message: e instanceof Error ? e.message : 'Cập nhật xét nghiệm thất bại.' } };
       }
       return { ok: true, data: db.prepare('SELECT * FROM tests WHERE id=?').get(id) };
@@ -307,13 +332,15 @@ export function createCatalogConfigHandlers(db: Db) {
           .run(newId, name, result.data.instrumentId, unit, decimalPlaces, tea, section, teaSource, teaRefKey, operationalTeaSource, method, reagent, cusumOn ? 1 : 0, cusumK, cusumH, active ? 1 : 0);
         db.prepare('INSERT INTO test_levels(id,test_id,level) VALUES (?,?,1)').run(`${newId}:1`, newId);
         tx.audit('Thêm xét nghiệm', `Tạo xét nghiệm "${name}"`, name);
+        if (input.data.rules) applyRuleChanges(db, tx, [newId], input.data.rules, changedBy);
         tx.changed(['tests'], [newId]);
       });
     } catch (e) {
+      if (e instanceof RuleChangeError) throw e;
       return { ok: false, error: { code: 'save-failed', message: e instanceof Error ? e.message : 'Tạo xét nghiệm thất bại.' } };
     }
     return { ok: true, data: db.prepare('SELECT * FROM tests WHERE id=?').get(newId) };
-  });
+  }
 
   /** Mọi mức đã khai của xét nghiệm, kèm cờ `operational` = mức có thuộc
    * THIẾT KẾ QC ĐANG VẬN HÀNH không (`operational-levels.ts`, nguồn dùng
@@ -512,32 +539,15 @@ export function createCatalogConfigHandlers(db: Db) {
     const levels = levelCount ?? countOperationalLevels(db, testId);
     return effectiveRuleConfigList(
       parseRuleScopes(row ? row.rule_scopes_json : null), levels,
-      readGlobalRules(db), parseRuleActions(row ? row.rule_actions_json : null),
+      {}, parseRuleActions(row ? row.rule_actions_json : null),
     );
   }
 
   const saveRuleScope = writeCommand(db, 'saveRuleScope', 'admin', (w, testId: string, ruleId: string, scope: RuleScope | ''): IpcResult<{ ruleId: string; scope: RuleScope | '' }> => {
-    const test = db.prepare('SELECT id, name, rule_scopes_json, rule_actions_json FROM tests WHERE id=?').get(testId) as { id: string; name: string; rule_scopes_json: string; rule_actions_json: string } | undefined;
-    if (!test) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy xét nghiệm.' } };
-    if (!WG_RULE_REGISTRY.some(r => r.id === ruleId)) return { ok: false, error: { code: 'invalid-rule', message: 'Mã luật không hợp lệ.' } };
-    if (scope !== '' && !isAllowedRuleScope(ruleId, scope)) return { ok: false, error: { code: 'invalid-scope', message: 'Phạm vi này không được hỗ trợ bởi luật Westgard đã chọn.' } };
-    // N7: kênh liên mức của luật cần đủ số mức đang vận hành; thiếu thì luật
-    // không bao giờ chạy, nên không cho lưu.
-    const levelCount = countOperationalLevels(db, testId);
-    if (scope !== '' && !isAllowedRuleScope(ruleId, scope, levelCount)) {
-      const min = WG_RULE_REGISTRY.find(r => r.id === ruleId)?.scopeMin ?? 2;
-      return { ok: false, error: { code: 'scope-needs-levels', message: `Luật ${ruleId} xét chéo mức cần ít nhất ${min} mức QC đang vận hành; xét nghiệm này có ${levelCount} mức.` } };
-    }
-    const overrides: RuleScopesMap = parseRuleScopes(test.rule_scopes_json);
-    const before = { ...overrides }, actions = parseRuleActions(test.rule_actions_json);
-    if ((overrides[ruleId] ?? '') === scope) return w.noChange({ ruleId, scope });
-    if (scope) overrides[ruleId] = scope; else delete overrides[ruleId];
-    w.commit((tx) => {
-      db.prepare('UPDATE tests SET rule_scopes_json=? WHERE id=?').run(serializeRuleScopes(overrides), testId);
-      recordRuleConfigChange(db, testId, { rules: actions, scopes: before }, { rules: actions, scopes: overrides }, w.actor.name || w.actor.username);
-      tx.audit('Sửa phạm vi luật Westgard', `Luật ${ruleId}: ${before[ruleId] ? `phạm vi ${before[ruleId]}` : 'phạm vi SOP khuyến nghị'} → ${scope ? `phạm vi ${scope}` : 'phạm vi SOP khuyến nghị'}. ${NOT_RETROACTIVE_NOTE}`, test.name);
-      tx.changed(['tests', 'rule_config_history'], [testId]);
-    });
+    const plan = planRuleChanges(db, testId, { scopes: { [ruleId]: scope } });
+    if (!plan.ok) return plan;
+    if (!plan.data.details.length) return w.noChange({ ruleId, scope });
+    w.commit(tx => plan.data.write(tx, w.actor.name || w.actor.username));
     return { ok: true, data: { ruleId, scope } };
   });
 

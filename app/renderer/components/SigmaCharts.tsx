@@ -2,7 +2,7 @@
 // cục hoặc innerHTML; dữ liệu là SigmaPeriodView từ IPC/SQLite.
 import { useMemo, useState, type ReactNode } from 'react';
 import { mdcAxis, mdcBounds, mdcMarkers, mdcSectors } from '../lib/mdc-layout';
-import { mdcRatios } from '../lib/sigma-workflow';
+import { formatSigmaPeriod as periodLabel, levelAt, mdcRatios, sigmaLevels } from '../lib/sigma-workflow';
 import { SIGMA_BOUND_LINES, formatSigma, sigmaLineColor } from '../lib/sigma-scale';
 import { EmptyState } from './EmptyState';
 import { levelDash } from '../lib/qc-marker';
@@ -40,14 +40,7 @@ function validPeriods(periods: SigmaPeriodView[]): SigmaPeriodView[] {
     .filter((period) => period.levels.some((level) => Number.isFinite(level.sigma?.sigma)));
 }
 
-function levelsOf(periods: SigmaPeriodView[]): number[] {
-  return Array.from(new Set(periods.flatMap((period) => period.levels
-    .filter((level) => Number.isFinite(level.sigma?.sigma))
-    .map((level) => level.level)))).sort((a, b) => a - b);
-}
-
-function periodLabel(period: string): string { return period.split('-').reverse().join('/'); }
-function periodTitle(period: string): string { return `Kỳ ${period.slice(5)}/${period.slice(0, 4)}`; }
+function periodTitle(period: string): string { return `Kỳ ${periodLabel(period)}`; }
 
 function EmptyChart({ kind }: { kind: 'trend' | 'mdc' }) {
   const trend = kind === 'trend';
@@ -82,7 +75,7 @@ function levelSlices(levels: number[], x: number, y: number, r: number, ring = f
 
 export function SigmaTrendChart({ periods }: { periods: SigmaPeriodView[] }) {
   const rows = useMemo(() => validPeriods(periods), [periods]);
-  const levels = useMemo(() => levelsOf(rows), [rows]);
+  const levels = useMemo(() => sigmaLevels(rows, 'chart'), [rows]);
   if (!rows.length) return <EmptyChart kind="trend" />;
 
   const values = rows.flatMap(period => period.levels.flatMap(level => Number.isFinite(level.sigma?.sigma) ? [level.sigma!.sigma] : []));
@@ -141,14 +134,14 @@ export function SigmaTrendChart({ periods }: { periods: SigmaPeriodView[] }) {
 
 export function SigmaMdcChart({ periods }: { periods: SigmaPeriodView[] }) {
   const rows = useMemo(() => validPeriods(periods), [periods]);
-  const levels = useMemo(() => levelsOf(rows), [rows]);
+  const levels = useMemo(() => sigmaLevels(rows, 'chart'), [rows]);
   const [hover, setHover] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string | null>(null);
   if (!rows.length) return <EmptyChart kind="mdc" />;
 
   const series = levels.map(level => ({
     level, color: chartLevelColor(level), points: rows.flatMap((period, periodIndex) => {
-      const levelData = period.levels.find(item => item.level === level);
+      const levelData = levelAt(period, level);
       const ratios = levelData ? mdcRatios(levelData) : null;
       return levelData && ratios ? [{ ...ratios, level, periodIndex, period: period.period, levelData }] : [];
     }),

@@ -173,24 +173,11 @@ main{height:100vh;overflow-y:auto;width:100%;max-width:100%;min-width:0;padding:
 .panel>.panel-head:first-child:has(input,select,button,.btn){min-height:var(--toolbar-h);}
 /* Dải tiêu đề bảng con trong biểu mẫu và khung chi tiết. */
 .modal-b>h4:has(+ table,+ .empty-notice),
-.qc-voided-box h4,.range-comparison-head,.eqa-import-block h3,.rc-stat-section h4,
-.analysis-guide>summary{
+.qc-voided-box h4,.range-comparison-head,.eqa-import-block h3,.rc-stat-section h4{
   display:flex;align-items:center;justify-content:space-between;gap:var(--toolbar-gap);
   min-height:var(--subpanel-header-h);
 }
-.rc-stat-section h4,.analysis-guide>summary{padding:var(--panel-header-py) var(--subpanel-header-px);}
-/* Thanh hướng dẫn thu gọn dạng khung. */
-.analysis-guide{
-  border:1px solid var(--surface-border);border-radius:var(--radius-md);background:var(--surface);overflow:hidden;
-}
-.analysis-guide>summary{
-  background:var(--surface-section-header);color:var(--text-primary);
-  font-size:var(--title-card);font-weight:var(--title-card-weight);cursor:pointer;list-style:none;
-}
-.analysis-guide>summary::-webkit-details-marker{display:none;}
-.analysis-guide>summary::after{content:"+";color:var(--text-tertiary);font-weight:var(--weight-bold);}
-.analysis-guide[open]>summary{border-bottom:1px solid var(--surface-divider);}
-.analysis-guide[open]>summary::after{content:"-";}
+.rc-stat-section h4{padding:var(--panel-header-py) var(--subpanel-header-px);}
 /* Tiêu đề ngoài viền bảng đã có lề từ khối cha. Giữ đệm trong, không cộng
    thêm lề dưới khi bảng nằm ngay sau tiêu đề. */
 .modal-b>h4:has(+ table,+ .empty-notice),
@@ -523,16 +510,16 @@ th{height:var(--table-header-h);background:var(--table-head-bg);color:var(--tabl
 tbody>tr{height:var(--table-row-h);transition:background var(--motion-fast) ease;}
 /* Hàng thường không xen kẽ màu. Hàng đang chọn giữ màu khi rê chuột.
    Ô có trạng thái nghiệp vụ riêng được tô trực tiếp trên nền hàng. */
-tbody tr,.target-row,.assay-rule-row,.rc-pair-row,.sg-level-row,
-.tnode,.mrow,.refrow,.sg-period-history-item,.eqa-assay-item{background:var(--table-row-bg);}
-tbody tr:hover,.target-row:hover,.assay-rule-row:hover,.rc-pair-row:hover,.sg-level-row:hover,
-.tnode:hover,.mrow:hover,.refrow:hover,.sg-period-history-item:hover,.eqa-assay-item:hover{background:var(--table-row-hover-bg);}
+tbody tr,.target-row,.assay-rule-row,.rc-pair-row,
+.tnode,.mrow,.refrow,.eqa-assay-item{background:var(--table-row-bg);}
+tbody tr:hover,.target-row:hover,.assay-rule-row:hover,.rc-pair-row:hover,
+.tnode:hover,.mrow:hover,.refrow:hover,.eqa-assay-item:hover{background:var(--table-row-hover-bg);}
 tbody tr.is-selected,tbody tr[aria-selected="true"],.tn-config.on,.mrow.on,
-.sg-period-history-item.is-selected,.eqa-assay-item.is-selected{background:var(--table-row-selected-bg);}
+.eqa-assay-item.is-selected{background:var(--table-row-selected-bg);}
 tbody tr:last-child td{border-bottom:none;}
 /* Tên chính, STT và số liệu quan trọng dùng một độ đậm cố định.
    Thẻ b/strong bên trong ô đã đậm không được tăng thêm một bậc. */
-td,.target-row,.assay-rule-row,.rc-pair-row,.sg-level-row{font-size:var(--table-body-size);font-weight:var(--table-body-weight);}
+td,.target-row,.assay-rule-row,.rc-pair-row{font-size:var(--table-body-size);font-weight:var(--table-body-weight);}
 td :where(b,strong){font-weight:var(--table-emphasis-weight);}
 td.num,th.num{font-variant-numeric:tabular-nums;text-align:right;}
 td.num,.table-emphasis{font-size:var(--table-body-size);font-weight:var(--table-emphasis-weight);}
@@ -713,16 +700,16 @@ td .hint,td.hint{font-size:var(--table-note-size);font-weight:var(--table-note-w
 .flow-control{margin-top:var(--space-2-5);}
 
 .datebox{position:relative;display:inline-flex;align-items:center;box-sizing:border-box;height:var(--control-h);border:1px solid var(--input-border);border-radius:var(--radius-md);background:var(--surface);overflow:hidden}
-.datebox:has(:focus:not(:focus-visible)){border-color:var(--focus-ring)}
 /* Khung `.datebox` (kể cả viền) cao đúng 36px như ô nhập khác; ô văn bản bên
    trong lấp đầy khung. Trước 02/11/2026 ô trong cao 36px cộng viền khung thành 38px. */
 /* Canh giữa chuỗi ngày `dd/mm/yyyy` để cân bằng với nút lịch bên phải. */
 .datebox input.date-text{max-width:128px;height:100%;min-height:0;padding-right:var(--space-2-5);border:none;border-radius:0;background:transparent;text-align:center;}
-/* Ô nhập ngày không tự vẽ chỉ dẫn khi lấy nét vì `.datebox` ở dưới đảm nhiệm,
-   tránh hai vòng chỉ dẫn chồng lên nhau. */
-.datebox input.date-text:focus-visible{outline:none;}
 .datebox input.date-text:focus{border:none;box-shadow:none;}
-.datebox:has(input.date-text:focus-visible){outline:var(--focus-ring-width) solid var(--focus-ring);outline-offset:var(--focus-ring-offset-inset);}
+/* Khi nhập liệu, vẽ một vòng theo khung bo góc chung. Khi Tab tới nút
+   bên phải, chỉ nút đó nhận vòng để người dùng biết đang chọn thao tác nào. */
+.datebox:has(:focus:not(:focus-visible)),.sg-percent-field:has(:focus:not(:focus-visible)){border-color:var(--focus-ring);}
+.datebox input.date-text:focus-visible,.sg-percent-field input.sg-number:focus-visible{outline:none;}
+.datebox:has(input.date-text:focus-visible),.sg-percent-field:has(input.sg-number:focus-visible){outline:var(--focus-ring-width) solid var(--focus-ring);outline-offset:var(--focus-ring-offset-inset);}
 /* Ô ngày là trường thật trong 1 form (`.field` bọc nó, có `label` riêng —
    khác các chỗ dùng compact/trần như dải lọc ngày) — kéo dài bằng các ô
    input/select khác cùng hàng `.grid2`, thay vì giữ bề rộng cố định hẹp
@@ -800,10 +787,10 @@ td .hint,td.hint{font-size:var(--table-note-size);font-weight:var(--table-note-w
 .dayseg option[data-count]::after{content:attr(data-count);font-variant-numeric:tabular-nums;}
 /* Vệt ở mép tiêu đề biến mất khi đã cuộn tới cột cuối. */
 @supports (container-type:scroll-state){
-  :is(.qc-sheet-wrap,.qc-table-card,.sg-level-matrix-wrap,.chart-scroll:has(>.wg-table)){container-type:scroll-state;}
+  :is(.qc-sheet-wrap,.qc-table-card,.sg-period-scroll,.chart-scroll:has(>.wg-table)){container-type:scroll-state;}
   .stock-page .rcfg-list:has(>table.stock-journal),.eqa-table-wrap.eqa-round-list{container-type:inline-size scroll-state;}
   @container scroll-state(scrollable: right){
-    :is(.qc-sheet-wrap,.qc-table-card,.sg-level-matrix-wrap,.chart-scroll:has(>.wg-table),.eqa-round-list,.rcfg-list:has(>table.stock-journal))::before{
+    :is(.qc-sheet-wrap,.qc-table-card,.sg-period-scroll,.chart-scroll:has(>.wg-table),.eqa-round-list,.rcfg-list:has(>table.stock-journal))::before{
       content:"";display:block;position:sticky;left:0;top:0;z-index:var(--z-float);pointer-events:none;
       width:100%;height:var(--space-10);margin-bottom:calc(-1 * var(--space-10));
       background-image:linear-gradient(to left,var(--accent),transparent);

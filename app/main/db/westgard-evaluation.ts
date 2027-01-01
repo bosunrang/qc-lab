@@ -1,9 +1,35 @@
 import type { Db } from './sqlite-like';
-import { combinedWestgardByPoint, type CombinedPointFlag, type MultiLevelSet, type QcPointLike, type RuleFunctions } from '../domain/westgard-engine';
+import { combinedWestgardByPoint, pointTarget, type CombinedPointFlag, type MultiLevelSet, type QcPointLike, type RuleFunctions } from '../domain/westgard-engine';
+import { errorTypeDetail, ERROR_CLASS_LABEL } from '../domain/westgard-rules';
+import type { LevelAnalysis } from '../../shared/qc-api';
 import { makeIsOnLayered, makeRuleActionLayered, makeScopeOf } from '../domain/rule-config';
 import type { QcCut } from '../domain/qc-cuts';
 import { countOperationalLevels } from './operational-levels';
 import { ruleConfigVersions, ruleVersionIndexOf, runEntrySnapshots, type RuleConfigVersion } from './rule-config-history';
+
+type AnalysisPoint = LevelAnalysis['points'][number];
+
+/** Hai đường đọc lô dùng chung kết luận. markRuns đã xác định các mức gây
+ * loại theo ngữ cảnh lần chạy trước khi lọc các lô không còn hiển thị. */
+export function analysisPoint(
+  row: QcPointLike & Pick<AnalysisPoint, 'id' | 'date' | 'runId' | 'val'>,
+  target: { mean: number | null; sd: number | null } | undefined,
+  flag: CombinedPointFlag, accepted: boolean, cusumSignal: AnalysisPoint['cusumSignal'] = null,
+): AnalysisPoint {
+  const { id, date, runId, val } = row;
+  if (!target || !Number.isFinite(flag.z)) {
+    return { id, date, runId, val, z: NaN, verdict: 'none', rules: [], supportRules: [], accepted: false,
+      runRejected: false, targetMean: null, targetSd: null, cusumSignal: null, errorType: '—', errorDesc: '' };
+  }
+  const { mean, sd } = pointTarget(row, target.mean, target.sd);
+  const { rules, supportRules, runRejectedBy = [] } = flag;
+  const detail = cusumSignal
+    ? { type: ERROR_CLASS_LABEL.SE, desc: 'Xu hướng CUSUM đạt ngưỡng quyết định, cần rà soát nguyên nhân hệ thống.' }
+    : errorTypeDetail(rules);
+  return { id, date, runId, val, z: flag.z, verdict: flag.level, rules, supportRules, accepted,
+    runRejected: runRejectedBy.length > 0, runRejectedBy, targetMean: mean, targetSd: sd,
+    cusumSignal, errorType: detail.type, errorDesc: detail.desc };
+}
 
 /** Mốc bắt đầu lại chuỗi của một xét nghiệm (`domain/qc-cuts.ts`). Mốc được
  * ghi khi cho phép hoạt động trở lại một hồ sơ NCE (lần chạy rerun), hoặc do
@@ -18,6 +44,7 @@ function ruleFunctions(version: RuleConfigVersion, levelCount: number): RuleFunc
   const on = makeIsOnLayered(version.globalRules, version.actions, levelCount);
   const scope = makeScopeOf(version.scopes, levelCount);
   return {
+    levelCount,
     actionOf: makeRuleActionLayered(version.globalRules, version.actions, levelCount),
     within: (rule) => on(rule) && ['within', 'both'].includes(scope(rule)),
     across: (rule) => on(rule) && ['across', 'both'].includes(scope(rule)),
@@ -90,5 +117,5 @@ export function evaluateQcSetsWithRules<T extends QcPointLike>(db: Db, testId: s
     if (fns !== first) byPoint.set(point, fns);
   }
   const fns = first ?? rules.latest;
-  return combinedWestgardByPoint(sets, fns.within, fns.across, fns.actionOf, cuts, byPoint.size ? point => byPoint.get(point) ?? fns : undefined);
+  return combinedWestgardByPoint(sets, fns.within, fns.across, fns.actionOf, cuts, byPoint.size ? point => byPoint.get(point) ?? fns : undefined, fns.levelCount);
 }

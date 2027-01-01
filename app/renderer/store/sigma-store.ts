@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import type { QcApi, TestLevel, SigmaPeriodView, SigmaCohortView, IpcResult } from '../../shared/qc-api';
 
-type SigmaSaveInput = Parameters<QcApi['saveSigmaPeriod']>[0];
+export type SigmaSaveInput = Parameters<QcApi['saveSigmaPeriod']>[0];
 export type SigmaLevelSaveInput = SigmaSaveInput['levels'][number];
 
 interface SigmaState {
@@ -12,7 +12,7 @@ interface SigmaState {
   /** Đã có dữ liệu của `testId`: lỗi tải lại chỉ báo, không xoá màn hình. */
   ready: boolean;
   error: string;
-  saveTeaConfig: (input: { testId: string; expectedVersion: string; source?: string; tea?: number; eflmAnalyte?: string; eflmAps?: string; eflmLookupDate?: string; eflmRef?: string }) => Promise<IpcResult<unknown>>;
+  saveTeaConfig: QcApi['saveSigmaTeaConfig'];
   levels: TestLevel[];
   periods: SigmaPeriodView[];
   loadPeriods: (testId: string) => Promise<void>;

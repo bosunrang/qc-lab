@@ -1,17 +1,18 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { SigmaPeriodView } from '../../../shared/qc-api';
-import { editablePercent } from './shared';
+import { editablePercent, type CommitPercent } from './sigma-period-changes';
 import { errorDialog } from '../../state/dialog-store';
-import type { createSigmaEditQueue, SigmaEditResult } from './sigma-edit-queue';
+import type { createSigmaEditQueue } from './sigma-edit-queue';
 
-export function SigmaPercentInput({ period, level, value, kind, disabled, beginEdit, onCommit }: {
+export function SigmaPercentInput({ period, level, value, kind, disabled, beginEdit, onCommit, children }: {
   period: SigmaPeriodView;
   level: number;
   value: number | null;
   kind: 'cv' | 'bias';
   disabled: boolean;
+  children?: ReactNode;
   beginEdit: ReturnType<typeof createSigmaEditQueue>;
-  onCommit: (period: SigmaPeriodView, level: number, value: string) => Promise<SigmaEditResult>;
+  onCommit: CommitPercent;
 }) {
   const [draft, setDraft] = useState<{ commit: ReturnType<typeof beginEdit>; value: string; initial: string } | null>(null);
   const [conflict, setConflict] = useState<string | null>(null);
@@ -21,7 +22,7 @@ export function SigmaPercentInput({ period, level, value, kind, disabled, beginE
 
   // Giữ đúng kỳ lúc bắt đầu nhập. Bản cập nhật từ máy khác có thể đến trong
   // lúc ô đang được sửa, kể cả khi giá trị của chính ô này không thay đổi.
-  return <><input ref={input} className="sg-number" type="number" step="any" value={draft?.value ?? current}
+  const field = <input ref={input} className="sg-number" type="number" step="any" value={draft?.value ?? current}
     placeholder={cv ? 'CV%' : 'Bias%'} disabled={disabled} aria-label={`${cv ? 'CV IQC' : 'Bias EQA'} mức ${level}`}
     onFocus={() => setDraft({ commit: beginEdit(period), value: current, initial: current })}
     onChange={(event) => setDraft({ commit: draft?.commit ?? beginEdit(period), initial: draft?.initial ?? current, value: event.currentTarget.value })}
@@ -31,7 +32,7 @@ export function SigmaPercentInput({ period, level, value, kind, disabled, beginE
       const value = event.currentTarget.value;
       setDraft(null);
       if (draft && !invalid && value !== draft.initial) {
-        void draft.commit(base => onCommit(base, level, value)).then(result => {
+        void draft.commit(base => onCommit(kind, base, level, value)).then(result => {
           if (result === 'conflict') setConflict(value);
           else if (result) setConflict(null);
         }).catch(() => {
@@ -39,7 +40,9 @@ export function SigmaPercentInput({ period, level, value, kind, disabled, beginE
           void errorDialog('Chưa xác nhận được kết quả lưu. Kiểm tra kỳ Sigma trước khi nhập lại bản nháp.');
         });
       }
-    }} />
+    }} />;
+  return <div className="sg-level-input-row">
+    <div className="sg-percent-field">{field}{children}</div>
     {conflict != null && <button type="button" className="btn ghost sg-retry-draft" disabled={disabled}
       title="Đưa lại bản nháp vào ô để đối chiếu với giá trị mới trước khi lưu"
       onClick={() => {
@@ -47,5 +50,5 @@ export function SigmaPercentInput({ period, level, value, kind, disabled, beginE
         setDraft({ commit: beginEdit(period), initial: current, value: conflict });
         setConflict(null);
       }}>Nhập lại {conflict || '(trống)'}</button>}
-  </>;
+  </div>;
 }

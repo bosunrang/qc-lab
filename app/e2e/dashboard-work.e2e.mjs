@@ -33,6 +33,8 @@ test('Công việc trong ca: ba dòng ở đầu trang, chuông và khung trư�
       must(await api.savePanel({ data: { instrumentId, name: 'Điện giải', testIds } }));
       for (const [i, testId] of testIds.entries()) {
         for (let j = -6; j <= 0; j++) {
+          // Đầu tháng, điểm của tháng trước làm app nhắc thêm việc ký biên bản tháng đó.
+          if (at(j).slice(0, 7) !== today.slice(0, 7)) continue;
           for (const level of [1, 2]) {
             const z = j === 0 ? [[.84, 1.27], [-.72, .38], [1.41, -.95]][i][level - 1] : (j + level + i) % 2 ? -.4 : .5;
             must(await api.addPoint({ data: { testId, date: at(j), level, val: 100 + 2 * z } }));

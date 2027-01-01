@@ -14,7 +14,7 @@ import { onStoreChanged } from './store-events';
 
 /** Các bảng mà `listTestSummaries` đọc hoặc dùng để đánh giá Westgard: điểm,
  * xét nghiệm, Mean/SD, máy (tên hiển thị), lô, nhóm lô, Panel, chuyển lô,
- * luật chung (`app_meta`) và mốc khắc phục (`actions`). */
+ * thiết lập luật của xét nghiệm và mốc khắc phục (`nce_cuts`). */
 export const SUMMARY_TABLES = ['qc_points', 'tests', 'tea_refs', 'test_levels', 'instruments', 'nce_cuts', 'qc_lots', 'lot_groups', 'qc_panels', 'qc_panel_tests', 'lot_transitions', 'app_meta'];
 
 const CATALOG = {

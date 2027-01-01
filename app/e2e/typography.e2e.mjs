@@ -177,7 +177,7 @@ for (const width of [1680, 1366, 1050]) {
           }
         }
         const minRowHeight = parseFloat(flat('--table-row-h'));
-        for (const row of document.querySelectorAll('tbody > tr, .target-row, .assay-rule-row, .rc-pair-row, .sg-level-row')) {
+        for (const row of document.querySelectorAll('tbody > tr, .target-row, .assay-rule-row, .rc-pair-row')) {
           const rect = row.getBoundingClientRect();
           if (rect.width && Math.round(rect.height) < minRowHeight) {
             problems.push({ table: row.closest('table')?.className || row.className, height: rect.height, minRowHeight });
@@ -213,7 +213,7 @@ for (const width of [1680, 1366, 1050]) {
     const eqaViews = [
       ['Tổng quan', page.getByRole('heading', { name: /Bảng tổng hợp z-score/ })],
       ['Lịch', page.getByRole('region', { name: 'Lịch và danh sách đợt' })],
-      ['Báo cáo', page.getByRole('heading', { name: 'Xem trước biểu mẫu' })],
+      ['Báo cáo', page.getByRole('heading', { name: /^Xem trước · .+/ })],
       ['Khắc phục', page.getByRole('heading', { name: 'Kết quả & hồ sơ khắc phục' })],
     ];
     async function checkPages() {
@@ -295,7 +295,10 @@ for (const width of [1680, 1366, 1050]) {
             await page.locator(selector).first().waitFor();
           }
           if (label === 'Phân tích Westgard') await page.getByRole('button', { name: 'Xuất Excel', exact: true }).waitFor();
-          if (label === 'Six Sigma & Sai số') await page.getByRole('button', { name: 'Excel tổng hợp các kỳ', exact: true }).waitFor();
+          if (label === 'Six Sigma & Sai số') {
+            await page.getByRole('button', { name: 'Xuất báo cáo', exact: true }).click();
+            await page.getByRole('button', { name: 'Excel tổng hợp các kỳ', exact: true }).waitFor();
+          }
           if (label === 'Báo cáo & Biểu mẫu') {
             for (const field of ['.search-select input:enabled', 'select:enabled', '.datebox:has(input:enabled)']) {
               await checkColors(page, '.report-filter-grid ' + field, { 'border-top-color': '--input-border' });
@@ -352,20 +355,34 @@ for (const width of [1680, 1366, 1050]) {
             await page.locator('.range-workflow-modal').waitFor({ state: 'hidden' });
           }
           if (label === 'Phân tích Westgard') {
-            const gaps = await page.locator('.wg-table-filter').evaluateAll(filters => filters.map(filter => {
-              const title = filter.previousElementSibling, table = filter.nextElementSibling.querySelector('table');
-              const box = filter.getBoundingClientRect();
-              return [box.top - title.getBoundingClientRect().bottom, table.getBoundingClientRect().top - box.bottom];
-            }));
-            assert.ok(gaps.length > 0 && gaps.flat().every(value => Math.abs(value - 8) <= 0.5), JSON.stringify(gaps));
-            const guide = page.locator('.wg-guide').first();
-            if (!await guide.evaluate(el => el.open)) await guide.locator('summary').click();
-            // Đợi đúng mức có dữ liệu rồi chọn bằng bàn phím để tránh cuộn lệch khi mở hướng dẫn.
-            const group = page.getByRole('group', { name: 'Lọc điểm QC mức 1', exact: true });
+            await page.locator('.wg-rules').getByRole('button', { name: 'Cấu hình xét nghiệm' }).click();
+            await page.locator('.wg-config').waitFor();
+            await checkTypography('Cấu hình luật Westgard', width);
+            await page.keyboard.press('Escape');
+            await page.locator('.wg-config').waitFor({ state: 'hidden' });
+            await page.getByRole('heading', { name: 'Bảng điểm QC', exact: true }).waitFor();
+            const gaps = await page.locator('.wg-table-filter').evaluate(header => {
+              const table = header.nextElementSibling.querySelector('.wg-point-grid').getBoundingClientRect();
+              const buttons = header.querySelector('.dayseg').getBoundingClientRect();
+              return [table.top - header.getBoundingClientRect().bottom, table.right - buttons.right];
+            });
+            assert.ok(Math.abs(gaps[0] - 16) <= 0.5 && Math.abs(gaps[1]) <= 0.5, JSON.stringify(gaps));
+            await page.getByRole('button', { name: 'Hướng dẫn nhanh luật Westgard' }).click();
+            await page.locator('.wg-guide').waitFor();
+            await checkTypography('Hướng dẫn nhanh luật Westgard', width);
+            await page.keyboard.press('Escape');
+            await page.locator('.wg-guide').waitFor({ state: 'hidden' });
+            const group = page.getByRole('group', { name: 'Lọc lần chạy QC', exact: true });
             await group.getByRole('button', { name: /^Tất cả \([1-9]\d*\)$/ }).waitFor();
+            // Bảng gộp mọi mức theo lần chạy. Chỉ xem hôm nay để nhóm Cảnh báo không có lần chạy nào.
+            const dates = page.getByRole('group', { name: 'Khoảng ngày Levey-Jennings', exact: true });
+            await dates.getByRole('combobox', { name: 'Chọn khoảng ngày' }).selectOption('custom');
+            const from = dates.getByRole('textbox', { name: 'Từ ngày', exact: true });
+            await from.fill(await dates.getByRole('textbox', { name: 'Đến ngày', exact: true }).inputValue());
+            await from.press('Enter');
             await group.getByRole('button', { name: /\(0\)$/ }).first().press('Enter');
             await group.locator('button[aria-pressed=true]').filter({ hasText: /\(0\)$/ }).waitFor();
-            await page.locator('.wg-table-filter:has([aria-label="Lọc điểm QC mức 1"]) + .chart-scroll td.wg-table-empty').waitFor();
+            await page.locator('.wg-table-filter:has([aria-label="Lọc lần chạy QC"]) + .chart-scroll td.wg-table-empty').first().waitFor();
             await checkTypography('Westgard khi bộ lọc trống', width);
           }
         }
@@ -395,10 +412,10 @@ for (const width of [1680, 1366, 1050]) {
 async function checkSigmaDetails(page, seed, userDataDir, checkTypography) {
   await page.setViewportSize({ width: 1366, height: 900 });
   await openPage(page, 'Six Sigma & Sai số');
-  const periodTable = page.getByRole('table', { name: /^Dữ liệu Sigma.*11\/2026$/ });
+  const periodTable = page.getByRole('table', { name: 'Số liệu Sigma theo kỳ' });
   await periodTable.waitFor();
-  await checkRowColors(page, '.sg-level-row');
-  await checkRowColors(page, '.sg-period-history-item.is-selected', '--table-row-selected-bg');
+  await checkRowColors(page, '.sg-period-table tbody tr:not(.is-selected)');
+  await checkRowColors(page, '.sg-period-table tr.is-selected', '--table-row-selected-bg');
   const guide = page.locator('details.sg-tea-guide');
   const guideSummary = guide.locator('summary');
   const counts = guide.getByText(/≥30 điểm mới dùng để gợi ý QC/);
@@ -429,7 +446,7 @@ async function checkSigmaDetails(page, seed, userDataDir, checkTypography) {
       const setup = grid.firstElementChild.getBoundingClientRect();
       const status = grid.querySelector('.sg-status-panel').getBoundingClientRect();
       const heading = document.querySelector('.sg-data-head').getBoundingClientRect();
-      const firstLevel = document.querySelector('.sg-level-matrix .sg-level-row').getBoundingClientRect();
+      const firstLevel = document.querySelector('.sg-period-table tbody tr').getBoundingClientRect();
       const cardHeights = [...grid.querySelectorAll('#sgStatus .sgbig')].map(card => card.getBoundingClientRect().height);
       return { twoColumns: Math.abs(setup.top - status.top) <= 1 && setup.right <= status.left,
         panelBottomDifference: Math.abs(setup.bottom - status.bottom),
@@ -518,8 +535,8 @@ async function checkSigmaDetails(page, seed, userDataDir, checkTypography) {
     assert.ok(labels.every(label => label.fontSize === '13px' && label.opaqueBackground && label.contrast >= 4.5),
       `${name}: nhãn 13px cần tương phản tối thiểu 4,5:1 trên nền thực tế — ${JSON.stringify(labels)}`);
   }
-  const divider = page.getByRole('separator', { name: 'Độ rộng danh sách kỳ Sigma', exact: true });
-  await divider.focus(); await divider.press('Home');
+  await page.locator('.sg-data-head .more-actions-trigger').click();
+  await page.getByRole('button', { name: 'Lọc theo tháng và năm' }).click();
   const filters = await page.locator('.sg-period-history-filter select').evaluateAll(fields => fields.map(field => {
     const style = getComputedStyle(field), spacer = getComputedStyle(field, '::after');
     const ctx = document.createElement('canvas').getContext('2d');
@@ -528,7 +545,7 @@ async function checkSigmaDetails(page, seed, userDataDir, checkTypography) {
       text: ctx.measureText(field.selectedOptions[0].textContent).width,
       available: field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - parseFloat(spacer.flexBasis) };
   }));
-  assert.ok(filters.every(field => field.size === '13.5px' && field.height === 32 && field.text <= field.available), 'khung hẹp nhất vẫn đọc đủ nhãn kỳ/năm và giữ control 32px');
+  assert.ok(filters.length === 2 && filters.every(field => field.size === '13.5px' && field.height === 36 && field.text <= field.available), 'đọc đủ nhãn tháng và năm trong ô lọc cao 36px trên thanh công cụ');
   await page.getByTitle('Nhập hoặc rà soát các vòng EQA/EQC cho mức 1', { exact: true }).click();
   const modal = page.getByRole('dialog', { name: 'Bias% cho Six Sigma', exact: true });
   await modal.getByRole('button', { name: 'Lấy từ ngoại kiểm', exact: true }).click();
@@ -561,7 +578,7 @@ async function checkSigmaDetails(page, seed, userDataDir, checkTypography) {
     }] }));
   }, seed.testId);
   await openPage(page, 'Six Sigma & Sai số');
-  await page.locator('.sg-period-history-item', { hasText: '08/2026' }).click();
+  await page.locator('.sg-pick-period', { hasText: '08/2026' }).click();
   await page.locator('.sg-collapse-summary', { hasText: 'Thiết kế QC' }).click();
   await page.locator('.sg-cell-meta').first().waitFor();
   await checkTypography('Thiết kế QC đã rà soát', 1366);

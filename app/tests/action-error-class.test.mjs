@@ -113,9 +113,15 @@ test('mọi cổng ghi chỉ lưu mã SE/RE/rỗng', t => {
 
 test('các chỗ hiển thị đọc mã ra nhãn, không in giá trị thô', () => {
   const report = readFileSync(new URL('../renderer/lib/iqc-report.ts', import.meta.url), 'utf8');
-  const westgard = readFileSync(new URL('../main/ipc/westgard-handlers.ts', import.meta.url), 'utf8');
+  const { analysisPoint } = require('../../app-dist/main/db/westgard-evaluation.js');
   assert.match(report, /ERROR_CLASS_LABEL\[r\.error_class\]/);
   // Bảng điểm Westgard: tín hiệu CUSUM phải cùng bộ từ vựng với luật thường,
   // không phải mã trần 'SE' bên cạnh "SE — Sai số hệ thống".
-  assert.match(westgard, /cusumSignal \? ERROR_CLASS_LABEL\.SE : detail\.type/);
+  const row = { id: 'a', date: '2026-09-01', runId: '1', val: 102 };
+  const target = { mean: 100, sd: 2 };
+  const flag = { z: 1, level: 'ok', rules: [], supportRules: [], crossRules: [] };
+  for (const signal of ['CUSUM +h', 'CUSUM −h', 'CUSUM ±h']) {
+    assert.equal(analysisPoint(row, target, flag, true, signal).errorType, ERROR_CLASS_LABEL.SE);
+  }
+  assert.equal(analysisPoint(row, target, flag, true).errorType, ERROR_CLASS_LABEL['']);
 });

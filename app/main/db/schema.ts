@@ -4,6 +4,10 @@
 // WHERE/JOIN/sort thật cần (đặc biệt `qc_points`); giữ cột *_json khi cấu
 // trúc luôn đọc/ghi nguyên khối theo cha, không filter xuyên hàng.
 import type { SqliteLike } from './sqlite-like';
+import { GLOBAL_RULE_SCOPE, recordRuleConfigChange } from './rule-config-history';
+import { NOT_RETROACTIVE_NOTE, RULE_ACTION_LABEL, isRuleAction, parseRuleActions } from '../domain/rule-config';
+import { defaultRuleAction } from '../domain/westgard-rules';
+import { insertAudit } from './audit-row';
 import { withTransaction } from './transaction';
 import { cleanId, uid } from '../domain/text-utils';
 import { DEFAULT_REAGENT_NAME, prepareReagentRows } from '../domain/reagent-validation';
@@ -13,7 +17,7 @@ import { eqaRoundNumber } from '../domain/eqa/evaluation';
 import { eqaNceSourceKey, type EqaSourceKeyInput } from '../domain/eqa/source-key';
 
 /** Phiên bản schema hiện tại = `version` của bước cuối trong `MIGRATIONS`. */
-export const SCHEMA_VERSION = 32;
+export const SCHEMA_VERSION = 33;
 
 const LIS_IMPORTS_SQL = `
 CREATE TABLE IF NOT EXISTS lis_imports (
@@ -1226,6 +1230,23 @@ const MIGRATIONS: Migration[] = [
           SELECT l.lot_id FROM inventory_lines l JOIN inventory_vouchers v ON v.id=l.voucher_id
           WHERE v.kind='out' AND NOT EXISTS (SELECT 1 FROM inventory_vouchers r WHERE r.reverse_of=v.id)
         )`);
+    },
+  },
+  {
+    version: 33,
+    name: 'Trở về bộ luật Westgard mặc định theo số mức QC, giữ thiết lập riêng từng xét nghiệm',
+    up(db) {
+      const row = db.prepare("SELECT value FROM app_meta WHERE key='westgardRules'").get() as { value: string } | undefined;
+      if (!row) return;
+      // Chốt mốc theo thứ tự nhập để lần chạy cũ vẫn dùng đúng luật tại thời điểm nhập.
+      const rules = parseRuleActions(row.value);
+      if (Object.keys(rules).length) {
+        recordRuleConfigChange(db, GLOBAL_RULE_SCOPE, { rules, scopes: {} }, { rules: {}, scopes: {} }, 'QC Lab · nâng cấp 33');
+        const before = Object.entries(rules).map(([id, value]) => `${id} ${RULE_ACTION_LABEL[isRuleAction(value) ? value : defaultRuleAction(id, value)]}`);
+        insertAudit(db, { userId: '', username: 'upgrade', name: 'Nâng cấp phần mềm', role: '', clientId: 'app-desktop' }, 'Sửa cấu hình luật Westgard',
+          `Bỏ cấu hình luật dùng chung. Trước đó đặt: ${before.join(', ')}. Lần chạy mới dùng luật riêng của xét nghiệm và mặc định theo số mức QC. ${NOT_RETROACTIVE_NOTE}`, 'Westgard');
+      }
+      db.prepare("DELETE FROM app_meta WHERE key='westgardRules'").run();
     },
   },
 ];

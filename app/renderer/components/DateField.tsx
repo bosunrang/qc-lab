@@ -3,7 +3,7 @@ import { vnDate } from '../lib/format';
 import { openDatePicker } from '../state/date-picker-store';
 import { FIELD_EDIT_EVENT } from '../lib/modal-close';
 
-function CalendarIcon() {
+export function CalendarIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <rect x={4} y={5} width={16} height={16} rx={2} /><path d="M8 3v4M16 3v4M4 10h16" />

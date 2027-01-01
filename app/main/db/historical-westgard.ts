@@ -2,9 +2,9 @@ import type { Db } from './sqlite-like';
 import type { ArchivedBlock, ArchivedGroupTest } from '../../shared/qc-api';
 import { listPreviousLotMetadata, type PreviousLotMetadata } from './lot-lineage';
 import { evaluateInContext } from './run-context';
-import { acceptedRunPoints, rejectedLevelsByRun, pointTarget } from '../domain/westgard-engine';
-import { errorTypeDetail } from '../domain/westgard-rules';
-import { compareQcPointOrder, qcRunKey } from '../domain/sort-order';
+import { acceptedRunPoints } from '../domain/westgard-engine';
+import { analysisPoint } from './westgard-evaluation';
+import { compareQcPointOrder } from '../domain/sort-order';
 
 export function createHistoricalWestgard(db: Db, cutoff?: string) {
   /** Mean/SD của 1 LÔ CỤ THỂ cho 1 mức — dùng cho tab "Nhóm lô đã dừng/lưu
@@ -100,16 +100,8 @@ export function createHistoricalWestgard(db: Db, cutoff?: string) {
     const historicalSets = archived.map(item => ({ level: item.lot.level, key: `${item.lot.level}:${item.lot.id}`, pts: item.points, mean: item.target.mean, sd: item.target.sd }));
     const byPoint = evaluateInContext(db, testId, historicalSets, levelCount, cutoff);
     const accepted = acceptedRunPoints(byPoint);
-    // Lý do một điểm bị loại theo LẦN CHẠY, không chỉ cờ bị/không bị. Cùng
-    // trường mà `entry:queryPoints` trả, để tab "Xem lô cũ" nói được y hệt
-    // chuỗi đang vận hành thay vì chỉ lặng lẽ bớt điểm khỏi thống kê.
-    const rejectedBy = rejectedLevelsByRun(historicalSets, byPoint);
     const blocks = archived.map((item) => {
-      const points = item.points.map((point) => {
-        const flag = byPoint.get(point)!;
-        const detail = errorTypeDetail(flag.rules);
-        return { id: point.id, date: point.date, runId: point.run_id, val: point.val, z: flag.z, verdict: flag.level, rules: flag.rules, cusumSignal: null, supportRules: flag.supportRules, accepted: accepted.has(point), runRejected: !accepted.has(point), runRejectedBy: flag.runRejectedBy ?? rejectedBy.get(qcRunKey(point)) ?? [], targetMean: pointTarget(point, item.target.mean, item.target.sd).mean, targetSd: pointTarget(point, item.target.mean, item.target.sd).sd, errorType: detail.type, errorDesc: detail.desc };
-      });
+      const points = item.points.map(point => analysisPoint(point, item.target, byPoint.get(point)!, accepted.has(point)));
       return { level: item.lot.level, lotId: item.lot.id, lotNo: item.lot.lot_no, mean: item.target.mean, sd: item.target.sd, analysis: { points, cusum: { cPos: [], cNeg: [], flags: [], k: 0.5, h: 4, ma: [] }, cusumOn: false } };
     });
     blocks.sort((a, b) => a.level - b.level);

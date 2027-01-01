@@ -1,17 +1,11 @@
-// Lọc, sắp xếp và chia trang bảng điểm Phân tích Westgard (đánh giá giao diện
-// 09/11/2026). Mỗi mức có thể tới hàng trăm điểm, phần lớn "Đạt", nên vài
-// dòng vi phạm bị chìm và chuyện gần nhất nằm cuối trang. Toàn bộ điểm vẫn có
-// trên biểu đồ L-J phía trên; bảng mặc định chỉ hiện điểm có vi phạm, mới
-// nhất trước. Chỉ đổi phần HIỂN THỊ: thống kê đầu bảng, xuất Excel/PDF vẫn
-// dùng đủ mọi điểm.
+// Chỉ lọc và phân trang khi hiển thị. Thống kê, Excel và PDF vẫn dùng đủ điểm trong khoảng.
 import type { LevelAnalysis } from '../../../shared/qc-api';
 
 type Point = LevelAnalysis['points'][number];
 
-export type PointFilter = 'issues' | 'warn' | 'rej' | 'all';
+export type PointFilter = 'warn' | 'rej' | 'all';
 
 export const POINT_FILTERS: readonly { key: PointFilter; label: string }[] = [
-  { key: 'issues', label: 'Có vi phạm' },
   { key: 'warn', label: 'Cảnh báo' },
   { key: 'rej', label: 'Loại bỏ' },
   { key: 'all', label: 'Tất cả' },
@@ -28,32 +22,21 @@ const isWarning = (point: Point) => !isRejected(point) && (point.verdict === 'wa
 export function matchesFilter(point: Point, filter: PointFilter): boolean {
   if (filter === 'all') return true;
   if (filter === 'rej') return isRejected(point);
-  if (filter === 'warn') return isWarning(point);
-  return isRejected(point) || isWarning(point);
+  return isWarning(point);
 }
 
 export function filterCounts(points: readonly Point[]): Record<PointFilter, number> {
-  const counts: Record<PointFilter, number> = { issues: 0, warn: 0, rej: 0, all: points.length };
+  const counts: Record<PointFilter, number> = { warn: 0, rej: 0, all: points.length };
   for (const point of points) {
     if (isRejected(point)) counts.rej++;
     else if (isWarning(point)) counts.warn++;
   }
-  counts.issues = counts.rej + counts.warn;
   return counts;
 }
 
-/** Bộ lọc đang áp: người dùng đã chọn thì theo lựa chọn đó; chưa chọn thì
- * "Có vi phạm", trừ khi không có vi phạm nào — khi đó hiện tất cả để bảng
- * không trống. */
-export function effectiveFilter(chosen: PointFilter | null, counts: Record<PointFilter, number>): PointFilter {
-  if (chosen) return chosen;
-  return counts.issues > 0 ? 'issues' : 'all';
-}
-
-/** Dòng của một trang: điểm khớp bộ lọc, mới nhất trước. `seq` là số thứ tự
- * theo thời gian trong cả chuỗi (cột "#"), không đổi theo bộ lọc. */
+/** Lọc và chia trang theo lần chạy, mới nhất trước. */
 export function pointRows(points: readonly Point[], filter: PointFilter, page: number, pageSize = POINT_PAGE_SIZE) {
-  const matched = points.map((point, index) => ({ point, seq: index + 1 })).filter((row) => matchesFilter(row.point, filter)).reverse();
+  const matched = points.filter(point => matchesFilter(point, filter)).reverse();
   const pageCount = Math.max(1, Math.ceil(matched.length / pageSize));
   const current = Math.min(Math.max(1, page), pageCount);
   return { rows: matched.slice((current - 1) * pageSize, current * pageSize), total: matched.length, page: current, pageCount };

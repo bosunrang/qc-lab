@@ -1,14 +1,16 @@
 import type { ArchivedBlock, LevelAnalysis } from '../../shared/qc-api';
 
+/** Khi xem lô cũ, mức nào đã đổi nhiều lô thì trả đủ các lô đó, gần nhất
+ * trước, khớp với các đường trên biểu đồ và dữ liệu xuất. */
 export function displayedWestgardBlocks(
   levels: readonly { level: number; mean: number | null; sd: number | null; lot: string }[],
   analysis: Record<number, LevelAnalysis>, previous: readonly ArchivedBlock[],
   isPrevious: (level: number) => boolean,
 ) {
-  return levels.map(level => {
-    const old = isPrevious(level.level) ? previous.find(block => block.level === level.level) : undefined;
-    return { level: level.level, lot: old?.lotNo ?? level.lot, mean: old?.mean ?? level.mean,
-      sd: old?.sd ?? level.sd, analysis: old?.analysis ?? analysis[level.level], previous: !!old };
+  return levels.flatMap(level => {
+    const old = isPrevious(level.level) ? previous.filter(block => block.level === level.level) : [];
+    if (!old.length) return [{ level: level.level, lot: level.lot, mean: level.mean, sd: level.sd, analysis: analysis[level.level], previous: false }];
+    return old.map(block => ({ level: block.level, lot: block.lotNo, mean: block.mean, sd: block.sd, analysis: block.analysis, previous: true }));
   });
 }
 

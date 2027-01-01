@@ -15,7 +15,7 @@ import { operationalTeaText, sigmaOperationalTeaSource, TEA_SOURCES } from '../.
 import { TableTitle } from '../../components/TableTitle';
 import { EmptyState, useConfigList, RequiredMark, WESTGARD_RULES, parseRuleConfig, testCatalogKey } from './shared';
 import { defaultRuleAction } from '../../../main/domain/westgard-rules';
-import type { Test } from '../../../shared/qc-api';
+import type { RuleScopeItem, Test } from '../../../shared/qc-api';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { formError, formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
@@ -49,7 +49,7 @@ function OperationalTeaCell({ tea, testName, onGoTeaRefs }: { tea: ReturnType<ty
 }
 
 export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTestId?: string; onNeedInstrument?: () => void; onGoTeaRefs?: () => void } = {}) {
-  const { tests, instruments, teaRefs, saveTest, removeTest, saveRuleAction, saveRuleScope, ruleScopesByTestId, loadRuleScopes } = useManageStore(useShallow((s) => ({ tests: s.tests, instruments: s.instruments, teaRefs: s.teaRefs, saveTest: s.saveTest, removeTest: s.removeTest, saveRuleAction: s.saveRuleAction, saveRuleScope: s.saveRuleScope, ruleScopesByTestId: s.ruleScopesByTestId, loadRuleScopes: s.loadRuleScopes })));
+  const { tests, instruments, teaRefs, saveTest, removeTest, ruleScopesByTestId, loadRuleScopes } = useManageStore(useShallow((s) => ({ tests: s.tests, instruments: s.instruments, teaRefs: s.teaRefs, saveTest: s.saveTest, removeTest: s.removeTest, ruleScopesByTestId: s.ruleScopesByTestId, loadRuleScopes: s.loadRuleScopes })));
   // Gợi ý TEa: danh mục tích hợp đã phủ ghi đè của phòng xét nghiệm.
   const suggestions = useMemo(() => teaSuggestions(teaRefs), [teaRefs]);
 
@@ -128,10 +128,7 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
     () => editing !== 'new' && editing ? parseRuleConfig(editing.rule_scopes_json) : {},
     [editing],
   );
-  // Giá trị THẬT mà hai ô "để trống" rơi về, do main tính theo số mức đang
-  // vận hành + cấu hình chung. Không có nó thì modal chỉ nói "Theo cấu hình
-  // chung"/"Phạm vi SOP khuyến nghị" mà không nơi nào đọc ra được luật đang
-  // chạy thế nào — đúng chỗ đã giấu lỗi phạm vi `6x` (mục 3.4 kế hoạch).
+  // Hiển thị cả hành động và phạm vi mặc định theo số mức QC đang vận hành.
   const editingId = editing !== 'new' && editing ? editing.id : '';
   useEffect(() => { if (editingId) void loadRuleScopes(editingId); }, [editingId, loadRuleScopes]);
   const ruleHints = useMemo(() => {
@@ -249,27 +246,16 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
       active: fd.get('closed') !== 'on',
     };
     const id = editing !== 'new' && editing ? editing.id : undefined;
-    const result = await saveTest(id, data);
-    if (result.ok) {
-      // Phạm vi luật lưu ở bảng riêng (`config:saveRuleScope`), không thuộc
-      // hàng `tests` — nên phải gọi sau khi có id xét nghiệm.
-      const assignmentIds = result.data.assignment_ids || [result.data.id];
-      for (const testId of assignmentIds) {
-        if (assigningMachines && editingAssignments.some(item => item.id === testId)) continue;
-        for (const rule of WESTGARD_RULES) {
-          const action = String(fd.get(`ruleAction:${rule}`) || '') as '' | 'inactive' | 'alert' | 'reject';
-          if (action !== (ruleActions[rule] || '')) {
-            const actionResult = await saveRuleAction(testId, rule, action);
-            if (!actionResult.ok) { await reportFormError(formError(actionResult.error.message), setErr); return; }
-          }
-          const scope = String(fd.get(`ruleScope:${rule}`) || '');
-          if (scope !== (ruleScopes[rule] || '')) {
-            const scopeResult = await saveRuleScope(testId, rule, scope as '' | 'within' | 'across' | 'both');
-            if (!scopeResult.ok) { await reportFormError(formError(scopeResult.error.message), setErr); return; }
-          }
-        }
-      }
-    }
+    // Chỉ gửi luật đã đổi trong form. Main ghi cùng giao dịch với xét nghiệm
+    // và báo lại nếu cấu hình luật đã khác lúc mở form.
+    const changed = <T extends string>(prefix: string, current: Record<string, string>) => Object.fromEntries(WESTGARD_RULES
+      .map(rule => [rule, String(fd.get(`${prefix}:${rule}`) || '')])
+      .filter(([rule, value]) => value !== (current[rule] || ''))) as Record<string, T>;
+    const actions = changed<RuleScopeItem['action'] | ''>('ruleAction', ruleActions);
+    const scopes = changed<RuleScopeItem['scope'] | ''>('ruleScope', ruleScopes);
+    const rules = Object.keys(actions).length || Object.keys(scopes).length ? { actions, scopes,
+      ...(editing && editing !== 'new' ? { expected: { actions: editing.rule_actions_json, scopes: editing.rule_scopes_json } } : {}) } : undefined;
+    const result = await saveTest(id, { ...data, rules });
     if (!result.ok) { await reportFormError(formErrorFrom(result.error, TEST_FIELD_ERRORS), setErr); return; }
     setAssigningMachines(false); setEditing(null);
   }
@@ -462,7 +448,7 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
                       const hint = ruleHints[id];
                       return <div className="assay-rule-row" key={id}>
                         <b>{id}</b>
-                        <select name={`ruleAction:${id}`} aria-label={`Hành động ${id}`} defaultValue={ruleActions[id] || ''}><option value="">{hint ? `Theo cấu hình chung — ${ACTION_LABELS[hint.defaultAction]}` : 'Theo cấu hình chung'}</option><option value="inactive">Không dùng</option><option value="alert">Cảnh báo</option><option value="reject">Loại bỏ</option></select>
+                        <select name={`ruleAction:${id}`} aria-label={`Hành động ${id}`} defaultValue={ruleActions[id] || ''}><option value="">{hint ? `Mặc định Westgard — ${ACTION_LABELS[hint.defaultAction]}` : 'Mặc định Westgard'}</option><option value="inactive">Không dùng</option><option value="alert">Cảnh báo</option><option value="reject">Loại bỏ</option></select>
                         <select name={`ruleScope:${id}`} aria-label={`Phạm vi ${id}`} defaultValue={ruleScopes[id] || ''}><option value="">{hint ? `Theo chuẩn — ${SCOPE_LABELS[hint.defaultScope]}` : 'Phạm vi SOP khuyến nghị'}</option>{(hint?.allowedScopes || ['within', 'across', 'both']).map((scope) => <option key={scope} value={scope}>{SCOPE_LABELS[scope]}</option>)}{/* Phạm vi đã lưu nhưng không chạy được với số mức hiện tại (N7): vẫn giữ trong danh sách để lưu form không âm thầm đổi cấu hình luật. */}{hint && ruleScopes[id] && !hint.allowedScopes.includes(ruleScopes[id] as 'within' | 'across' | 'both') && <option value={ruleScopes[id]}>{SCOPE_LABELS[ruleScopes[id]] || ruleScopes[id]} (không chạy được với số mức hiện tại)</option>}</select>
                       </div>;
                     })}

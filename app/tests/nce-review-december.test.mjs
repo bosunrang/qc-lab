@@ -1,6 +1,5 @@
 // Hồi quy hồ sơ NCE ngày 24/12/2026 trên SQLite trong bộ nhớ.
 import { createRequire } from 'node:module';
-import { setRule } from './helpers/global-rules.mjs';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
 import { ensureUser, must, releaseWith, createIqcNce, validTechnicalAssessment, reviewedInput } from './helpers/nce-flow.mjs';
 import { confirmLock } from './helpers/confirm-lock.mjs';
@@ -74,8 +73,8 @@ test('Xác minh IQC một điểm lưu được nháp, chặn chốt sai và yê
 });
 
 test('N01: 2of3-2s dùng đúng hai điểm vượt ngưỡng, rà soát cả lần đạt xen giữa', t => {
-  const { put, w, create } = setup(t);
-  must(setRule(w, '2of3-2s', true, actor));
+  const { put, w, create, testId } = setup(t);
+  must(w.saveRuleAction(testId, '2of3-2s', 'reject', actor));
   for (let day = 1; day <= 4; day++) { put(day, day % 2 ? 100 : 105); put(day, 100, 2); }
   const d = create(4);
   assert.deepEqual(d.suspect_window.last_accepted, run(1));
@@ -144,7 +143,7 @@ test('N04, N09: không lùi ngày, hạ tầng hay bỏ qua hành động bổ s
 
 test('N05: mốc tháng sau đổi kết luận của kỳ khoá thì không được ghi', t => {
   const { put, w, create, report, release, e, testId, db, n } = setup(t);
-  must(setRule(w, '2of3-2s', true, actor)); must(setRule(w, '2-2s', false, actor));
+  must(w.saveRuleAction(testId, '2of3-2s', 'reject', actor)); must(w.saveRuleAction(testId, '2-2s', 'inactive', actor));
   put(29, 105); put(30, 105); put('2026-10-01', 100);
   const d = create(30);
   must(confirmLock(report, { ym: '2026-09', note: 'Khoá hồ sơ tháng 9' }, actor));
@@ -330,9 +329,9 @@ test('Mức đạt nhập sau duyệt vẫn bị loại theo lần và cần h�
 });
 
 test('Mức cảnh báo bị loại theo lần chặn bỏ sót bằng chứng và có thể gắn bổ sung', t => {
-  const { put, create, release, close, patch, n, write, w } = setup(t);
+  const { put, create, release, close, patch, n, write, w, testId } = setup(t);
   // Tắt luật liên mức để M2 chỉ cảnh báo, không tự vi phạm 2-2s cùng M1.
-  must(setRule(w, '2-2s', false, actor));
+  must(w.saveRuleAction(testId, '2-2s', 'inactive', actor));
   put(2, 107); put(3, 100); put(3, 100, 2);
   const signed = close(patch(release(create(2), 3), low));
   put(1, 107);

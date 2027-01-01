@@ -24,11 +24,56 @@
   .wg-test-picker>.field:nth-child(2){grid-column:1/-1;}
   .wg-test-picker{grid-template-columns:minmax(0,1fr);}
 }
-.wg-rules{
-  margin:var(--space-3) var(--panel-padding) 0;
-  accent-color:var(--accent);
+.wg-rules,.wg-rule-summary,.wg-config-line,.wg-config-actions{
+  display:flex;align-items:center;flex-wrap:wrap;gap:var(--toolbar-gap);
 }
-.wg-rules>b{font-size:var(--title-sub);font-weight:var(--title-sub-weight);}
+.wg-rules{
+  justify-content:space-between;border-top:1px solid var(--surface-divider);
+  margin:var(--panel-content-gap) var(--panel-padding) 0;padding-block:var(--space-3);
+}
+.wg-rule-summary{flex:1 1 360px;column-gap:var(--space-4);font-weight:var(--weight-semibold);}
+.wg-config{container:wg-config / inline-size;}
+.wg-config>.modal-b,.wg-guide>.modal-b{display:flex;flex-direction:column;padding:0;flex:1;min-height:0;}
+.wg-config-scope{padding:var(--space-3) var(--modal-padding);border-bottom:1px solid var(--surface-divider);}
+.wg-config-scope .hint{flex:1 1 320px;}
+.wg-config-line{justify-content:space-between;}
+.wg-config-foot{width:100%;}
+.wg-config-actions{margin-left:auto;justify-content:flex-end;}
+.wg-config-foot .btn{white-space:normal;overflow-wrap:anywhere;height:auto;max-width:100%;}
+.wg-config-scope .hint,.wg-config-actions{min-width:0;overflow-wrap:anywhere;}
+.wg-config .alert{margin:var(--space-3) var(--modal-padding);}
+.wg-config-scope:has(~ .wg-rule-scroll){border-bottom:0;}
+.wg-rule-scroll{
+  overflow:auto;scroll-padding-top:var(--table-header-h);min-height:calc(var(--table-header-h) + var(--table-row-h));
+  margin:0 var(--modal-padding) var(--panel-content-gap);border:1px solid var(--surface-divider);border-radius:var(--table-radius);
+}
+.wg-rule-matrix{table-layout:fixed;width:100%;border:0;border-radius:0;overflow:visible;}
+@container wg-config (width >= 580px){
+  .wg-rule-matrix th:last-child{width:calc(210px + 2 * var(--table-cell-px));}
+  .wg-rule-matrix :is(th,td):nth-child(2){width:22%;text-align:center;}
+}
+.wg-rule-matrix select{width:100%;min-width:0;}
+.wg-rule-caption{display:none;}
+.wg-rule-mark{color:var(--accent-text);}
+.wg-rule-delta{background:var(--table-row-selected-bg);color:var(--accent-text);font-weight:var(--table-emphasis-weight);}
+.wg-confirm{padding:var(--modal-padding);}
+.wg-confirm p{margin:0 0 var(--field-gap);}
+.wg-rule-table{overflow:auto;}
+.wg-rule-table table{width:100%;margin:0;}
+.wg-rule-table :is(th,td):not(:first-child){text-align:center;}
+@container wg-config (width < 580px){
+  .wg-rule-scroll{scroll-padding-top:0;margin-inline:var(--space-2);}
+  .wg-rule-matrix,.wg-rule-matrix tbody{display:block;}
+  .wg-rule-matrix thead{position:absolute;clip-path:inset(50%);pointer-events:none;}
+  .wg-rule-matrix tbody tr{display:grid;min-height:max-content;grid-template-columns:1fr minmax(200px,1.25fr);border-bottom:1px solid var(--surface-divider);}
+  .wg-rule-matrix tbody tr:last-child{border-bottom:0;}
+  .wg-rule-matrix td{display:block;border:0;}
+  .wg-rule-matrix td:first-child{grid-column:1/-1;}
+  .wg-rule-caption{display:block;margin-bottom:var(--space-1);}
+}
+@container wg-config (width < 410px){
+  .wg-rule-matrix tbody tr{grid-template-columns:1fr;}
+}
 .wg-archive-note{margin:var(--space-3) var(--panel-padding) var(--space-3-5);max-width:none;}
 .panel.wg-prev-lot{background:var(--surface);border:1px dashed var(--surface-border);}
 .panel.wg-prev-lot .wg-lot-name{color:var(--text-archived);}
@@ -39,16 +84,22 @@
    thuật toán bố cục bảng và các chip bị dồn về mép trái của cột. */
 .wg-table th.wg-verdict-head,.wg-table td.wg-verdict-cell{text-align:center;vertical-align:middle;}
 .wg-table td.wg-verdict-cell{display:table-cell;}
-.wg-table .wg-verdict-cell>.tag{display:flex;width:max-content;margin:0 auto;}
-.wg-table .wg-verdict-cell>.tag+.tag{margin-top:var(--space-1);}
+.wg-table .wg-verdict-cell>.tag{display:flex;width:max-content;max-width:100%;margin:0 auto;white-space:normal;}
+.wg-table .wg-verdict-cell>*+.tag{margin-top:var(--space-1);}
+.wg-table .qc-run-excluded{margin-inline:auto;}
 .wg-support-rule{display:inline-flex;align-items:center;gap:var(--space-1);white-space:nowrap;}
 .wg-rule-chips{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1-5) var(--space-0-5);}
-.wg-rule-chips>.pill{margin:0;}
+.wg-rule-summary .wg-rule-chips{gap:var(--space-1);}
+.wg-rule-chips>.pill,.wg-rule-tail>.pill{margin:0;}
+/* Giữ bút chì cùng hàng với luật cuối khi danh sách xuống dòng. */
+.wg-rule-tail{display:inline-flex;align-items:center;gap:var(--space-1);}
+.wg-rule-edit{border:0;background:transparent;color:var(--text-accent);}
+.wg-rule-edit svg{width:var(--icon);height:var(--icon);}
 .wg-table th.wg-evidence-head,.wg-table td.wg-evidence-cell{text-align:center;vertical-align:middle;}
 .wg-table .wg-evidence-cell>.wg-rule-chips{justify-content:center;}
 .wg-level-title{
   display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--space-2); min-width:0;
-  font-size:var(--title-panel);font-weight:var(--title-panel-weight);color:var(--text-primary);
+  font-size:var(--title-card);font-weight:var(--title-card-weight);color:var(--text-primary);
 }
 .wg-level-meta{
   display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-1-5); margin-left:auto; min-width:0; color:var(--text-tertiary); font-size:var(--text-xs); font-weight:var(--weight-bold);
@@ -60,15 +111,35 @@
   overflow-wrap:anywhere;font-size:var(--title-card); font-weight:var(--title-card-weight); color:var(--text-secondary);
 }
 .wg-lot-name.is-current{color:var(--text-accent);}
-.wg-guide{margin:var(--space-3) var(--panel-padding) 0;}
-.wg-guide>.alert.info{
-  margin:var(--space-2-5) var(--space-3) var(--space-4);
+.wg-points{container:wg-points / inline-size;}
+.wg-point-grid{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;
+  gap:var(--panel-content-gap);
 }
-.wg-guide .chart-scroll{
-  padding:0 var(--subpanel-header-px) var(--space-3-5);
+.wg-point-grid .wg-point-notes{display:flow-root;}
+.wg-point-grid>.panel{margin:0;min-width:0;border-color:var(--surface-border);container:wg-level / inline-size;}
+.wg-point-grid>.panel:only-child{grid-column:1/-1;}
+.wg-point-grid .wg-observed-meta{flex-basis:100%;font-size:var(--text-xs);}
+@container wg-points (min-width:1530px){
+  .wg-point-grid:has(>:nth-child(3)){grid-template-columns:repeat(3,minmax(0,1fr));}
 }
+@container wg-points (max-width:960px){
+  .wg-point-grid{grid-template-columns:minmax(0,1fr);}
+}
+.wg-points-title{display:flex;align-items:center;gap:var(--toolbar-gap);flex-wrap:wrap;}
+.wg-multi-panel{container:wg-multi / inline-size;}
+@container wg-multi (width < 1120px){
+  .wg-lj-heading .wg-date-filter{justify-content:flex-start;}
+  .wg-lj-heading .wg-date-filter .lj-date-field{grid-template-columns:max-content 130px;}
+  .wg-lj-heading .lj-date-field .datebox{width:100%;}
+  .wg-lj-heading .wg-chart-mode button{padding-inline:var(--space-2);}
+}
+
+.wg-guide-trigger{margin-left:auto;text-align:left;}
+.wg-guide{container:wg-guide / inline-size;}
+.wg-guide-note{margin:var(--space-3) var(--modal-padding);}
 .wg-guide table{
-  width:100%; min-width:760px; margin:0; border:1px solid var(--surface-border); border-radius:var(--table-radius); table-layout:fixed;
+  width:100%;margin:0;border:0;border-radius:0;overflow:visible;table-layout:fixed;
 }
 .wg-guide th,.wg-guide td{
   padding:var(--table-cell-py) var(--table-cell-px); vertical-align:middle;
@@ -77,11 +148,23 @@
 .wg-guide td:first-child{
   font-weight:var(--table-emphasis-weight); white-space:nowrap;
 }
-.wg-guide th:nth-child(1),.wg-guide td:nth-child(1){width:8%}
-.wg-guide th:nth-child(2),.wg-guide td:nth-child(2){width:28%}
-.wg-guide th:nth-child(3),.wg-guide td:nth-child(3){width:14%; text-align:center; vertical-align:middle}
-.wg-guide th:nth-child(4),.wg-guide td:nth-child(4){width:50%}
-.wg-guide td:nth-child(3){white-space:nowrap}
+.wg-guide th:first-child{width:calc(7ch + 2 * var(--table-cell-px));}
+.wg-guide th:nth-child(2){width:30%;}
+.wg-guide :is(th,td):nth-child(3){width:calc(11ch + 2 * var(--table-cell-px));text-align:center;white-space:nowrap;}
+@container wg-guide (width < 600px){
+  .wg-guide .wg-rule-scroll{margin-inline:var(--space-2);scroll-padding-top:0;}
+  .wg-guide table,.wg-guide tbody{display:block;}
+  .wg-guide thead{position:absolute;clip-path:inset(50%);pointer-events:none;}
+  .wg-guide tbody tr{
+    display:grid;min-height:max-content;grid-template-columns:1fr auto;
+    border-bottom:1px solid var(--surface-divider);
+  }
+  .wg-guide tbody tr:last-child{border-bottom:0;}
+  .wg-guide tbody td{display:block;border:0;}
+  .wg-guide tbody td:nth-child(3){grid-column:2;grid-row:1;width:auto;}
+  .wg-guide tbody td:is(:nth-child(2),:last-child){grid-column:1/-1;}
+  .wg-guide .wg-rule-caption{display:block;}
+}
 .wg-guide .warn{
   color:var(--warning-text); font-weight:var(--weight-bold);
 }
@@ -97,38 +180,22 @@
 .wg-error-type small{
   color:var(--text-tertiary); font-size:var(--table-note-size);font-weight:var(--table-note-weight);
 }
-.wg-table{
-  width:100%; min-width:920px; margin:0; table-layout:fixed;
-}
-.wg-table th:nth-child(1), .wg-table td:nth-child(1){
-  width:7%
-}
-.wg-run-label{display:block;}
-.wg-table th, .wg-table td{
-  text-align:center;
-}
-.wg-table th:nth-child(2), .wg-table td:nth-child(2){
-  width:16%
-}
-.wg-table th:nth-child(3), .wg-table td:nth-child(3), .wg-table th:nth-child(5), .wg-table td:nth-child(5){
-  width:15%
-}
-.wg-table th:nth-child(4), .wg-table td:nth-child(4){
-  width:13%
-}
-.wg-table th:nth-child(6), .wg-table td:nth-child(6){
-  width:14%
-}
-.wg-table th:nth-child(7), .wg-table td:nth-child(7){
-  width:20%
-}
+.wg-point-grid .panel>.chart-scroll{padding:0;}
+.wg-table{width:100%;min-width:500px;margin:0;border:none;border-radius:0;table-layout:fixed;}
+.wg-table th,.wg-table td{text-align:center;}
+.wg-table th:first-child{width:120px;}
+.wg-table th:nth-child(2){width:13%;}
+.wg-table th:nth-child(3){width:12.5%;}
+.wg-table th:nth-child(4){width:16%;}
+.wg-table th:nth-child(5){width:23%;}
+.wg-table td:first-child:not([colspan]){white-space:nowrap;}
+.wg-run-label{display:block;white-space:normal;overflow-wrap:anywhere;}
 .wg-table .wg-error-type{
   justify-items:center; text-align:center;
 }
 
 /* Header/bảng được scope theo Westgard để không làm đổi hierarchy của các
    trang khác. */
-.wg-setup-panel > h2.panel-title:first-child,
 .wg-multi-panel > h2.panel-title:first-child{
   min-height:var(--panel-header-h);
   display:flex;
@@ -148,7 +215,20 @@
   font-size:var(--title-panel); font-weight:var(--title-panel-weight); line-height:var(--leading-heading);
 }
 .wg-cusum-heading:only-child{border-bottom:0;}
-.wg-cusum-view-mode{flex:0 0 auto;}
+.wg-cusum-view-mode,.wg-period{width:152px;flex:none;}
+.wg-cusum-view-mode{margin-inline-start:auto;}
+.wg-period{position:relative;}
+.wg-period select{padding-inline-start:calc(var(--control-padding-x) + var(--icon) + var(--toolbar-gap));}
+.wg-period svg{
+  position:absolute;inset-inline-start:var(--control-padding-x);top:50%;translate:0 -50%;
+  width:var(--icon);height:var(--icon);stroke:var(--text-tertiary);pointer-events:none;
+}
+@container wg-multi (width < 1180px){
+  .wg-cusum-heading .wg-date-filter .lj-date-field{grid-template-columns:max-content 130px;}
+  .wg-cusum-heading .lj-date-field .datebox{width:100%;}
+  .wg-cusum-heading .dayseg button{padding-inline:var(--space-1-5);}
+  .wg-cusum-heading .wg-date-filter{justify-content:flex-start;}
+}
 .wg-date-filter{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--toolbar-gap);min-width:0;max-width:100%;}
 .wg-date-filter .lj-date-field{grid-template-columns:minmax(54px,max-content) 164px;}
 .wg-date-filter .lj-date-field>p{grid-column:2;}
@@ -169,19 +249,13 @@
 .panel > .qc-legend{margin-left:var(--panel-padding);margin-right:var(--panel-padding);}
 .panel > .chart-scroll:has(.wgLJMulti){padding-block:var(--space-2) 0;}
 .panel > .chart-scroll:has(.wgLJMulti) + .qc-legend{margin-top:var(--space-3);}
-.wg-lj-overlap{margin-top:var(--space-3);text-align:center;color:var(--text-tertiary);font-size:var(--text-xs);}
 
-/* Thẻ từng mức (CUSUM theo mức, bảng điểm): khung trong panel cách đều bốn
-   phía bằng `--panel-padding`. Bảng điểm có thanh lọc phía trên dùng rule
-   `.wg-table-filter + .chart-scroll` ở cuối tệp. */
+/* Khung biểu đồ CUSUM từng mức cách đều bốn phía. */
 .wg-level-panel > .chart-scroll{box-sizing:border-box;padding:var(--panel-padding);}
 .panel > .wg-cusum-plot{padding-bottom:0;}
 .wg-cusum-note{margin:var(--space-3) var(--panel-padding) var(--panel-content-gap);}
 
-/* Hai chế độ biểu đồ là một section độc lập sau phần hướng dẫn. Không dịch
-   chuyển bằng transform vì offset làm tab đè lên viền của <details>. */
 .wg-chart-control{margin:var(--space-4) var(--panel-padding);}
-.wg-chart-mode-label{display:block;margin-bottom:var(--field-label-gap);color:var(--text-secondary);font-size:var(--text-xs);font-weight:var(--weight-semibold);}
 /* Giữ tab chọn biểu đồ ở đúng kích thước nội dung trong vùng điều khiển
    Westgard. Class này cũng là điểm neo riêng của phần chuyển LJ/CUSUM, thay
    vì dựa vào `.dayseg` dùng chung ở các màn khác. */
@@ -195,22 +269,24 @@
   min-height:var(--panel-header-h); margin:0; padding:var(--panel-header-py) var(--panel-header-px);
   background:var(--surface-section-header); border-bottom:1px solid var(--surface-divider);
 }
-.wg-target-warning{margin:var(--panel-content-gap) var(--panel-padding) 0;}
+.wg-target-warning{margin:var(--panel-content-gap) var(--panel-padding);}
 
-.wg-panel-intro{margin:var(--panel-content-gap) var(--panel-padding) var(--space-2);}
-.wg-rule-item{display:inline-flex;align-items:center;gap:var(--space-2);margin:var(--space-1) var(--space-3) var(--space-1) 0;font-size:var(--text-sm);vertical-align:middle;}
-.wg-rule-item label{display:inline-flex;align-items:center;gap:var(--space-1-5);margin:0;}
-.wg-rule-item input{width:auto;}
-.wg-rule-reset{display:inline-flex;gap:var(--space-2);vertical-align:middle;margin:var(--space-1) 0;}
 
-/* Thanh lọc bảng điểm (`WestgardPointTable`): mặc định chỉ hiện điểm có vi
-   phạm, mới nhất trước; cùng lề ngang với khung bảng bên dưới. */
-.wg-table-filter{
-  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--toolbar-gap);
-  margin:var(--panel-header-py) var(--panel-padding) 0;scroll-margin-block-start:calc(var(--panel-header-h) * 2);
-}
-/* Bảng ngay dưới thanh lọc dùng đúng lề panel như tiêu đề "Mức …" và thanh
-   lọc. Không có rule này, `.chart-scroll{padding:14px}` của trang Nhập QC
-   (CSS các trang gộp chung một gói) làm bảng lệch trái 6px. */
-.wg-table-filter + .chart-scroll{box-sizing:border-box;padding:var(--panel-header-py) var(--panel-padding);}
+/* Khi chuyển trang, giữ cả tiêu đề và bộ lọc trong tầm nhìn. */
+.wg-table-filter{scroll-margin-block-start:calc(var(--panel-header-h) * 2);}
+.wg-points-title h2{margin:0;}
+.wg-table-filter>.dayseg{margin-inline-start:auto;max-width:100%;}
+.wg-table-filter [data-count-tone="warn"]{color:color-mix(in srgb,var(--warning-accent) 70%,var(--warning-text));font-weight:var(--weight-bold);}
+.wg-table-filter [data-count-tone="rej"]{color:var(--danger-text);font-weight:var(--weight-bold);}
+.wg-table-filter .on [data-count-tone="warn"]{color:var(--warning-border);}
+.wg-table-filter .on [data-count-tone="rej"]{color:var(--danger-border);}
+.wg-table-filter + .chart-scroll{box-sizing:border-box;padding:var(--panel-content-gap) var(--panel-padding);}
 .wg-table td.wg-table-empty{padding:var(--space-5) var(--space-4);text-align:center;}
+
+@container wg-level (max-width:680px){
+  .wg-table th:nth-child(2),.wg-table th:nth-child(3){width:auto;}
+  .wg-table th:nth-child(4){width:18%;}
+  .wg-table th:nth-child(5),.wg-table th:nth-child(6){width:15%;}
+  .wg-table .wg-heading-detail{display:none;}
+  .wg-table th:last-child::first-letter{text-transform:uppercase;}
+}

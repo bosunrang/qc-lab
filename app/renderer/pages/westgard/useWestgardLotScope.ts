@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useState } from 'react';
-import type { IqcReportLotGroup, LevelAnalysis, WestgardLotScope } from '../../../shared/qc-api';
+import type { IqcReportLotGroup, WestgardLotScope } from '../../../shared/qc-api';
 import { matchLotGroup, useLotGroupSelection } from '../../lib/useLotGroupSelection';
 
 type ScopeRequest = { testId: string; wanted?: IqcReportLotGroup; revision: number };
@@ -37,15 +37,4 @@ export function useWestgardLotScope(machineId: string, testId: string) {
   const selected = data?.options.find(item => item.id === data.selectedId);
   return { data, options: options ?? [], selected, value: data?.selectedId ?? matched?.id ?? '', select, refresh,
     error: data === null, loading: !!testId && request !== result?.request };
-}
-
-/** Lọc sau đánh giá, giữ chỉ số CUSUM tương ứng với từng điểm được hiển thị. */
-export function visibleAnalysis(analysis: LevelAnalysis, excluded: Set<string>): LevelAnalysis {
-  if (!excluded.size) return analysis;
-  const keep = analysis.points.map(point => !excluded.has(point.id));
-  const filter = <T,>(values: T[]) => values.filter((_, index) => keep[index]);
-  const { cusum } = analysis;
-  return { ...analysis, points: filter(analysis.points), cusum: { ...cusum,
-    cPos: filter(cusum.cPos), cNeg: filter(cusum.cNeg), flags: filter(cusum.flags), ma: filter(cusum.ma),
-  } };
 }

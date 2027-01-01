@@ -274,21 +274,18 @@ test('tiêu đề bảng thường và bảng gọn dùng đúng kích thước 
   assert.match(manage, /\.target-head\{[^}]*font-size:var\(--table-head-size\)[^}]*letter-spacing:var\(--table-head-tracking\)/);
   assert.match(sigma, /\.sg-design-table th\{[^}]*height:var\(--table-header-h\)[^}]*font-size:var\(--table-head-size\)[^}]*letter-spacing:var\(--table-head-tracking\)/);
   assert.match(sigma, /\.sg-design-table td\{[^}]*height:var\(--table-row-h\)/);
-  assert.match(sigma, /\.sg-level-matrix-head\{[^}]*min-height:var\(--table-header-h\)[^}]*font-size:var\(--table-head-size\)[^}]*letter-spacing:var\(--table-head-tracking\)/,
-    'workspace kỳ dùng header dữ liệu chuẩn 40px/13.5px');
-  assert.match(sigma, /\.sg-period-history-item\.is-selected\{[^}]*border-color:var\(--accent-border\)[^}]*border-left:3px solid var\(--accent\)[^}]*color:var\(--text-accent\);\}/,
-    'kỳ đang chọn giữ vạch xanh 3px, viền và chữ nhấn');
-  assert.match(sigma, /\.sg-level-input-row input\.sg-number\{[^}]*height:var\(--control-h\)[^}]*font-size:var\(--text-base\)[^}]*font-weight:var\(--weight-normal\)/,
-    'CV/Bias trong hàng dữ liệu Sigma dùng control 36px, cân với bảng đọc');
-  assert.match(sigma, /\.sg-level-input-row \.btn\{height:var\(--control-h\);min-height:var\(--control-h\);\}/,
-    'nút cạnh ô CV/Bias cùng dùng token điều khiển 36px');
+  assert.match(readSigmaPageSources(), /<th [^>]*scope="colgroup">(?:\s*<\w+[^>]*>)*Mức \{level\}/,
+    'bảng kỳ dùng tiêu đề nhóm cho từng mức QC');
+  assert.match(sigma, /\.sg-period-table \.sg-month\{[^}]*position:sticky;left:0/);
+  assert.doesNotMatch(readSigmaPageSources(), /className="sg-edit"|SigmaPeriodDrawer/);
+  assert.equal(styleOf('.sg-percent-field').height, 'var(--control-h)', 'khung chung của ô số và biểu tượng cao 36px');
+  assert.match(sigma, /\.sg-level-input-row input\.sg-number\{[^}]*height:100%;min-height:0;[^}]*font-size:var\(--text-base\)[^}]*font-weight:var\(--weight-normal\)/,
+    'ô CV/Bias lấp đầy phần trong khung và giữ cỡ chữ nhập liệu');
+  assert.equal(styleOf('.sg-percent-action')['border-left'], '1px solid var(--surface-divider)');
   assert.match(sigma, /\.sg-add-period-picker label\{[^}]*gap:var\(--field-label-gap\)/);
-  assert.match(sigma, /\.sg-period-history-list\{[^}]*grid-auto-rows:var\(--table-row-h\)[^}]*max-height:calc\(4 \* var\(--table-row-h\) \+ 3 \* var\(--space-1\)\)[^}]*overflow-y:auto/,
-    'lịch sử kỳ hiển thị tối đa bốn mục rồi cuộn nội bộ, không kéo dài panel');
+  assert.match(readSigmaPageSources(), /table=\{active \? props : undefined\}/, 'chỉ mở ô nhập ở kỳ đang chọn');
   assert.doesNotMatch(readSigmaPageSources(), /Ngân sách MU/,
     'MU chỉ được đánh giá ở bảng chi tiết bên dưới, không lặp lại trong workspace Sigma');
-  assert.doesNotMatch(readSigmaPageSources(), /<aside className="sg-period-history"/,
-    'lịch sử kỳ không dùng thẻ aside vì selector sidebar toàn cục sẽ biến nó thành nền tối cao toàn viewport');
   // Bảng phụ cũng giữ hàng tên cột cao 40 px.
   for (const selector of ['\\.sg-cohort-table th']) {
     assert.match(sigma, new RegExp(`${selector}\\{[^}]*font-size:var\\(--table-head-size-sm\\)[^}]*letter-spacing:var\\(--table-head-tracking-sm\\)[^}]*height:var\\(--table-header-h\\)`));
@@ -344,10 +341,10 @@ test('màu hàng bảng, lưới và danh sách thống nhất theo trạng thá
   assert.equal(flat('--table-row-hover-bg'), '#eff8f7');
   assert.equal(flat('--table-row-selected-bg'), '#e2f1f0');
   const merged = '.eqa-schedule-list tbody tr';
-  const rows = ['tbody tr', '.target-row', '.assay-rule-row', '.rc-pair-row', '.sg-level-row',
-    '.tnode', '.mrow', '.refrow', '.sg-period-history-item', '.eqa-assay-item'];
+  const rows = ['tbody tr', '.target-row', '.assay-rule-row', '.rc-pair-row',
+    '.tnode', '.mrow', '.refrow', '.eqa-assay-item'];
   const selected = ['tbody tr.is-selected', 'tbody tr[aria-selected="true"]', '.tn-config.on', '.mrow.on',
-    '.sg-period-history-item.is-selected', '.eqa-assay-item.is-selected',
+    '.eqa-assay-item.is-selected',
     '.stock-count-grid tbody tr:has(>td:first-child>input[type=checkbox]:checked)',
     '.stock-control-table tbody tr:has(>td:first-child>input[type=checkbox]:checked)',
     '.stock-table tbody tr.stock-current', '.stock-table tbody tr:has(.stock-inspect[aria-expanded=true])',
@@ -476,7 +473,8 @@ test('CSS gắn đúng token chữ và màu theo vai trò, kể cả khi hai tok
       styles.set(selector, style);
       if (isColumnHeader(selector) || gridHeaders.includes(selector)) {
         const compact = prop === 'font-size' && token === '--table-head-size-sm';
-        if (!compact) assert.equal(token, column[prop], `${selector} / ${prop}`);
+        const expected = selector === '.sg-period-table th' && prop === 'background-color' ? '--table-title-bg' : column[prop];
+        if (!compact) assert.equal(token, expected, `${selector} / ${prop}`);
       }
       if (selector.endsWith('h2.panel-title:first-child') && prop.startsWith('font-')) {
         assert.equal(token, prop === 'font-size' ? '--title-panel' : '--title-panel-weight', selector);
@@ -642,13 +640,11 @@ test('Six Sigma dùng trực tiếp danh mục QC, không giữ bộ chọn theo
   assert.doesNotMatch(sigma, /\.sg-setup-search/, 'không còn CSS của ô tìm nhanh');
 });
 
-test('thao tác xoá kỳ dùng RowActionButton chung', () => {
+test('xoá kỳ trong menu chỉ dành cho quản trị viên và ghi rõ tháng', () => {
   const sigmaPage = readSigmaPageSources();
-  assert.match(
-    sigmaPage,
-    /<RowActionButton kind="delete" label=\{`Xoá kỳ \$\{vnPeriod\(displayPeriod\.period\)\}`\} onClick=\{\(\) => removePeriodRow\(displayPeriod\)\} \/>/,
-    'Xoá kỳ là thao tác của workspace, không dùng nút danger có chữ riêng',
-  );
+  assert.match(sigmaPage, /onRemove=\{admin \? \(\) => afterEdit\(removePeriodRow\) : undefined\}/);
+  assert.match(sigmaPage, /const label = selected && vnPeriod\(selected\.period\)/);
+  assert.match(sigmaPage, /onRemove && selected \? \[\{\s*label: `Xoá kỳ \$\{label\}`, icon: <TrashIcon \/>, separate: true, danger: true, run: onRemove/);
 });
 
 test('header sticky chỉ có một đường đáy', () => {
@@ -898,9 +894,9 @@ test('Nhập QC và Westgard dùng lề theo vai trò, chỉ một lớp tạo k
     }
   }
   assert.equal(styleOf('.tree-tools').margin.split(' ')[0], 'var(--panel-header-py)');
-  assert.equal(styleOf('.wg-table-filter').margin, 'var(--panel-header-py) var(--panel-padding) 0');
-  assert.equal(styleOf('.wg-table-filter').gap, 'var(--toolbar-gap)');
-  assert.equal(styleOf('.wg-table-filter + .chart-scroll').padding.split(' ')[0], 'var(--panel-header-py)');
+  assert.equal(styleOf('.wg-table-filter>.dayseg')['margin-inline-start'], 'auto');
+  assert.equal(styleOf('.wg-points-title').gap, 'var(--toolbar-gap)');
+  assert.equal(styleOf('.wg-table-filter + .chart-scroll').padding, pad);
 });
 
 test('tiêu đề đứng riêng không cộng lề dưới trước bảng', () => {
@@ -1129,8 +1125,9 @@ test('Hồ sơ NCE: tiêu đề gọn, phân biệt lời nhắc và trạng th�
   assert.equal(styleOf('.nce-release-permission')['font-size'], 'var(--text-base)');
 });
 
-test('Số liệu điền sẵn dùng kiểu hướng dẫn thu gọn của Sigma, không có khung trạng thái', () => {
+test('Westgard và số liệu điền sẵn dùng kiểu hướng dẫn thu gọn của Sigma, không có khung trạng thái', () => {
   const guide = styleOf(':is(.sg-tea-guide,.nce-technical-prefill)>summary');
+  assert.equal(styleOf('.wg-guide-trigger').color, guide.color);
   assert.equal(guide.color, 'var(--text-accent)');
   assert.equal(guide['font-size'], 'var(--text-sm)');
   assert.equal(guide['min-height'], 'var(--control-h-sm)');
@@ -1449,9 +1446,14 @@ test('chỉ có một vòng focus dùng chung', () => {
     for (const m of source.matchAll(/([^{}]*:focus[a-z-]*[^{}]*)\{([^}]*)\}/g)) {
       const sel = m[1].trim();
       const body = m[2];
-      // Ô nhập bên trong .datebox cố ý không vẽ vòng, vì
-      // chính khung .datebox nhận vòng focus — nếu không sẽ có hai vòng lồng.
-      if (sel.includes('.datebox input.date-text')) continue;
+      // Ô ngày và ô phần trăm Sigma chuyển vòng lấy nét sang khung chứa nút.
+      if (sel === '.datebox input.date-text:focus-visible,.sg-percent-field input.sg-number:focus-visible') {
+        for (const frame of ['.datebox:has(input.date-text:focus-visible)', '.sg-percent-field:has(input.sg-number:focus-visible)']) {
+          assert.equal(styleOf(frame).outline, 'var(--focus-ring-width) solid var(--focus-ring)');
+          assert.equal(styleOf(frame)['outline-offset'], 'var(--focus-ring-offset-inset)');
+        }
+        continue;
+      }
       // Chuột mở select có thể khiến Chromium tự gán :focus-visible cho
       // option. Chỉ ngoại lệ đúng phạm vi chuột này; bàn phím giữ vòng chung
       // và được kiểm tra qua thao tác thật trong select-focus.e2e.mjs.
@@ -1738,7 +1740,7 @@ test('chiều cao control và hàng bảng nằm trên thang, không tự đặt
 
   // Bảng HTML lấy chiều cao từ tbody tr. Các lưới dùng div phải đặt
   // min-height để nội dung dài có thể làm hàng cao lên.
-  const gridRows = new Set(['.target-row', '.assay-rule-row', '.rc-pair-row', '.sg-level-row']);
+  const gridRows = new Set(['.target-row', '.assay-rule-row', '.rc-pair-row']);
   for (const { selector, body } of rules) {
     if (gridRows.has(selector) && /min-height:\s*var\(--table-row-h\)/.test(body)) gridRows.delete(selector);
     if (!/(?:^|[\s>,])tr(?:[.:#\[][^\s,]*)?(?:,|$)/.test(selector)) continue;

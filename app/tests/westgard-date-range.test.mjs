@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
-import { filterWestgardBlocks, filterWestgardPoints, invalidWestgardRange, westgardDateRange, westgardRangeText, WESTGARD_DAY_PRESETS } from '../renderer/lib/westgard-date-range.ts';
+import { filterWestgardBlocks, filterWestgardPoints, invalidWestgardRange, visibleAnalysis, westgardDateRange, westgardRangeText, WESTGARD_DAY_PRESETS } from '../renderer/lib/westgard-date-range.ts';
 import { displayedWestgardBlocks, westgardExportRows } from '../renderer/lib/westgard-view.ts';
 
 const require = createRequire(import.meta.url);
@@ -30,6 +30,27 @@ test('khoảng LJ: 7/14/30/60/90 ngày tính đủ hai đầu qua tháng, năm v
   assert.equal(invalidWestgardRange({ from: '2026-11-02', to: '2026-11-01' }), true);
   assert.deepEqual(filterWestgardPoints(points, { from: '2026-11-02', to: '2026-11-01' }), []);
   assert.equal(westgardRangeText({ from: '2026-11-01', to: '2026-11-02' }), '01/11/2026 – 02/11/2026');
+});
+
+test('CUSUM lọc sau đánh giá giữ giá trị cộng dồn, lần chạy cùng ngày, tín hiệu và trung bình động', () => {
+  const day = '2026-11-01';
+  const analysis = {
+    points: ['2026-10-31', day, day, day, '2026-11-02'].map((date, id) => ({ date, id: String(id) })),
+    cusum: { k: 0.4, h: 5, cPos: [4, 5, 5, 0, 0], cNeg: [0, 0, 0, -2, -3],
+      flags: ['ok', 'rej', 'rej', 'ok', 'ok'], ma: [1, 2, 2, 0.3, -1] },
+  };
+  const initial = structuredClone(analysis);
+  assert.equal(visibleAnalysis(analysis, { range: { from: '', to: '' } }), analysis);
+  const lot = visibleAnalysis(analysis, { excluded: new Set(['2']) });
+  const result = visibleAnalysis(lot, { range: { from: day, to: day } });
+  assert.deepEqual(result.points.map(p => p.id), ['1', '3']);
+  assert.deepEqual(result.cusum, { k: 0.4, h: 5, cPos: [5, 0], cNeg: [0, -2], flags: ['rej', 'ok'], ma: [2, 0.3] });
+  for (const range of [{ from: '2026-11-02', to: day }, { from: '2026-11-03', to: '' }]) {
+    const empty = visibleAnalysis(lot, { range });
+    assert.deepEqual(empty.points, []);
+    assert.deepEqual(empty.cusum, { k: 0.4, h: 5, cPos: [], cNeg: [], flags: [], ma: [] });
+  }
+  assert.deepEqual(analysis, initial);
 });
 
 test('LJ lọc sau đánh giá: giữ 2-2s qua ranh giới ngày, mức bị loại theo và Mean/SD khi xuất', () => {

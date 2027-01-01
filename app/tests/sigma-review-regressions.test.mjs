@@ -6,8 +6,10 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { makeOperationalQc } from './helpers/operational-fixture.mjs';
 import { readSigmaPageSources } from './helpers/page-source.mjs';
-import { createSigmaEditQueue } from '../renderer/pages/sigma/sigma-edit-queue.ts';
+import { createSigmaEditQueue, periodAfterEdit } from '../renderer/pages/sigma/sigma-edit-queue.ts';
+import { createPercentCommit, levelsForCohorts } from '../renderer/pages/sigma/sigma-period-changes.ts';
 import { checkSigmaRules } from '../renderer/view-models/sigma-rule-check.ts';
+import * as helpers from '../renderer/lib/sigma-workflow.ts';
 const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { applySchema } = require('../../app-dist/main/db/schema.js');
@@ -19,9 +21,7 @@ const actor = { userId: 'reviewer', username: 'reviewer', name: 'Reviewer', role
 const page = readSigmaPageSources();
 // Hộp thoại MU nằm riêng ở `pages/sigma/MuModal.tsx`; test dựng lại đúng tệp đó.
 const muModalSource = readFileSync(new URL('../renderer/pages/sigma/MuModal.tsx', import.meta.url), 'utf8');
-const workflow = readFileSync(new URL('../renderer/lib/sigma-workflow.ts', import.meta.url), 'utf8');
 function evaluate(source, context = {}) { return vm.runInNewContext(stripTypeScriptTypes(source.replace(/^import .*;\r?$/gm, '').replace(/export /g, '')), context); }
-const helpers = evaluate(workflow + '\n({parseEqaDraft, mdcRatios, governingSigmaLevel})');
 // Thang bậc Sigma dùng chung, bơm vào biểu đồ khi dựng SigmaCharts.tsx đã bỏ import.
 const sigmaScale = evaluate(readFileSync(new URL('../renderer/lib/sigma-scale.ts', import.meta.url), 'utf8') + '\n({SIGMA_BOUND_LINES, sigmaLineColor, formatSigma})');
 function section(source, start, end) {
@@ -49,7 +49,7 @@ function scenario(t) {
 }
 
 test('SG01: actual Add period sends an enum for each TEa source, with per-level snapshot', async () => {
-  const add = section(page, '  async function addPeriod(', '  async function commitBias(');
+  const add = section(page, '  async function addPeriod(', '  const header = <>');
   for (const teaSource of ['lab', 'eflm', 'clia', 'ricos']) {
     let payload;
     const fn = evaluate(add + '\naddPeriod', {
@@ -89,7 +89,7 @@ test('SG01b: sửa kỳ dùng nguồn TEa hiện hành nếu mã snapshot không
 });
 
 test('SG01d: chưa tải lại được dữ liệu mới thì không lưu kỳ từ TEa hoặc mức QC cũ', async () => {
-  const source = section(page, '  function saveOwnedPeriod(', '  function periodTeaText(') + section(page, '  async function addPeriod(', '  async function commitBias(');
+  const source = section(page, '  function saveOwnedPeriod(', '  function periodTeaText(') + section(page, '  async function addPeriod(', '  const header = <>');
   let writes = 0;
   const staleView = { ok: false, error: { code: 'stale-sigma-view', message: 'x' } };
   const methods = evaluate(source + '\n({saveOwnedPeriod,addPeriod})', { stale: true, staleView, savePeriod: async () => { writes++; } });
@@ -132,25 +132,74 @@ test('SG02/11: actual blur handlers preserve unchanged values; switching test re
   const { save } = scenario(t);
   const period = save([{ level: 1, cv: 0.57535596, eqaRounds: [{ lab: 102.345, target: 100 }] }]).data;
   period.levels[0].cvSource = 'iqc-cohort';
-  const payload = section(page, '  function levelPayload(', '  function periodTeaText(');
-  const cv = section(page, '  async function commitCv(', '  /** Kỳ mới');
-  const bias = section(page, '  async function commitBias(', '  const header = <>');
   let calls = 0, confirmations = 0, accept = false;
   const currentTest = { current: period.testId };
-  const methods = evaluate(payload + cv + bias + '\n({commitCv,commitBias})', {
+  const saveOwned = evaluate(section(page, '  function saveOwnedPeriod(', '  function periodTeaText(') + '\nsaveOwnedPeriod', {
     stale: false, currentTest, useSigmaStore: { getState: () => ({ loading: false }) },
-    editablePercent: value => value == null ? '' : value.toFixed(2),
-    savePeriod: async () => { calls++; return { ok: true }; }, infoDialog: async () => {}, errorDialog: async () => {},
-    confirmDialog: async () => { confirmations++; return accept; },
+    savePeriod: async () => { calls++; return { ok: true }; },
   });
-  assert.equal(await methods.commitCv(period, 1, period.levels[0].cv.toFixed(2)), true);
-  assert.equal(await methods.commitBias(period, 1, period.levels[0].biasEqa.toFixed(2)), true);
+  const commit = createPercentCommit(saveOwned, async () => { confirmations++; return accept; }, async () => {});
+  assert.equal(await commit('cv', period, 1, period.levels[0].cv.toFixed(2)), true);
+  assert.equal(await commit('bias', period, 1, period.levels[0].biasEqa.toFixed(2)), true);
   assert.equal(calls, 0); assert.equal(confirmations, 0);
-  assert.equal(await methods.commitBias(period, 1, '3'), false);
+  assert.equal(await commit('bias', period, 1, '3'), false);
   assert.equal(calls, 0); assert.equal(confirmations, 1);
   accept = true; currentTest.current = 'B';
-  assert.equal(await methods.commitCv(period, 1, '1'), false);
+  assert.equal(await commit('cv', period, 1, '1'), false);
   assert.equal(calls, 0, 'old A payload must never write under B');
+});
+
+test('Sigma: bảng và hai bản xuất giữ đủ mức lịch sử, biểu đồ chỉ lấy mức có điểm', () => {
+  const a = { levels: [{ level: 3, sigma: { sigma: -1 } }, { level: 1, sigma: null }] };
+  const b = { levels: [{ level: 2, sigma: { sigma: 0 } }, { level: 3, sigma: null }] };
+  assert.deepEqual(helpers.sigmaLevels([a, b]), [1, 2, 3]);
+  assert.deepEqual(helpers.sigmaLevels([a, b], 'chart'), [2, 3]);
+  assert.equal(helpers.levelAt(a, 2), undefined);
+  assert.equal(helpers.sigmaOf(helpers.levelAt(b, 2)), 0);
+  assert.equal(helpers.sigmaOf(helpers.levelAt(a, 3)), -1);
+  assert.equal(helpers.formatSigmaPeriod('2026-01'), '01/2026');
+});
+
+test('Sigma: MU và báo cáo sau khi lưu phải dùng đúng phiên bản tính theo nguồn TEa vận hành', () => {
+  const selected = { id: 'A:2026-10', testId: 'A', revision: 'r1', teaSource: 'clia' };
+  const receipt = { ...selected, revision: 'r2', teaSource: 'ricos' };
+  const current = { ...receipt, teaSource: 'clia', savedTea: { source: 'ricos' } };
+  assert.equal(periodAfterEdit(selected, true, [selected]), selected);
+  assert.equal(periodAfterEdit(selected, receipt, [current]), current);
+  for (const failed of [false, 'conflict', { ...receipt, id: 'A:2026-11' }, { ...receipt, testId: 'B' }]) {
+    assert.equal(periodAfterEdit(selected, failed, [current]), undefined);
+  }
+  for (const wrong of [selected, { ...current, revision: 'r3' }, { ...current, testId: 'B' }]) {
+    assert.equal(periodAfterEdit(selected, receipt, [wrong]), undefined);
+  }
+});
+
+test('Sigma: thay nguồn và nạp lô theo số mức, giữ căn cứ lịch sử của các mức khác', async () => {
+  const level = { level: 3, teaSnapshot: 0.73, tea: 2.86, cv: 1.745, targetMean: 140, cvSource: 'iqc-cohort',
+    cohortN: 31, sourceLot: 'L3', eqaRounds: [{ lab: 102, target: 100, eqaResultId: 'e1' }], biasEqa: 2, uCal: 0 };
+  const period = { levels: [level, { level: 1, cv: 0.54, eqaRounds: [], teaSnapshot: null, tea: 3 }] };
+  const loaded = levelsForCohorts(period, { 1: { cv: 0.62, fingerprint: 'fp', lot: 'L1', n: 42 } }, true);
+  assert.equal(loaded[0].cv, 1.745);
+  assert.equal(loaded[0].tea, 0.73);
+  assert.equal(loaded[0].refreshCohort, undefined);
+  assert.equal(loaded[1].cohortFingerprint, 'fp');
+  assert.equal(loaded[1].tea, undefined);
+  let saved;
+  const commit = createPercentCommit(async (_, levels) => { saved = levels; return { ok: true, data: period }; },
+    async () => true, assert.fail);
+  assert.equal(await commit('cv', period, 3, '2.34'), period);
+  assert.equal(saved[0].sourceLot, '');
+  assert.equal(saved[0].cvSource, 'manual');
+  assert.equal(saved[0].cv, 2.34);
+  assert.deepEqual(saved[0].eqaRounds, level.eqaRounds);
+  assert.equal(saved[0].uCal, 0);
+  assert.equal(await commit('bias', period, 3, '0'), period);
+  assert.equal(saved[0].biasEqa, 0);
+  assert.deepEqual(saved[0].eqaRounds, []);
+  assert.equal(saved[0].replaceEqaWithManual, true);
+  assert.equal(saved[0].sourceLot, 'L3');
+  assert.equal(level.eqaRounds.length, 1);
+  assert.equal(await commit('cv', period, 2, '1'), false);
 });
 
 test('SG03: blank EQA is not zero; actual zero stays valid; partial objects cannot use stale bias', t => {
@@ -173,7 +222,7 @@ test('SG03c (đổi theo SIGMA-REVIEW-2026-11-17 SB-1): Sigma dùng Bias trung b
   assert.equal(result.data.levels[0].biasEqa, -4);
   assert.equal(result.data.levels[0].biasMean, -4);
   assert.equal(result.data.levels[0].biasRms, Math.sqrt(17), 'RMS vẫn có cho ngân sách MU');
-  assert.match(page, /<span role="columnheader">Bias EQA\/EQC<\/span>/);
+  assert.match(page, /<th scope="col" title="Bias EQA\/EQC">Bias%<\/th>/);
   const printReport = readFileSync(new URL('../renderer/lib/sigma-print-report.ts', import.meta.url), 'utf8');
   assert.match(printReport, /Bias RMS \(cho MU\)%/);
 });
@@ -386,7 +435,7 @@ async function loadSigmaCharts() {
   const source = readFileSync(new URL('../renderer/components/SigmaCharts.tsx', import.meta.url), 'utf8').replace(/^import .*;\r?$/gm, '');
   const transformed = await transformWithOxc(source, 'SigmaCharts.tsx', { jsx: { runtime: 'classic' } });
   const components = vm.runInNewContext(transformed.code.replace(/export /g, '') + '\n({SigmaMdcChart,SigmaTrendChart})', {
-    React, useMemo: React.useMemo, useState: React.useState, mdcRatios: helpers.mdcRatios, ...sigmaScale, ...chartColors, ...await import('../renderer/lib/mdc-layout.ts'), levelDash,
+    React, useMemo: React.useMemo, useState: React.useState, ...helpers, periodLabel: helpers.formatSigmaPeriod, ...sigmaScale, ...chartColors, ...await import('../renderer/lib/mdc-layout.ts'), levelDash,
   });
   return { components, React, renderToStaticMarkup, levelDash, ...chartColors };
 }

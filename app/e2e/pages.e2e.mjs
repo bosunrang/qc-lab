@@ -80,6 +80,7 @@ test('mọi trang ở thanh điều hướng mở được không lỗi', { time
       }
       if (label.trim() === 'Phân tích Westgard') {
         // Bảng điểm dùng chung (`WestgardPointTable`) hiện đúng điểm vừa nhập.
+        await page.getByRole('heading', { name: 'Bảng điểm QC', exact: true }).waitFor();
         await page.locator('.wg-table tbody tr', { hasText: '5.10' }).first().waitFor();
       }
       if (label.trim() === 'Phân tích ngoại kiểm') {

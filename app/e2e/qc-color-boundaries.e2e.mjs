@@ -39,6 +39,7 @@ test('Z sát 2s và 3s giữ đúng phía ngưỡng ở bảng, Excel và hai PD
       }
     }, { testId, date: await todayIn(page) });
     await openPage(page, 'Phân tích Westgard');
+    await page.getByRole('heading', { name: 'Bảng điểm QC', exact: true }).waitFor();
     for (const [value, z, tone] of [['16.001', '+2.002s', 'warn'], ['16.50', '+3.00s', 'warn'], ['16.501', '+3.002s', 'rej']]) {
       const row = page.locator('.wg-table tbody tr').filter({ has: page.getByText(value, { exact: true }) });
       await row.getByText(z, { exact: true }).waitFor();

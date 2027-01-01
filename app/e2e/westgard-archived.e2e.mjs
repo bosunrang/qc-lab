@@ -48,6 +48,7 @@ test('Westgard lọc nhóm đã dừng theo máy và xét nghiệm, cho phép th
     await alert.waitFor();
     assert.equal(await page.locator('.wg-table').count(), 0);
     await alert.getByRole('button', { name: 'Thử lại' }).click();
+    await page.getByRole('heading', { name: 'Bảng điểm QC', exact: true }).waitFor();
     await page.locator('.wg-table tr', { hasText: '6.24' }).waitFor();
     assert.equal(await input.inputValue(), 'Ure E2E');
     assert.match(await group.locator('option:checked').textContent(), /Nhóm Ure 2.*URE-2A.*Đã dừng/);
@@ -111,6 +112,7 @@ test('đổi xét nghiệm giữ nhóm lô cũ theo đúng mức và trở về 
     await pick('#wgTestSelect', 'Ure');
     await group.locator('option:checked').filter({ hasText: 'CU-1' }).waitFor({ state: 'attached' });
     assert.doesNotMatch(await group.locator('option:checked').textContent(), /CU-2/);
+    await page.getByRole('heading', { name: 'Bảng điểm QC', exact: true }).waitFor();
     await page.locator('.wg-table tr', { hasText: '5.30' }).waitFor();
     await openPage(page, 'Báo cáo & Biểu mẫu');
     const selected = page.locator('#rLotGroup option:checked');
@@ -144,6 +146,7 @@ test('Westgard xuất đúng lô song song khi trùng mã lần chạy với lô
     }, testId);
     await openPage(page, 'Phân tích Westgard');
     const group = page.locator('#wgLotGroup');
+    await page.getByRole('heading', { name: 'Bảng điểm QC', exact: true }).waitFor();
     await page.locator('.wg-table tr', { hasText: '5.10' }).waitFor();
     const parallel = group.locator('option').filter({ hasText: 'Chạy song song' });
     await group.selectOption(await parallel.getAttribute('value'));
@@ -177,6 +180,7 @@ test('Westgard xuất đúng lô song song khi trùng mã lần chạy với lô
     await report.locator('option:checked').filter({ hasText: 'SS-01' }).waitFor({ state: 'attached' });
     await report.selectOption('all');
     await openPage(page, 'Phân tích Westgard');
+    await page.getByRole('heading', { name: 'Bảng điểm QC', exact: true }).waitFor();
     await page.locator('.wg-table tr', { hasText: '8.25' }).waitFor();
     assert.match(await group.locator('option:checked').textContent(), /SS-01/);
     await openPage(page, 'Báo cáo & Biểu mẫu');
@@ -184,6 +188,7 @@ test('Westgard xuất đúng lô song song khi trùng mã lần chạy với lô
     const current = report.locator('option').filter({ hasText: 'Đang vận hành' });
     await report.selectOption(await current.getAttribute('value'));
     await openPage(page, 'Phân tích Westgard');
+    await page.getByRole('heading', { name: 'Bảng điểm QC', exact: true }).waitFor();
     await page.locator('.wg-table tr', { hasText: '5.10' }).waitFor();
     assert.match(await group.locator('option:checked').textContent(), /E2E-1A/);
     await openPage(page, 'Báo cáo & Biểu mẫu');
@@ -191,6 +196,7 @@ test('Westgard xuất đúng lô song song khi trùng mã lần chạy với lô
     await page.getByRole('option', { name: 'Tất cả xét nghiệm', exact: true }).click();
     await report.selectOption('all');
     await openPage(page, 'Phân tích Westgard');
+    await page.getByRole('heading', { name: 'Bảng điểm QC', exact: true }).waitFor();
     await page.locator('.wg-table tr', { hasText: '5.10' }).waitFor();
     await openPage(page, 'Báo cáo & Biểu mẫu');
     await report.locator('option:checked[value="all"]').waitFor({ state: 'attached' });
@@ -251,9 +257,12 @@ test('Westgard hiện lô hiện hành trước và bảng Nhập QC mở đúng
     const calls = await countIpcCalls(app, [historyChannel]);
 
     await openPage(page, 'Phân tích Westgard');
+    await page.getByRole('heading', { name: 'Bảng điểm QC', exact: true }).waitFor();
     await page.locator('.wg-table tr', { hasText: '5.10' }).waitFor();
     const showOld = page.getByRole('button', { name: 'Xem lô cũ', exact: true });
-    const rangeFrom = page.getByRole('group', { name: 'Khoảng ngày Levey-Jennings', exact: true }).getByRole('textbox', { name: 'Từ ngày', exact: true });
+    const rangeFilter = page.getByRole('group', { name: 'Khoảng ngày Levey-Jennings', exact: true });
+    await rangeFilter.getByRole('combobox').selectOption('custom');
+    const rangeFrom = rangeFilter.getByRole('textbox', { name: 'Từ ngày', exact: true });
     await rangeFrom.fill(oldDay.split('-').reverse().join('/'));
     await rangeFrom.press('Enter');
     await showOld.waitFor();
@@ -291,6 +300,7 @@ test('Westgard hiện lô hiện hành trước và bảng Nhập QC mở đúng
     await report.selectOption(current);
     await report.selectOption(archived);
     await openPage(page, 'Phân tích Westgard');
+    await page.getByRole('heading', { name: 'Bảng điểm QC', exact: true }).waitFor();
     await page.locator('.wg-table tr', { hasText: '7.25' }).waitFor();
     assert.equal(await group.inputValue(), archived);
     await group.selectOption(current);

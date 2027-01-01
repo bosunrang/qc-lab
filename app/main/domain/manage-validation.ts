@@ -1,5 +1,7 @@
 import { cleanId, cleanText, finiteNumber, sameText } from './text-utils';
 import { validLocalDate } from './local-date';
+import { cusumParameters } from './cusum-parameters';
+import type { TestDraft } from '../../shared/qc-api';
 
 export interface InstrumentInput {
   name?: unknown;
@@ -63,8 +65,7 @@ export interface TestInput {
   cusumK?: unknown;
   cusumH?: unknown;
   active?: unknown;
-  ruleActions?: unknown;
-  ruleScopes?: unknown;
+  rules?: TestDraft['rules'];
 }
 export interface PreparedTest {
   name: string;
@@ -84,16 +85,8 @@ export interface PreparedTest {
   active: boolean;
 }
 
-/** k/h không hợp lệ (không phải số, hoặc ≤0) rơi về ĐÚNG mặc định lúc tạo
- * xét nghiệm mới (0.5/4, cùng mặc định cột `cusum_k`/`cusum_h`), KHÔNG phải
- * clamp về 0 — clamp về 0 sẽ biến CUSUM thành vô nghĩa (k=0/h=0) mà không
- * báo gì. */
-function cusumParam(value: unknown, fallback: number): number {
-  const n = finiteNumber(value, NaN);
-  return Number.isFinite(n) && n > 0 ? n : fallback;
-}
-
 export function prepareTest(input: TestInput = {}): PreparedTest {
+  const { k: cusumK, h: cusumH } = cusumParameters(input.cusumK, input.cusumH);
   return {
     name: cleanText(input.name).trim(),
     instrumentId: cleanId(input.instrumentId),
@@ -110,8 +103,7 @@ export function prepareTest(input: TestInput = {}): PreparedTest {
     method: cleanText(input.method, 200).trim(),
     reagent: cleanText(input.reagent, 200).trim(),
     cusumOn: input.cusumOn === true,
-    cusumK: cusumParam(input.cusumK, 0.5),
-    cusumH: cusumParam(input.cusumH, 4),
+    cusumK, cusumH,
     active: input.active !== false,
   };
 }

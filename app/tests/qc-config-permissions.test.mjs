@@ -75,12 +75,12 @@ test('Hành động luật theo xét nghiệm chỉ admin; nhật ký ghi trư�
   const { db, westgard, assay } = fixture(t);
   assert.equal(westgard.saveRuleAction(assay.id, '1-3s', 'alert', tech).error.code, 'forbidden');
   assert.equal(westgard.saveRuleAction(assay.id, '1-3s', 'alert', admin).ok, true);
-  assert.equal(listActivity(db)[0].detail, `Luật 1-3s: theo cấu hình chung → cảnh báo. ${NOT_RETROACTIVE_NOTE}`);
+  assert.equal(listActivity(db)[0].detail, `Luật 1-3s: theo mặc định Westgard → cảnh báo. ${NOT_RETROACTIVE_NOTE}`);
   const before = listActivity(db).length;
   assert.equal(westgard.saveRuleAction(assay.id, '1-3s', 'alert', admin).ok, true);
   assert.equal(listActivity(db).length, before, 'không ghi nhật ký khi không có gì đổi');
   assert.equal(westgard.saveRuleAction(assay.id, '1-3s', '', admin).ok, true);
-  assert.equal(listActivity(db)[0].detail, `Luật 1-3s: cảnh báo → theo cấu hình chung. ${NOT_RETROACTIVE_NOTE}`);
+  assert.equal(listActivity(db)[0].detail, `Luật 1-3s: cảnh báo → theo mặc định Westgard. ${NOT_RETROACTIVE_NOTE}`);
 });
 
 test('Mean/SD chỉnh tay lệch xa dải đề xuất được ghi rõ vào nhật ký', (t) => {

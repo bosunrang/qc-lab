@@ -3,12 +3,10 @@
 // (`store:changed` — thông báo làm mới theo phạm vi cho renderer). Các handler
 // nghiệp vụ dùng chung phần này để tránh lặp lại cùng một cách khai báo.
 import type { Db } from '../db/sqlite-like';
-import { uid } from '../domain/text-utils';
-import { auditEntryHash } from '../domain/audit-chain';
 import { canWriteRole, isAdminRole } from '../domain/page-roles';
 import { hasUserCapability, parseUserCapabilities, QC_CONFIG_DENIED_MESSAGE } from '../domain/capabilities';
 import { withTransaction } from '../db/transaction';
-import { rowToAuditEntry } from '../db/audit-row';
+import { insertAudit, rowToAuditEntry } from '../db/audit-row';
 
 export { rowToAuditEntry };
 
@@ -123,24 +121,6 @@ export function requireQcConfig(db: Db): (actor: Actor) => PermissionDenied | nu
     if (hasUserCapability({ role: actor.role, capabilities: parseUserCapabilities(row?.capabilities_json) }, 'qc.config')) return null;
     return { ok: false, error: { code: 'forbidden-qc-config', message: QC_CONFIG_DENIED_MESSAGE } };
   };
-}
-
-function insertAudit(db: Db, actor: Actor, type: string, detail: string, target = ''): void {
-  const row = db.prepare('SELECT hash FROM activity ORDER BY seq DESC LIMIT 1').get() as { hash: string } | undefined;
-  const seqRow = db.prepare('SELECT COALESCE(MAX(seq),0) as maxSeq FROM activity').get() as { maxSeq: number };
-  const entry = {
-    id: uid(), seq: seqRow.maxSeq + 1, ts: nowIso(), user: actor.name, username: actor.username,
-    userId: actor.userId, role: actor.role, type, detail, target, clientId: actor.clientId,
-    prevHash: row ? row.hash : '', hash: '',
-  };
-  entry.hash = auditEntryHash(entry);
-  db.prepare(`INSERT INTO activity(id,seq,ts,user,username,user_id,role,type,detail,target,client_id,prev_hash,hash)
-    VALUES (@id,@seq,@ts,@user,@username,@userId,@role,@type,@detail,@target,@clientId,@prevHash,@hash)`)
-    .run({
-      id: entry.id, seq: entry.seq, ts: entry.ts, user: entry.user, username: entry.username,
-      userId: entry.userId, role: entry.role, type: entry.type, detail: entry.detail, target: entry.target,
-      clientId: entry.clientId, prevHash: entry.prevHash, hash: entry.hash,
-    });
 }
 
 export function writeAudit(db: Db, actor: Actor, type: string, detail: string, target = ''): void {

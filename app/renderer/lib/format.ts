@@ -14,6 +14,31 @@ export function vnDate(value: string | null | undefined, fallback?: string): str
   return fallback === undefined ? text : fallback;
 }
 
+type QcRun = { date: string; runId: string };
+
+/** Xác định ngày có nhiều lần chạy trên toàn bộ các mức trước khi lọc hoặc chia trang. */
+export function createQcRunLabel(runs: readonly QcRun[]) {
+  const byDate = new Map<string, Set<string>>();
+  for (const { date, runId } of runs) {
+    const ids = byDate.get(date) ?? new Set<string>();
+    ids.add(runId);
+    byDate.set(date, ids);
+  }
+  return ({ date, runId }: QcRun) => {
+    const day = vnDate(date, '—');
+    const ids = byDate.get(date);
+    const prefix = date + '-';
+    const ordinal = runId.startsWith(prefix) ? runId.slice(prefix.length) : runId;
+    // Mã LIS tự do hoặc trùng phần số với mã tự sinh phải còn phân biệt được.
+    if (!/^[0-9]+$/.test(ordinal) || (ordinal === runId && ids?.has(prefix + ordinal))) {
+      return { text: day, detail: runId, label: runId };
+    }
+    // Nếu lần đầu đã bị huỷ, lần sau vẫn giữ số gốc.
+    if (ordinal === '1' && ids?.size === 1) return { text: day, detail: '', label: '' };
+    return { text: day + '-' + ordinal, detail: '', label: 'Lần ' + ordinal };
+  };
+}
+
 /** ISO `yyyy-mm-dd` → `dd/mm`, dùng cho nhãn trục biểu đồ có không gian hẹp. */
 export function vnDayMonth(value: string | null | undefined, fallback?: string): string {
   const text = value || '';

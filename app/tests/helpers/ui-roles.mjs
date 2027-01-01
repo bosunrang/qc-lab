@@ -15,7 +15,7 @@ const cell = type('--table-body-size', '--table-body-weight');
 const emphasis = type('--table-body-size', '--table-emphasis-weight');
 const note = type('--table-note-size', '--table-note-weight');
 const primary = colors('--on-accent', '--accent');
-export const gridHeaders = ['.target-head', '.assay-rule-head', '.rc-pair-head', '.sg-level-matrix-head', '.eqa-cal-head'];
+export const gridHeaders = ['.target-head', '.assay-rule-head', '.rc-pair-head', '.eqa-cal-head'];
 export const column = { ...type('--table-head-size', '--table-head-weight'), ...colors('--table-head-ink', '--table-head-bg') };
 
 // Thanh có khung riêng, tách khỏi bảng hoặc khung dữ liệu bên dưới.
@@ -41,7 +41,7 @@ export const panelSpacing = [
   ['.dash-list', '--panel-content-gap'],
   ['.settings-admin-panel > .alert', '--panel-content-gap'],
   ['.wg-test-picker', '--panel-content-gap'],
-  ['.wg-panel-intro', '--panel-content-gap'],
+  ['.wg-table-filter + .chart-scroll', '--panel-content-gap', '.wg-point-grid'],
   ['.sg-chart-grid', '--panel-content-gap'],
   ['.settings-unit-fields', '--panel-content-gap'],
   ['.settings-profile-grid > .panel > .grid2', '--panel-content-gap'],
@@ -62,7 +62,7 @@ export const standaloneTableHeadings = [
   '.modal-b>h4:has(+ table,+ .empty-notice)',
 ];
 
-// Lưới Sigma đặt đệm ở từng ô. Các lưới khác đặt đệm ở hàng bao ngoài.
+// Bảng đặt đệm ở từng ô. Các lưới đặt đệm ở hàng bao ngoài.
 // Cách căn dọc phụ thuộc nội dung từng cột và không thuộc quy tắc kích thước.
 const cellPadding = {
   'padding-left': '--table-cell-px', 'padding-right': '--table-cell-px',
@@ -70,7 +70,7 @@ const cellPadding = {
 };
 export const dataMetrics = [
   role(['td'], cellPadding, 'tbody > tr > :is(td, th):not(.wg-table-empty)'),
-  role(['.target-row', '.rc-pair-row', '.assay-rule-row', '.sg-level-row>div'], cellPadding),
+  role(['.target-row', '.rc-pair-row', '.assay-rule-row'], cellPadding),
   role(['.qc-sheet input.qc-inline-input'], { height: '--control-h' }),
   role(['.btn.sm'], { height: '--control-h-compact' }, 'tbody .btn.sm'),
   role(['.row-action'], { width: '--control-h-compact', height: '--control-h-compact' },
@@ -111,7 +111,7 @@ export const headerMetrics = [
   header(['.qc-sheet-heading'], '--toolbar-h', '--panel-header-px', '.qc-sheet-heading:not(.tree-collapsed *)'),
   header(['.lot-panel-head'], '--toolbar-h', '--split-header-px'),
   header(['.history-detail-heading', '.qc-table-card h4', '.lj-mini-h', '.sg-chart-box>h3', '.rc-stat-section h4',
-    '.analysis-guide>summary', '.assay-card-head', '.assay-advanced summary'],
+    '.assay-card-head', '.assay-advanced summary'],
     '--subpanel-header-h', '--subpanel-header-px'),
   header(standaloneTableHeadings, '--subpanel-header-h', '--standalone-heading-px'),
   header(['.stock-item-detail .rcfg-toolbar'], '--subpanel-header-h', '--subpanel-header-px',
@@ -122,7 +122,8 @@ export const headerMetrics = [
   role(['.panel-head', '.rcfg-toolbar', '.lot-panel-head', '.target-selector', '.lj-toolbar', '.lj-filter',
     '.wg-lj-heading', '.wg-date-filter', '.audit-log-head', '.sg-data-head', '.eqa-scope-controls',
     '.users-toolbar', '.history-points-toolbar', '.target-level-toolbar', '.rc-header-actions'],
-    { gap: '--toolbar-gap' }),
+    { gap: '--toolbar-gap' }, ':is(.panel-head:not(.rc-assessment .panel-head), .rcfg-toolbar, .lot-panel-head, .target-selector, .lj-toolbar, .lj-filter, .wg-lj-heading, .wg-date-filter, .audit-log-head, .sg-data-head, .eqa-scope-controls, .users-toolbar, .history-points-toolbar, .target-level-toolbar, .rc-header-actions)'),
+  role(['.rc-assessment .panel-head'], { gap: '--space-2' }),
   role(['th'], { 'padding-left': '--table-cell-px', 'padding-right': '--table-cell-px' }, 'thead th'),
   role(gridHeaders, { 'min-height': '--table-header-h' }),
 ];
@@ -157,7 +158,7 @@ export const roles = [
     { 'background-color': '--drawer-header-bg' }),
   role([
     '.settings-profile-grid > .panel > h2.panel-title:first-child', '.entry-tree-head', '.lj-toolbar',
-    '.wg-lj-heading', '.report-template-summary', '.analysis-guide>summary',
+    '.wg-lj-heading', '.report-template-summary',
     '.assay-card-head', '.assay-advanced summary', '.rc-stat-section h4', '.rc-chart-box h3', '.sg-chart-box>h3', '.lj-mini-h',
   ], { 'background-color': '--surface-section-header' }),
   role(['.nce-workbar', '.nce-list-tools', '.monthly-review-followup>summary'], { 'background-color': '--surface' }),
@@ -166,7 +167,7 @@ export const roles = [
     '.lot-panel-head', '.target-selector', '.target-level-toolbar',
     '.panel>:is(.panel-head,h2.panel-title,h3).table-title'], { 'background-color': '--table-title-bg' }),
   role(['.panel-head h2', '.panel>h2.panel-title:first-child', '.panel>h3.table-title', '.rcfg-title', '.lot-panel-head h3',
-    '.users-toolbar-copy h2', '.modal-h h3', '.sg-data-head h2.panel-title', '.report-template-summary', '.wg-level-title'],
+    '.users-toolbar-copy h2', '.modal-h h3', '.sg-data-head h2.panel-title', '.report-template-summary'],
     { ...panel, color: '--text-primary' }),
   role(['.qc-sheet-title strong'], { ...panel, color: '--text-strong' }),
   role(['.lj-mini-h h3'], { ...sub, color: '--text-strong' }),
@@ -174,9 +175,13 @@ export const roles = [
     '.sg-chart-box>h3'], sub),
   role(['.target-level-toolbar .target-level-lot'], { ...type('--text-base', '--weight-bold'), color: '--text-accent' }),
   role(['.target-linked-count'], { color: '--text-tertiary' }),
-  role(['.lot-group-card-h b', '.assay-card-head b', '.analysis-guide>summary', '.rc-chart-box h3'],
+  role([':is(.sg-tea-guide,.nce-technical-prefill)>summary'],
+    { ...type('--text-sm', '--weight-semibold'), color: '--text-accent' }, '.sg-tea-guide>summary:not(:hover)'),
+  role(['.lot-group-card-h b', '.assay-card-head b', '.rc-chart-box h3', '.wg-level-title'],
     { ...card, color: '--text-primary' }),
-  role(['th'], { 'font-weight': '--table-head-weight', ...colors('--table-head-ink', '--table-head-bg') }, 'thead th'),
+  role(['th'], { 'font-weight': '--table-head-weight', color: '--table-head-ink' }, 'thead th'),
+  role(['th'], { 'background-color': '--table-head-bg' }, 'thead th:not(.sg-period-table th)'),
+  role(['.sg-period-table th'], { 'background-color': '--table-title-bg' }),
   role(['th'], { 'font-size': '--table-head-size' }, 'thead th:not(.wg-guide th,.sg-cohort-table th)'),
   role(['.wg-guide th', '.sg-cohort-table th'], { 'font-size': '--table-head-size-sm' }),
   role(gridHeaders.filter(s => s !== '.rc-pair-head'), column),
@@ -186,9 +191,9 @@ export const roles = [
   // tăng độ đậm lên 900 hoặc dòng phụ kế thừa độ đậm của giá trị chính.
   role(['td'], { 'font-size': '--table-body-size' }, 'tbody td:not(.hint)'),
   role(['td'], cell, 'tbody td:not([class]):not(.qc-sheet td:first-child, .wg-guide td:first-child)'),
-  role(['.target-row', '.assay-rule-row', '.rc-pair-row', '.sg-level-row'], cell),
+  role(['.target-row', '.assay-rule-row', '.rc-pair-row'], cell),
   role(['td.num', '.table-emphasis', '.sg-eqa-index', '.qc-value-cell', '.rc-idx', '.rc-calc',
-    '.sg-level-identity b', '.lot-assay-name b', '.audit-seq', '.eqa-test-link'], emphasis),
+    '.sg-pick-period', '.lot-assay-name b', '.audit-seq', '.eqa-test-link'], emphasis),
   role(['.qc-sheet td:first-child'], { color: '--text-strong' }),
   role(['td :where(b,strong)', '.qc-sheet td:first-child', '.wg-guide td:first-child', '.assay-rule-row b',
     '.stock-link', '.eqa-strong', '.eqa-history-open', '.sg-eqa-bias'],
@@ -199,7 +204,7 @@ export const roles = [
   role(['.eqa-zcell'], type('--table-body-size', '--button-font-weight'), '.eqa-zcell:not(.is-empty)'),
   role(['.qc-sheet input.qc-inline-input', '.rc-pair-panel .rc-pair-row input'],
     type('--text-base', '--weight-normal'),
-    ':is(tbody, .target-row, .assay-rule-row, .rc-pair-row, .sg-level-row) :is(input:not([type="radio"],[type="checkbox"]), select, textarea)'),
+    ':is(tbody, .target-row, .assay-rule-row, .rc-pair-row) :is(input:not([type="radio"],[type="checkbox"]), select, textarea)'),
 
   role(['.btn'], primary, '.btn:not(.ghost,.danger,:hover)'),
   role(['.btn'], { 'font-size': '--button-font-size' }, '.btn:not(.sm,.restore,.rc-pair-actions .btn)'),
@@ -209,7 +214,11 @@ export const roles = [
   role(['.btn.restore'], { 'font-size': '--text-xs' }, '.btn.restore:not(tbody .btn.restore)'),
   role(['tbody .btn.restore'], { 'font-size': '--text-sm' }),
   role(['.btn.teal'], primary, '.btn.teal:not(:hover)'),
-  role(['.btn.ghost'], colors('--text-button', '--surface'), '.btn.ghost:not(:hover)'),
+  // Nút dạng liên kết trong danh sách đợt ngoại kiểm và So sánh hoá chất dùng màu nhấn.
+  role(['.btn.ghost'], colors('--text-button', '--surface'),
+    '.btn.ghost:not(:hover, .eqa-report-link, .rc-links .btn, .rc-review-back, .rc-reset)'),
+  role(['.eqa-round-list .eqa-report-link'], { color: '--accent-text' }),
+  role(['.rc-links .btn.ghost'], { color: '--accent-text' }, '.rc-links .btn.ghost:not(:hover)'),
   role(['.btn.danger'], colors('--on-accent', '--button-danger-bg')),
   role(['.tag', '.pill', '.count'], badge),
   role(['.lj-point-count', '.qc-table-count'], { ...badge, color: '--text-tertiary' }),

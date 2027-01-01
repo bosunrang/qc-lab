@@ -3,6 +3,15 @@ import type { SigmaPeriodView } from '../../../shared/qc-api';
 export type SigmaEditResult = SigmaPeriodView | boolean | 'conflict';
 type Commit = (period: SigmaPeriodView) => Promise<SigmaEditResult>;
 
+/** Kết quả ghi dùng TEa lịch sử. Chỉ dùng biên nhận để đối chiếu phiên bản,
+ * rồi lấy kết quả tính theo TEa vận hành từ danh sách đã tải lại. */
+export function periodAfterEdit(selected: SigmaPeriodView, result: SigmaEditResult, periods: SigmaPeriodView[]) {
+  if (!result || result === 'conflict') return;
+  const receipt = result === true ? selected : result;
+  if (receipt.id !== selected.id || receipt.testId !== selected.testId) return;
+  return periods.find(p => p.id === selected.id && p.testId === selected.testId && p.revision === receipt.revision);
+}
+
 /** Mỗi cửa sổ có một hàng đợi riêng. Ô nhận tiêu điểm giữ cả phiên bản
  * đang thấy và biên nhận của lần lưu trước, dù lúc rời ô đã tải lại bảng.
  * Không lấy phiên bản mới nhất từ kho vì có thể đó là sửa đổi từ máy khác. */

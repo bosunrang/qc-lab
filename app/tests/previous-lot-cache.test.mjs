@@ -3,7 +3,6 @@
 // lô đang vận hành/lô song song nên KHÔNG được làm bộ nhớ đệm tính lại; mọi
 // thay đổi chạm tới lô cũ thì PHẢI tính lại — giữ nhầm là sai số liệu QC.
 import assert from 'node:assert/strict';
-import { setRule } from './helpers/global-rules.mjs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 
@@ -121,7 +120,7 @@ test('thao tác ghi thật: lô cũ có bộ nhớ đệm trùng lượt tính m
   assert.equal(noted.ok, true, JSON.stringify(noted));
   assert.equal(entry.listPreviousLotSeries(testId)[0].points.find((p) => p.id === 'o3').note, 'Đổi bóng đèn', 'ghi chú ngày hiện cả trên điểm lô cũ');
 
-  const rule = setRule(westgard, '1-2s', false, actor);
+  const rule = westgard.saveRuleAction(testId, '1-2s', 'inactive', actor);
   assert.equal(rule.ok, true, JSON.stringify(rule));
-  check('sau khi đổi luật chung');
+  check('sau khi đổi luật riêng');
 });

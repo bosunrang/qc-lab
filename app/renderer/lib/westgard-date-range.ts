@@ -1,8 +1,10 @@
 import type { displayedWestgardBlocks } from './westgard-view';
+import type { LevelAnalysis } from '../../shared/qc-api';
 
 export type WestgardDateRange = { from: string; to: string };
 export const WESTGARD_DAY_PRESETS = [7, 14, 30, 60, 90] as const;
 export type WestgardDatePreset = typeof WESTGARD_DAY_PRESETS[number];
+export type WestgardPeriod = WestgardDatePreset | 'all' | WestgardDateRange;
 
 /** Tính theo ngày địa phương đã nhận từ màn hình; UTC chỉ dùng làm phép toán lịch. */
 export function westgardDateRange(preset: WestgardDatePreset, today: string): WestgardDateRange {
@@ -15,10 +17,27 @@ export function invalidWestgardRange(range: WestgardDateRange): boolean {
   return Boolean(range.from && range.to && range.from > range.to);
 }
 
+function inRange(date: string, range: WestgardDateRange): boolean {
+  return (!range.from || date >= range.from) && (!range.to || date <= range.to);
+}
+
 /** Chỉ chọn lại điểm đã đánh giá; giữ nguyên đối tượng, kết luận và bằng chứng từ main. */
 export function filterWestgardPoints<T extends { date: string }>(points: readonly T[], range: WestgardDateRange): T[] {
   if (invalidWestgardRange(range)) return [];
-  return points.filter((point) => (!range.from || point.date >= range.from) && (!range.to || point.date <= range.to));
+  return points.filter((point) => inRange(point.date, range));
+}
+
+/** Giữ cùng chỉ số cho điểm và các chuỗi đã tính, kể cả khi khoảng xem bắt đầu giữa lô. */
+export function visibleAnalysis(analysis: LevelAnalysis, { excluded, range }: {
+  excluded?: ReadonlySet<string>; range?: WestgardDateRange;
+}): LevelAnalysis {
+  if (!excluded?.size && !range?.from && !range?.to) return analysis;
+  const keep = analysis.points.map(point => !excluded?.has(point.id) && (!range || inRange(point.date, range)));
+  const filter = <T,>(values: T[]) => values.filter((_, index) => keep[index]);
+  const { cusum } = analysis;
+  return { ...analysis, points: filter(analysis.points), cusum: { ...cusum,
+    cPos: filter(cusum.cPos), cNeg: filter(cusum.cNeg), flags: filter(cusum.flags), ma: filter(cusum.ma),
+  } };
 }
 
 export function filterWestgardBlocks(blocks: ReturnType<typeof displayedWestgardBlocks>, range: WestgardDateRange) {

@@ -1,3 +1,4 @@
+import { createQcRunLabel } from '../../lib/format';
 import { compareQcPointOrder, qcRunKey } from '../../../main/domain/sort-order';
 import type { QcPointView, VoidedQcPointView } from '../../../shared/qc-api';
 import type { DisplayColumn } from './columns';
@@ -36,14 +37,9 @@ export function groupPointRuns(columns: DisplayColumn[], voidedPoints: VoidedQcP
   });
 
   // Mới nhất trước, để điểm vừa nhập nằm ở dòng đầu trang 1.
-  const ordered = [...runs.values()].sort((a, b) => compareQcPointOrder(b, a));
-  const rows = ordered.map(({ key, date, run_id }, i) => {
-    const repeated = ordered[i - 1]?.date === date || ordered[i + 1]?.date === date;
-    const suffix = run_id.startsWith(date + '-') ? run_id.slice(date.length + 1) : '';
-    const label = /^\d+$/.test(suffix)
-      ? (repeated || suffix !== '1' ? `Lần ${suffix}` : '')
-      : run_id;
-    return { key, date, runId: run_id, label };
-  });
+  const ordered = [...runs.values()].sort((a, b) => compareQcPointOrder(b, a))
+    .map(({ key, date, run_id }) => ({ key, date, runId: run_id }));
+  const runLabel = createQcRunLabel(ordered);
+  const rows = ordered.map(run => ({ ...run, ...runLabel(run) }));
   return { cards, rows };
 }

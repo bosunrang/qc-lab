@@ -216,7 +216,7 @@ test('LAN chạy bằng actor của phiên HTTP, cổng quyền vẫn áp dụng
   assert.equal(denied.ok, false, 'vai trò chỉ xem vẫn bị chặn qua LAN');
 
   // Admin đăng nhập ở máy trạm cũng không làm việc quản trị được.
-  for (const [method, args] of [['saveInstrument', [{ data: { name: 'May' } }]], ['queryActivity', [{}]], ['lockPeriod', [{ data: { ym: '2026-09' } }]], ['saveRuleSettings', [{ data: { changes: { '1-2s': false } } }]]]) {
+  for (const [method, args] of [['saveInstrument', [{ data: { name: 'May' } }]], ['queryActivity', [{}]], ['lockPeriod', [{ data: { ym: '2026-09' } }]], ['saveTestRuleActions', [{ testId: 'A', data: { changes: { '1-2s': 'inactive' } } }]]]) {
     const result = await lan(method, args, admin);
     assert.equal(result?.error?.code, 'unknown-operation', `admin ở máy trạm không được gọi ${method}`);
   }

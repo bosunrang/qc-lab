@@ -13,10 +13,11 @@ interface MenuAction {
 }
 
 /** Menu trên thanh công cụ hoặc cuối hàng dữ liệu. Mỗi hàng có nhãn riêng để phân biệt khi dùng bàn phím. */
-export function MoreActions({ label, items, variant = 'toolbar' }: {
+export function MoreActions({ label, items, variant = 'toolbar', children }: {
   label: string; items: MenuAction[]; variant?: 'toolbar' | 'row';
+  children?: ReactNode;
 }) {
-  const triggerLabel = variant === 'row' ? label : 'Thêm thao tác';
+  const triggerLabel = variant === 'row' || children ? label : 'Thêm thao tác';
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -30,13 +31,13 @@ export function MoreActions({ label, items, variant = 'toolbar' }: {
   }} onKeyDown={e => {
     if (open && e.key === 'Escape') { e.stopPropagation(); close(); }
   }}>
-    <button type="button" className={variant === 'row' ? 'more-actions-trigger is-row' : 'btn ghost more-actions-trigger'} ref={trigger}
+    <button type="button" className={variant === 'row' ? 'more-actions-trigger is-row' : children ? 'btn ghost' : 'btn ghost more-actions-trigger'} ref={trigger}
       aria-label={triggerLabel} title={busy ? 'Đang xử lý…' : triggerLabel}
       aria-expanded={open} aria-controls={open ? id : undefined} aria-busy={busy}
       aria-disabled={busy} onClick={() => { if (!busy) setOpen(!open); }}>
-      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      {children ?? <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
         <circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" />
-      </svg>
+      </svg>}
     </button>
     {open && <Dropdown anchor={trigger} id={id} role="group" label={label}>
       {items.map(item => <Fragment key={item.label}>

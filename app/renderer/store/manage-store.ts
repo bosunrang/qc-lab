@@ -60,8 +60,6 @@ interface ManageState {
   removeTeaRef: (id: string) => Promise<IpcResult<{ id: string }>>;
   removeTeaLabProfile: (id: string) => Promise<IpcResult<{ id: string; removedRecord: boolean }>>;
   addTeaAnalyte: (input: { name: string; abbreviation?: string; matrix?: string; unit?: string; section?: string; clia?: string; ricos?: string; cliaRule?: 'percent' | 'absolute' | 'greater-of'; cliaAbsolute?: string; cliaAbsoluteUnit?: string }) => Promise<IpcResult<{ analyteId: string }>>;
-  saveRuleAction: (testId: string, ruleId: string, action: 'inactive' | 'alert' | 'reject' | '') => Promise<IpcResult<{ ruleId: string; action: 'inactive' | 'alert' | 'reject' | '' }>>;
-  saveRuleScope: (testId: string, ruleId: string, scope: 'within' | 'across' | 'both' | '') => Promise<IpcResult<{ ruleId: string; scope: string }>>;
 }
 
 // Lượt tải sau khi lưu có thể về trước lượt mở trang. Xét nghiệm khác vẫn tải độc lập.
@@ -222,16 +220,6 @@ export const useManageStore = create<ManageState>((set, get) => ({
   removeTeaLabProfile: async (id) => {
     const result = await window.qcApi.removeTeaLabProfile({ id });
     if (result.ok) await get().loadTeaRefs();
-    return result;
-  },
-  saveRuleAction: async (testId, ruleId, action) => {
-    const result = await window.qcApi.saveRuleAction(testId, ruleId, action);
-    if (result.ok) await get().loadTests();
-    return result;
-  },
-  saveRuleScope: async (testId, ruleId, scope) => {
-    const result = await window.qcApi.saveRuleScope(testId, ruleId, scope);
-    if (result.ok) await get().loadRuleScopes(testId);
     return result;
   },
 }));

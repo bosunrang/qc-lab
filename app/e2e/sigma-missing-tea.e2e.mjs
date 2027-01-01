@@ -35,7 +35,9 @@ test('Sigma: chọn CLIA giải TEa đang thiếu dù kỳ từng khóa null, kh
     assert.ok(Math.abs(resolved.levels[0].tea - 4 / 140 * 100) < 1e-10);
     assert.equal(resolved.levels[1].tea, 2);
     assert.equal(await page.locator('#sg-tea-value').inputValue(), '±4.0000 mmol/L', 'tiêu chí CLIA gốc giữ nguyên phía trên');
-    const identities = page.locator('.sg-level-identity');
+    const identities = page.locator('.sg-period-table th[scope="colgroup"] .sg-level-identity');
+    assert.equal(await identities.count(), 2);
+    assert.equal(await page.locator('.sg-period-table tbody .sg-level-identity').count(), 0);
     assert.match(await identities.nth(0).innerText(), /TEa% quy đổi: 2.86%/);
     assert.match(await identities.nth(0).innerText(), /Mean quy đổi: 140 mmol\/L/);
     assert.match(await identities.nth(1).innerText(), /TEa% quy đổi: 2.00%/);
@@ -95,6 +97,17 @@ test('Sigma: kỳ đã lưu Ricos tự tính lại Tình trạng và bảng khi 
     assert.deepEqual(edited.levels.map(level => level.biasEqa), [0.01, 0.02]);
     await page.reload();
     await page.waitForFunction(() => [...document.querySelectorAll('#sgStatus .v')].map(element => element.textContent).join(',') === '1.42,5.21');
+    const earlier = await page.evaluate(testId => window.qcApi.saveSigmaPeriod({
+      testId, period: '2026-10', teaSource: 'clia',
+      levels: [{ level: 1, targetMean: 125 }, { level: 2, targetMean: 160 }],
+    }), assay.id);
+    assert.ok(earlier.ok, earlier.error?.message);
+    await page.getByRole('button', { name: 'Chọn kỳ 10/2026' }).click();
+    const headers = page.locator('.sg-period-table th[scope="colgroup"]');
+    await headers.first().getByText('Mean quy đổi: 125 mmol/L', { exact: true }).waitFor();
+    assert.match(await headers.nth(0).innerText(), /TEa% quy đổi: 3.20%/);
+    assert.match(await headers.nth(1).innerText(), /TEa% quy đổi: 2.50%/);
+    assert.match(await headers.nth(1).innerText(), /Mean quy đổi: 160 mmol\/L/);
     assert.deepEqual(errors, []);
     console.log(`Ảnh đối chiếu Ricos → CLIA: ${userDataDir}`);
   } finally { await app.close(); }

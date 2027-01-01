@@ -129,16 +129,27 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   hiện hành, đồng thời so chỉnh tay với đề xuất. Main kiểm tra lại phiên
   bản dữ liệu trong giao dịch lập và hoàn dải. Khi dữ liệu đổi, người dùng
   tải lại để duyệt từ đầu. Nhật ký lưu căn cứ, kết quả rà soát và giải trình.
-- Cấu hình chung của luật Westgard soạn thành nháp trên màn hình, chỉ ghi khi
-  bấm Lưu. Một lần lưu gồm mọi luật đã đổi và cả khôi phục mặc định, gửi kèm
-  phiên bản đã đọc (`saveRuleSettings`), tạo một phiên bản lịch sử và một dòng
-  nhật ký. Một luật không hợp lệ hoặc lỗi ghi thì không luật nào đổi. Khi cấu
-  hình đã đổi ở phiên khác, báo xung đột và giữ nháp để đối chiếu. Rời màn hình
-  còn nháp phải xác nhận.
-- Levey–Jennings tại Phân tích Westgard mặc định xem 30 ngày gần nhất, có
-  Từ ngày/Đến ngày và chọn nhanh 7, 14, 30, 60, 90 ngày như Nhập QC.
-  Mỗi nút lấy đến hôm nay theo ngày máy chủ và tính đủ số ngày, bao gồm cả hai đầu.
-  Nhãn ngày nằm ngang cạnh ô nhập như Nhập QC để giữ header gọn.
+- Westgard dùng mặc định theo số mức QC đang vận hành. Quản trị viên trên máy
+  chính có thể đổi hành động từng luật cho xét nghiệm trên máy đang chọn.
+  Danh mục xét nghiệm và Phân tích Westgard đọc cùng thiết lập riêng.
+  `saveTestRuleActions` kiểm tra phiên bản và ghi toàn bộ thay đổi trong một
+  giao dịch, tạo một phiên bản lịch sử và một dòng nhật ký. Khi có xung đột,
+  giữ nháp để đối chiếu. Rời màn hình còn nháp phải xác nhận.
+- Bước nâng cấp 33 chốt cấu hình chung cũ theo thứ tự nhập điểm QC, giữ nguyên
+  hành động riêng và phạm vi từng luật. Lần chạy đã có giữ kết luận cũ. Luật
+  PXN từng đặt ở cấu hình chung không còn áp cho lần chạy mới. Nhật ký ghi một
+  dòng nêu các luật đó.
+- Form Xét nghiệm gửi luật đã đổi kèm lệnh `saveTest`, ghi cùng giao dịch với
+  xét nghiệm. `planRuleChanges()` là đường ghi luật chung của mọi màn hình.
+- Xét nghiệm từ 3 mức: hai mức vượt 2SD cùng phía trong một lần chạy thì vi
+  phạm 2of3-2s ngay, không chờ nhập mức còn lại.
+- Luật đang bật nhưng phạm vi không chạy được với số mức hiện tại (`runnable`)
+  không nằm trong dòng Luật áp dụng. Không tự đổi phạm vi đã lưu.
+- Levey–Jennings và CUSUM tại Phân tích Westgard dùng danh sách chọn khoảng ngày
+  có biểu tượng lịch. Các khoảng 7, 14, 30, 60, 90 ngày tính đến hôm nay theo
+  ngày máy chủ, bao gồm cả hai đầu. **Toàn bộ** bỏ giới hạn ngày. **Tuỳ chỉnh**
+  hiện Từ ngày/Đến ngày với giá trị của khoảng đang xem.
+- Levey–Jennings mặc định xem 30 ngày gần nhất cho nhóm lô đang vận hành.
   Chỉ lọc điểm sau khi main đánh giá đầy đủ, giữ nguyên kết luận, bằng chứng
   và Mean/SD đích. Biểu đồ, bảng từng mức và file xuất dùng chung khoảng
   xem; thống kê quan sát ghi rõ theo khoảng. Lô cũ đang mở cũng được lọc;
@@ -151,8 +162,9 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   thông tin đơn vị, mã biểu mẫu, khoảng hiển thị, biểu đồ Levey–Jennings,
   bảng 13 cột và phần ký duyệt. Giá trị đo, Mean/SD đích và Z vẫn là số
   khi có dữ liệu. Định dạng hiển thị Z theo độ chính xác của bản PDF.
-- CUSUM tổng hợp và từng mức hiển thị toàn bộ chuỗi đã tính ở main, không
-  có bộ lọc ngày và không chịu ảnh hưởng từ khoảng xem Levey–Jennings.
+- CUSUM tổng hợp và từng mức dùng chung khoảng xem, mặc định **Toàn bộ**.
+  Khi đổi biểu đồ, CUSUM và Levey–Jennings giữ riêng khoảng đã chọn.
+  Chỉ lọc hiển thị theo chỉ số điểm sau khi main đã tính toàn bộ chuỗi.
   Giữ nguyên cộng dồn, trung bình động, ngưỡng k/h, các mốc reset và kết luận.
   Khi Mean/SD không hợp lệ, nêu rõ mức chưa tính được và không vẽ chuỗi
   thay thế bằng 0. Điểm chưa đánh giá không tự thành điểm bị loại.
@@ -815,9 +827,18 @@ khi chưa có mức QC hoặc kỳ Sigma. Nguồn TEa vận hành trải rộng 
 Máy xét nghiệm và Chọn xét nghiệm. Ô tiêu chí TEa thẳng cột với Đơn vị.
 Panel hẹp đưa Đơn vị xuống hàng và dành cả hàng cho từng ô nguồn, tiêu chí TEa.
 
-Số liệu theo kỳ của Sigma dùng thanh kéo chung giữa lịch sử kỳ và bảng mức
-QC. Kéo chuột hoặc dùng phím trái/phải để đổi độ rộng danh sách, nhớ lựa
-chọn khi mở lại; giới hạn theo bề ngang khung để bảng số liệu còn đủ chỗ.
+Số liệu theo kỳ của Sigma hiển thị mỗi tháng một dòng, mới nhất trước,
+12 kỳ mỗi trang. Mỗi mức QC có ba cột CV%, Bias% và Sigma. Ghép theo số
+mức của dữ liệu lịch sử để các kỳ thiếu mức vẫn thẳng cột. Khi cuộn ngang,
+giữ cột kỳ ở mép trái. Chọn dòng để đổi kỳ cho Tình trạng, Thiết kế QC và MU.
+Tiêu đề mỗi mức hiển thị TEa% và Mean dùng để quy đổi (nếu có) của kỳ
+đang chọn. Chỉ dòng được chọn hiện ô CV, Bias và thông tin nguồn theo từng mức QC.
+Rời ô để lưu. Khi chuyển dòng, mở MU, xem căn cứ Bias, nạp lô, xoá kỳ
+hoặc xuất báo cáo, chờ lần lưu CV/Bias đang diễn ra. Đối chiếu mã kỳ,
+xét nghiệm và phiên bản vừa lưu với danh sách tính theo TEa vận hành.
+Nếu lưu thất bại hoặc xung đột thì dừng thao tác đang chờ. Tạo kỳ thành
+công chọn ngay kỳ đó. Xuất riêng dùng kỳ đang chọn. Xuất tổng hợp dùng
+tất cả các kỳ của xét nghiệm, kể cả khi lọc hoặc phân trang.
 
 Tổng quan ngoại kiểm dùng tỷ lệ chấp nhận theo số kết quả đã nhập của đúng
 máy–chương trình–năm; đây là chỉ số tổng hợp, không thay kết luận từng mẫu

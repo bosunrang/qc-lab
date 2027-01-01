@@ -1,59 +1,49 @@
 import { dataVersion, type Db } from '../db/sqlite-like';
-import { readGlobalRules, writeGlobalRules } from '../db/rule-settings';
 import { createHistoricalWestgard } from '../db/historical-westgard';
 import { countOperationalLevels } from '../db/operational-levels';
 import { filterIqcLots, iqcLotScopes } from './iqc-report-lots';
 import { parallelLotTargets } from './parallel-columns';
-import { qcCuts } from '../db/westgard-evaluation';
-import { qcEpochOf } from '../domain/qc-cuts';
-import { cusumScan, acceptedRunPoints, rejectedLevelsByRun, pointTarget, type CombinedPointFlag, type QcPointLike, type RuleVerdict, type CusumResult } from '../domain/westgard-engine';
-import { parseRuleActions, parseRuleScopes, serializeRuleActions, isRuleAction, globalRuleList, makeRuleActionLayered, NOT_RETROACTIVE_NOTE, type RuleAction, type RuleActionsMap } from '../domain/rule-config';
-import { GLOBAL_RULE_SCOPE, recordRuleConfigChange } from '../db/rule-config-history';
-import { WG_RULE_REGISTRY, errorTypeDetail, ERROR_CLASS_LABEL } from '../domain/westgard-rules';
-import { compareQcPointOrder, qcRunKey } from '../domain/sort-order';
+import { analysisPoint, qcCuts } from '../db/westgard-evaluation';
+import { qcEpochOf, type QcCut } from '../domain/qc-cuts';
+import { cusumParameters } from '../domain/cusum-parameters';
+import { cusumScan, acceptedRunPoints, type RuleVerdict, type CusumResult } from '../domain/westgard-engine';
+import { parseRuleActions, parseRuleScopes, effectiveRuleConfigList, globalRuleList, type RuleAction, type RuleActionsMap } from '../domain/rule-config';
+import { WG_RULE_BY_ID } from '../domain/westgard-rules';
+import { compareQcPointOrder } from '../domain/sort-order';
 import { isoLocalDate, isoLocalDateAfter } from '../domain/local-date';
 import { observedStats } from '../domain/observed-stats';
 import { TEA_CATALOG } from '../domain/tea-catalog';
 import { type IpcResult, addChangeListener } from './shared';
-import { checkEditVersion, writeCommand } from './write-command';
+import { checkEditVersion, writeCommand, type WriteSteps } from './write-command';
 import { sha256Hex } from '../domain/sha256';
 import { TestSummaryCache } from './summary-cache';
 import { previousLotsOf } from './previous-lot-cache';
 import { listPreviousLotMetadata } from '../db/lot-lineage';
-import { activeEvaluationOf, finishSummary } from './active-evaluation';
+import { planRuleChanges } from './rule-changes';
+import { activeEvaluationOf, finishSummary, type ActivePoint } from './active-evaluation';
 
 const VERDICT_RANK: Record<RuleVerdict, number> = { ok: 0, warn: 1, rej: 2 };
 const catalogAbbreviations = new Map(TEA_CATALOG.map(item => [item.id, item.abbr]));
 
-/** Chọn từ cùng kết luận của bảng, loại toàn bộ run mất kiểm soát. */
-function acceptedIdsOf<T extends QcPointLike & { id: string }>(
-  points: readonly T[], byPoint: ReadonlyMap<T, CombinedPointFlag>,
-): Set<string> {
-  const accepted = acceptedRunPoints(byPoint);
-  return new Set(points.filter(point => accepted.has(point)).map(point => point.id));
-}
 /** CUSUM vượt h là tín hiệu drift/shift cần theo dõi, KHÔNG phải luật
  * Westgard loại bỏ một điểm. Nhãn này đi tới bảng và luồng NCE như cảnh báo
  * sai số hệ thống; chuỗi accepted vẫn chỉ do Westgard quyết định. */
 function cusumSignalAt(cs: CusumResult, index: number): 'CUSUM +h' | 'CUSUM −h' | 'CUSUM ±h' | null {
   if (cs.flags[index] !== 'rej') return null;
-  if (cs.cPos[index] >= cs.h) return 'CUSUM +h';
-  if (cs.cNeg[index] <= -cs.h) return 'CUSUM −h';
-  return 'CUSUM ±h';
+  const positive = cs.cPos[index] >= cs.h;
+  const negative = cs.cNeg[index] <= -cs.h;
+  if (positive && negative) return 'CUSUM ±h';
+  return positive ? 'CUSUM +h' : negative ? 'CUSUM −h' : null;
 }
 
 // Nguồn duy nhất: hợp đồng dùng chung.
-import type { TestSummary, LevelAnalysis, ArchivedBlock, RuleSettings, WestgardLotScope } from '../../shared/qc-api';
+import type { TestSummary, LevelAnalysis, ArchivedBlock, RuleSettings, TestRuleSettings, TestRuleActionsInput, TestRuleChanges, WestgardLotScope } from '../../shared/qc-api';
 
 export type { TestSummary };
 
 export type { LevelAnalysis } from '../../shared/qc-api';
 
-function objectInput(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-/** Phiên bản của cấu hình chung theo NỘI DUNG, không phụ thuộc thứ tự khoá. */
+/** Dấu nhận diện không phụ thuộc thứ tự khoá. */
 function rulesVersion(rules: RuleActionsMap): string {
   return sha256Hex(JSON.stringify(Object.entries(rules).sort(([a], [b]) => a < b ? -1 : 1)));
 }
@@ -64,21 +54,11 @@ export function createWestgardHandlers(db: Db) {
   // đánh giá trên cùng một tập dữ liệu. Nhóm lô đã dừng/lưu trữ có tab riêng
   // (`listArchivedGroupTests`), đây không phải chỗ hiển thị chúng.
 
-  const globalRules = (): RuleActionsMap => readGlobalRules(db);
-  /** Hai cấu hình chung cho cùng hành động ở mọi luật — so theo kết quả phân
-   * giải, không theo chuỗi JSON (`{}` và bảng mặc định đầy đủ là một). Lưu lại
-   * đúng cấu hình đang dùng không phải một lần đổi, không ghi phiên bản mới. */
-  // Mặc định khác nhau giữa 1–2 mức và từ 3 mức (WG-26): hai cấu hình chỉ
-  // giống nhau khi phân giải giống nhau ở cả hai nhóm số mức.
-  const sameResolvedRules = (a: RuleActionsMap, b: RuleActionsMap) => [2, 3].every((levelCount) => {
-    const actionA = makeRuleActionLayered(a, {}, levelCount), actionB = makeRuleActionLayered(b, {}, levelCount);
-    return WG_RULE_REGISTRY.every(rule => actionA(rule.id) === actionB(rule.id));
-  });
-  const settingsOf = (rules: RuleActionsMap, levelCount: number): RuleSettings => {
+  const settingsOf = (levelCount: number): RuleSettings => {
     const defaults = globalRuleList({}, levelCount);
-    return { version: rulesVersion(rules), rules: globalRuleList(rules, levelCount).map((r, i) => {
-      const rule = WG_RULE_REGISTRY.find(x => x.id === r.id);
-      return { ...r, defaultOn: defaults[i].on, desc: rule?.desc || '', fix: rule?.fix || '', alert: !!rule?.alert };
+    return { version: sha256Hex(JSON.stringify(defaults)), rules: defaults.map((r) => {
+      const rule = WG_RULE_BY_ID[r.id];
+      return { ...r, defaultOn: r.on, desc: rule?.desc || '', fix: rule?.fix || '', alert: !!rule?.alert };
     }) };
   };
   const cleanLevelCount = (value: unknown) => {
@@ -86,50 +66,35 @@ export function createWestgardHandlers(db: Db) {
     return Number.isInteger(n) && n > 0 && n <= 20 ? n : 2;
   };
 
-  /** Cấu hình luật CHUNG (panel "Cấu hình chung của luật"): trạng thái bật/tắt
-   * + mô tả + gợi ý xử lý của từng luật, không phụ thuộc xét nghiệm nào. Luật
-   * chưa đặt riêng theo mặc định của `levelCount` mức QC (số mức của xét
-   * nghiệm đang xem; mặc định 2). `version` gửi lại khi lưu để phát hiện cấu
-   * hình đã đổi ở phiên khác. */
-  function listRuleSettings(levelCount?: unknown): RuleSettings {
-    return settingsOf(globalRules(), cleanLevelCount(levelCount));
+  function testConfig(testId: string) {
+    const row = db.prepare(`SELECT t.id, t.name, t.instrument_id, i.name AS instrument_name, t.rule_actions_json, t.rule_scopes_json
+      FROM tests t LEFT JOIN instruments i ON i.id=t.instrument_id WHERE t.id=?`).get(testId) as {
+      id: string; name: string; instrument_id: string | null; instrument_name: string | null;
+      rule_actions_json: string; rule_scopes_json: string;
+    } | undefined;
+    if (!row) return null;
+    const actions = parseRuleActions(row.rule_actions_json), scopes = parseRuleScopes(row.rule_scopes_json);
+    const levelCount = countOperationalLevels(db, testId);
+    // Việc gán lại máy, đổi mức QC hoặc phạm vi luật đều có thể làm sai bản xem trước.
+    const versionOf = (values: RuleActionsMap) => sha256Hex(JSON.stringify([
+      row.id, row.name, row.instrument_id, row.instrument_name, levelCount, scopes, rulesVersion(values),
+    ]));
+    const assay: TestRuleSettings = {
+      testId: row.id, testName: row.name, instrumentId: row.instrument_id || '', instrumentName: row.instrument_name || '',
+      version: versionOf(actions), levelCount,
+      rules: effectiveRuleConfigList(scopes, levelCount, {}, actions).map(({ id, desc, action, defaultAction, runnable }) =>
+        ({ id, desc, action, defaultAction, runnable, custom: Object.hasOwn(actions, id) })),
+    };
+    return { assay, versionOf };
   }
 
-  /** Lưu MỌI thay đổi đã xác nhận của cấu hình chung trong một lần ghi: một
-   * phiên bản lịch sử, một dòng nhật ký. Một luật không hợp lệ hoặc ghi lỗi thì
-   * không luật nào bị đổi. `reset` xoá mọi luật đặt riêng ở cấu hình chung, để
-   * mỗi xét nghiệm dùng bộ mặc định theo số mức QC của nó (WG-26, không phải
-   * bật tất cả), rồi mới áp `changes`. Ghi đè riêng của từng xét nghiệm giữ
-   * nguyên. Là cấu hình của cả phòng nên chỉ quản trị viên được đổi, và chỉ
-   * trên máy chính (`lan: false`) — người dùng chốt 2026-09-26. */
-  const saveRuleSettings = writeCommand(db, 'saveRuleSettings', 'admin', (w, input: unknown): IpcResult<{ version: string }> => {
-    const payload = objectInput(input), data = objectInput(payload.data);
-    const invalid = (code: string, message: string) => ({ ok: false as const, error: { code, message } });
-    if (data.reset !== undefined && typeof data.reset !== 'boolean') return invalid('invalid-value', 'Yêu cầu khôi phục không hợp lệ.');
-    const requested = Object.entries(objectInput(data.changes));
-    if (requested.some(([id]) => !WG_RULE_REGISTRY.some(r => r.id === id))) return invalid('invalid-rule', 'Mã luật không hợp lệ.');
-    if (requested.some(([, on]) => typeof on !== 'boolean')) return invalid('invalid-value', 'Trạng thái luật không hợp lệ.');
-    const before = globalRules();
-    checkEditVersion(payload.expectedVersion, rulesVersion(before));
-    const base = data.reset ? {} : before;
-    // Bỏ mục trùng cấu hình nền để luật không thành "đặt riêng" khi không đổi gì.
-    const changes = (requested as [string, boolean][]).filter(([id, on]) => !sameResolvedRules(base, { ...base, [id]: on }));
-    const after: RuleActionsMap = { ...base, ...Object.fromEntries(changes) };
-    if (sameResolvedRules(before, after)) return w.noChange({ version: rulesVersion(before) });
-    w.commit((tx) => {
-      writeGlobalRules(db, after);
-      recordRuleConfigChange(db, GLOBAL_RULE_SCOPE, { rules: before, scopes: {} }, { rules: after, scopes: {} }, w.actor.name || w.actor.username);
-      const stateText = (value: boolean | RuleAction) => value === false || value === 'inactive' ? 'tắt' : 'bật';
-      const own = Object.entries(before).map(([id, value]) => `${id} ${stateText(value)}`);
-      tx.audit('Sửa cấu hình luật Westgard', [
-        ...(data.reset ? [`Khôi phục cấu hình chung của luật về mặc định. Trước đó đặt riêng: ${own.join(', ') || 'không có'}.`] : []),
-        ...(changes.length ? [`Luật ${changes.map(([id, on]) => `${id} chuyển thành ${stateText(on)}`).join(', ')} (cấu hình chung).`] : []),
-        NOT_RETROACTIVE_NOTE,
-      ].join(' '), !data.reset && changes.length === 1 ? changes[0][0] : 'Westgard');
-      tx.changed(['app_meta', 'rule_config_history']);
-    });
-    return { ok: true, data: { version: rulesVersion(after) } };
-  });
+  // Mức QC của xét nghiệm do máy chính xác định.
+  function listRuleSettings(levelCount?: unknown, testId?: string): RuleSettings & { assay?: TestRuleSettings } {
+    if (!testId) return settingsOf(cleanLevelCount(levelCount));
+    const config = testConfig(testId);
+    if (!config) throw new Error('Không tìm thấy xét nghiệm.');
+    return { ...settingsOf(config.assay.levelCount), assay: config.assay };
+  }
 
   // Phần `levels` đã tính của từng xét nghiệm — xem `summary-cache.ts`.
   const summaryCache = new TestSummaryCache<TestSummary['levels']>();
@@ -180,6 +145,7 @@ export function createWestgardHandlers(db: Db) {
       .all(t.test_id) as { level: number; lot: string; date: string; run_id: string }[];
     // Xét loại cả lần chạy một lần cho tất cả các mức và dùng lại cho CUSUM, CV.
     const accepted = acceptedRunPoints(byPoint);
+    const cuts = t.cusum_on ? qcCuts(db, t.test_id) : [];
     const levels = activeLevels.map(lv => {
       const points = lv.pts;
       let worstVerdict: RuleVerdict = 'ok';
@@ -200,8 +166,7 @@ export function createWestgardHandlers(db: Db) {
         // không tự biến điểm QC thành reject và không làm bẩn accepted set.
         if (t.cusum_on) {
           // CUSUM dùng cùng tập run được chấp nhận và cùng mốc khắc phục.
-          const acceptedIds = new Set(points.filter(point => accepted.has(point)).map(point => point.id));
-          const cs = cusumForLevel(t.test_id, points, acceptedIds, lv.mean, lv.sd, t.cusum_k, t.cusum_h, 0);
+          const cs = cusumForLevel(cuts, points, accepted, lv.mean, lv.sd, t.cusum_k, t.cusum_h, 0);
           scan = cs;
           const signal = cusumSignalAt(cs, points.length - 1);
           if (signal) {
@@ -244,38 +209,18 @@ export function createWestgardHandlers(db: Db) {
     return levels;
   }
 
-  /** CUSUM dùng các run được chấp nhận; bắt đầu lại sau khắc phục hiệu quả.
-   * Điểm bị loại chỉ giữ giá trị cộng dồn trước đó, không mang tín hiệu mới. */
+  /** Xét mốc trên toàn bộ lần chạy, chỉ cộng dồn những điểm đã chấp nhận. */
   function cusumForLevel(
-    testId: string, rows: readonly { id: string; date: string }[], acceptedIds: ReadonlySet<string>,
-    mean: unknown, sd: unknown, k: unknown, h: unknown, maWindow: number,
+    cuts: readonly QcCut[], rows: readonly ActivePoint[], accepted: ReadonlySet<ActivePoint>,
+    mean: unknown, sd: unknown, k: number, h: number, maWindow: number,
   ): CusumResult {
-    const accepted = rows.filter(r => acceptedIds.has(r.id));
-    // Đặt lại khi điểm sang giai đoạn mới so với điểm được chấp nhận trước nó
-    // — cùng mốc cắt với luật Westgard (`domain/qc-cuts.ts`).
-    const cuts = qcCuts(db, testId);
     let epoch = 0;
-    const scan = cusumScan(accepted as unknown as QcPointLike[], mean, sd, Number(k), Number(h), maWindow, (point) => {
+    return cusumScan(rows, mean, sd, k, h, maWindow, point => {
       const next = qcEpochOf(point, cuts);
-      const reset = next > epoch;
+      const reset = next !== epoch;
       epoch = next;
       return reset;
-    });
-    // Ánh xạ về đúng độ dài `rows`: điểm ngoài chuỗi giữ nguyên trạng thái
-    // cộng dồn của điểm trước nó, cờ để 'ok'.
-    const cPos: number[] = []; const cNeg: number[] = []; const flags: RuleVerdict[] = []; const ma: number[] = [];
-    let cursor = 0; let lastPos = 0; let lastNeg = 0; let lastMa = NaN;
-    for (const row of rows) {
-      if (acceptedIds.has(row.id)) {
-        lastPos = scan.cPos[cursor]; lastNeg = scan.cNeg[cursor];
-        if (scan.ma) lastMa = scan.ma[cursor];
-        cPos.push(lastPos); cNeg.push(lastNeg); flags.push(scan.flags[cursor]); ma.push(lastMa);
-        cursor++;
-      } else {
-        cPos.push(lastPos); cNeg.push(lastNeg); flags.push('ok'); ma.push(lastMa);
-      }
-    }
-    return maWindow ? { cPos, cNeg, flags, k: scan.k, h: scan.h, ma } : { cPos, cNeg, flags, k: scan.k, h: scan.h };
+    }, accepted);
   }
 
   function analyzeLevel(testId: string, level: number): LevelAnalysis {
@@ -286,34 +231,13 @@ export function createWestgardHandlers(db: Db) {
     // CUSUM chỉ tính khi xét nghiệm đã bật và mức có Mean/SD hợp lệ; dùng đúng
     // ngưỡng cấu hình của xét nghiệm.
     const cusumOn = !!test?.cusum_on;
-    const configuredH = Number(test?.cusum_h);
-    const fallbackH = Number.isFinite(configuredH) && configuredH > 0 ? configuredH : 4;
-    const configuredK = Number(test?.cusum_k);
-    const fallbackK = Number.isFinite(configuredK) && configuredK > 0 ? configuredK : 0.5;
     // Thống kê và CUSUM dùng đúng kết luận của bảng, loại toàn bộ run bị loại.
-    const acceptedIds = hasTarget
-      ? acceptedIdsOf(rows, byPoint)
-      : new Set<string>();
-    // MA(5) chỉ để quan sát xu hướng, không tham gia kết luận Westgard/CUSUM.
-    // Phải tính SAU `acceptedIds`: CUSUM chạy trên chuỗi được chấp nhận.
+    const accepted = acceptedRunPoints(byPoint);
     const cs = hasTarget && cusumOn
-      ? cusumForLevel(testId, rows, acceptedIds, levelRow!.mean, levelRow!.sd, test!.cusum_k, test!.cusum_h, 5)
-      : { cPos: rows.map(() => 0), cNeg: rows.map(() => 0), flags: rows.map(() => 'ok' as RuleVerdict), k: fallbackK, h: fallbackH, ma: rows.map(() => 0) };
-    // Lý do loại theo LẦN CHẠY — cùng trường mà `entry:queryPoints` và tab
-    // lô lịch sử trả, để ba đường đọc không mô tả cùng một điểm bằng ba hình
-    // dạng khác nhau.
-    const rejectedBy = rejectedLevelsByRun(activeLevels, byPoint);
-    const points = rows.map((r, i) => {
-      // Mức chưa có Mean/SD hợp lệ: điểm chưa được đánh giá ('none'), không
-      // phải 'ok'; Z không có nghĩa (giữ
-      // NaN, renderer tự hiện '—' thay vì "NaNs").
-      if (!hasTarget) return { id: r.id, date: r.date, runId: r.run_id, val: r.val, z: NaN, verdict: 'none' as const, rules: [], cusumSignal: null, supportRules: [], accepted: false, runRejected: false, targetMean: null, targetSd: null, errorType: '—', errorDesc: '' };
-      const flag = byPoint.get(r)!; const rules = flag.rules;
-      const detail = errorTypeDetail(rules);
-      const cusumSignal = cusumSignalAt(cs, i);
-      const runRejectedBy = flag.runRejectedBy ?? rejectedBy.get(qcRunKey(r)) ?? [];
-      return { id: r.id, date: r.date, runId: r.run_id, val: r.val, z: flag.z, verdict: flag.level, rules, cusumSignal, supportRules: flag.supportRules, accepted: acceptedIds.has(r.id), runRejected: runRejectedBy.length > 0, runRejectedBy, targetMean: pointTarget(r, levelRow!.mean, levelRow!.sd).mean, targetSd: pointTarget(r, levelRow!.mean, levelRow!.sd).sd, errorType: cusumSignal ? ERROR_CLASS_LABEL.SE : detail.type, errorDesc: cusumSignal ? 'Xu hướng CUSUM đạt ngưỡng quyết định, cần rà soát nguyên nhân hệ thống.' : detail.desc };
-    });
+      ? cusumForLevel(qcCuts(db, testId), rows, accepted, levelRow!.mean, levelRow!.sd, test!.cusum_k, test!.cusum_h, 5)
+      : { cPos: rows.map(() => 0), cNeg: rows.map(() => 0), flags: rows.map(() => 'ok' as RuleVerdict), ...cusumParameters(test?.cusum_k, test?.cusum_h), ma: rows.map(() => 0) };
+    const points = rows.map((row, i) => analysisPoint(row, hasTarget ? levelRow : undefined,
+      byPoint.get(row)!, accepted.has(row), cusumSignalAt(cs, i)));
     return { points, cusum: { cPos: cs.cPos, cNeg: cs.cNeg, flags: cs.flags, k: cs.k, h: cs.h, ma: cs.ma || [] }, cusumOn };
   }
 
@@ -351,37 +275,32 @@ export function createWestgardHandlers(db: Db) {
   const listPreviousLotBlocks = (testId: string): ArchivedBlock[] => previousLotsOf(db, testId).blocks;
   const listPreviousLotLevels = (testId: string): number[] => [...new Set(listPreviousLotMetadata(db, testId).map(lot => lot.level))];
 
-  /** Ghi đè riêng cho một xét nghiệm. Chuỗi rỗng xoá ghi đè để quay về cấu
-   * hình chung.
-   *
-   * CHỈ admin, cùng mức với `saveRuleScope` và cấu hình luật chung: hành động
-   * của luật quyết định lần chạy nào bị loại (ISO 15189:2022 7.3.7.2). Trước
-   * đây cổng là `write`, nên KTV đổi được 1-3s thành "Cảnh báo" qua máy trạm
-   * LAN dù giao diện chỉ mở ở trang Cấu hình chung của admin. */
-  const saveRuleAction = writeCommand(db, 'saveRuleAction', 'admin', (w, testId: string, ruleId: string, value: RuleAction | ''): IpcResult<{ ruleId: string; action: RuleAction | '' }> => {
-    const test = db.prepare('SELECT id, name, rule_actions_json, rule_scopes_json FROM tests WHERE id=?').get(testId) as { id: string; name: string; rule_actions_json: string; rule_scopes_json: string } | undefined;
-    if (!test) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy xét nghiệm.' } };
-    if (!WG_RULE_REGISTRY.some(r => r.id === ruleId)) return { ok: false, error: { code: 'invalid-rule', message: 'Mã luật không hợp lệ.' } };
-    if (value !== '' && !isRuleAction(value)) return { ok: false, error: { code: 'invalid-action', message: 'Hành động luật không hợp lệ.' } };
-    const overrides = parseRuleActions(test.rule_actions_json);
-    const before = { ...overrides }, scopes = parseRuleScopes(test.rule_scopes_json);
-    const previous = overrides[ruleId];
-    const action: RuleAction | '' = value;
-    if ((previous ?? '') === action) return w.noChange({ ruleId, action });
-    if (action) overrides[ruleId] = action; else delete overrides[ruleId];
-    // Bản ghi cũ có thể là boolean (`true`/`false` từ trước khi có hành động).
-    const labelOf = (item: RuleAction | boolean | '' | undefined) => item === '' || item === undefined ? 'theo cấu hình chung'
-      : item === true ? 'bật (hành động mặc định)' : item === false || item === 'inactive' ? 'không dùng' : item === 'alert' ? 'cảnh báo' : 'loại bỏ';
-    w.commit((tx) => {
-      db.prepare('UPDATE tests SET rule_actions_json=? WHERE id=?').run(serializeRuleActions(overrides), testId);
-      recordRuleConfigChange(db, testId, { rules: before, scopes }, { rules: overrides, scopes }, w.actor.name || w.actor.username);
-      tx.audit('Sửa cấu hình luật Westgard', `Luật ${ruleId}: ${labelOf(previous)} → ${labelOf(action)}. ${NOT_RETROACTIVE_NOTE}`, test.name);
-      tx.changed(['tests', 'rule_config_history'], [testId]);
-    });
-    return { ok: true, data: { ruleId, action } };
+  // Hai màn hình cùng ghi hành động theo mã xét nghiệm. Không thay đổi phạm vi
+  // từng mức/liên mức, không ghi vào cấu hình chung của phòng xét nghiệm.
+  function updateTestActions(w: WriteSteps, testId: string, changes: unknown, expected?: { version: string }): IpcResult<{ version: string }> {
+    if (!testId || typeof testId !== 'string' || !changes || typeof changes !== 'object' || Array.isArray(changes)) {
+      return { ok: false, error: { code: 'invalid-input', message: 'Thiếu xét nghiệm hoặc thay đổi luật.' } };
+    }
+    const config = testConfig(testId);
+    if (!config) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy xét nghiệm.' } };
+    if (expected) checkEditVersion(expected.version, config.assay.version);
+    const plan = planRuleChanges(db, testId, { actions: changes as TestRuleChanges['actions'] });
+    if (!plan.ok) return plan;
+    if (!plan.data.details.length) return w.noChange({ version: config.assay.version });
+    w.commit(tx => plan.data.write(tx, w.actor.name || w.actor.username));
+    return { ok: true, data: { version: config.versionOf(plan.data.actions) } };
+  }
+
+  const saveRuleAction = writeCommand(db, 'saveRuleAction', 'admin', (w, testId: string, ruleId: string, action: RuleAction | ''): IpcResult<{ ruleId: string; action: RuleAction | '' }> => {
+    if (typeof ruleId !== 'string') return { ok: false, error: { code: 'invalid-rule', message: 'Mã luật không hợp lệ.' } };
+    const result = updateTestActions(w, testId, { [ruleId]: action });
+    return result.ok ? { ok: true, data: { ruleId, action } } : result;
   });
 
-  return { listTestSummaries, analyzeLevel, saveRuleAction, listRuleSettings, saveRuleSettings, getWestgardLotScope, listArchivedBlocks, listArchivedGroupTests, listPreviousLotBlocks, listPreviousLotLevels };
+  const saveTestRuleActions = writeCommand(db, 'saveTestRuleActions', 'admin', (w, input: TestRuleActionsInput) =>
+    updateTestActions(w, input?.testId, input?.data?.changes, { version: input?.expectedVersion }));
+
+  return { listTestSummaries, analyzeLevel, saveRuleAction, saveTestRuleActions, listRuleSettings, getWestgardLotScope, listArchivedBlocks, listArchivedGroupTests, listPreviousLotBlocks, listPreviousLotLevels };
 }
 
 export type WestgardHandlers = ReturnType<typeof createWestgardHandlers>;

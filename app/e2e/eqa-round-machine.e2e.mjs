@@ -252,6 +252,8 @@ test('đợt báo cáo ngoại kiểm: bộ lọc máy riêng mặc định tấ
     await reportMachine.waitFor();
     await page.evaluate(machineId => { location.hash = `#/eqa?view=lich&machine=${machineId}`; }, data.machines[1].id);
     await page.getByRole('button', { name: 'Danh sách', exact: true }).click();
+    // Lịch mở theo năm hiện tại, còn đợt mẫu thuộc năm 2026.
+    await page.getByRole('combobox', { name: 'Năm trong lịch', exact: true }).selectOption('2026');
     await page.getByRole('button', { name: 'Mở đợt báo cáo', exact: true }).first().click();
     await page.locator('.eqa-overview-summary').getByText('2/2 kết quả', { exact: true }).waitFor();
     assert.match(await page.getByRole('region', { name: 'Thông tin đợt', exact: true }).innerText(), /Máy khí máu 1/);
