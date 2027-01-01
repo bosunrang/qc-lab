@@ -24,6 +24,7 @@ import { describeRunChanges, flipsRejection, RETRO_REASON_MIN } from '../../main
 import type { EntryWindow, EntryWindowRequest, QcPointView, TestLevel, TestSummary } from '../../shared/qc-api';
 import { createOperationalCatalog } from './entry/operational';
 import { EntryTree, TreeToggleIcon } from './entry/EntryTree';
+import { cusumNotice } from '../lib/entry-verdict';
 import { EntrySheet, type SheetJump } from './entry/EntrySheet';
 import { EntryLjPanel } from './entry/EntryLjPanel';
 import { EntryPointsPanel } from './entry/EntryPointsPanel';
@@ -408,7 +409,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
             ) : (
               <>
                 {sameTest && windowError && <LoadNotice state="error" error={windowError} what="dữ liệu QC" onRetry={() => void loadTestData(testId, windowRequest)} />}
-                <EntrySheet key={testId} worksheetVoids={data.worksheetVoids} dayNotes={data.dayNotes} testName={testName} instrument={instrument} entryColumns={entryColumns}
+                <EntrySheet key={testId} worksheetVoids={data.worksheetVoids} dayNotes={data.dayNotes} testName={testName} instrument={instrument} trendNotice={cusumNotice(currentSummary)} entryColumns={entryColumns}
                   previousLotSeries={previousLotSeries} decimals={decimals} writable={writable && worksheetReady}
                   jump={worksheetReady && levelNums.length && sheetJump?.testId === testId ? sheetJump : null}
                   onJumpHandled={clearSheetJump} onToday={jumpToToday}

@@ -45,7 +45,7 @@ function fixture(t) {
 const reason = 'Đã đối chiếu lại phiếu kết quả trên máy';
 const september = day => '2026-09-' + String(day).padStart(2, '0');
 
-test('Q01 · thêm điểm đúng Mean cũng có thể đổi kết luận kỳ trước với 2of3-2s', t => {
+test('Q01 · 2of3-2s loại ngay lần vượt thứ hai, điểm đúng Mean của tháng sau không đổi kết luận kỳ đã khoá', t => {
   const f = fixture(t);
   const rules = createWestgardHandlers(f.db);
   must(rules.saveRuleAction(f.testId, '2-2s', 'inactive', actor));
@@ -53,8 +53,15 @@ test('Q01 · thêm điểm đúng Mean cũng có thể đổi kết luận kỳ 
   f.parallel();
   must(f.add('2026-10-30', 105, 1, 'B1'));
   must(f.add('2026-10-31', 105, 1, 'B1'));
+  const flagOf = date => {
+    const row = f.db.prepare("SELECT id,level,lot FROM qc_points WHERE lot='B1' AND date=?").get(date);
+    return row && pointEvaluationsOf(f.db, f.testId, [row]).get(row.id);
+  };
+  const verdicts = () => ['2026-10-30', '2026-10-31', '2026-11-01'].map(date => flagOf(date)?.verdict);
+  assert.deepEqual(verdicts(), ['warn', 'rej', undefined]);
   f.lock();
-  assert.equal(f.add('2026-11-01', 100, 1, 'B1', reason).error.code, 'retro-locked');
+  must(f.add('2026-11-01', 100, 1, 'B1'));
+  assert.deepEqual(verdicts(), ['warn', 'rej', 'ok']);
 });
 
 test('Nâng từ 24 · giữ riêng luồng song song đang mở và giữ nguyên các giá trị gốc', t => {

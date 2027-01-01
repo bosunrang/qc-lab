@@ -89,7 +89,7 @@ export function ruleConfigVersions(db: Db, testId: string): RuleConfigVersion[] 
 
 /** Chỉ số phiên bản cho một lần chạy có thứ tự nhập `runEntrySeq`. Lần chạy
  * chưa có trong CSDL (`undefined`, vd. đang đánh giá thử) là lần chạy mới. */
-export function ruleVersionIndexOf(versions: readonly RuleConfigVersion[], runEntrySeq: number | undefined): number {
+export function ruleVersionIndexOf(versions: readonly Pick<RuleConfigVersion, 'afterEntrySeq'>[], runEntrySeq: number | undefined): number {
   if (runEntrySeq === undefined) return versions.length - 1;
   for (let index = versions.length - 1; index > 0; index--) if (runEntrySeq > versions[index].afterEntrySeq!) return index;
   return 0;

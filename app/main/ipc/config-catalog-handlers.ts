@@ -19,6 +19,8 @@ import { isoLocalDate } from '../domain/local-date';
 import { type IpcResult, nowIso } from './shared';
 import { sha256Hex } from '../domain/sha256';
 import { checkEditVersion, writeCommand, type WriteSteps, type WriteTx } from './write-command';
+import { recordCusumChange, type CusumConfig } from '../db/cusum-config-history';
+import { NOT_RETROACTIVE_NOTE } from '../domain/rule-config';
 import { RuleChangeError, applyRuleChanges, planRuleChanges } from './rule-changes';
 import { commitKeepingRejectedRuns } from './pending-runs-guard';
 import { nceRequiringLevel } from '../db/nce-evaluation';
@@ -26,15 +28,15 @@ import { isLotGroupInUse } from '../db/lot-groups';
 import { LostRejectedRunsError, assertNoLostRejectedRuns, unrecordedRejectedRuns } from '../db/nce-evaluation';
 import { preserveSigmaTeaHistory } from '../db/sigma-tea-history';
 
-type CusumRow = { cusum_on: number; cusum_k: number; cusum_h: number };
-
-/** Mô tả thay đổi CUSUM cho nhật ký. Đổi k, h làm tính lại tín hiệu của cả
- * chuỗi, nên phải truy được ngưỡng trước đó. Rỗng khi không đổi. */
-function cusumChange(before: CusumRow, after: Pick<PreparedTest, 'cusumOn' | 'cusumK' | 'cusumH'>): string {
+/** Ghi lịch sử ngưỡng CUSUM và trả mô tả thay đổi cho nhật ký. Rỗng khi
+ * không đổi. */
+function applyCusumChange(db: Db, testId: string, before: CusumConfig, after: Pick<PreparedTest, 'cusumOn' | 'cusumK' | 'cusumH'>, changedBy: string): string {
   const text = (on: boolean, k: number, h: number) =>
     `${on ? 'bật' : 'tắt'}, k = ${String(k).replace('.', ',')}, h = ${String(h).replace('.', ',')}`;
   const old = text(!!before.cusum_on, before.cusum_k, before.cusum_h), next = text(after.cusumOn, after.cusumK, after.cusumH);
-  return old === next ? '' : `CUSUM: ${old} → ${next}`;
+  if (old === next) return '';
+  const kept = recordCusumChange(db, testId, before, { cusum_on: after.cusumOn ? 1 : 0, cusum_k: after.cusumK, cusum_h: after.cusumH }, changedBy);
+  return `CUSUM: ${old} → ${next}${kept ? ` (${NOT_RETROACTIVE_NOTE})` : ''}`;
 }
 
 export function createCatalogConfigHandlers(db: Db) {
@@ -237,7 +239,7 @@ export function createCatalogConfigHandlers(db: Db) {
           if (!preserveExisting) {
             const source = input.data.operationalTeaSource == null ? String(current.operational_tea_source || '') : d.operationalTeaSource;
             preserved += preserveSigmaTeaHistory(db, currentId);
-            const cusum = cusumChange(current as CusumRow, d);
+            const cusum = applyCusumChange(db, currentId, current as CusumConfig, d, w.actor.name || w.actor.username);
             if (cusum) cusumChanges.push(`${item.instrumentId}: ${cusum}`);
             if (source !== current.operational_tea_source) sourceChanges.push(`${item.instrumentId}: ${current.operational_tea_source || 'tự động'} → ${source || 'tự động'}`);
             db.prepare(`UPDATE tests SET analyte_id=?,name=?,instrument_id=?,unit=?,decimal_places=?,tea=?,section=?,
@@ -308,7 +310,7 @@ export function createCatalogConfigHandlers(db: Db) {
     const { name, unit, decimalPlaces, tea, section, teaSource, teaRefKey, operationalTeaSource, method, reagent, cusumOn, cusumK, cusumH, active } = result.data;
     if (id) {
       const existing = db.prepare('SELECT id, instrument_id, unit, active, operational_tea_source, cusum_on, cusum_k, cusum_h FROM tests WHERE id=?').get(id) as
-        ({ id: string; instrument_id: string; unit: string; active: number; operational_tea_source: string } & CusumRow) | undefined;
+        ({ id: string; instrument_id: string; unit: string; active: number; operational_tea_source: string } & CusumConfig) | undefined;
       if (!existing) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy xét nghiệm cần cập nhật.' } };
       const unit = input.data.unit === undefined ? existing.unit : result.data.unit;
       if (wouldRelabelHistory(id, existing.instrument_id, existing.unit, { ...result.data, unit })) return historyError;
@@ -331,7 +333,7 @@ export function createCatalogConfigHandlers(db: Db) {
               .run(id, result.data.instrumentId).changes);
           }
           assertNoLostRejectedRuns(db, pendingBefore, active ? 'Đổi máy của xét nghiệm này' : 'Ngừng sử dụng xét nghiệm này');
-          const cusum = cusumChange(existing, result.data);
+          const cusum = applyCusumChange(db, id, existing, result.data, changedBy);
           tx.audit('Sửa xét nghiệm', `Cập nhật xét nghiệm "${name}"${cusum ? `; ${cusum}` : ''}${source !== existing.operational_tea_source ? `; nguồn TEa vận hành: ${existing.operational_tea_source || 'tự động'} → ${source || 'tự động'}` : ''}${preserved ? `; giữ TEa của ${preserved} kỳ cũ` : ''}`, name);
           if (input.data.rules) applyRuleChanges(db, tx, [id], input.data.rules, changedBy);
           tx.changed(['tests', ...(removedPanelMemberships ? ['qc_panels', 'qc_panel_tests'] : []), ...(preserved ? ['sigma_data'] : [])], [id]);

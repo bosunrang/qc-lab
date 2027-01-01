@@ -17,7 +17,7 @@ import { eqaRoundNumber } from '../domain/eqa/evaluation';
 import { eqaNceSourceKey, type EqaSourceKeyInput } from '../domain/eqa/source-key';
 
 /** Phiên bản schema hiện tại = `version` của bước cuối trong `MIGRATIONS`. */
-export const SCHEMA_VERSION = 33;
+export const SCHEMA_VERSION = 34;
 
 const LIS_IMPORTS_SQL = `
 CREATE TABLE IF NOT EXISTS lis_imports (
@@ -844,6 +844,20 @@ CREATE TABLE IF NOT EXISTS rule_config_history (
   changed_by TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_rule_config_history_scope ON rule_config_history(scope, seq);
+
+-- Lịch sử ngưỡng k, h của CUSUM theo xét nghiệm. boundary_entry_seq có cùng
+-- nghĩa với rule_config_history. Xem db/cusum-config-history.ts.
+CREATE TABLE IF NOT EXISTS cusum_config_history (
+  id TEXT PRIMARY KEY,
+  seq INTEGER NOT NULL,
+  test_id TEXT NOT NULL,
+  cusum_k REAL NOT NULL,
+  cusum_h REAL NOT NULL,
+  boundary_entry_seq INTEGER,
+  changed_at TEXT NOT NULL DEFAULT '',
+  changed_by TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_cusum_config_history_test ON cusum_config_history(test_id, seq);
 `;
 
 /** Chạy SAU mọi bước migration (cột `qc_points.entry_seq` có từ bước 8), mỗi
@@ -1248,6 +1262,14 @@ const MIGRATIONS: Migration[] = [
       }
       db.prepare("DELETE FROM app_meta WHERE key='westgardRules'").run();
     },
+  },
+  {
+    version: 34,
+    // `cusum_config_history` do SCHEMA_SQL tạo. Lần đổi ngưỡng đầu tiên tự ghi
+    // ngưỡng trước đó làm dòng gốc. Bản cũ hơn, vốn tính lại cả chuỗi theo
+    // ngưỡng hiện hành, từ chối mở CSDL từ bước này.
+    name: 'Lịch sử ngưỡng CUSUM (không hồi tố)',
+    up() { /* bảng đã tạo trong SCHEMA_SQL */ },
   },
 ];
 

@@ -146,7 +146,9 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
 - Form Xét nghiệm gửi luật đã đổi kèm lệnh `saveTest`, ghi cùng giao dịch với
   xét nghiệm. `planRuleChanges()` là đường ghi luật chung của mọi màn hình.
 - Xét nghiệm từ 3 mức: hai mức vượt 2SD cùng phía trong một lần chạy thì vi
-  phạm 2of3-2s ngay, không chờ nhập mức còn lại.
+  phạm 2of3-2s ngay, không chờ nhập mức còn lại. Kênh trong mức cũng vậy: hai
+  lần đầu chuỗi (hoặc đầu dải Mean/SD mới, sau mốc khắc phục) vượt cùng phía
+  thì loại ngay. Nhờ đó điểm nhập sau không đổi kết luận của lần trước.
 - Luật đang bật nhưng phạm vi không chạy được với số mức hiện tại (`runnable`)
   không nằm trong dòng Luật áp dụng. Không tự đổi phạm vi đã lưu.
 - Levey–Jennings và CUSUM tại Phân tích Westgard dùng danh sách chọn khoảng ngày
@@ -257,12 +259,16 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   mức theo chuỗi của chính lô đó. Khi thay lô, đọc đủ mức của lần gốc trước
   khi lọc điểm hiển thị. Giữ riêng luồng song song kể cả sau khi duyệt.
   Kiểm tra hồi tố trước và sau nhập hoặc huỷ trong cùng giao dịch, bao gồm
-  cả lô cũ, lô song song và điểm đóng cửa sổ 2of3-2s. Điểm nhập trước schema
+  cả lô cũ và lô song song. Điểm nhập trước schema
   25 được ghép theo nhóm lô gom được nhiều mức nhất của chính lần chạy, tính
   cả nhóm lưu trữ. Nhập thêm điểm mới không đổi cách ghép này.
 - Bảng điểm Westgard tách hàng theo luồng khi lô song song trùng mã lần với
   lô chính. Gán thêm máy chép luật riêng của máy nguồn. Nhật ký ghi ngưỡng
   CUSUM cũ và mới. Nhập lô mới vào ngày đã có QC lô cũ phải xác nhận.
+- Đổi k, h của CUSUM không hồi tố, mốc theo thứ tự nhập như luật Westgard
+  (`cusum_config_history`). Lần chạy đã có giữ giá trị và tín hiệu; lần nhập
+  sau xét cả chuỗi theo ngưỡng mới. Biểu đồ vẽ vạch ±h theo từng đoạn. Nhập QC
+  ghi một dòng nêu mức và hướng lệch khi lần mới nhất có tín hiệu CUSUM.
 - Báo cáo Six Sigma tính theo nguồn TEa vận hành và in kèm TEa lúc lưu kỳ:
   cột riêng ở Excel, Phụ lục A ở PDF (kèm nguồn). Kỳ chưa lưu TEa ghi "—".
 - Danh mục Nhập QC ghi “Chưa chạy” khi xét nghiệm chưa có điểm theo ngày máy

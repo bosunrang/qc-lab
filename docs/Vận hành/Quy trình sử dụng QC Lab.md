@@ -296,6 +296,7 @@ Muốn quay về dải cũ, dùng **Hoàn dải nhà sản xuất** (lý do từ
 
 - Các luật đếm nhiều điểm xét cả trong từng mức và giữa các mức, trừ 7T (chỉ trong một mức) và 2of3-2s (mặc định xét các mức trong cùng lần chạy). Phạm vi này đổi được theo xét nghiệm.
 - Xét nghiệm từ 3 mức: hai mức cùng phía vượt 2SD thì lần chạy bị loại ngay theo 2of3-2s, kể cả khi chưa nhập mức còn lại.
+- Khi bật 2of3-2s trong từng mức: hai lần chạy đầu chuỗi cùng phía vượt 2SD thì lần thứ hai bị loại ngay, không chờ lần thứ ba.
 - "Vượt" là lớn hơn hẳn. Điểm đúng bằng 2SD chưa vi phạm 1-2s.
 - Một mức bị loại thì **cả lần chạy** bị loại.
 - Chuỗi nhiều điểm bắt đầu lại khi đổi Mean/SD và từ lần QC xác minh đã cho hoạt động trở lại.
@@ -321,6 +322,10 @@ Báo tín hiệu khi C+ ≥ h hoặc C− ≤ −h        (mặc định k = 0,5
 *Ví dụ:* Z lần lượt 0,9 – 1,8 – 0,9 – 1,9 – 0,9 – 0,9 → C+ = 0,4 – 1,7 – 2,1 – 3,5 – 3,9 – **4,3**. Lần thứ sáu báo tín hiệu dù chưa điểm nào vượt 2SD.
 
 Điểm thuộc lần chạy bị loại không được cộng dồn vào CUSUM.
+
+Khi quản trị viên đổi k hoặc h, các lần chạy đã nhập giữ nguyên giá trị và tín hiệu theo ngưỡng cũ. Lần chạy nhập sau đó được xét trên cả chuỗi bằng ngưỡng mới, nên đường CUSUM có thể đổi bậc ở chỗ này. Tiêu đề biểu đồ ghi cả hai ngưỡng và vạch ±h chuyển bậc theo. Bật CUSUM lần đầu thì cả chuỗi tính theo ngưỡng vừa đặt.
+
+Khi lần chạy mới nhất có tín hiệu, trang **Nhập QC & Biểu đồ** ghi dòng **Cảnh báo CUSUM** phía trên bảng nhập, nêu mức và hướng lệch.
 
 ---
 

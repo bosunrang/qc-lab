@@ -36,7 +36,7 @@ export function visibleAnalysis(analysis: LevelAnalysis, { excluded, range }: {
   const filter = <T,>(values: T[]) => values.filter((_, index) => keep[index]);
   const { cusum } = analysis;
   return { ...analysis, points: filter(analysis.points), cusum: { ...cusum,
-    cPos: filter(cusum.cPos), cNeg: filter(cusum.cNeg), flags: filter(cusum.flags), ma: filter(cusum.ma),
+    cPos: filter(cusum.cPos), cNeg: filter(cusum.cNeg), flags: filter(cusum.flags), ma: filter(cusum.ma), limits: filter(cusum.limits),
   } };
 }
 

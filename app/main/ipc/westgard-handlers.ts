@@ -5,7 +5,7 @@ import { filterIqcLots, iqcLotScopes } from './iqc-report-lots';
 import { parallelLotTargets } from './parallel-columns';
 import { analysisPoint, qcCuts } from '../db/westgard-evaluation';
 import { qcEpochOf, type QcCut } from '../domain/qc-cuts';
-import { cusumParameters } from '../domain/cusum-parameters';
+import { cusumLimitResolver, type CusumConfig, type CusumLimit } from '../db/cusum-config-history';
 import { cusumScan, acceptedRunPoints, type RuleVerdict, type CusumResult } from '../domain/westgard-engine';
 import { parseRuleActions, parseRuleScopes, effectiveRuleConfigList, globalRuleList, type RuleAction, type RuleActionsMap } from '../domain/rule-config';
 import { WG_RULE_BY_ID } from '../domain/westgard-rules';
@@ -25,13 +25,17 @@ import { activeEvaluationOf, finishSummary, type ActivePoint } from './active-ev
 const VERDICT_RANK: Record<RuleVerdict, number> = { ok: 0, warn: 1, rej: 2 };
 const catalogAbbreviations = new Map(TEA_CATALOG.map(item => [item.id, item.abbr]));
 
+/** Chuỗi CUSUM của một mức, kèm ngưỡng đã dùng cho từng điểm. */
+type CusumSeries = Pick<LevelAnalysis['cusum'], 'cPos' | 'cNeg' | 'flags' | 'ma' | 'limits'>;
+
 /** CUSUM vượt h là tín hiệu drift/shift cần theo dõi, KHÔNG phải luật
  * Westgard loại bỏ một điểm. Nhãn này đi tới bảng và luồng NCE như cảnh báo
  * sai số hệ thống; chuỗi accepted vẫn chỉ do Westgard quyết định. */
-function cusumSignalAt(cs: CusumResult, index: number): 'CUSUM +h' | 'CUSUM −h' | 'CUSUM ±h' | null {
+function cusumSignalAt(cs: CusumSeries, index: number): 'CUSUM +h' | 'CUSUM −h' | 'CUSUM ±h' | null {
   if (cs.flags[index] !== 'rej') return null;
-  const positive = cs.cPos[index] >= cs.h;
-  const negative = cs.cNeg[index] <= -cs.h;
+  const { h } = cs.limits[index];
+  const positive = cs.cPos[index] >= h;
+  const negative = cs.cNeg[index] <= -h;
   if (positive && negative) return 'CUSUM ±h';
   return positive ? 'CUSUM +h' : negative ? 'CUSUM −h' : null;
 }
@@ -138,7 +142,7 @@ export function createWestgardHandlers(db: Db) {
     }));
   }
 
-  function summarizeLevels(t: { test_id: string; cusum_on: number; cusum_k: number; cusum_h: number }, today: string, from: string): TestSummary['levels'] {
+  function summarizeLevels(t: { test_id: string } & CusumConfig, today: string, from: string): TestSummary['levels'] {
     const evaluation = activeEvaluationOf(db, t.test_id);
     const { levels: activeLevels, byPoint } = evaluation;
     const required = db.prepare(`SELECT level,lot,date,run_id FROM qc_points WHERE test_id=? AND voided=1 AND void_requires_rerun=1`)
@@ -146,6 +150,7 @@ export function createWestgardHandlers(db: Db) {
     // Xét loại cả lần chạy một lần cho tất cả các mức và dùng lại cho CUSUM, CV.
     const accepted = acceptedRunPoints(byPoint);
     const cuts = t.cusum_on ? qcCuts(db, t.test_id) : [];
+    const limitAt = t.cusum_on ? cusumLimitResolver(db, t.test_id, t).at : undefined;
     const levels = activeLevels.map(lv => {
       const points = lv.pts;
       let worstVerdict: RuleVerdict = 'ok';
@@ -159,14 +164,14 @@ export function createWestgardHandlers(db: Db) {
       let latestRules: string[] = [];
       const daily = new Map<string, { date: string; evaluated: number; passed: number; rejected: number }>();
       if (lv.mean != null && Number.isFinite(lv.mean) && lv.sd != null && Number.isFinite(lv.sd) && lv.sd > 0 && points.length) {
-        let scan: CusumResult | undefined;
+        let scan: CusumSeries | undefined;
         const lastFlag = byPoint.get(points[points.length - 1]);
         if (lastFlag) { latestVerdict = lastFlag.level; latestRules = lastFlag.rules.slice(); }
         // CUSUM là cảnh báo xu hướng: vào danh sách cần xử lý/NCE, nhưng
         // không tự biến điểm QC thành reject và không làm bẩn accepted set.
-        if (t.cusum_on) {
+        if (limitAt) {
           // CUSUM dùng cùng tập run được chấp nhận và cùng mốc khắc phục.
-          const cs = cusumForLevel(cuts, points, accepted, lv.mean, lv.sd, t.cusum_k, t.cusum_h, 0);
+          const cs = cusumForLevel(cuts, points, accepted, lv.mean, lv.sd, limitAt, 0);
           scan = cs;
           const signal = cusumSignalAt(cs, points.length - 1);
           if (signal) {
@@ -212,22 +217,33 @@ export function createWestgardHandlers(db: Db) {
     return levels;
   }
 
-  /** Xét mốc trên toàn bộ lần chạy, chỉ cộng dồn những điểm đã chấp nhận. */
+  /** Xét mốc trên toàn bộ lần chạy, chỉ cộng dồn những điểm đã chấp nhận.
+   * Mỗi ngưỡng từng dùng được quét trên cả chuỗi, rồi mỗi điểm lấy kết quả
+   * theo ngưỡng có hiệu lực lúc nhập (`db/cusum-config-history.ts`). */
   function cusumForLevel(
     cuts: readonly QcCut[], rows: readonly ActivePoint[], accepted: ReadonlySet<ActivePoint>,
-    mean: unknown, sd: unknown, k: number, h: number, maWindow: number,
-  ): CusumResult {
-    let epoch = 0;
-    return cusumScan(rows, mean, sd, k, h, maWindow, point => {
-      const next = qcEpochOf(point, cuts);
-      const reset = next !== epoch;
-      epoch = next;
-      return reset;
-    }, accepted);
+    mean: unknown, sd: unknown, limitAt: (point: ActivePoint) => CusumLimit, maWindow: number,
+  ): CusumSeries {
+    const limits = rows.map(limitAt);
+    const scans = new Map<CusumLimit, CusumResult>();
+    for (const limit of new Set(limits)) {
+      let epoch = 0;
+      scans.set(limit, cusumScan(rows, mean, sd, limit.k, limit.h, maWindow, point => {
+        const next = qcEpochOf(point, cuts);
+        const reset = next !== epoch;
+        epoch = next;
+        return reset;
+      }, accepted));
+    }
+    const at = (index: number) => scans.get(limits[index])!;
+    return {
+      cPos: rows.map((_, i) => at(i).cPos[i]), cNeg: rows.map((_, i) => at(i).cNeg[i]),
+      flags: rows.map((_, i) => at(i).flags[i]), ma: maWindow ? rows.map((_, i) => at(i).ma![i]) : [], limits,
+    };
   }
 
   function analyzeLevel(testId: string, level: number): LevelAnalysis {
-    const test = db.prepare('SELECT cusum_on, cusum_k, cusum_h FROM tests WHERE id=?').get(testId) as { cusum_on: number; cusum_k: number; cusum_h: number } | undefined;
+    const test = db.prepare('SELECT cusum_on, cusum_k, cusum_h FROM tests WHERE id=?').get(testId) as CusumConfig | undefined;
     const { levels: activeLevels, byPoint } = activeEvaluationOf(db, testId);
     const levelRow = activeLevels.find((item) => item.level === level), rows = levelRow?.pts || [];
     const hasTarget = !!levelRow && Number.isFinite(levelRow.mean) && levelRow.sd != null && Number.isFinite(levelRow.sd) && levelRow.sd > 0;
@@ -236,12 +252,14 @@ export function createWestgardHandlers(db: Db) {
     const cusumOn = !!test?.cusum_on;
     // Thống kê và CUSUM dùng đúng kết luận của bảng, loại toàn bộ run bị loại.
     const accepted = acceptedRunPoints(byPoint);
-    const cs = hasTarget && cusumOn
-      ? cusumForLevel(qcCuts(db, testId), rows, accepted, levelRow!.mean, levelRow!.sd, test!.cusum_k, test!.cusum_h, 5)
-      : { cPos: rows.map(() => 0), cNeg: rows.map(() => 0), flags: rows.map(() => 'ok' as RuleVerdict), ...cusumParameters(test?.cusum_k, test?.cusum_h), ma: rows.map(() => 0) };
+    const { latest, at: limitAt } = cusumLimitResolver(db, testId, test ?? { cusum_k: 0, cusum_h: 0 });
+    const zeros = rows.map(() => 0);
+    const cs: CusumSeries = hasTarget && cusumOn
+      ? cusumForLevel(qcCuts(db, testId), rows, accepted, levelRow!.mean, levelRow!.sd, limitAt, 5)
+      : { cPos: zeros, cNeg: zeros, flags: rows.map(() => 'ok' as RuleVerdict), ma: zeros, limits: rows.map(() => latest) };
     const points = rows.map((row, i) => analysisPoint(row, hasTarget ? levelRow : undefined,
       byPoint.get(row)!, accepted.has(row), cusumSignalAt(cs, i)));
-    return { points, cusum: { cPos: cs.cPos, cNeg: cs.cNeg, flags: cs.flags, k: cs.k, h: cs.h, ma: cs.ma || [] }, cusumOn };
+    return { points, cusum: { ...cs, ...latest }, cusumOn };
   }
 
   const { listArchivedBlocks, listArchivedGroupTests, analyzeLotBlocks } = createHistoricalWestgard(db);

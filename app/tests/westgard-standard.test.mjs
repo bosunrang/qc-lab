@@ -71,6 +71,10 @@ check('2of3-2s', [2.1, 0, 2.2], true, 'điểm đầu và điểm cuối cùng v
 check('2of3-2s', [0, 2.1, 2.2], true, 'hai điểm CUỐI cùng vượt');
 check('2of3-2s', [-2.1, -2.2, 0], true, 'cùng phía âm');
 check('2of3-2s', [2.1, -2.2, 0], false, 'khác phía thì không phải "same limit"');
+check('2of3-2s', [2.1, 2.2], true, 'hai điểm đầu chuỗi đã đủ căn cứ, không chờ điểm thứ ba');
+check('2of3-2s', [-2.1, -2.2], true, 'hai điểm đầu chuỗi cùng vượt phía âm');
+check('2of3-2s', [2.1, -2.2], false, 'hai điểm đầu chuỗi khác phía');
+check('2of3-2s', [2.1], false, 'một điểm vượt chưa đủ');
 check('2of3-2s', [2.1, 0, 0], false, 'mới 1 điểm vượt trong cửa sổ');
 check('2of3-2s', [2.1, 0, 0, 2.2], false, 'hai điểm vượt cách nhau quá xa, không cùng một cửa sổ 3');
 {

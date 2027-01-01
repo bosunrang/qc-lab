@@ -84,7 +84,33 @@ test('Sigma: lọc rỗng không thao tác nhầm kỳ và thêm kỳ mở đún
     await cv.press('Control+a');
     await cv.press('-');
     await cv.blur();
-    assert.equal(await cv.inputValue(), '1.00', 'Số gõ dở không được xoá CV');
+    const draftError = page.locator('.sg-level-input-row .field-error');
+    assert.equal(await draftError.innerText(), 'Số chưa hợp lệ, chưa lưu. Giá trị đã lưu: 1.00');
+    assert.ok(await cv.evaluate(input => input.validity.badInput), 'Ký tự gõ dở còn nguyên trong ô');
+    await cv.focus();
+    assert.ok(await cv.evaluate(input => input.validity.badInput), 'Quay lại ô không bị thay bằng số cũ');
+    // Lưu ô khác của cùng kỳ rồi mới sửa ô đang gõ dở: không được báo nhầm xung đột.
+    const bias = page.getByLabel('Bias EQA mức 1', { exact: true });
+    const savedLevel = () => page.evaluate(async ({ id, period }) => {
+      const found = (await window.qcApi.listSigmaPeriods(id)).find(p => p.period === period);
+      return [found.levels[0].cv, found.levels[0].biasEqa];
+    }, { id: testId, period: year + '-01' });
+    const enter = async (field, text, expected) => {
+      await field.focus();
+      await field.press('Control+a');
+      await field.pressSequentially(text);
+      await field.blur();
+      for (let i = 0; i < 50 && JSON.stringify(await savedLevel()) !== JSON.stringify(expected); i++) await page.waitForTimeout(100);
+      assert.deepEqual(await savedLevel(), expected);
+    };
+    const [, biasBefore] = await savedLevel();
+    await enter(bias, '0.75', [1, 0.75]);
+    assert.ok(await cv.evaluate(input => input.validity.badInput), 'Lưu ô khác không xoá ký tự gõ dở');
+    await enter(cv, '1.25', [1.25, 0.75]);
+    assert.equal(await draftError.count(), 0);
+    assert.equal(await page.locator('.sg-retry-draft').count(), 0);
+    await enter(cv, '1.00', [1, 0.75]);
+    await enter(bias, String(biasBefore), [1, biasBefore]);
     await page.locator('.sg-collapse-summary', { hasText: 'Độ không đảm bảo đo' }).click();
     const editMu = page.locator('.sg-mu-summary-table button').first();
     await editMu.click();

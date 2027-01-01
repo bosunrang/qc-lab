@@ -438,7 +438,7 @@ label.field>span:first-child{display:block;margin-bottom:var(--field-label-gap);
 /* Ô bị lỗi dùng cả viền và vòng focus đỏ: vòng focus vẽ vào trong nên nếu
    giữ màu xanh sẽ che mất viền lỗi. Ô ngày tô khung `.datebox`, với độ ưu
    tiên cao hơn trạng thái focus thường của khung ở bên dưới. */
-:is(input:not([type="checkbox"]):not([type="radio"]),select,textarea)[aria-invalid="true"]:not(:disabled),.datebox:has(>input.date-text[aria-invalid="true"]:not(:disabled)){--focus-ring:var(--danger-accent);border-color:var(--danger-accent);}
+:is(input:not([type="checkbox"]):not([type="radio"]),select,textarea)[aria-invalid="true"]:not(:disabled),.datebox:has(>input.date-text[aria-invalid="true"]:not(:disabled)),.sg-percent-field:has(>input[aria-invalid="true"]:not(:disabled)){--focus-ring:var(--danger-accent);border-color:var(--danger-accent);}
 :is(input[type="checkbox"],input[type="radio"])[aria-invalid="true"]:not(:disabled){outline:var(--invalid-ring-width) solid var(--danger-accent);outline-offset:var(--invalid-ring-offset);}
 :is([role="group"],[role="radiogroup"])[aria-invalid="true"]{outline:var(--invalid-ring-width) solid var(--danger-accent);outline-offset:var(--invalid-ring-offset);border-radius:var(--control-radius);}
 

@@ -37,18 +37,20 @@ test('CUSUM lọc sau đánh giá giữ giá trị cộng dồn, lần chạy c�
   const analysis = {
     points: ['2026-10-31', day, day, day, '2026-11-02'].map((date, id) => ({ date, id: String(id) })),
     cusum: { k: 0.4, h: 5, cPos: [4, 5, 5, 0, 0], cNeg: [0, 0, 0, -2, -3],
-      flags: ['ok', 'rej', 'rej', 'ok', 'ok'], ma: [1, 2, 2, 0.3, -1] },
+      flags: ['ok', 'rej', 'rej', 'ok', 'ok'], ma: [1, 2, 2, 0.3, -1],
+      limits: [4, 4, 4, 5, 5].map(h => ({ k: 0.4, h })) },
   };
   const initial = structuredClone(analysis);
   assert.equal(visibleAnalysis(analysis, { range: { from: '', to: '' } }), analysis);
   const lot = visibleAnalysis(analysis, { excluded: new Set(['2']) });
   const result = visibleAnalysis(lot, { range: { from: day, to: day } });
   assert.deepEqual(result.points.map(p => p.id), ['1', '3']);
-  assert.deepEqual(result.cusum, { k: 0.4, h: 5, cPos: [5, 0], cNeg: [0, -2], flags: ['rej', 'ok'], ma: [2, 0.3] });
+  assert.deepEqual(result.cusum, { k: 0.4, h: 5, cPos: [5, 0], cNeg: [0, -2], flags: ['rej', 'ok'], ma: [2, 0.3],
+    limits: [{ k: 0.4, h: 4 }, { k: 0.4, h: 5 }] });
   for (const range of [{ from: '2026-11-02', to: day }, { from: '2026-11-03', to: '' }]) {
     const empty = visibleAnalysis(lot, { range });
     assert.deepEqual(empty.points, []);
-    assert.deepEqual(empty.cusum, { k: 0.4, h: 5, cPos: [], cNeg: [], flags: [], ma: [] });
+    assert.deepEqual(empty.cusum, { k: 0.4, h: 5, cPos: [], cNeg: [], flags: [], ma: [], limits: [] });
   }
   assert.deepEqual(analysis, initial);
 });

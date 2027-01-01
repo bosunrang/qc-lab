@@ -382,6 +382,32 @@ test('Hai biểu đồ chỉ đánh dấu nhánh chạm h và hiện đúng tham
   }
 });
 
+test('Đổi ngưỡng CUSUM: hai biểu đồ vẽ vạch h theo từng đoạn, điểm cũ giữ dấu cảnh báo', () => {
+  const { drawCusum, drawMultiCusum } = loadMultiCharts();
+  const points = [1, 2, 3].map(i => ({ date: '2026-12-01', runId: String(i) }));
+  const limits = [2, 2, 4].map(h => ({ k: 0.5, h }));
+  // Điểm 2 đạt ngưỡng cũ h = 2; điểm 3 có giá trị lớn hơn nhưng chưa đạt h = 4.
+  const cusum = { k: 0.5, h: 4, limits, cPos: [1, 2, 3], cNeg: [0, 0, 0], flags: ['ok', 'rej', 'ok'] };
+  for (const multi of [false, true]) {
+    const labels = [], steps = [];
+    let signals = 0, path = [];
+    const ctx = new Proxy({
+      measureText(text) { return { width: text.length * 8 }; },
+      fillText(text) { labels.push(text); },
+      beginPath() { path = []; },
+      moveTo(x, y) { path.push({ x, y }); }, lineTo(x, y) { path.push({ x, y }); },
+      stroke() { if (path.length === 4 && path[1].x === path[2].x) steps.push(path); },
+      fill() { if (this.fillStyle === colors.CHART_WARNING) signals++; },
+    }, { get: (target, key) => target[key] ?? (() => {}) });
+    if (multi) drawMultiCusum(ctx, 1000, 300, [{ level: 1, points, cusum }]);
+    else drawCusum(ctx, 1000, 300, points, cusum);
+    assert.equal(signals, 1);
+    assert.equal(steps.length, 2, 'một bậc ở mỗi vạch +h và −h');
+    for (const label of ['h=+2', 'h=-2', 'h=+4', 'h=-4']) assert.ok(labels.includes(label), label);
+    assert.ok(labels.some(text => text.includes('(k=0.50, h=2.00 → k=0.50, h=4.00)')));
+  }
+});
+
 test('CUSUM từng mức và tổng hợp giữ trọn điểm vượt h ở cả hai biên, cùng thông báo khi trùng 0', () => {
   const { drawCusum, drawMultiCusum } = loadMultiCharts();
   const points = [1, 2, 3].map(i => ({ date: '2026-01-01', runId: String(i) }));

@@ -25,6 +25,20 @@ export function entryDaySummary(runsByLevel: QcPointView[][]) {
   };
 }
 
+const CUSUM_TREND: Record<string, string> = {
+  'CUSUM +h': 'lệch cao dần', 'CUSUM −h': 'lệch thấp dần', 'CUSUM ±h': 'lệch cả hai hướng',
+};
+
+/** Giải thích nhãn Cảnh báo ở danh mục khi lần chạy mới nhất đạt ngưỡng
+ * CUSUM. Bảng nhập chỉ ghi luật Westgard nên tự nó không cho thấy lý do. */
+export function cusumNotice(test: TestSummary | undefined): string {
+  const trends = (test?.levels ?? []).flatMap(level => {
+    const signal = level.latestRules.find(rule => Object.hasOwn(CUSUM_TREND, rule));
+    return signal ? [`Mức ${level.level} ${CUSUM_TREND[signal]}`] : [];
+  });
+  return trends.length ? `Cảnh báo CUSUM: ${trends.join(', ')}. Tín hiệu này không tự loại điểm QC; xem biểu đồ ở Phân tích Westgard.` : '';
+}
+
 const rank = { ok: 0, none: 1, unevaluated: 2, warn: 3, incomplete: 4, rej: 5 };
 /** `none`: hôm nay chưa chạy. */
 export type TreeVerdict = keyof typeof rank;

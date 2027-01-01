@@ -141,16 +141,17 @@ test('N04, N09: không lùi ngày, hạ tầng hay bỏ qua hành động bổ s
   assert.equal(close(write('reviewNceEffectiveness', complete(d, 10), { review: effective })).record.status, 'closed');
 });
 
-test('N05: mốc tháng sau đổi kết luận của kỳ khoá thì không được ghi', t => {
+test('N05: mốc đặt trước kỳ khoá mà đổi kết luận của kỳ đó thì bị chặn từ bước xem trước', t => {
   const { put, w, create, report, release, e, testId, db, n } = setup(t);
   must(w.saveRuleAction(testId, '2of3-2s', 'reject', actor)); must(w.saveRuleAction(testId, '2-2s', 'inactive', actor));
-  put(29, 105); put(30, 105); put('2026-10-01', 100);
-  const d = create(30);
-  must(confirmLock(report, { ym: '2026-09', note: 'Khoá hồ sơ tháng 9' }, actor));
-  const preview = must(n.previewNceRelease({ data: { id: d.record.id, rerun: run('2026-10-01') } }));
+  // Lần 01/10 bị loại nhờ bằng chứng 29/09. Mốc ở 30/09 tách hai lần này.
+  put(29, 107); put(30, 100); put('2026-10-01', 105);
+  const d = create(29);
+  must(confirmLock(report, { ym: '2026-10', note: 'Khoá hồ sơ tháng 10' }, actor));
+  const preview = must(n.previewNceRelease({ data: { id: d.record.id, rerun: run(30) } }));
   assert.equal(preview.problems[0].code, 'period-locked');
-  assert.throws(() => release(d, '2026-10-01'), /period-locked/);
-  assert.equal(e.queryPoints(testId, 1).find(p => p.date === run(30).date).verdict, 'rej');
+  assert.throws(() => release(d, 30), /period-locked/);
+  assert.equal(e.queryPoints(testId, 1).find(p => p.date === '2026-10-01').verdict, 'rej');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM nce_cuts').get().n, 0);
 });
 

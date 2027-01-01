@@ -81,7 +81,10 @@ export interface QcChartCusum {
   cPos: number[]; cNeg: number[]; flags: ('ok' | 'warn' | 'rej')[];
   /** Tham số thật của xét nghiệm, được IPC giữ nguyên từ domain CUSUM. */
   k?: number; h?: number; ma?: number[];
+  /** Ngưỡng đã dùng cho từng điểm; vắng mặt thì cả chuỗi dùng `k`, `h`. */
+  limits?: CusumLimit[];
 }
+type CusumLimit = { k: number; h: number };
 
 type LjReading = { level: number; lot?: string; point: QcChartPoint };
 type LjMark = LjReading & { x: number; y: number };
@@ -296,7 +299,7 @@ export function QcChart({ mode, points, cusum, mean, sd, lot, decimals = 2, heig
     eventHits.current = [];
     setEventHover(null);
     if (mode === 'lj') eventHits.current = drawLJ(ctx, width, renderHeight, points, mean, sd, decimals, comparison, events);
-    else drawCusum(ctx, width, renderHeight, points, cusum || { cPos: [], cNeg: [], flags: [] });
+    else drawCusum(ctx, width, renderHeight, points, cusum || EMPTY_CUSUM);
   }, [mode, points, cusum, mean, sd, decimals, comparison, events]);
   // Tooltip đọc props mới nhất qua ref để hàm xử lý giữ một tham chiếu.
   const argsRef = useRef({ mode, points, cusum, mean, sd, lot, comparison });
@@ -987,9 +990,46 @@ function markSharedLevels(ctx: CanvasRenderingContext2D, marks: LevelMark[]) {
   return overlap;
 }
 
+const EMPTY_CUSUM: QcChartCusum = { cPos: [], cNeg: [], flags: [] };
+
 function cusumParameterText(value: number) {
   const fixed = value.toFixed(2);
   return Number(fixed) === value ? fixed : String(value);
+}
+
+/** Ngưỡng của từng điểm; biểu đồ trống dùng ngưỡng hiện hành. */
+function cusumLimits({ cPos, limits, k = 0.5, h = 4 }: QcChartCusum): CusumLimit[] {
+  return limits?.length ? limits : (cPos.length ? cPos : [0]).map(() => ({ k, h }));
+}
+
+/** Ngưỡng ghi ở tiêu đề. Khoảng xem có lần đổi ngưỡng thì ghi đủ theo thứ tự;
+ * quá hai ngưỡng thì chỉ ghi ngưỡng đầu và cuối. */
+function cusumLimitText(limits: CusumLimit[]) {
+  const texts = [...new Set(limits.map(({ k, h }) => `k=${cusumParameterText(k)}, h=${cusumParameterText(h)}`))];
+  return (texts.length > 2 ? [texts[0], '…', texts.at(-1)] : texts).join(' → ');
+}
+
+/** Vạch 0 và hai vạch ±h. `hs` là ngưỡng theo vị trí trục ngang: chỗ đổi
+ * ngưỡng vạch chuyển bậc ở giữa hai lần chạy, nhãn bên phải ghi ngưỡng cuối. */
+function drawCusumGrid(ctx: CanvasRenderingContext2D, left: number, width: number, hs: number[], x: (index: number) => number, y: (value: number) => number) {
+  const first = hs[0], last = hs[hs.length - 1];
+  ctx.textBaseline = 'middle';
+  for (const sign of [1, 0, -1]) {
+    ctx.strokeStyle = sign ? CUSUM_COLORS.limit : LJ.mean;
+    ctx.lineWidth = sign ? 1.6 : 1.8;
+    ctx.setLineDash(sign ? [4, 3] : []);
+    ctx.beginPath(); ctx.moveTo(left, y(sign * first));
+    if (sign) for (let i = 1; i < hs.length; i++) if (hs[i] !== hs[i - 1]) {
+      const step = (x(i - 1) + x(i)) / 2;
+      ctx.lineTo(step, y(sign * hs[i - 1])); ctx.lineTo(step, y(sign * hs[i]));
+    }
+    ctx.lineTo(left + width, y(sign * last)); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = LJ.ink;
+    const label = (h: number) => sign ? `h=${sign > 0 ? '+' : ''}${sign * h}` : '0';
+    ctx.textAlign = 'right'; ctx.fillText(label(first), left - 9, y(sign * first));
+    if (sign && last !== first) { ctx.textAlign = 'left'; ctx.fillText(label(last), left + width + 9, y(sign * last)); }
+  }
 }
 
 // Cờ 'rej' của chuỗi CUSUM chỉ báo đạt h, không phải kết luận Westgard.
@@ -1023,38 +1063,27 @@ function drawCusum(ctx: CanvasRenderingContext2D, width: number, height: number,
   const fonts = chartFonts();
   const padL = 56, padR = 78, padT = 34, padB = 32, markPad = 10;
   const cw = width - padL - padR, ch = height - padT - padB;
-  const k = cs.k ?? 0.5;
-  const h = cs.h ?? 4;
+  const limits = cusumLimits(cs);
   const ma = cs.ma || [];
   const branches = [...cs.cPos, ...cs.cNeg];
-  const yMax = cusumExtent(h, ch, [...branches, ...ma]);
+  const yMax = cusumExtent(Math.max(...limits.map(({ h }) => h)), ch, [...branches, ...ma]);
   const yOf = (v: number) => padT + ch * (1 - (v + yMax) / (2 * yMax));
   const clampY = (v: number) => Math.max(padT, Math.min(padT + ch, yOf(v)));
 
   ctx.fillStyle = CHART_SURFACE; ctx.fillRect(0, 0, width, height);
   ctx.font = fonts.title;
   ctx.fillStyle = LJ.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-  ctx.fillText(`CUSUM xu hướng (k=${cusumParameterText(k)}, h=${cusumParameterText(h)})`, padL + cw / 2, padT - 8);
-
-  ctx.font = fonts.label; ctx.textBaseline = 'middle';
-  for (const v of [h, 0, -h]) {
-    const gy = yOf(v);
-    ctx.strokeStyle = v === 0 ? LJ.mean : CUSUM_COLORS.limit;
-    ctx.lineWidth = v === 0 ? 1.8 : 1.6;
-    ctx.setLineDash(v === 0 ? [] : [4, 3]);
-    ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(padL + cw, gy); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = LJ.ink; ctx.textAlign = 'right';
-    ctx.fillText(v === 0 ? '0' : `h=${v > 0 ? '+' : ''}${v}`, padL - 9, gy);
-  }
+  ctx.fillText(`CUSUM xu hướng (${cusumLimitText(limits)})`, padL + cw / 2, padT - 8, width - 32);
 
   const n = cs.cPos.length;
+  const x = (i: number) => (n <= 1 ? padL + cw / 2 : padL + markPad + (i / (n - 1)) * (cw - markPad * 2));
+  ctx.font = fonts.label;
+  drawCusumGrid(ctx, padL, cw, limits.map(({ h }) => h), x, yOf);
   if (!n) {
     ctx.fillStyle = CHART_MUTED_TEXT; ctx.font = fonts.message;
     ctx.textAlign = 'center'; ctx.fillText('Chưa có dữ liệu CUSUM', padL + cw / 2, padT + ch / 2);
     return;
   }
-  const x = (i: number) => (n <= 1 ? padL + cw / 2 : padL + markPad + (i / (n - 1)) * (cw - markPad * 2));
   ctx.fillStyle = LJ.label; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
   for (const tick of ticksOf(points)) ctx.fillText(tick.label, x(tick.index), padT + ch + 10);
 
@@ -1091,7 +1120,7 @@ function drawCusum(ctx: CanvasRenderingContext2D, width: number, height: number,
     const flagged = cs.flags[i] === 'rej';
     for (const [value, color] of [[cs.cPos[i], CUSUM_COLORS.pos], [cs.cNeg[i], CUSUM_COLORS.neg]] as const) {
       if (!Number.isFinite(value)) continue;
-      drawCusumMark(ctx, x(i), clampY(value), flagged && Math.abs(value) >= h, color);
+      drawCusumMark(ctx, x(i), clampY(value), flagged && Math.abs(value) >= limits[i].h, color);
     }
   });
   ctx.restore();
@@ -1116,7 +1145,7 @@ export function QcMultiCusumChart({ series, height = 300, responsiveHeight = fal
 function drawMultiCusum(ctx: CanvasRenderingContext2D, width: number, height: number, series: QcMultiCusumSeries[],
   header = multiCusumHeader(ctx, width, series)) {
   const fonts = chartFonts();
-  const { padL, cw, h, title, columns, slot, titleY, legendY, rowHeight } = header;
+  const { padL, cw, limitOf, title, columns, slot, titleY, legendY, rowHeight } = header;
   const padT = 34 + header.extra, padB = 32, markPad = 10;
   const ch = height - padT - padB;
   const branches = ['pos', 'neg'] as const;
@@ -1127,7 +1156,8 @@ function drawMultiCusum(ctx: CanvasRenderingContext2D, width: number, height: nu
   const indexOf = new Map(runKeys.map((key, index) => [key, index]));
   const values = series.flatMap(s => [...s.cusum.cPos, ...s.cusum.cNeg]);
   const allBranchesAtZero = branchesAtZero(values);
-  const yMax = cusumExtent(h, ch, [...values, ...series.flatMap(s => s.cusum.ma ?? [])]);
+  const hs = runKeys.length ? runKeys.map(key => limitOf.get(key)!.h) : [cusumLimits(series[0]?.cusum ?? EMPTY_CUSUM)[0].h];
+  const yMax = cusumExtent(Math.max(...hs), ch, [...values, ...series.flatMap(s => s.cusum.ma ?? [])]);
   const y = (value: number) => padT + ch * (1 - (value + yMax) / (2 * yMax));
   const clampY = (value: number) => Math.max(padT, Math.min(padT + ch, y(value)));
   const x = (index: number) => runKeys.length <= 1 ? padL + cw / 2 : padL + markPad + (index / (runKeys.length - 1)) * (cw - markPad * 2);
@@ -1136,11 +1166,7 @@ function drawMultiCusum(ctx: CanvasRenderingContext2D, width: number, height: nu
   ctx.font = fonts.title; ctx.fillStyle = LJ.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText(title, padL + cw / 2, titleY, Math.max(1, width - 32));
   ctx.font = fonts.label;
-  for (const value of [h, 0, -h]) {
-    const yy = y(value); ctx.strokeStyle = value === 0 ? LJ.mean : CUSUM_COLORS.limit; ctx.lineWidth = value === 0 ? 1.8 : 1.6;
-    ctx.setLineDash(value === 0 ? [] : [4, 3]); ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(padL + cw, yy); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = LJ.ink; ctx.textAlign = 'right'; ctx.fillText(value === 0 ? '0' : `h=${value > 0 ? '+' : ''}${value}`, padL - 9, yy);
-  }
+  drawCusumGrid(ctx, padL, cw, hs, x, y);
   if (!runKeys.length) { ctx.fillStyle = CHART_MUTED_TEXT; ctx.font = fonts.message; ctx.textAlign = 'center'; ctx.fillText('Chưa có dữ liệu CUSUM', padL + cw / 2, padT + ch / 2); return; }
 
   ctx.save(); ctx.beginPath(); ctx.rect(padL, padT, cw, ch); ctx.clip();
@@ -1149,7 +1175,8 @@ function drawMultiCusum(ctx: CanvasRenderingContext2D, width: number, height: nu
     zeroNotice(ctx, padL, cw, y(0));
   } else series.forEach((item) => {
     const color = chartLevelColor(item.level);
-    const points = item.points.map((point, index) => ({ x: x(indexOf.get(keyOf(point))!), pos: item.cusum.cPos[index], neg: item.cusum.cNeg[index], flag: item.cusum.flags[index] }));
+    const limits = cusumLimits(item.cusum);
+    const points = item.points.map((point, index) => ({ h: limits[index].h, x: x(indexOf.get(keyOf(point))!), pos: item.cusum.cPos[index], neg: item.cusum.cNeg[index], flag: item.cusum.flags[index] }));
     const line = (field: 'pos' | 'neg') => {
       const visible = points.filter((point) => Number.isFinite(point[field])); if (visible.length < 2) return;
       ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.setLineDash(dash(field)); ctx.beginPath();
@@ -1160,7 +1187,7 @@ function drawMultiCusum(ctx: CanvasRenderingContext2D, width: number, height: nu
     points.forEach((point) => {
       for (const value of [point.pos, point.neg]) {
         if (!Number.isFinite(value)) continue;
-        const signal = point.flag === 'rej' && Math.abs(value) >= h;
+        const signal = point.flag === 'rej' && Math.abs(value) >= point.h;
         marks.push({ x: point.x, y: clampY(value), level: item.level, signal });
       }
     });
@@ -1192,9 +1219,14 @@ function drawMultiCusum(ctx: CanvasRenderingContext2D, width: number, height: nu
 function multiCusumHeader(ctx: CanvasRenderingContext2D, width: number, series: QcMultiCusumSeries[]) {
   const fonts = chartFonts();
   const padL = 56, padR = 78, cw = width - padL - padR;
-  const h = series.find(s => s.cusum.h != null)?.cusum.h ?? 4;
-  const k = series.find(s => s.cusum.k != null)?.cusum.k ?? 0.5;
-  const title = `CUSUM tổng hợp theo mức (k=${cusumParameterText(k)}, h=${cusumParameterText(h)})`;
+  // Mọi mức của một lần chạy dùng cùng ngưỡng, nên xếp ngưỡng theo lần chạy.
+  const limitOf = new Map<string, CusumLimit>();
+  for (const { points, cusum } of series) {
+    const limits = cusumLimits(cusum);
+    points.forEach((point, index) => limitOf.set(qcRunKey(point), limits[index]));
+  }
+  const ordered = [...limitOf].sort(([a], [b]) => compareQcRunKey(a, b)).map(([, limit]) => limit);
+  const title = `CUSUM tổng hợp theo mức (${cusumLimitText(ordered.length ? ordered : cusumLimits(series[0]?.cusum ?? EMPTY_CUSUM))})`;
   ctx.font = fonts.title;
   const titleWidth = ctx.measureText(title).width;
   ctx.font = fonts.label;
@@ -1205,7 +1237,7 @@ function multiCusumHeader(ctx: CanvasRenderingContext2D, width: number, series: 
   const separate = series.length * 2 * slot > (cw - titleWidth) / 2;
   const rowHeight = 20, titleY = 17;
   const extra = separate ? rowHeight * Math.ceil(series.length / columns) : 0;
-  return { padL, cw, h, title, columns, slot, titleY, legendY: titleY + (separate ? rowHeight : 0), rowHeight, extra };
+  return { padL, cw, limitOf, title, columns, slot, titleY, legendY: titleY + (separate ? rowHeight : 0), rowHeight, extra };
 }
 
 

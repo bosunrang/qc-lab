@@ -39,6 +39,34 @@ test('Ngừng máy khi đang nhập QC ẩn ô nhập và nút Thêm, vẫn xem 
   }
 });
 
+test('Nhập QC ghi lý do cảnh báo CUSUM và giữ nguyên khi quản trị viên đổi ngưỡng', { timeout: 60_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const { instrumentId, testId } = await seedOperationalTest(page);
+    const { today } = await page.evaluate(() => window.qcApi.getBusinessClock());
+    const setLimit = cusumH => page.evaluate(async ({ id, instrumentId, cusumH }) => {
+      const saved = await window.qcApi.saveTest({ id, data: { name: 'Glucose E2E', instrumentId, unit: 'mmol/L', cusumOn: true, cusumK: 0.5, cusumH } });
+      if (!saved.ok) throw new Error(saved.error.message);
+    }, { id: testId, instrumentId, cusumH });
+    await setLimit(1);
+    await openPage(page, 'Nhập QC & Biểu đồ');
+    await selectSeededTest(page);
+    const notice = page.locator('.qc-cusum-notice');
+    await enterValue(page, today, 2, 15);
+    await page.locator('.qc-sheet tr.today .qc-value-cell').first().waitFor();
+    assert.equal(await notice.count(), 0);
+    await enterValue(page, today, 1, 5.3);
+    await notice.filter({ hasText: 'Mức 1 lệch cao dần' }).waitFor();
+    await setLimit(4);
+    await page.waitForTimeout(500);
+    assert.match(await notice.innerText(), /^Cảnh báo CUSUM: Mức 1 lệch cao dần\./);
+    assert.deepEqual(errors, []);
+  } finally {
+    await app.close();
+  }
+});
+
 async function checkEntryLayout(page) {
   const layout = await page.locator('.entrygrid').evaluate(grid => {
     const main = grid.closest('main');

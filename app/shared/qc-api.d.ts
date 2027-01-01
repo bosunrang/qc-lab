@@ -416,7 +416,13 @@ export interface LevelAnalysis {
     cusumSignal: 'CUSUM +h' | 'CUSUM −h' | 'CUSUM ±h' | null;
     errorType: string; errorDesc: string;
   }[];
-  cusum: { cPos: number[]; cNeg: number[]; flags: ('ok' | 'warn' | 'rej')[]; k: number; h: number; ma: number[] };
+  cusum: {
+    cPos: number[]; cNeg: number[]; flags: ('ok' | 'warn' | 'rej')[]; ma: number[];
+    /** Ngưỡng hiện hành của xét nghiệm. */
+    k: number; h: number;
+    /** Ngưỡng đã dùng cho từng điểm: lần chạy nhập trước khi đổi k, h giữ ngưỡng cũ. */
+    limits: { k: number; h: number }[];
+  };
   cusumOn: boolean;
 }
 

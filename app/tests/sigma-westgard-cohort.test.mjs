@@ -134,19 +134,12 @@ test('Sigma yêu cầu rà soát lại M3 khi sửa M1 và M2 làm cùng lần c
   assert.equal(after.qualityDesign, null);
 });
 
-test('Sigma giữ rà soát tháng cũ khi điểm trung tính tháng sau hoàn thành cửa sổ 2of3-2s', (t) => {
-  const fixture = scenario(t, 2, { 29: { 1: 2.2 }, 30: { 1: 2.4 } }, ({ config, westgard, testId }) => {
+test('Sigma giữ rà soát tháng cũ khi điểm tháng sau vi phạm 2of3-2s cùng điểm cuối tháng', (t) => {
+  const fixture = scenario(t, 2, { 30: { 1: 2.4 } }, ({ config, westgard, testId }) => {
     must(westgard.saveRuleAction(testId, '2-2s', 'inactive', actor), 'tắt 2-2s để tách tín hiệu đang kiểm');
     must(westgard.saveRuleAction(testId, '2of3-2s', 'reject', actor), 'bật 2of3-2s với hành động loại bỏ');
     must(config.saveRuleScope(testId, '2of3-2s', 'within', actor), 'chọn phạm vi trong từng mức');
   });
-  const { db, testId } = fixture;
-  db.prepare("INSERT INTO nce_records(id,source,test_id,status,qc_resolved) VALUES (?,'iqc',?,'closed',1)")
-    .run('nce-prior', testId);
-  // Hai điểm vượt đầu tiên thuộc giai đoạn mới nên chưa đủ cửa sổ ba điểm.
-  db.prepare('INSERT INTO nce_cuts(id,nce_record_id,test_id,date,run_id) VALUES (?,?,?,?,?)')
-    .run('cut-29', 'nce-prior', testId, dateOf(29), '1');
-
   assert.equal(fixture.point(1, 30).verdict, 'warn');
   const first = fixture.cohorts().find(({ level }) => level === 1);
   assert.equal(first.status, 'eligible');
@@ -155,10 +148,10 @@ test('Sigma giữ rà soát tháng cũ khi điểm trung tính tháng sau hoàn 
   assert.equal(before.cohortReviewed, true);
   assert.ok(before.qualityDesign);
 
-  fixture.addPoint('next-month-neutral', 1, '2025-07-01', 0);
+  fixture.addPoint('next-month', 1, '2025-07-01', 2.2);
   const lastOfPeriodOnFullChart = fixture.point(1, 30);
-  assert.equal(lastOfPeriodOnFullChart.verdict, 'rej');
-  assert.ok(lastOfPeriodOnFullChart.rules.includes('2of3-2s'));
+  assert.equal(lastOfPeriodOnFullChart.verdict, 'warn', 'điểm tháng sau mang kết luận, điểm cuối tháng chỉ là bằng chứng');
+  assert.ok(lastOfPeriodOnFullChart.supportRules.includes('2of3-2s'));
 
   const afterCohort = fixture.cohorts().find(({ level }) => level === 1);
   assert.equal(afterCohort.fingerprint, first.fingerprint);

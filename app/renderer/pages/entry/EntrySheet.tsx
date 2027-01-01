@@ -92,7 +92,7 @@ function DayNote({ date, saved, variants, onSave }: { date: string; saved: strin
 }
 
 export const EntrySheet = memo(function EntrySheet({
-  testName, instrument, entryColumns, previousLotSeries, decimals, writable, worksheetVoids = [], dayNotes,
+  testName, instrument, trendNotice, entryColumns, previousLotSeries, decimals, writable, worksheetVoids = [], dayNotes,
   jump, onJumpHandled, onToday,
   todayStr, viewYear, viewMonth, onPeriod, onCommitRun, onSaveNote,
 }: {
@@ -100,6 +100,8 @@ export const EntrySheet = memo(function EntrySheet({
   worksheetVoids?: EntryWindow['worksheetVoids'];
   dayNotes?: EntryWindow['dayNotes'];
   instrument: Instrument | undefined;
+  /** Dòng giải thích cảnh báo CUSUM, rỗng khi không có. */
+  trendNotice: string;
   entryColumns: EntryColumn[];
   previousLotSeries: PreviousLotSeries[];
   decimals: number;
@@ -205,6 +207,7 @@ export const EntrySheet = memo(function EntrySheet({
       {instrument?.active !== 1 && <div className="alert warn qc-instrument-notice" role="status">
         {instrument ? `Máy “${instrument.name}” đã ngừng hoạt động.` : 'Chưa xác định được máy xét nghiệm.'} Không thể nhập thêm kết quả QC.
       </div>}
+      {trendNotice && <div className="alert warn qc-cusum-notice" role="status">{trendNotice}</div>}
       <div className="qc-sheet-wrap" ref={sheetRef}>
         <table className="qc-sheet">
           <thead>

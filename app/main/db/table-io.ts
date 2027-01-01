@@ -129,6 +129,7 @@ const PROTECTED_RECORD_TABLES: readonly { table: string; label: string; version?
   { table: 'period_locks', label: 'kỳ đã khoá' },
   { table: 'qc_month_reviews', label: 'chữ ký biên bản tháng' },
   { table: 'rule_config_history', label: 'phiên bản cấu hình luật' },
+  { table: 'cusum_config_history', label: 'phiên bản ngưỡng CUSUM' },
   { table: 'tea_ref_versions', label: 'phiên bản hồ sơ TEa' },
   { table: 'eqa_rounds', label: 'đợt ngoại kiểm', version: 'row_version' },
   { table: 'eqa_results', label: 'kết quả ngoại kiểm' },

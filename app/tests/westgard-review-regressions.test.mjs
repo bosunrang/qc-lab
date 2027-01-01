@@ -277,6 +277,14 @@ test('WG15: sequence rules and 2of3 windows cannot cross a Mean/SD change', () =
     { val: 200, qcMean: 200, qcSd: 2 },
   ], 100, 2, rule => rule === '2of3-2s');
   assert.ok(!twoOfThree.F[2].rules.includes('2of3-2s'), '2of3-2s không dùng bằng chứng trước đổi target');
+
+  const restarted = westgardByPoint([
+    { val: 105, qcMean: 100, qcSd: 2 },
+    { val: 205, qcMean: 200, qcSd: 2 },
+    { val: 205, qcMean: 200, qcSd: 2 },
+  ], 100, 2, rule => rule === '2of3-2s');
+  assert.deepEqual(restarted.F.map(flag => flag.rules), [[], [], ['2of3-2s']], 'hai điểm đầu của dải mới bị loại ngay, không lấy bằng chứng của dải cũ');
+  assert.deepEqual(restarted.F[2].twoOfThreeIndices, [1]);
 });
 
 test('WG16: archived concurrent lots with the same level retain each material in cross-level evaluation', () => {

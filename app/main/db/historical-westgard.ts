@@ -102,7 +102,7 @@ export function createHistoricalWestgard(db: Db, cutoff?: string) {
     const accepted = acceptedRunPoints(byPoint);
     const blocks = archived.map((item) => {
       const points = item.points.map(point => analysisPoint(point, item.target, byPoint.get(point)!, accepted.has(point)));
-      return { level: item.lot.level, lotId: item.lot.id, lotNo: item.lot.lot_no, mean: item.target.mean, sd: item.target.sd, analysis: { points, cusum: { cPos: [], cNeg: [], flags: [], k: 0.5, h: 4, ma: [] }, cusumOn: false } };
+      return { level: item.lot.level, lotId: item.lot.id, lotNo: item.lot.lot_no, mean: item.target.mean, sd: item.target.sd, analysis: { points, cusum: { cPos: [], cNeg: [], flags: [], limits: [], k: 0.5, h: 4, ma: [] }, cusumOn: false } };
     });
     blocks.sort((a, b) => a.level - b.level);
     return blocks;

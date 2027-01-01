@@ -198,25 +198,8 @@ export function evaluateInContext<T extends QcPointLike & { id: string }>(
   return out;
 }
 
-/** Mốc cắt sau sự cố có thể đổi kết luận của điểm đứng trước nó.
- * So sánh từng điểm của mọi lô, tránh để mức bị loại khác che thay đổi. */
-export function cutChangesLockedPoint(db: Db, testId: string, cut: QcCut): boolean {
-  const locks = new Set((db.prepare('SELECT ym FROM period_locks WHERE ym<=?').all(cut.date.slice(0, 7)) as { ym: string }[]).map(row => row.ym));
-  if (!locks.size) return false;
-  const sets = storedSets(db, testId);
-  const rules = ruleResolver(db, testId, countOperationalLevels(db, testId));
-  const before = evaluateQcSetsWithRules(db, testId, sets, rules);
-  const after = evaluateQcSetsWithRules(db, testId, sets, rules, [cut]);
-  for (const [point, prior] of before) {
-    if (!locks.has(point.date.slice(0, 7))) continue;
-    const next = after.get(point);
-    if (!next || prior.level !== next.level || prior.rules.join('|') !== next.rules.join('|')) return true;
-  }
-  return false;
-}
-
-/** N26–N28. So sánh theo từng luồng, kể cả lô đã chuyển hoặc đang chạy
- * song song. Luật 2of3-2s có thể thay đổi cả lần chạy ngay trước điểm sửa. */
+/** N26–N28. So sánh theo từng luồng, kể cả lô đã chuyển
+ * hoặc đang chạy song song. */
 export function watchRunChanges(db: Db, testId: string, date: string, runId: string) {
   const read = () => {
     const sets = storedSets(db, testId);

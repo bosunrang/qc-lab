@@ -140,35 +140,23 @@ export function westgard(
     // Giữ nhãn 1-3s gọn ở cấu hình thường, nhưng không để nó che một
     // hành động 1-2s nghiêm ngặt hơn do xét nghiệm ghi đè.
     if (enabled('1-2s') && a > 2 && (!F[i].rules.includes('1-3s') || ((current?.actionOf ?? actionOf)?.('1-2s') === 'reject' && F[i].level !== 'rej'))) set(i, 'warn', '1-2s');
-    // 2of3-2s: "2 trong 3 kết quả cùng vượt một phía ±2SD" — quét CẢ cửa sổ
-    // [i-2..i], KHÔNG đòi điểm hiện tại phải là một trong hai điểm vượt.
-    // Cửa sổ được xét toàn bộ: không đòi điểm hiện tại phải là một trong hai
-    // điểm vượt ngưỡng, nên [+2,1; +2,2; 0] vẫn được phát hiện.
-    if ((at || isOn('2of3-2s')) && i >= 2 && sameTrendTarget(points, i - 2, i)) {
-      const pos: number[] = [];
-      const neg: number[] = [];
-      for (let k = i - 2; k <= i; k++) { if (zs[k] > 2) pos.push(k); if (zs[k] < -2) neg.push(k); }
-      // Điểm MỚI NHẤT TRONG SỐ CÁC ĐIỂM VƯỢT mang kết luận loại bỏ, các điểm
-      // vượt còn lại là bằng chứng — cùng quy ước "điểm mới nhất mang kết
-      // luận" mà `wgScanRuns()` dùng cho 2-2s/4-1s/10x…
-      //
-      // KHÔNG dùng điểm chốt cửa sổ (`i`) như bản trước: với cửa sổ
-      // [+2,5; +2,5; 0,0] thì điểm z = 0 — một điểm ĐẠT — bị dán "Loại bỏ",
-      // còn hai điểm thật sự vượt chỉ hiện là "bằng chứng"; `acceptedRunPoints()`
-      // theo đó cũng loại nhầm lần chạy. Lý do biện hộ cũ ("`acceptedPoints()`
-      // quét tăng dần chỉ đọc điểm mới nhất") đã hết hiệu lực: hàm đó là
-      // `@deprecated` và chỉ còn test tham chiếu.
-      const flag = (hits: readonly number[]) => {
-        if (hits.length < 2) return;
-        const trigger = hits[hits.length - 1];
-        if (at && !at(trigger).within('2of3-2s')) return;
-        set(trigger, 'rej', '2of3-2s');
-        const evidence = F[trigger].twoOfThreeIndices ??= [];
-        for (const k of hits.slice(0, -1)) if (!evidence.includes(k)) evidence.push(k);
-        hits.slice(0, -1).forEach(k => support(k, '2of3-2s'));
-      };
-      flag(pos);
-      flag(neg);
+    // 2of3-2s: "2 trong 3 kết quả cùng vượt một phía ±2SD", tính cả khi có
+    // một điểm không vượt xen giữa. Điểm vượt MỚI NHẤT mang kết luận, điểm
+    // vượt còn lại là bằng chứng, cùng quy ước với 2-2s/4-1s/10x…
+    //
+    // Không chờ đủ ba điểm: ở đầu chuỗi, sau khi đổi Mean/SD hoặc sau mốc
+    // khắc phục, hai điểm đầu đã vượt cùng phía thì điểm thứ ba không đổi
+    // được kết luận. Kênh liên mức cũng xét như vậy khi còn thiếu một mức.
+    if (a > 2 && enabled('2of3-2s')) {
+      const evidence: number[] = [];
+      for (let k = Math.max(0, i - 2); k < i; k++) {
+        if (Math.abs(zs[k]) > 2 && zs[k] > 0 === zs[i] > 0 && sameTrendTarget(points, k, i)) evidence.push(k);
+      }
+      if (evidence.length) {
+        set(i, 'rej', '2of3-2s');
+        F[i].twoOfThreeIndices = evidence;
+        for (const k of evidence) support(k, '2of3-2s');
+      }
     }
     // 7T là bảy phép đo QC cùng chiều, tương ứng sáu bước liên tiếp.
     if (enabled('7T') && i >= 6 && sameTrendTarget(points, i - 6, i)) {

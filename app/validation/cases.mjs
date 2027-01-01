@@ -235,6 +235,13 @@ export const WESTGARD_CASES = [
     basis: `${REF.westgard}: 2of3-2s dùng cho 3 mức QC. ${REF.wg26}, nên 2-2s không chạy ở xét nghiệm 3 mức. Mức 3 Đạt nhưng cả lần chạy bị loại (WG-16).`,
   },
   {
+    id: 'WG-35', title: '2of3-2s trong mức: hai lần chạy đầu chuỗi cùng vượt +2SD bị loại ngay',
+    levels: [L1], rules: { '2-2s': 'inactive', '2of3-2s': 'reject' },
+    runs: seq([2.3, 2.5]),
+    expect: { points: { '1/1': { verdict: 'warn', rules: ['1-2s'] }, '2/1': { verdict: 'rej', rules: ['1-2s', '2of3-2s'] } } },
+    basis: `${REF.westgard}: 2of3-2s. Hai kết quả đã vượt cùng phía thì kết quả thứ ba không đổi được kết luận. ${REF.wg20}.`,
+  },
+  {
     id: 'WG-30', title: 'Lần chạy bị loại: mức khác Đạt nhưng không vào thống kê',
     levels: [L1, L2], runs: multi([[0.5, -0.5], [-0.5, 0.5], [3.5, 0.3]]),
     expect: { points: { '3/1': { verdict: 'rej', rules: ['1-3s'] } } },

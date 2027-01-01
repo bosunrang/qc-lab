@@ -43,7 +43,6 @@ import { defaultNceDueDate, prepareNceConfig, type NceConfig } from '../domain/n
 import { compareRun, runLabel, textLength } from '../domain/nce/format';
 import { nextNceId } from '../db/nce-ids';
 import { isDateInLockedPeriod } from '../db/period-locks';
-import { cutChangesLockedPoint } from '../db/run-context';
 import {
   columnsOfPatch, editableOf, extendNceTrigger, insertNceDecision, insertNceRecord, insertNceRevision, insertNceRun, listNceRows, loadNce,
   nceOwnerName, readNceConfig, recordOfRun, updateNceRecord, type NceLoaded,
@@ -526,6 +525,14 @@ export function createNceHandlers(db: Db) {
     return { snapshot, result, warnings, additions, changes, effects, cutFingerprint, reference, evidenceKey };
   }
 
+  /** Mốc bắt đầu lại chỉ có thể đổi kết luận từ lần chạy đó trở đi, kể cả ở
+   * kỳ khoá nằm sau tháng chứa mốc. Xem trước và cho phép dùng chung. */
+  function cutInLockedPeriod(testId: string, run: NceRunKey): string {
+    const dates = db.prepare('SELECT DISTINCT date FROM qc_points WHERE test_id=? AND date>=?').all(testId, run.date) as { date: string }[];
+    return isDateInLockedPeriod(db, run.date) || dates.some(row => isDateInLockedPeriod(db, row.date))
+      ? 'Mốc bắt đầu lại QC ảnh hưởng dữ liệu thuộc kỳ đã khoá. Cần người có thẩm quyền mở khoá và rà soát trước.' : '';
+  }
+
   function previewNceRelease(input: unknown): IpcResult<NceReleasePreview> {
     const data = objectInput(objectInput(input).data);
     const loaded = load(cleanId(data.id));
@@ -534,9 +541,10 @@ export function createNceHandlers(db: Db) {
     const run = runKeyInput(data.rerun);
     if (!run) return fail('invalid-rerun', 'Chọn lần chạy QC để đánh giá.');
     const { snapshot, result, warnings, cutFingerprint, evidenceKey } = checkCandidate(loaded.dossier, run, String(data.lotChangeNote ?? ''));
-    if (result.ok && cutChangesLockedPoint(db, loaded.dossier.testId, run)) {
+    const locked = result.ok && cutInLockedPeriod(loaded.dossier.testId, run);
+    if (locked) {
       result.ok = false;
-      result.problems.push({ code: 'period-locked', message: 'Mốc khôi phục sẽ đổi kết luận của lần QC thuộc kỳ đã khoá.' });
+      result.problems.push({ code: 'period-locked', message: locked });
     }
     const impactProblems = ncePatientImpactCoverageMissing(loaded.dossier.patientImpacts.at(-1), suspectOf(loaded.dossier, run));
     return { ok: true, data: {
@@ -1086,14 +1094,8 @@ export function createNceHandlers(db: Db) {
     }
     if (missing.length) return fail('gate', `Chưa đủ điều kiện cho phép hoạt động trở lại: ${missingText(missing)}.`);
     const rerun = release.data.rerun;
-    // Ghi mốc cắt có thể đổi verdict của các điểm từ rerun trở đi, kể cả
-    // kỳ khoá nằm SAU ngày rerun. Không chỉ kiểm tháng chứa mốc cắt.
-    if (rerun && dossier.testId) {
-      const dates = db.prepare('SELECT DISTINCT date FROM qc_points WHERE test_id=? AND date>=?').all(dossier.testId, rerun.date) as { date: string }[];
-      if (isDateInLockedPeriod(db, rerun.date) || dates.some((row) => isDateInLockedPeriod(db, row.date)) || cutChangesLockedPoint(db, dossier.testId, rerun)) {
-        return fail('period-locked', 'Mốc bắt đầu lại QC ảnh hưởng dữ liệu thuộc kỳ đã khoá. Cần người có thẩm quyền mở khoá và rà soát trước.');
-      }
-    }
+    const locked = rerun && dossier.testId && cutInLockedPeriod(dossier.testId, rerun);
+    if (locked) return fail('period-locked', locked);
     if (request.confirmCut !== candidate?.cutFingerprint) return fail('stale', 'Cần đối chiếu lại các vi phạm IQC thay đổi khi bắt đầu chuỗi mới.');
     // Thiếu mức so với cấu hình hiện tại vẫn được phép, nhưng phải có căn cứ.
     const missingLevels = !!candidate?.warnings.some(w => w.code === 'rerun-operational-levels');
