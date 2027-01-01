@@ -575,7 +575,9 @@ export function createSigmaHandlers(db: Db) {
           level.teaBasis = basis;
           level.tea = teaAtMean(basis, found.targetMean);
           if (level.tea == null) return { ok: false, error: { code: 'cohort-tea-unresolved', message: 'Chưa xác định được TEa tại Mean của lô đã chọn. Kiểm tra Mean, đơn vị và nguồn TEa.' } };
-        } else if (previousLevel && previousLevel.targetMean !== found.targetMean) {
+        } else if (previousLevel?.tea != null && previousLevel.targetMean !== found.targetMean) {
+          // Kỳ tạo lúc chưa có TEa thì không có gì để quy đổi: nạp CV và vẫn để
+          // trống TEa của kỳ, màn hình tính theo nguồn vận hành hiện tại.
           return { ok: false, error: { code: 'cohort-tea-unresolved', message: 'Snapshot thiếu tiêu chí TEa để đổi nồng độ. Hãy tạo đánh giá mới với nguồn TEa đã xác nhận.' } };
         }
         level.cohortFingerprint = found.fingerprint;

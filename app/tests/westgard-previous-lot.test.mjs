@@ -76,6 +76,7 @@ function scenario() {
 for (const status of ['planned', 'active', 'rejected']) {
   const { db, westgard, test } = scenario();
   db.prepare('UPDATE lot_transitions SET status=? WHERE id=?').run(status, 'tr1');
+  db.prepare("UPDATE test_levels SET mean_sd_history_json='[]' WHERE test_id=?").run(test.id);
   assert.deepEqual(westgard.listPreviousLotBlocks(test.id), [],
     `ho so trang thai "${status}" chua tao ra lo cu`);
 }
@@ -95,6 +96,15 @@ for (const status of ['planned', 'active', 'rejected']) {
   // đệm lô cũ (`ipc/previous-lot-cache.ts`) bỏ kết quả đã giữ.
   notifyChanged(['qc_points'], [test.id]);
   assert.deepEqual(westgard.listPreviousLotBlocks(test.id), [], 'het nguon Mean/SD thi bo qua');
+}
+
+{
+  // Thay lô bằng kích hoạt nhóm hay gán lại không lập hồ sơ chuyển tiếp: lô
+  // từng có Mean/SD hiệu lực và còn điểm vẫn là lô cũ.
+  const { db, westgard, entry, test } = scenario();
+  db.prepare("DELETE FROM lot_transitions").run();
+  assert.deepEqual(westgard.listPreviousLotBlocks(test.id).map(block => block.lotNo), ['OLD-1']);
+  assert.deepEqual(entry.listPreviousLotSeries(test.id).map(item => item.lot), ['OLD-1']);
 }
 
 console.log('app Westgard previous-lot blocks tests passed');

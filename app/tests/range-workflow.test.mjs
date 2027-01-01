@@ -217,4 +217,12 @@ for (const proposed of [{ mean: 8.99999, sd: 1 }, { mean: 10, sd: 1.50001 }]) {
 
 console.log('app range workflow end-to-end tests passed');
 
-
+// Ô chỉnh tay điền số đủ lẻ theo SD, không theo số lẻ hiển thị của xét nghiệm.
+{
+  const { editableRange } = require('../../app-dist/main/domain/range-workflow.js');
+  assert.deepEqual(editableRange({ mean: 100.5, sd: 1.142 }), { mean: '100.5', sd: '1.142' });
+  assert.deepEqual(editableRange({ mean: 0.0123456, sd: 0.00023456 }), { mean: '0.0123456', sd: '0.0002346' });
+  assert.deepEqual(editableRange({ mean: 1234.56789, sd: 25.6789 }), { mean: '1234.57', sd: '25.68' });
+  assert.deepEqual(editableRange({ mean: 5, sd: null }), { mean: '5', sd: '' });
+  assert.deepEqual(editableRange(null), { mean: '', sd: '' });
+}

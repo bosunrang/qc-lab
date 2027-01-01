@@ -11,7 +11,7 @@ import { targetVersion, teaConfigVersion } from '../domain/target-version';
 import { preparePlannedChanges } from './config-lot-handlers';
 import { parallelTransitionConflict } from './parallel-columns';
 import { cleanId, cleanText, uid, sameText } from '../domain/text-utils';
-import { validateInstrument, validateTest, validateTestLevel, appendMeanSdHistory, validatePanel, type InstrumentInput, type TestInput, type PreparedTest, type TestLevelInput, type PanelInput } from '../domain/manage-validation';
+import { validateInstrument, validateTest, validateTestLevel, appendMeanSdHistory, rangeStartForLot, validatePanel, type InstrumentInput, type TestInput, type PreparedTest, type TestLevelInput, type PanelInput } from '../domain/manage-validation';
 import { parseRuleScopes, parseRuleActions, effectiveRuleConfigList } from '../domain/rule-config';
 import type { RuleScope } from '../domain/westgard-rules';
 import { countOperationalLevels, listOperationalLevels } from '../db/operational-levels';
@@ -25,6 +25,17 @@ import { nceRequiringLevel } from '../db/nce-evaluation';
 import { isLotGroupInUse } from '../db/lot-groups';
 import { LostRejectedRunsError, assertNoLostRejectedRuns, unrecordedRejectedRuns } from '../db/nce-evaluation';
 import { preserveSigmaTeaHistory } from '../db/sigma-tea-history';
+
+type CusumRow = { cusum_on: number; cusum_k: number; cusum_h: number };
+
+/** Mô tả thay đổi CUSUM cho nhật ký. Đổi k, h làm tính lại tín hiệu của cả
+ * chuỗi, nên phải truy được ngưỡng trước đó. Rỗng khi không đổi. */
+function cusumChange(before: CusumRow, after: Pick<PreparedTest, 'cusumOn' | 'cusumK' | 'cusumH'>): string {
+  const text = (on: boolean, k: number, h: number) =>
+    `${on ? 'bật' : 'tắt'}, k = ${String(k).replace('.', ',')}, h = ${String(h).replace('.', ',')}`;
+  const old = text(!!before.cusum_on, before.cusum_k, before.cusum_h), next = text(after.cusumOn, after.cusumK, after.cusumH);
+  return old === next ? '' : `CUSUM: ${old} → ${next}`;
+}
 
 export function createCatalogConfigHandlers(db: Db) {
   const lotGroupInUse = (lotIds: string[]): boolean => isLotGroupInUse(db, lotIds);
@@ -215,7 +226,9 @@ export function createCatalogConfigHandlers(db: Db) {
       : { ok: true, data: w.commit(work) };
     const saved = commitAssignments((tx) => {
       let preserved = 0;
-      const sourceChanges: string[] = [];
+      const sourceChanges: string[] = [], cusumChanges: string[] = [];
+      // Máy gán thêm nhận cả luật riêng đang hiển thị trong form của máy nguồn.
+      const origin = preserveExisting ? existingAssignments.find(row => row.id === input.id) : undefined;
       for (const item of prepared) {
         const current = existingAssignments.find(row => row.instrument_id === item.instrumentId);
         const d = item.data;
@@ -224,6 +237,8 @@ export function createCatalogConfigHandlers(db: Db) {
           if (!preserveExisting) {
             const source = input.data.operationalTeaSource == null ? String(current.operational_tea_source || '') : d.operationalTeaSource;
             preserved += preserveSigmaTeaHistory(db, currentId);
+            const cusum = cusumChange(current as CusumRow, d);
+            if (cusum) cusumChanges.push(`${item.instrumentId}: ${cusum}`);
             if (source !== current.operational_tea_source) sourceChanges.push(`${item.instrumentId}: ${current.operational_tea_source || 'tự động'} → ${source || 'tự động'}`);
             db.prepare(`UPDATE tests SET analyte_id=?,name=?,instrument_id=?,unit=?,decimal_places=?,tea=?,section=?,
               tea_source=?,tea_ref_key=?,operational_tea_source=?,method=?,reagent=?,cusum_on=?,cusum_k=?,cusum_h=?,active=? WHERE id=?`)
@@ -233,10 +248,11 @@ export function createCatalogConfigHandlers(db: Db) {
           savedIds.push(currentId);
         } else {
           const newId = cleanId(uid());
-          db.prepare(`INSERT INTO tests(id,analyte_id,name,instrument_id,unit,decimal_places,tea,section,tea_source,tea_ref_key,operational_tea_source,method,reagent,cusum_on,cusum_k,cusum_h,active)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          db.prepare(`INSERT INTO tests(id,analyte_id,name,instrument_id,unit,decimal_places,tea,section,tea_source,tea_ref_key,operational_tea_source,method,reagent,cusum_on,cusum_k,cusum_h,active,rule_actions_json,rule_scopes_json)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
             .run(newId, analyteId, d.name, item.instrumentId, d.unit, d.decimalPlaces, d.tea, item.section,
-              d.teaSource, d.teaRefKey, d.operationalTeaSource, d.method, d.reagent, d.cusumOn ? 1 : 0, d.cusumK, d.cusumH, d.active ? 1 : 0);
+              d.teaSource, d.teaRefKey, d.operationalTeaSource, d.method, d.reagent, d.cusumOn ? 1 : 0, d.cusumK, d.cusumH, d.active ? 1 : 0,
+              String(origin?.rule_actions_json || '{}'), String(origin?.rule_scopes_json || '{}'));
           db.prepare('INSERT INTO test_levels(id,test_id,level) VALUES (?,?,1)').run(`${newId}:1`, newId);
           savedIds.push(newId);
         }
@@ -245,11 +261,12 @@ export function createCatalogConfigHandlers(db: Db) {
       const detail = preserveExisting
         ? `Gán thêm máy cho xét nghiệm "${prepared[0].data.name}"`
         : `${existingAssignments.length ? 'Cập nhật' : 'Tạo'} xét nghiệm "${prepared[0].data.name}" trên ${savedIds.length} máy`;
-      tx.audit(action, `${detail}${sourceChanges.length ? `; nguồn TEa vận hành: ${sourceChanges.join('; ')}` : ''}${preserved ? `; giữ TEa của ${preserved} kỳ cũ` : ''}`, prepared[0].data.name);
+      tx.audit(action, `${detail}${sourceChanges.length ? `; nguồn TEa vận hành: ${sourceChanges.join('; ')}` : ''}${cusumChanges.length ? `; ${cusumChanges.join('; ')}` : ''}${preserved ? `; giữ TEa của ${preserved} kỳ cũ` : ''}`, prepared[0].data.name);
       if (input.data.rules) {
         // Khi gán thêm máy, cấu hình của các máy đã có được giữ nguyên.
         const kept = new Set(preserveExisting ? existingAssignments.map(row => String(row.id)) : []);
-        applyRuleChanges(db, tx, savedIds.filter(id => !kept.has(id)), input.data.rules, w.actor.name || w.actor.username);
+        applyRuleChanges(db, tx, savedIds.filter(id => !kept.has(id)), input.data.rules, w.actor.name || w.actor.username,
+          origin ? countOperationalLevels(db, String(origin.id)) : undefined);
       }
       tx.changed(preserved ? ['tests', 'test_levels', 'sigma_data'] : ['tests', 'test_levels'], savedIds);
       const representativeId = input.id && savedIds.includes(input.id) ? input.id : savedIds[0];
@@ -290,8 +307,8 @@ export function createCatalogConfigHandlers(db: Db) {
     if (!result.ok) return { ok: false, error: { code: result.code, message: result.message } };
     const { name, unit, decimalPlaces, tea, section, teaSource, teaRefKey, operationalTeaSource, method, reagent, cusumOn, cusumK, cusumH, active } = result.data;
     if (id) {
-      const existing = db.prepare('SELECT id, instrument_id, unit, active, operational_tea_source FROM tests WHERE id=?').get(id) as
-        { id: string; instrument_id: string; unit: string; active: number; operational_tea_source: string } | undefined;
+      const existing = db.prepare('SELECT id, instrument_id, unit, active, operational_tea_source, cusum_on, cusum_k, cusum_h FROM tests WHERE id=?').get(id) as
+        ({ id: string; instrument_id: string; unit: string; active: number; operational_tea_source: string } & CusumRow) | undefined;
       if (!existing) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy xét nghiệm cần cập nhật.' } };
       const unit = input.data.unit === undefined ? existing.unit : result.data.unit;
       if (wouldRelabelHistory(id, existing.instrument_id, existing.unit, { ...result.data, unit })) return historyError;
@@ -314,7 +331,8 @@ export function createCatalogConfigHandlers(db: Db) {
               .run(id, result.data.instrumentId).changes);
           }
           assertNoLostRejectedRuns(db, pendingBefore, active ? 'Đổi máy của xét nghiệm này' : 'Ngừng sử dụng xét nghiệm này');
-          tx.audit('Sửa xét nghiệm', `Cập nhật xét nghiệm "${name}"${source !== existing.operational_tea_source ? `; nguồn TEa vận hành: ${existing.operational_tea_source || 'tự động'} → ${source || 'tự động'}` : ''}${preserved ? `; giữ TEa của ${preserved} kỳ cũ` : ''}`, name);
+          const cusum = cusumChange(existing, result.data);
+          tx.audit('Sửa xét nghiệm', `Cập nhật xét nghiệm "${name}"${cusum ? `; ${cusum}` : ''}${source !== existing.operational_tea_source ? `; nguồn TEa vận hành: ${existing.operational_tea_source || 'tự động'} → ${source || 'tự động'}` : ''}${preserved ? `; giữ TEa của ${preserved} kỳ cũ` : ''}`, name);
           if (input.data.rules) applyRuleChanges(db, tx, [id], input.data.rules, changedBy);
           tx.changed(['tests', ...(removedPanelMemberships ? ['qc_panels', 'qc_panel_tests'] : []), ...(preserved ? ['sigma_data'] : [])], [id]);
         });
@@ -416,15 +434,18 @@ export function createCatalogConfigHandlers(db: Db) {
         const changed = lotChanged || existing.mean !== mean || existing.sd !== sd || existing.low !== low || existing.high !== high;
         const oldLot = existing.qc_lot_id ? db.prepare('SELECT lot_no, opened, exp FROM qc_lots WHERE id=?').get(existing.qc_lot_id) as
           { lot_no: string; opened: string; exp: string } | undefined : undefined;
+        const start = lotChanged && selectedLot
+          ? rangeStartForLot(existing.mean_sd_history_json, selectedLot, { mean, sd }, selectedLot.opened || today, today) : undefined;
         const nextEffectiveFrom = lotChanged
-          ? (selectedLot?.opened || today)
+          ? start?.from ?? today
           : changed ? today : (existing.mean_sd_effective_from || selectedLot?.opened || today);
         const historyJson = changed
           ? appendMeanSdHistory(existing.mean_sd_history_json, {
             mean: existing.mean, sd: existing.sd, low: existing.low, high: existing.high,
             qcLotId: existing.qc_lot_id || '', lot: oldLot?.lot_no || '',
             effectiveFrom: existing.mean_sd_effective_from || oldLot?.opened || '',
-            effectiveTo: lotChanged ? nextEffectiveFrom : today,
+            // Lô cũ quay lại thì mốc hiệu lực có thể đã qua lâu, không phải ngày lô kia rời đi.
+            effectiveTo: lotChanged && !start?.returning ? nextEffectiveFrom : today,
             source: existing.applied,
           }, nowIso())
           : existing.mean_sd_history_json;

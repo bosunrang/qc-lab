@@ -70,8 +70,8 @@ function workDetails(row: DashboardWorkItem) {
       const { test, point, level, rules } = row.item;
       return {
         title: test.testName + ' · Mức ' + level.level,
-        status: (level.latestVerdict === 'rej' ? 'Bị loại' : 'Cảnh báo') + (rules.length ? ' ' + rules.join(', ') : ''),
-        meta: [test.instrumentName, viDate(point.date), point.val.toFixed(point.valueDecimals ?? test.decimalPlaces) + ' ' + test.unit].filter(Boolean).join(' · '),
+        status: level.latestRequiresRerun ? rules.join(', ') : (level.latestVerdict === 'rej' ? 'Bị loại' : 'Cảnh báo') + (rules.length ? ' ' + rules.join(', ') : ''),
+        meta: [test.instrumentName, viDate(point.date), point.val != null && point.val.toFixed(point.valueDecimals ?? test.decimalPlaces) + ' ' + test.unit].filter(Boolean).join(' · '),
         page: 'entry', to: '/entry', label: 'Xem QC',
         state: qcEntryState(test.testId, level.level, point),
       };

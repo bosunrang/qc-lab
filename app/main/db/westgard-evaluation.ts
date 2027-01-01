@@ -16,9 +16,9 @@ export function analysisPoint(
   target: { mean: number | null; sd: number | null } | undefined,
   flag: CombinedPointFlag, accepted: boolean, cusumSignal: AnalysisPoint['cusumSignal'] = null,
 ): AnalysisPoint {
-  const { id, date, runId, val } = row;
+  const { id, date, runId, val, run_context: runContext } = row;
   if (!target || !Number.isFinite(flag.z)) {
-    return { id, date, runId, val, z: NaN, verdict: 'none', rules: [], supportRules: [], accepted: false,
+    return { id, date, runId, runContext, val, z: NaN, verdict: 'none', rules: [], supportRules: [], accepted: false,
       runRejected: false, targetMean: null, targetSd: null, cusumSignal: null, errorType: '—', errorDesc: '' };
   }
   const { mean, sd } = pointTarget(row, target.mean, target.sd);
@@ -26,7 +26,7 @@ export function analysisPoint(
   const detail = cusumSignal
     ? { type: ERROR_CLASS_LABEL.SE, desc: 'Xu hướng CUSUM đạt ngưỡng quyết định, cần rà soát nguyên nhân hệ thống.' }
     : errorTypeDetail(rules);
-  return { id, date, runId, val, z: flag.z, verdict: flag.level, rules, supportRules, accepted,
+  return { id, date, runId, runContext, val, z: flag.z, verdict: flag.level, rules, supportRules, accepted,
     runRejected: runRejectedBy.length > 0, runRejectedBy, targetMean: mean, targetSd: sd,
     cusumSignal, errorType: detail.type, errorDesc: detail.desc };
 }

@@ -11,7 +11,7 @@ rộng hoặc chỉnh sửa mã nguồn.
 
 - Khi xét nghiệm đã có Mean/SD, đích dự kiến, tiêu chí chuyển lô, dữ liệu QC, Sigma, ngoại kiểm hoặc NCE, việc thay đơn vị hoặc chuyển máy cần mã xét nghiệm mới. Biên bản tháng dùng độ chính xác đã ghi theo điểm, lấy số chữ số lớn nhất trong nhóm. Có thể đổi tên máy, giữ nguyên mã máy.
 - Khi ký biên bản tháng, máy chủ đối chiếu cả dữ liệu đã xem và mã lần ký gần nhất. Trước khi khoá kỳ, máy chủ kiểm tra khả năng đọc lại bản đã ký. Thống kê lần bị loại phân biệt phạm vi lô chính và song song.
-- Tổng quan bỏ máy đã ngừng khỏi danh sách theo dõi trong ca. Khi một mức chưa chạy lại sau lần bị loại, thẻ máy vẫn cảnh báo. Dấu vết gốc của từng điểm được giữ lại.
+- Tổng quan bỏ máy đã ngừng khỏi danh sách theo dõi trong ca. Khi một mức chưa chạy lại sau lần bị loại hoặc sau khi huỷ điểm do sự cố, thẻ máy vẫn cảnh báo và việc nằm trong Cần xử lý. Dấu vết gốc của từng điểm được giữ lại.
 - Ở So sánh hoá chất, đối chiếu Bias với ngưỡng trước khi làm tròn. Trung bình lô gốc bằng 0 không đủ điều kiện sàng lọc. Hệ số hoặc kiểm định không xác định được trả về bằng `null`.
 - Ngoại kiểm dùng ngày của từng mẫu cho Bias, kiểm tra ánh xạ trước khi ghi và giữ quan hệ giữa các bước ký. Khi đối chiếu hiệu lực hành động, kiểm tra ngày phát hành báo cáo của từng mẫu.
 - Một tệp PDF ngoại kiểm chỉ được tính một lần cho mỗi máy, nhận ra bằng mã băm trên mọi đợt chưa huỷ. Nhập lại tệp trong cùng đợt với mã mẫu khác là sửa mã mẫu: cần lý do, mã mới thay mã cũ, phiếu của máy đó cần ký lại, hồ sơ NCE đã lập vẫn gắn với kết quả. Tệp đang dùng ở đợt hoặc năm khác bị chặn cho tới khi huỷ đợt nhập sai. Mở lại đợt đã huỷ không đưa lại mẫu có tệp đang dùng ở đợt khác.
@@ -51,6 +51,10 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   Danh sách nhóm lô dùng cùng phạm vi với
   báo cáo nội kiểm, ưu tiên nhóm đang vận hành, tiếp đến nhóm chạy song song
   và lịch sử. Chỉ đọc phân tích lô cũ khi chọn nhóm hoặc mở đối chiếu từng mức.
+  Khi đang đối chiếu lô cũ, mức dùng chung lô hiện cả các lần chạy trước khi
+  đổi lô. Lô cũ lấy theo hồ sơ chuyển tiếp đã chấp nhận, hoặc theo lịch sử
+  Mean/SD khi thay bằng kích hoạt nhóm lô hay gán lại lô. Bảng nhập tính kết
+  luận và đủ mức của ngày cũ gồm cả điểm lô cũ của chính mức đó.
   Nhập QC đọc một lượt điểm thuộc tháng
   của bảng hoặc khoảng ngày của biểu đồ. Main đánh giá trên toàn bộ chuỗi
   và các mức liên quan trước khi lọc điểm gửi về, đồng thời tính thống kê
@@ -253,7 +257,19 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   mức theo chuỗi của chính lô đó. Khi thay lô, đọc đủ mức của lần gốc trước
   khi lọc điểm hiển thị. Giữ riêng luồng song song kể cả sau khi duyệt.
   Kiểm tra hồi tố trước và sau nhập hoặc huỷ trong cùng giao dịch, bao gồm
-  cả lô cũ, lô song song và điểm đóng cửa sổ 2of3-2s.
+  cả lô cũ, lô song song và điểm đóng cửa sổ 2of3-2s. Điểm nhập trước schema
+  25 được ghép theo nhóm lô gom được nhiều mức nhất của chính lần chạy, tính
+  cả nhóm lưu trữ. Nhập thêm điểm mới không đổi cách ghép này.
+- Bảng điểm Westgard tách hàng theo luồng khi lô song song trùng mã lần với
+  lô chính. Gán thêm máy chép luật riêng của máy nguồn. Nhật ký ghi ngưỡng
+  CUSUM cũ và mới. Nhập lô mới vào ngày đã có QC lô cũ phải xác nhận.
+- Báo cáo Six Sigma tính theo nguồn TEa vận hành và in kèm TEa lúc lưu kỳ:
+  cột riêng ở Excel, Phụ lục A ở PDF (kèm nguồn). Kỳ chưa lưu TEa ghi "—".
+- Danh mục Nhập QC ghi “Chưa chạy” khi xét nghiệm chưa có điểm theo ngày máy
+  chủ, không mượn “Đạt” của ngày trước. Loại, Cảnh báo và Chưa đánh giá của
+  lần gần nhất vẫn được giữ. Nhóm lô chạy một phần ghi “Chưa đủ mức”.
+- Gán lại một lô đã từng dùng thì nối tiếp mốc Mean/SD trước đó, hoặc tính từ
+  hôm nay nếu đổi số. Không lấy lại ngày mở lô vì sẽ che các dải cũ khi nhập bù.
 - Luật tại điểm phát tín hiệu quyết định kết luận và các điểm làm bằng chứng,
   kể cả khi thay cấu hình giữa chuỗi. So sánh Z trước khi định dạng. Phân
   biệt ngưỡng Westgard cần vượt với ngưỡng tích luỹ CUSUM cần đạt.
@@ -384,7 +400,8 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   nhận dữ liệu/lỗi của lượt tải mới nhất; biên bản tháng phải mở lại nút tải
   khi đọc lỗi, không để trạng thái đang tổng hợp bị treo.
 - Tổng quan nhóm xét nghiệm đang vận hành theo mã máy. Mỗi thẻ đếm xét
-  nghiệm đã nhập đủ các mức hôm nay, tách khỏi kết luận của điểm gần nhất.
+  nghiệm đã nhập đủ các mức hôm nay trong cùng lần chạy mới nhất, tách khỏi
+  kết luận của điểm gần nhất.
   Thẻ đang chọn dùng nền nhạt. Vạch trái luôn theo trạng thái QC của máy,
   kể cả khi mở khung trượt hoặc chọn máy khác. Nhãn trạng thái chỉ dùng
   màu và chữ. Từng số đếm có màu riêng ngay cả khi cùng máy vừa có xét
@@ -828,7 +845,9 @@ Máy xét nghiệm và Chọn xét nghiệm. Ô tiêu chí TEa thẳng cột v�
 Panel hẹp đưa Đơn vị xuống hàng và dành cả hàng cho từng ô nguồn, tiêu chí TEa.
 
 Số liệu theo kỳ của Sigma hiển thị mỗi tháng một dòng, mới nhất trước,
-12 kỳ mỗi trang. Mỗi mức QC có ba cột CV%, Bias% và Sigma. Ghép theo số
+6 kỳ mỗi trang. Chỉ hiện thanh phân trang khi có hơn 6 kỳ sau khi lọc.
+Khi có kỳ, hai ô lọc tháng và năm luôn hiện trước nút
+Xuất báo cáo. Mỗi mức QC có ba cột CV%, Bias% và Sigma. Ghép theo số
 mức của dữ liệu lịch sử để các kỳ thiếu mức vẫn thẳng cột. Khi cuộn ngang,
 giữ cột kỳ ở mép trái. Chọn dòng để đổi kỳ cho Tình trạng, Thiết kế QC và MU.
 Tiêu đề mỗi mức hiển thị TEa% và Mean dùng để quy đổi (nếu có) của kỳ

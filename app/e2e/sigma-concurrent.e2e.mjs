@@ -53,10 +53,15 @@ test('Sigma: máy trạm không ghi đè kỳ đã đổi khi đang sửa MU ho�
     assert.equal(Number(await stationCv.inputValue()), 2);
     const month = period.split('-').reverse().join('/');
     for (const [client, allowed] of [[page, true], [station, false]]) {
-      await client.locator('.sg-data-head .more-actions-trigger').click();
-      await client.getByRole('button', { name: 'Lọc theo tháng và năm' }).waitFor();
+      assert.ok(await client.getByLabel('Lọc lịch sử theo tháng', { exact: true }).isVisible());
+      assert.ok(await client.getByLabel('Lọc lịch sử theo năm', { exact: true }).isVisible());
+      const more = client.locator('.sg-data-head .more-actions-trigger');
+      assert.equal(await more.count(), allowed ? 1 : 0, 'Ẩn menu khi không có quyền xoá kỳ');
+      if (!allowed) continue;
+      await more.click();
       const remove = client.getByRole('button', { name: 'Xoá kỳ ' + month, exact: true });
-      assert.equal(await remove.isVisible(), allowed, 'Chỉ quản trị viên thấy nút xoá đúng tháng đang chọn');
+      await remove.waitFor();
+      assert.equal(await client.getByRole('group', { name: 'Tuỳ chọn kỳ Sigma' }).getByRole('button').count(), 1);
       await client.keyboard.press('Escape');
     }
     await station.locator('summary').filter({ hasText: 'Độ không đảm bảo đo (MU)' }).click();
@@ -192,7 +197,8 @@ test('S03–S04: lưu nối tiếp CV rồi Bias, thấy trước mức nạp v�
     assert.equal(saved.sigma.sigma, 3.4);
     await page.getByRole('button', { name: 'Nạp lô', exact: true }).first().click();
     const modal = page.getByRole('dialog', { name: /Chọn dữ liệu CV IQC theo lô/ });
-    assert.equal(await modal.locator('input[name="cohort-1"]').isDisabled(), true);
+    assert.equal(await modal.getByRole('radio', { name: 'Giữ nguyên' }).first().isChecked(), true, 'CV nhập tay mặc định được giữ');
+    assert.equal(await modal.locator('input[name="cohort-1"]').nth(1).isDisabled(), true);
     const offsets = await modal.getByRole('radio').evaluateAll(radios => {
       const centerY = element => {
         const box = element.getBoundingClientRect();
@@ -202,6 +208,9 @@ test('S03–S04: lưu nối tiếp CV rồi Bias, thấy trước mức nạp v�
     });
     assert.ok(offsets.length >= 2 && offsets.every(offset => offset <= 0.5), `Nút chọn lệch tâm nhãn lô (px): ${offsets}`);
     assert.match(await modal.innerText(), /ít nhất 2 điểm/);
+    assert.match(await modal.innerText(), /Chưa chọn lô nào để nạp CV/);
+    assert.equal(await modal.getByRole('button', { name: 'Dùng dữ liệu đã chọn' }).isDisabled(), true);
+    await modal.getByRole('radio', { name: 'Lô E2E-2A' }).check();
     assert.match(await modal.innerText(), /Nạp CV cho Mức 2.*Giữ nguyên Mức 1/);
     await modal.getByRole('button', { name: 'Dùng dữ liệu đã chọn' }).click();
     const confirm = page.getByRole('dialog', { name: 'Xác nhận rà soát IQC' });

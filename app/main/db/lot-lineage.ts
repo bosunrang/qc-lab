@@ -39,8 +39,9 @@ export function previousLotPoints(db: Db, testId: string, level: number, lot: st
     .sort(compareQcPointOrder);
 }
 
-/** Các lô cũ nằm trên đúng chuỗi chuyển tiếp ĐÃ CHẤP NHẬN dẫn tới lô đang vận
- * hành của mỗi mức, gần nhất trước. KHÔNG liệt kê mọi lô cùng nhóm — chúng có
+/** Các lô cũ của mỗi mức, gần nhất trước: theo chuỗi chuyển tiếp ĐÃ CHẤP NHẬN
+ * dẫn tới lô đang vận hành, hoặc theo lịch sử Mean/SD khi lô được thay bằng cách
+ * kích hoạt nhóm lô hay gán lại lô (không lập hồ sơ chuyển tiếp). KHÔNG liệt kê mọi lô cùng nhóm — chúng có
  * thể chưa từng được dùng cho xét nghiệm này.
  *
  * Mean/SD ưu tiên mốc đã chốt trong `test_levels.mean_sd_history_json` của
@@ -72,14 +73,15 @@ export function listPreviousLotMetadata(db: Db, testId: string): PreviousLotMeta
     let currentLotId: string | null = config.qc_lot_id;
     // `seen` chặn vòng lặp vô hạn nếu dữ liệu chuyển tiếp bị nối thành vòng.
     const seen = new Set<string>();
-    while (currentLotId && !seen.has(currentLotId)) {
+    while (currentLotId) {
       seen.add(currentLotId);
       const transition = transitionFor.get(testId, currentLotId) as { from_lot_id: string } | undefined;
-      if (!transition) break;
-      const previous = lotById.get(transition.from_lot_id) as
-        { id: string; lot_no: string; level: number } | undefined;
-      if (!previous || previous.level !== config.level) break;
-      currentLotId = previous.id;
+      const previousId: string | undefined = transition && !seen.has(transition.from_lot_id) ? transition.from_lot_id
+        : [...history].reverse().find(item => item?.qcLotId && !seen.has(item.qcLotId))?.qcLotId;
+      if (!previousId) break;
+      currentLotId = previousId;
+      const previous = lotById.get(previousId) as { id: string; lot_no: string; level: number } | undefined;
+      if (!previous || previous.level !== config.level) continue;
 
       if (!hasPoints.get(testId, config.level, previous.lot_no)) continue;
       const saved = [...history].reverse().find((item) => item.qcLotId === previous.id && item.mean != null && item.sd != null && Number(item.sd) > 0);

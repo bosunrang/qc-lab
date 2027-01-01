@@ -3,7 +3,7 @@ import { evaluateQcSetsWithRules, ruleResolver } from './westgard-evaluation';
 import { countOperationalLevels } from './operational-levels';
 import type { QcCut } from '../domain/qc-cuts';
 import type { CombinedPointFlag, MultiLevelSet, QcPointLike } from '../domain/westgard-engine';
-import { compareQcPointOrder, qcRunKey } from '../domain/sort-order';
+import { compareQcPointOrder, compareQcRunKey, qcRunKey } from '../domain/sort-order';
 import { changedRunConclusions, runConclusions, type RunConclusion } from '../domain/run-conclusion-change';
 
 /** Bổ sung mức vào lần đang nhập dở vẫn dùng thiết kế ban đầu. Khi thay
@@ -27,19 +27,91 @@ interface StoredRunPoint extends QcPointLike {
   run_context: string; run_level_count: number; val: number; qcMean: number | null; qcSd: number | null;
 }
 
+/** Nhóm lô của từng điểm nhập trước khi có dấu luồng (run_context rỗng). Sau khi
+ * chuyển lô, lô cũ rời sang nhóm lưu trữ còn lô giữ lại ở nhóm đang dùng, nên
+ * không thể ghép theo group_id hiện tại: cùng một lần chạy sẽ bị tách và mất
+ * vi phạm liên mức. Mỗi lần chạy chọn nhóm (đang dùng hoặc ảnh chụp lưu trữ)
+ * gom được nhiều mức nhất, rồi tới nhóm mà lô đó vừa dùng ở lần trước. Lô chạy
+ * song song thường chưa vào nhóm nào, nên các lô ứng viên được ghép với nhau. */
+function legacyContexts(db: Db, testId: string): Map<string, string> {
+  const rows = db.prepare(`SELECT p.id,p.level,p.lot,p.date,p.run_id,l.id AS lot_id,l.group_id,tl.id IS NOT NULL AS operating
+    FROM qc_points p
+    LEFT JOIN qc_lots l ON l.id=(SELECT q.id FROM qc_lots q WHERE q.level=p.level AND q.lot_no=p.lot LIMIT 1)
+    LEFT JOIN test_levels tl ON tl.test_id=p.test_id AND tl.level=p.level AND tl.qc_lot_id=l.id
+    WHERE p.test_id=? AND p.run_context='' ORDER BY p.entry_seq`).all(testId) as {
+      id: string; level: number; lot: string; date: string; run_id: string; lot_id: string | null; group_id: string | null; operating: number;
+    }[];
+  const out = new Map<string, string>();
+  if (!rows.length) return out;
+  const archives = (db.prepare("SELECT id,archived_lot_ids_json FROM lot_groups WHERE archived_lot_ids_json<>'' ORDER BY rowid").all() as
+    { id: string; archived_lot_ids_json: string }[]).flatMap(group => {
+    try {
+      const ids: unknown = JSON.parse(group.archived_lot_ids_json);
+      return Array.isArray(ids) ? [{ id: group.id, lots: new Set(ids) }] : [];
+    } catch { return []; }
+  });
+  const order = new Map(archives.map((group, index) => [group.id, index]));
+  const candidates = new Set((db.prepare('SELECT DISTINCT to_lot_id AS id FROM lot_transitions').all() as { id: string }[]).map(row => row.id));
+  const groupCache = new Map<string, string[]>();
+  const groupsOf = (row: typeof rows[number]) => {
+    if (!row.lot_id) return [];
+    let ids = groupCache.get(row.lot_id);
+    if (!ids) {
+      ids = [...new Set([...archives.filter(group => group.lots.has(row.lot_id)).map(group => group.id), row.group_id || '',
+        candidates.has(row.lot_id) ? 'parallel' : ''])].filter(Boolean);
+      groupCache.set(row.lot_id, ids);
+    }
+    return ids;
+  };
+  const runs = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const key = qcRunKey({ date: row.date, runId: row.run_id }), run = runs.get(key);
+    if (run) run.push(row); else runs.set(key, [row]);
+  }
+  const lastGroup = new Map<string, string>();
+  for (const key of [...runs.keys()].sort(compareQcRunKey)) {
+    let rest = runs.get(key)!;
+    while (rest.length) {
+      let best: { id: string; lots: Set<string>; sticky: number } | undefined;
+      for (const id of new Set(rest.flatMap(groupsOf))) {
+        // Một nhóm có thể chứa hai lô cùng mức. Mỗi lần chạy chỉ ghép một lô
+        // mỗi mức, ưu tiên lô đang vận hành.
+        const byLevel = new Map<number, typeof rest[number]>();
+        for (const row of rest) {
+          const chosen = byLevel.get(row.level);
+          if (groupsOf(row).includes(id) && (!chosen || (row.operating && !chosen.operating))) byLevel.set(row.level, row);
+        }
+        const lots = new Set([...byLevel.values()].map(row => row.lot_id!));
+        const sticky = [...lots].filter(lot => lastGroup.get(lot) === id).length;
+        if (!best || lots.size > best.lots.size || (lots.size === best.lots.size && (sticky > best.sticky
+          || (sticky === best.sticky && (order.get(id) ?? Infinity) < (order.get(best.id) ?? Infinity))))) best = { id, lots, sticky };
+      }
+      if (!best) {
+        for (const row of rest) out.set(row.id, 'legacy:' + JSON.stringify([row.level, row.lot]));
+        break;
+      }
+      const { id, lots } = best;
+      for (const row of rest) if (row.lot_id && lots.has(row.lot_id)) { out.set(row.id, 'legacy:' + id); lastGroup.set(row.lot_id, id); }
+      rest = rest.filter(row => !row.lot_id || !lots.has(row.lot_id));
+    }
+  }
+  return out;
+}
+
 /** Chuỗi riêng theo mức và lô. Chỉ dùng khi cần cả lô đã rời bảng nhập.
  * Một lô còn dùng giữ nguyên chuỗi trong mức qua lần đổi lô của mức khác.
  * Luật liên mức chỉ ghép những điểm mang cùng nhóm lúc nhập. */
 function storedSets(db: Db, testId: string, cutoff?: string) {
   const rows = db.prepare(`SELECT p.id,p.level,p.lot,p.date,p.run_id,p.val,p.qc_mean,p.qc_sd,p.run_context,p.run_level_count,
-      tl.mean,tl.sd,l.group_id
+      tl.mean,tl.sd
     FROM qc_points p
     LEFT JOIN qc_lots l ON l.id=(SELECT q.id FROM qc_lots q WHERE q.level=p.level AND q.lot_no=p.lot LIMIT 1)
     LEFT JOIN test_levels tl ON tl.test_id=p.test_id AND tl.level=p.level AND tl.qc_lot_id=l.id
     WHERE p.test_id=? AND p.voided=0${cutoff ? ' AND p.date<=?' : ''}`)
     .all(testId, ...(cutoff ? [cutoff] : [])) as (Omit<StoredRunPoint, 'qcMean' | 'qcSd' | 'runId'> & {
-      qc_mean: number | null; qc_sd: number | null; group_id: string | null; mean: number | null; sd: number | null;
+      qc_mean: number | null; qc_sd: number | null; mean: number | null; sd: number | null;
     })[];
+  const legacy = rows.some(row => !row.run_context) ? legacyContexts(db, testId) : undefined;
   const grouped = new Map<string, MultiLevelSet<StoredRunPoint> & { pts: StoredRunPoint[] }>();
   for (const row of rows) {
     const key = JSON.stringify([row.level, row.lot]);
@@ -49,9 +121,9 @@ function storedSets(db: Db, testId: string, cutoff?: string) {
       grouped.set(key, set);
     }
     // Với dữ liệu chưa có dấu luồng, giới hạn so sánh hồi tố trong nhóm
-    // lô cũ, không coi mọi mã lần trùng nhau trong CSDL là một lần chạy.
+    // lô lúc đó, không coi mọi mã lần trùng nhau trong CSDL là một lần chạy.
     set.pts.push({ ...row, runId: row.run_id, qcMean: row.qc_mean, qcSd: row.qc_sd,
-      run_context: row.run_context || 'legacy:' + (row.group_id || key) });
+      run_context: row.run_context || legacy!.get(row.id)! });
   }
   for (const set of grouped.values()) set.pts.sort(compareQcPointOrder);
   return [...grouped.values()];
@@ -61,22 +133,23 @@ function storedSets(db: Db, testId: string, cutoff?: string) {
  * Hai lần chạy trùng ngày và mã ở hai luồng có thể có kết luận trái nhau. */
 export function markRuns<T extends QcPointLike & { id: string }>(db: Db, testId: string, sets: readonly MultiLevelSet<T>[], byPoint: Map<T, CombinedPointFlag>) {
   const rejected = new Map<string, number[]>();
-  const key = (point: T) => JSON.stringify([point.run_context || '', qcRunKey(point)]);
+  // Huỷ do sự cố phân tích chỉ bỏ giá trị khỏi chuỗi, không phục hồi
+  // các mức còn lại của lần chạy phải làm lại.
+  const voids = db.prepare(`SELECT id,date,run_id,run_context,level FROM qc_points
+    WHERE test_id=? AND voided=1 AND void_requires_rerun=1`).all(testId) as {
+      id: string; date: string; run_id: string; run_context: string; level: number;
+    }[];
+  const legacy = voids.some(row => !row.run_context) || sets.some(set => set.pts.some(point => !point.run_context))
+    ? legacyContexts(db, testId) : undefined;
+  const key = (point: T) => JSON.stringify([point.run_context || legacy?.get(point.id) || '', qcRunKey(point)]);
   for (const set of sets) for (const point of set.pts) {
     if (byPoint.get(point)?.level !== 'rej') continue;
     const run = key(point), levels = rejected.get(run) ?? [];
     if (!levels.includes(set.level)) levels.push(set.level);
     rejected.set(run, levels);
   }
-  // Huỷ do sự cố phân tích chỉ bỏ giá trị khỏi chuỗi, không phục hồi
-  // các mức còn lại của lần chạy phải làm lại.
-  const voids = db.prepare(`SELECT p.date,p.run_id,p.run_context,p.level,p.lot,l.group_id FROM qc_points p
-    LEFT JOIN qc_lots l ON l.level=p.level AND l.lot_no=p.lot
-    WHERE p.test_id=? AND p.voided=1 AND p.void_requires_rerun=1`).all(testId) as {
-      date: string; run_id: string; run_context: string; level: number; lot: string; group_id: string | null;
-    }[];
   for (const row of voids) {
-    const context = row.run_context || 'legacy:' + (row.group_id || JSON.stringify([row.level, row.lot]));
+    const context = row.run_context || legacy!.get(row.id)!;
     const run = JSON.stringify([context, qcRunKey({ date: row.date, runId: row.run_id })]);
     const levels = rejected.get(run) ?? [];
     if (!levels.includes(row.level)) levels.push(row.level);
@@ -84,22 +157,6 @@ export function markRuns<T extends QcPointLike & { id: string }>(db: Db, testId:
   }
   for (const levels of rejected.values()) levels.sort((a, b) => a - b);
   for (const [point, flag] of byPoint) flag.runRejectedBy = rejected.size ? rejected.get(key(point)) ?? [] : [];
-  // Điểm đời cũ đọc trực tiếp có run_context rỗng. Chỉ ghép khi cùng
-  // nhóm lô, tránh kéo theo cả lô song song có mã lần trùng.
-  if (voids.some(row => !row.run_context)) {
-    const members = db.prepare(`SELECT p.id,v.level FROM qc_points v
-      JOIN qc_lots source ON source.level=v.level AND source.lot_no=v.lot
-      JOIN qc_lots member ON member.group_id=source.group_id AND member.group_id<>''
-      JOIN qc_points p ON p.test_id=v.test_id AND p.level=member.level AND p.lot=member.lot_no
-        AND p.date=v.date AND p.run_id=v.run_id AND p.voided=0 AND p.run_context=''
-      WHERE v.test_id=? AND v.voided=1 AND v.void_requires_rerun=1 AND v.run_context=''`)
-      .all(testId) as { id: string; level: number }[];
-    const flags = new Map(Array.from(byPoint, ([p, flag]) => [p.id, flag]));
-    for (const { id, level } of members) {
-      const flag = flags.get(id);
-      if (flag && !flag.runRejectedBy?.includes(level)) flag.runRejectedBy = [...(flag.runRejectedBy ?? []), level].sort((a, b) => a - b);
-    }
-  }
   return byPoint;
 }
 
@@ -110,17 +167,26 @@ export function evaluateInContext<T extends QcPointLike & { id: string }>(
   const contexts = new Set<string>();
   let visible = 0;
   for (const set of sets) for (const point of set.pts) {
-    if (!point.run_context) continue;
-    contexts.add(point.run_context);
+    contexts.add(point.run_context || '');
     visible++;
   }
   // Chỉ đọc chuỗi ẩn khi có điểm thực sự thuộc cùng ngữ cảnh nhưng nằm
-  // ngoài các cột hiển thị. Mức được khai báo có thể chưa từng chạy.
+  // ngoài các cột hiển thị. Mức được khai báo có thể chưa từng chạy. Điểm
+  // đời cũ (ngữ cảnh rỗng) cũng đi đường này, để nhập thêm một điểm mới
+  // không đổi cách ghép các lần chạy trước đó.
   const total = visible && (db.prepare(`SELECT COUNT(*) AS n FROM qc_points
     WHERE test_id=? AND voided=0 AND run_context IN (SELECT value FROM json_each(?))${cutoff ? ' AND date<=?' : ''}`)
     .get(testId, JSON.stringify([...contexts]), ...(cutoff ? [cutoff] : [])) as { n: number }).n;
   if (total <= visible) return markRuns(db, testId, sets, evaluateQcSetsWithRules(db, testId, sets, rules, extraCuts));
   const full = storedSets(db, testId, cutoff);
+  // Điểm đời cũ có thể thiếu ảnh chụp Mean/SD. Nơi gọi đã tra dải của đúng lô
+  // (kể cả từ lịch sử), chuỗi đầy đủ chỉ biết dải của lô đang gán.
+  const targets = new Map<string, MultiLevelSet<T>>();
+  for (const set of sets) for (const point of set.pts) targets.set(point.id, set);
+  for (const set of full) {
+    const known = set.pts.find(point => targets.has(point.id));
+    if (known) ({ mean: set.mean, sd: set.sd } = targets.get(known.id)!);
+  }
   const flags = markRuns(db, testId, full, evaluateQcSetsWithRules(db, testId, full, rules, extraCuts));
   const byId = new Map<string, CombinedPointFlag>();
   for (const [point, flag] of flags) byId.set(point.id, flag);

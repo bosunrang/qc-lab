@@ -15,7 +15,7 @@ export function SigmaPercentInput({ period, level, value, kind, disabled, beginE
   onCommit: CommitPercent;
 }) {
   const [draft, setDraft] = useState<{ commit: ReturnType<typeof beginEdit>; value: string; initial: string } | null>(null);
-  const [conflict, setConflict] = useState<string | null>(null);
+  const [unsaved, setUnsaved] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const cv = kind === 'cv';
   const current = editablePercent(value);
@@ -33,22 +33,22 @@ export function SigmaPercentInput({ period, level, value, kind, disabled, beginE
       setDraft(null);
       if (draft && !invalid && value !== draft.initial) {
         void draft.commit(base => onCommit(kind, base, level, value)).then(result => {
-          if (result === 'conflict') setConflict(value);
-          else if (result) setConflict(null);
+          if (result === 'rejected') setUnsaved(value);
+          else if (result) setUnsaved(null);
         }).catch(() => {
-          setConflict(value);
+          setUnsaved(value);
           void errorDialog('Chưa xác nhận được kết quả lưu. Kiểm tra kỳ Sigma trước khi nhập lại bản nháp.');
         });
       }
     }} />;
   return <div className="sg-level-input-row">
     <div className="sg-percent-field">{field}{children}</div>
-    {conflict != null && <button type="button" className="btn ghost sg-retry-draft" disabled={disabled}
-      title="Đưa lại bản nháp vào ô để đối chiếu với giá trị mới trước khi lưu"
+    {unsaved != null && <button type="button" className="btn ghost sg-retry-draft" disabled={disabled}
+      title="Đưa lại số chưa lưu vào ô để đối chiếu hoặc sửa trước khi lưu"
       onClick={() => {
         input.current?.focus();
-        setDraft({ commit: beginEdit(period), initial: current, value: conflict });
-        setConflict(null);
-      }}>Nhập lại {conflict || '(trống)'}</button>}
+        setDraft({ commit: beginEdit(period), initial: current, value: unsaved });
+        setUnsaved(null);
+      }}>Nhập lại {unsaved || '(trống)'}</button>}
   </div>;
 }

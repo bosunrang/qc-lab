@@ -80,7 +80,7 @@
 .sg-period-table tbody tr:not(.is-selected){cursor:pointer;}
 .sg-pick-period{border:0;padding:0;background:transparent;color:var(--text-primary);font-family:var(--font-sans);font-size:var(--table-body-size);font-weight:var(--table-emphasis-weight);min-height:var(--control-h-compact);cursor:pointer;}
 .sg-period-table .is-selected td:has(.sg-level-input-row){vertical-align:top;}
-.sg-pick-period[aria-pressed=true],.sg-period-table .sg-score{color:var(--text-accent);}
+.sg-pick-period[aria-pressed=true]{color:var(--text-accent);}
 .sg-period-table .hint{overflow-wrap:anywhere;}
 .sg-level-identity span,.sg-level-source,.sg-level-sigma span{display:block;color:var(--text-tertiary);font-size:var(--table-note-size);font-weight:var(--table-note-weight);line-height:var(--leading-heading);overflow-wrap:anywhere;}
 .sg-level-heading,.sg-level-identity{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:var(--space-1) var(--space-3);}

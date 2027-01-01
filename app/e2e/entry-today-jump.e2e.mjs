@@ -76,6 +76,10 @@ test('đổi xét nghiệm giữ khung đang xem và chỉ cuộn tới hôm nay
     await page.getByRole('treeitem', { name: 'Máy E2E', exact: true }).click();
     await page.getByRole('treeitem', { name: /^Nhóm lô E2E/ }).click();
     assert.deepEqual(await jumpLog(), []);
+    // Danh mục tính theo ngày máy chủ: hôm qua đạt mà hôm nay chưa nhập thì không ghi Đạt.
+    const label = name => page.locator('.tn-config', { hasText: name }).locator('.tag').innerText();
+    assert.equal(await label(emptyName), 'Chưa chạy');
+    assert.equal(await label(partial.testName), 'Chưa đủ mức');
     await choose(partial.testName, 1);
     await page.evaluate(() => { window.entryJumps = []; });
     assert.equal(await filledToday.count(), 1);

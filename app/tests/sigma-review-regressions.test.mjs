@@ -122,9 +122,9 @@ test('S04: hàng đợi chỉ dùng biên nhận của chính cửa sổ và đ�
   await saveCv;
   const saved = await saveBias;
   assert.equal(await third(async base => base), saved);
-  const failed = begin(saved)(async () => 'conflict');
+  const failed = begin(saved)(async () => 'rejected');
   const retry = begin(saved);
-  assert.equal(await failed, 'conflict');
+  assert.equal(await failed, 'rejected');
   assert.equal(await retry(async base => base), saved, 'không mượn phiên bản mới từ máy khác');
 });
 
@@ -145,7 +145,7 @@ test('SG02/11: actual blur handlers preserve unchanged values; switching test re
   assert.equal(await commit('bias', period, 1, '3'), false);
   assert.equal(calls, 0); assert.equal(confirmations, 1);
   accept = true; currentTest.current = 'B';
-  assert.equal(await commit('cv', period, 1, '1'), false);
+  assert.equal(await commit('cv', period, 1, '1'), 'rejected', 'lưu không thành vì lý do nào cũng giữ số vừa gõ');
   assert.equal(calls, 0, 'old A payload must never write under B');
 });
 
@@ -166,7 +166,7 @@ test('Sigma: MU và báo cáo sau khi lưu phải dùng đúng phiên bản tín
   const current = { ...receipt, teaSource: 'clia', savedTea: { source: 'ricos' } };
   assert.equal(periodAfterEdit(selected, true, [selected]), selected);
   assert.equal(periodAfterEdit(selected, receipt, [current]), current);
-  for (const failed of [false, 'conflict', { ...receipt, id: 'A:2026-11' }, { ...receipt, testId: 'B' }]) {
+  for (const failed of [false, 'rejected', { ...receipt, id: 'A:2026-11' }, { ...receipt, testId: 'B' }]) {
     assert.equal(periodAfterEdit(selected, failed, [current]), undefined);
   }
   for (const wrong of [selected, { ...current, revision: 'r3' }, { ...current, testId: 'B' }]) {
@@ -296,6 +296,20 @@ test('SG07: enough points alone cannot unlock QC; review has attribution and inv
   const stale = sigma.listPeriods(assay.id)[0].levels[0];
   assert.equal(stale.cohortStale, true); assert.equal(stale.cohortReviewed, false); assert.equal(stale.qualityDesign, null);
   assert.ok(db.prepare("SELECT detail FROM activity WHERE type='Sửa kỳ Six Sigma'").all().some(row => row.detail.includes('rà soát')));
+});
+
+test('SG06b: kỳ tạo lúc chưa có TEa vẫn nạp được CV của lô có Mean khác', t => {
+  const { sigma, save, seed } = scenario(t);
+  const period = save([{ level: 1, targetMean: 140, cv: 1, biasEqa: 0 }], { teaSource: 'lab', tea: undefined }).data;
+  assert.equal(period.levels[0].teaSnapshot, null);
+  seed('NEW', 141);
+  const result = save([{ level: 1, biasEqa: 0, cvSource: 'iqc-cohort', sourceLot: 'NEW', refreshCohort: true }],
+    { teaSource: 'lab', tea: undefined, expectedRevision: period.revision });
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  const [level] = sigma.listPeriods(period.testId)[0].levels;
+  assert.equal(level.cvSource, 'iqc-cohort');
+  assert.equal(level.targetMean, 141);
+  assert.equal(level.teaSnapshot, null, 'không tự điền TEa cho kỳ cũ');
 });
 
 test('SG06: missing historical criterion is not guessed from the current catalog', t => {

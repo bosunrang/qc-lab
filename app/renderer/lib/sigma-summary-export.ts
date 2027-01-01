@@ -6,9 +6,10 @@ import type { SigmaLevelResult, SigmaPeriodView, Test } from '../../shared/qc-ap
 import { CHART_INK, CHART_MUTED_TEXT, CHART_SURFACE, SIGMA_CHART_COLORS, chartLevelColor } from './chart-colors';
 import { levelDash } from './qc-marker';
 import { mdcAxis, mdcBounds, mdcMarkers, mdcSectors } from './mdc-layout';
-import { formatSigmaPeriod as periodLabel, levelAt, mdcRatios, sigmaLevels, sigmaOf, teaText } from './sigma-workflow';
+import { designBlockedReason, formatSigmaPeriod as periodLabel, levelAt, mdcRatios, savedTea, sigmaDesignEligible, sigmaLevels, sigmaOf, teaText } from './sigma-workflow';
 export { levelAt, sigmaOf, teaText } from './sigma-workflow';
 import { SIGMA_BOUND_LINES, SIGMA_NO_DATA, formatSigma, sigmaPresentation, sigmaGrade, sigmaLineColor } from './sigma-scale';
+import { TEA_SOURCES } from './sigma-tea';
 import { sigmaFilenames } from './report-filenames';
 import { safeSheetName } from '../../main/domain/xlsx-sheet-name';
 
@@ -39,6 +40,13 @@ function columnName(index: number): string {
 }
 
 function numberOrBlank(value: number | null | undefined): number | '' { return Number.isFinite(value) ? Number(value) : ''; }
+
+/** Nhãn bậc trên cả hai bản xuất. Số liệu chưa đủ điều kiện hoặc chưa rà soát
+ * phải ghi rõ là ước tính như trên màn hình. */
+export function gradeLabel(level: SigmaLevelResult | undefined): string {
+  const sigma = sigmaOf(level);
+  return `${level && sigma != null && !sigmaDesignEligible(level) ? 'Ước tính · ' : ''}${zone(sigma).label}`;
+}
 
 export function qcDesign(level: SigmaLevelResult | undefined): string {
   if (level?.cvIssue) return level.targetMean === 0 ? 'Mean đích = 0' : 'Rà soát CV';
@@ -301,6 +309,14 @@ function download(bytes: ArrayBuffer, filename: string): void {
 
 /** Mẫu báo cáo giống file Six Sigma người dùng cung cấp. `comparison` giữ một
  * xét nghiệm, nhưng mỗi dòng là một kỳ để bảng và biểu đồ cho thấy xu hướng. */
+/** Một số khi mọi mức lưu cùng TEa, nếu khác nhau thì ghi từng mức để in ra
+ * vẫn đọc được. */
+function savedTeaCell(levels: ReturnType<typeof savedTea>['levels']): string | number {
+  const values = new Set(levels.map(item => item.tea));
+  if (values.size > 1) return levels.map(item => `Mức ${item.level}: ${item.tea == null ? '—' : item.tea.toFixed(2).replace('.', ',')}`).join('\n');
+  return levels[0]?.tea ?? '—';
+}
+
 export async function exportSigmaReportXlsx(input: SigmaReportInput): Promise<string | null> {
   try {
     const { default: ExcelJS } = await import('exceljs');
@@ -308,7 +324,7 @@ export async function exportSigmaReportXlsx(input: SigmaReportInput): Promise<st
     const levels = sigmaLevels(periods);
     if (!periods.length || !levels.length) return 'Chưa có dữ liệu Six Sigma để xuất báo cáo.';
     const workbook = new ExcelJS.Workbook(); workbook.creator = 'QC Lab'; workbook.created = new Date();
-    const columnsPerLevel = 7, baseColumns = 3, lastColumn = baseColumns + levels.length * columnsPerLevel, lastName = columnName(lastColumn);
+    const columnsPerLevel = 7, baseColumns = 4, lastColumn = baseColumns + levels.length * columnsPerLevel, lastName = columnName(lastColumn);
     const onePeriod = input.mode === 'period';
     const displayedPeriod = periodLabel(periods[0].period);
     const sheetName = onePeriod ? `Kỳ ${displayedPeriod.replace('/', '-')}` : 'So sánh các kỳ';
@@ -318,31 +334,41 @@ export async function exportSigmaReportXlsx(input: SigmaReportInput): Promise<st
     sheet.getCell('A1').font = { name: 'Arial', size: 13, bold: true, color: { argb: XLSX_COLOR.paper } }; sheet.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XLSX_COLOR.sigmaHead } }; sheet.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' }; sheet.getRow(1).height = 28;
     sheet.mergeCells(`A2:${lastName}2`); sheet.getCell('A2').value = `Xét nghiệm: ${input.test.name}${input.test.unit ? ` (${input.test.unit})` : ''}${input.instrumentName ? ` · Máy: ${input.instrumentName}` : ''} · Xuất ngày ${currentDate()} · ${periods.length} kỳ`;
     sheet.getCell('A2').font = { name: 'Arial', size: 9, color: { argb: XLSX_COLOR.sigmaSubtitle }, italic: true }; sheet.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' }; sheet.getRow(2).height = 17;
-    const headers = ['Xét nghiệm', onePeriod ? 'Kỳ' : 'Kỳ đánh giá', 'TEa (%)'];
+    const headers = ['Xét nghiệm', onePeriod ? 'Kỳ' : 'Kỳ đánh giá', 'TEa (%)', 'TEa lúc lưu kỳ (%)'];
     levels.forEach((level) => headers.push(`Mức ${level}\nSigma`, `Mức ${level}\nXếp loại`, `Mức ${level}\nCV (%)`, `Mức ${level}\nBias (%)`, `Mức ${level}\nDPMO (quy đổi, dịch 1,5σ)`, `Mức ${level}\nYield (%)`, `Mức ${level}\nThiết kế QC`));
     const header = sheet.getRow(3); header.values = headers; header.height = 40;
     header.eachCell({ includeEmpty: true }, (cell) => { cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: XLSX_COLOR.paper } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: XLSX_COLOR.sigmaHead } }; cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; cell.border = { top: { style: 'thin', color: { argb: XLSX_COLOR.sigmaHeadBorder } }, bottom: { style: 'thin', color: { argb: XLSX_COLOR.sigmaHeadBorder } }, left: { style: 'thin', color: { argb: XLSX_COLOR.sigmaHeadBorder } }, right: { style: 'thin', color: { argb: XLSX_COLOR.sigmaHeadBorder } } }; });
     periods.forEach((period, index) => {
-      const row = sheet.getRow(index + 4); const values: (string | number)[] = [onePeriod || index === 0 ? input.test.name : '', periodLabel(period.period), teaText(period)];
-      levels.forEach((level) => { const item = levelAt(period, level), sigma = sigmaOf(item), grade = zone(sigma); values.push(numberOrBlank(sigma), sigma == null ? 'Chưa đủ dữ liệu' : grade.label, numberOrBlank(item?.cv), numberOrBlank(item?.biasEqa), numberOrBlank(item?.sigma?.dpmo), numberOrBlank(item?.sigma?.yieldPercent), qcDesign(item)); });
-      row.values = values; row.height = 24;
+      const saved = savedTea(period);
+      const row = sheet.getRow(index + 4); const values: (string | number)[] = [onePeriod || index === 0 ? input.test.name : '', periodLabel(period.period), teaText(period), savedTeaCell(saved.levels)];
+      levels.forEach((level) => { const item = levelAt(period, level), sigma = sigmaOf(item); values.push(numberOrBlank(sigma), gradeLabel(item), numberOrBlank(item?.cv), numberOrBlank(item?.biasEqa), numberOrBlank(item?.sigma?.dpmo), numberOrBlank(item?.sigma?.yieldPercent), qcDesign(item)); });
+      row.values = values;
+      // Mỗi dòng chữ 9pt cần khoảng 12pt khi TEa ghi theo từng mức.
+      row.height = Math.max(28, String(values[3]).split('\n').length * 12 + 4);
+      if (saved.levels.some(item => item.tea != null)) {
+        row.getCell(4).note = 'Nguồn TEa lúc lưu kỳ: ' + (TEA_SOURCES.find(item => item.value === saved.source)?.label ?? saved.source);
+      }
       // Giữ bố cục báo cáo và cho phép đối chiếu TEa thực dùng của từng mức.
       if (typeof values[2] === 'string' && period.levels.length) {
         row.getCell(3).note = period.levels.map(level =>
           'Mức ' + level.level + ': ' + (level.tea == null ? 'Chưa có TEa' : level.tea.toFixed(2) + '%')
         ).join('\n');
       }
+      levels.forEach((level, levelIndex) => {
+        const item = levelAt(period, level);
+        if (item && sigmaOf(item) != null && !sigmaDesignEligible(item)) {
+          row.getCell(baseColumns + levelIndex * columnsPerLevel + 2).note = 'Ước tính: ' + designBlockedReason(item);
+        }
+      });
       row.eachCell({ includeEmpty: true }, (cell) => { cell.font = { name: 'Arial', size: 9, color: { argb: XLSX_COLOR.sigmaText } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: index % 2 ? XLSX_COLOR.paper : XLSX_COLOR.sigmaStripe } }; cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; cell.border = { bottom: { style: 'thin', color: { argb: XLSX_COLOR.sigmaBorder } }, left: { style: 'thin', color: { argb: XLSX_COLOR.sigmaBorder } }, right: { style: 'thin', color: { argb: XLSX_COLOR.sigmaBorder } } }; });
-      row.getCell(1).font = { name: 'Arial', size: 9, bold: true, color: { argb: XLSX_COLOR.sigmaAssay } }; row.getCell(1).alignment = { horizontal: 'left', vertical: 'middle' };
+      row.getCell(1).font = { name: 'Arial', size: 9, bold: true, color: { argb: XLSX_COLOR.sigmaAssay } };
       levels.forEach((level, levelIndex) => { const sigmaColumn = baseColumns + levelIndex * columnsPerLevel + 1, gradeColumn = sigmaColumn + 1, grade = zone(sigmaOf(levelAt(period, level))); [sigmaColumn, gradeColumn].forEach((column) => { row.getCell(column).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: grade.fill } }; row.getCell(column).font = { name: 'Arial', size: 9, bold: true, color: { argb: grade.ink } }; }); });
     });
     if (!onePeriod && periods.length > 1) {
       sheet.mergeCells(4, 1, periods.length + 3, 1);
-      const assayCell = sheet.getCell(4, 1);
-      assayCell.alignment = { horizontal: 'left', vertical: 'middle' };
-      assayCell.fill = { type: 'pattern', pattern: 'none' };
+      sheet.getCell(4, 1).fill = { type: 'pattern', pattern: 'none' };
     }
-    const widths = [26, 13, 15]; levels.forEach(() => widths.push(10, 20, 10, 13, 12, 11, 15)); widths.forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
+    const widths = [26, 13, 15, 15]; levels.forEach(() => widths.push(10, 20, 10, 13, 12, 11, 15)); widths.forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
     for (let row = 4; row <= periods.length + 3; row++) {
       levels.forEach((_, index) => {
         const start = baseColumns + index * columnsPerLevel + 1;
@@ -352,7 +378,7 @@ export async function exportSigmaReportXlsx(input: SigmaReportInput): Promise<st
         const dpmo = sheet.getCell(row, start + 4);
         dpmo.numFmt = typeof dpmo.value === 'number' && dpmo.value < 10 ? '0.00' : '#,##0';
       });
-      if (typeof sheet.getCell(row, 3).value === 'number') sheet.getCell(row, 3).numFmt = '0.00';
+      for (const column of [3, 4]) if (typeof sheet.getCell(row, column).value === 'number') sheet.getCell(row, column).numFmt = '0.00';
     }
     const legendStart = periods.length + 5;
     sheet.mergeCells(`A${legendStart}:C${legendStart}`);

@@ -36,7 +36,7 @@ test('In PDF kỳ Sigma có đầy đủ các bảng và biểu đồ của báo
   assert.match(report, /Thiết lập phân tích/);
   assert.match(report, /Kết quả theo mức QC/);
   assert.match(report, /Số liệu kỳ/);
-  assert.match(report, /\['Mức', 'TEa', 'Mean mục tiêu'/);
+  assert.match(report, /\['Mức', 'TEa', 'TEa lúc lưu kỳ', 'Mean mục tiêu'/);
   assert.doesNotMatch(report, /TEa snapshot/);
   assert.match(report, /Thiết kế QC theo Westgard Sigma Rules/);
   assert.match(report, /Độ không đảm bảo đo \(MU\)/);
@@ -50,6 +50,7 @@ test('In PDF kỳ Sigma có đầy đủ các bảng và biểu đồ của báo
   assert.match(report, /mu\?\.complete \? number\(mu\.U, 4\) : '—'/);
   assert.match(report, /break-after:avoid;text-align:left/);
   assert.match(report, /overflow-wrap:anywhere;text-align:center/);
+  assert.doesNotMatch(report, /\.sum td\.assay\{[^}]*text-align:(?:left|start)/, 'Tên xét nghiệm giữ căn giữa như các ô kết quả');
   assert.match(report, /\.setup th\{width:21%;background:var\(--report-table-key\);text-align:left\}/);
   assert.match(report, /\.setup td\{width:29%;text-align:left\}/);
   assert.match(report, /function reportHeader/);
@@ -127,6 +128,25 @@ test('TEa thiếu theo mức và Mean quy đổi dùng chung căn cứ giữa b�
   assert.equal(teaText(period), 'Theo mức QC');
 });
 
+test('PDF Sigma in kèm TEa và nguồn lúc lưu kỳ, kể cả khi nguồn vận hành đã đổi', async () => {
+  const { buildSigmaComparisonPrintHtml, buildSigmaPeriodPrintHtml } = await import('../renderer/lib/sigma-print-report.ts');
+  const period = { ...fakePeriod('2026-11', [4, 5], 2.86), savedTea: { tea: 0.73, source: 'ricos' } };
+  period.levels[0].teaSnapshot = 0.73;
+  period.levels[1].teaSnapshot = 0.9;
+  // Hồ sơ đời cũ chỉ lưu một TEa chung; kỳ tạo lúc chưa có TEa thì để trống, không bịa số.
+  const shared = { ...fakePeriod('2026-10', [4], 2.86), savedTea: { tea: 1.5, source: 'clia' } };
+  const none = { ...fakePeriod('2026-09', [4], 2.86), savedTea: { tea: null, source: 'lab' } };
+  const input = { ...IDENTITY, title: 'Thử', testName: 'Na', unit: '', instrumentName: '', teaSource: 'CLIA', teaCriterion: '' };
+  for (const html of [buildSigmaPeriodPrintHtml({ ...input, period }), buildSigmaComparisonPrintHtml({ ...input, periods: [period, shared, none] })]) {
+    assert.match(html, /<th>TEa lúc lưu kỳ<\/th>/);
+    assert.match(html, /<td>Mức 1<\/td><td>2,86%<\/td><td>0,73% · Ricos[^<]*<\/td>/);
+    assert.match(html, /<td>Mức 2<\/td><td>2,86%<\/td><td>0,90% · Ricos[^<]*<\/td>/);
+  }
+  const all = buildSigmaComparisonPrintHtml({ ...input, periods: [period, shared, none] });
+  assert.match(all, /<td>2,86%<\/td><td>1,50% · CLIA PT[^<]*<\/td>/);
+  assert.match(all, /<td>2,86%<\/td><td>—<\/td>/);
+});
+
 const reportPeriod = fakePeriod('2026-11', [6.2, 5.4, 4.6, 3.4, 2.1, null]);
 const gradeColors = [...SIGMA_GRADES, { ...SIGMA_NO_DATA, label: 'Chưa đủ dữ liệu' }];
 
@@ -147,7 +167,7 @@ test('PDF Sigma một kỳ và tổng hợp có đủ màu bậc và tương ph�
     assert.equal(cells.length, (index + 1) * 2 * gradeColors.length + SIGMA_GRADES.length);
     for (const [, fill, ink, text] of cells) readable(ink, fill, 'PDF ' + text);
     for (const { label, ink, fill } of gradeColors) {
-      const labels = cells.filter(cell => cell[3] === label);
+      const labels = cells.filter(cell => cell[3].replace('Ước tính · ', '') === label);
       assert.equal(labels.length, index + 1 + Number(label !== 'Chưa đủ dữ liệu'), label);
       for (const cell of labels) assert.deepEqual(cell.slice(1, 3), ['#' + fill.slice(2), '#' + ink.slice(2)], label);
     }
@@ -167,20 +187,32 @@ test('Excel Sigma đọc lại tệp thật, kiểm tra tương phản tiêu đ�
     createElement: tag => tag === 'canvas' ? { getContext: () => null } : { click() {}, remove() {} },
   };
   for (const mode of ['period', 'comparison']) {
-    const periods = mode === 'period' ? [reportPeriod] : [reportPeriod, fakePeriod('2026-12', [2, 5, 4, 6, 3, null])];
+    const saved = { ...reportPeriod, savedTea: { tea: 0.5, source: 'ricos' } };
+    const other = fakePeriod('2026-12', [2, 5, 4, 6, 3, null]);
+    other.savedTea = { tea: 0.7, source: 'clia' };
+    other.levels.slice(0, 5).forEach((level, i) => { level.teaSnapshot = i + 0.25; });
+    const periods = mode === 'period' ? [saved] : [saved, other];
     file = null;
     assert.equal(await exportSigmaReportXlsx({ test: { name: 'Na', unit: '' }, instrumentName: '', periods, mode }), null);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(Buffer.from(await file.arrayBuffer()));
     const sheet = workbook.worksheets[0], legend = periods.length + 5;
+    assert.equal(sheet.getCell('D3').text, 'TEa lúc lưu kỳ (%)');
+    assert.equal(sheet.getCell('D4').value, 0.5);
+    assert.match(JSON.stringify(sheet.getCell('D4').note), /Ricos/);
+    if (mode === 'comparison') {
+      assert.equal(sheet.getCell('D5').value, 'Mức 1: 0,25\nMức 2: 1,25\nMức 3: 2,25\nMức 4: 3,25\nMức 5: 4,25\nMức 6: —');
+      assert.ok(sheet.getRow(5).height >= 72, 'hàng đủ cao cho sáu mức');
+    }
     for (const row of [1, 3, legend]) {
       const cell = sheet.getCell(row, 1);
       assert.equal(cell.fill.fgColor.argb, 'FF215968', cell.address);
       assert.equal(cell.font.color.argb, 'FFFFFFFF', cell.address);
     }
     for (const [i, grade] of gradeColors.entries()) {
-      const cells = [sheet.getCell(4, 4 + i * 7), sheet.getCell(4, 5 + i * 7)];
-      assert.equal(cells[1].text, grade.label);
+      const cells = [sheet.getCell(4, 5 + i * 7), sheet.getCell(4, 6 + i * 7)];
+      assert.equal(cells[1].text, (i < SIGMA_GRADES.length ? 'Ước tính · ' : '') + grade.label);
+      if (i < SIGMA_GRADES.length) assert.match(JSON.stringify(cells[1].note), /Ước tính: CV nhập tay/);
       if (i < SIGMA_GRADES.length) cells.push(sheet.getCell(legend + i + 1, 1));
       for (const cell of cells) {
         assert.equal(cell.fill.fgColor.argb, grade.fill, cell.address);
@@ -199,7 +231,7 @@ test('PDF Sigma theo bố cục Excel: bảng tổng hợp tô bậc, giải th�
   const { buildSigmaComparisonPrintHtml, buildSigmaPeriodPrintHtml } = await import('../renderer/lib/sigma-print-report.ts');
   const html = buildSigmaComparisonPrintHtml({ ...IDENTITY, title: 'Tổng hợp', testName: 'Sodium (Na)', unit: 'mmol/L', instrumentName: 'EasyLyte', periods: [fakePeriod('2026-11', [2.14, 3.13])] });
   // Ô Sigma và Xếp loại tô cùng màu với bản Excel (`zone()`).
-  assert.match(html, /style="background:#D9776B;color:#47140F">2,14<\/td><td class="grade" style="background:#D9776B;color:#47140F">Không đạt</);
+  assert.match(html, /style="background:#D9776B;color:#47140F">2,14<\/td><td class="grade" style="background:#D9776B;color:#47140F">Ước tính · Không đạt</);
   assert.match(html, /style="background:#F2C96D;color:#543B00">3,13</);
   assert.match(html, /<th colspan="7" class="lv-start">Mức 1<\/th><th colspan="7" class="lv-start">Mức 2<\/th>/);
   assert.match(html, /<td>11\/2026<\/td><td>0,73<\/td>/, 'cột Kỳ và TEa như Excel');

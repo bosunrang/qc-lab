@@ -69,6 +69,36 @@ assert.equal(rows.find(row => row.instrument_id === machine1.id).reagent, '', 'g
 assert.equal(rows.find(row => row.instrument_id === machine2.id).reagent, 'Hoá chất máy 2');
 assert.equal(rows.find(row => row.instrument_id === machine4.id).reagent, 'Hoá chất máy 2', 'máy mới nhận thông số đang hiển thị');
 
+// Luật riêng của máy nguồn phải theo sang máy gán thêm, kể cả phạm vi vừa đổi
+// trong form: máy mới chưa có mức QC nên xét theo số mức của máy nguồn.
+{
+  const source = rows.find(row => row.instrument_id === machine1.id);
+  db.prepare('UPDATE tests SET rule_actions_json=?, rule_scopes_json=?, cusum_on=1, cusum_k=0.5, cusum_h=4 WHERE id=?')
+    .run('{"1-3s":"alert","4-1s":"inactive"}', '{"3-1s":"across"}', source.id);
+  const machine5 = config.saveInstrument({ data: { name: 'Máy 5', section: 'Khu vực 3' } }, actor).data;
+  const copied = config.saveTest({ id: source.id, data: {
+    name: 'Sodium (Na)', teaRefKey: 'qclab-sodium', unit: 'mmol/L', tea: 0.73, analyteId: source.analyte_id,
+    assignmentIds: [source.id], instrumentIds: [machine1.id, machine5.id], preserveExistingAssignments: true,
+    rules: { actions: { '1-2s': 'inactive' }, scopes: {}, expected: { actions: '{"1-3s":"alert","4-1s":"inactive"}', scopes: '{"3-1s":"across"}' } },
+  } }, actor);
+  assert.equal(copied.ok, true, JSON.stringify(copied.error));
+  const added = config.listTests().find(row => row.instrument_id === machine5.id);
+  assert.deepEqual(JSON.parse(added.rule_actions_json), { '1-3s': 'alert', '4-1s': 'inactive', '1-2s': 'inactive' });
+  assert.deepEqual(JSON.parse(added.rule_scopes_json), { '3-1s': 'across' });
+  assert.deepEqual(JSON.parse(config.listTests().find(row => row.id === source.id).rule_actions_json), { '1-3s': 'alert', '4-1s': 'inactive' }, 'máy nguồn giữ nguyên');
+
+  // Đổi ngưỡng CUSUM phải truy được giá trị cũ và mới. Lưu lại y nguyên thì không ghi.
+  const save = cusumH => config.saveTest({ id: source.id, data: { name: 'Sodium (Na)', instrumentId: machine1.id,
+    teaRefKey: 'qclab-sodium', unit: 'mmol/L', tea: 0.73, cusumOn: true, cusumK: 0.5, cusumH } }, actor);
+  const lastDetail = () => db.prepare("SELECT detail FROM activity WHERE type='Sửa xét nghiệm' ORDER BY rowid DESC LIMIT 1").get().detail;
+  assert.equal(save(5).ok, true);
+  assert.match(lastDetail(), /CUSUM: bật, k = 0,5, h = 4 → bật, k = 0,5, h = 5/);
+  assert.equal(save(5).ok, true);
+  assert.doesNotMatch(lastDetail(), /CUSUM/);
+  assert.equal(config.removeTest({ id: added.id, ids: [added.id] }, actor).ok, true);
+  rows = config.listTests();
+}
+
 const machine3Row = rows.find(row => row.instrument_id === machine3.id);
 const removedAssignment = config.removeTest({ id: machine3Row.id, ids: [machine3Row.id] }, actor);
 assert.equal(removedAssignment.ok, true);

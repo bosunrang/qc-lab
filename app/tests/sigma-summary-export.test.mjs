@@ -168,6 +168,15 @@ for (const count of [4, 5, 6]) {
   });
 }
 
+test('bản xuất Sigma ghi rõ Ước tính khi số liệu chưa đủ điều kiện', async () => {
+  const { gradeLabel } = await import('../renderer/lib/sigma-summary-export.ts');
+  const sigma = { sigma: 6.01 };
+  assert.equal(gradeLabel({ sigma, qualityDesign: null }), 'Ước tính · Đẳng cấp thế giới');
+  assert.equal(gradeLabel({ sigma, qualityDesign: { n: 2, r: 1 } }), 'Đẳng cấp thế giới');
+  assert.equal(gradeLabel({ sigma: null, qualityDesign: null }), 'Chưa đủ dữ liệu');
+  assert.equal(gradeLabel(undefined), 'Chưa đủ dữ liệu');
+});
+
 test('xuất Sigma phân biệt báo cáo kỳ, bảng dữ liệu thô và so sánh các kỳ', () => {
   const page = source('../renderer/pages/SigmaPage.tsx');
   const exporter = source('../renderer/lib/sigma-summary-export.ts');

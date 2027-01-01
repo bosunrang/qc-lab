@@ -48,17 +48,17 @@ function entryCase(t) {
 }
 
 test('Không dùng mức đạt cũ để hoàn thành lần mới, kể cả sau vi phạm', t => {
-  const { add, day, westgard } = entryCase(t);
+  const { add, date, day, westgard } = entryCase(t);
   add(1, 100);
   assert.equal(day(), 'incomplete');
-  assert.equal(treeVerdict(westgard.listTestSummaries()), 'incomplete');
+  assert.equal(treeVerdict(westgard.listTestSummaries(), date), 'incomplete');
   add(2, 200);
   assert.equal(day(), 'ok');
   add(1, 108, 2);
   assert.equal(day(), 'rej');
   add(1, 100, 3);
   assert.equal(day(), 'incomplete');
-  assert.equal(treeVerdict(westgard.listTestSummaries()), 'incomplete');
+  assert.equal(treeVerdict(westgard.listTestSummaries(), date), 'incomplete');
   add(2, 200, 3);
   assert.equal(day(), 'ok');
 });
@@ -82,7 +82,7 @@ test('Huỷ phân tích giữ loại cả lần ở Nhập QC, dải, Westgard, 
   assert.equal(range.evidence.used, 19);
   assert.equal(range.evidence.excluded, 1);
   assert.deepEqual(westgard.analyzeLevel(testId, 1).points.at(-1).runRejectedBy, [2]);
-  assert.equal(treeVerdict(westgard.listTestSummaries()), 'rej');
+  assert.equal(treeVerdict(westgard.listTestSummaries(), date), 'rej');
   const sigma = require('../../app-dist/main/ipc/sigma-handlers.js').createSigmaHandlers(db);
   assert.equal(sigma.listCohorts(testId, '2026-12', [1, 2])[0].outOfControl.unresolved, 1);
   const report = require('../../app-dist/main/ipc/report-handlers.js').createReportHandlers(db);
@@ -169,10 +169,10 @@ test('Huỷ hết các mức của lần mới nhất không làm cây quay về
   const check = checkNceRerun({ testId, trigger: null, repeatRejects: [], candidate, requiredLevels: [1] });
   assert.ok(check.problems.some(p => p.code === 'rerun-invalidated'));
   assert.equal(cancel(a).nceId, first.nceId);
-  assert.equal(treeVerdict(westgard.listTestSummaries()), 'rej');
+  assert.equal(treeVerdict(westgard.listTestSummaries(), date), 'rej');
   add(2, 201, 3);
   add(1, 101, 3);
-  assert.equal(treeVerdict(westgard.listTestSummaries()), 'ok');
+  assert.equal(treeVerdict(westgard.listTestSummaries(), date), 'ok');
 });
 
 test('Dữ liệu cũ thiếu dấu luồng vẫn loại mức đi kèm trong cùng nhóm lô', t => {
@@ -194,7 +194,7 @@ test('Chạy tay sau LIS giữ nguyên mã nguồn, ghép cả hai mức và x�
   add(1, 100, 2, { runId: nextSharedRunId(date, [runId], [runId, next]) });
   assert.deepEqual(westgard.analyzeLevel(testId, 1).points.map(p => p.runId), [runId, next]);
   assert.equal(day(), 'ok');
-  assert.equal(treeVerdict(westgard.listTestSummaries()), 'ok');
+  assert.equal(treeVerdict(westgard.listTestSummaries(), date), 'ok');
 });
 
 test('Chặn sai kiểu dữ liệu và lô đã hết ngay tại cổng ghi', t => {
@@ -451,9 +451,36 @@ test('Bảng nhập không lấy lần đạt trước che lần bị loại sau
   assert.equal(entryDaySummary([[ok, rejected, ok], [excluded, { ...ok, level: 2 }]]).verdict, 'ok');
   assert.equal(entryDaySummary([[{ ...ok, chartVerdict: 'none', accepted: false }]]).verdict, 'none');
   assert.equal(entryDaySummary([[], []]).verdict, null);
-  const missing = { latest: {}, mean: null, sd: null, latestVerdict: 'ok' };
-  assert.equal(treeVerdict([{ levels: [missing] }]), 'unevaluated');
-  assert.equal(treeVerdict([{ levels: [missing, { ...missing, mean: 10, sd: 1, latestVerdict: 'warn' }] }]), 'warn');
+  const missing = { latest: { date: '2026-12-20', runId: '1' }, mean: null, sd: null, latestVerdict: 'ok' };
+  assert.equal(treeVerdict([{ levels: [missing] }], '2026-12-20'), 'unevaluated');
+  assert.equal(treeVerdict([{ levels: [missing, { ...missing, mean: 10, sd: 1, latestVerdict: 'warn' }] }], '2026-12-20'), 'warn');
+});
+
+test('Danh mục Nhập QC ghi Chưa chạy theo hôm nay, vẫn giữ lần bị loại và cảnh báo', () => {
+  const today = '2026-12-20', yesterday = '2026-12-19';
+  const level = (date, extra = {}) => ({ latest: date && { date, runId: date + '-1' }, mean: 10, sd: 1, latestVerdict: 'ok', ...extra });
+  const assay = (...levels) => ({ levels });
+  const done = assay(level(today), level(today)), idle = assay(level(yesterday), level(yesterday)), never = assay(level(null), level(null));
+  const verdict = (...tests) => treeVerdict(tests, today);
+  assert.equal(verdict(done), 'ok');
+  assert.equal(verdict(idle), 'none', 'không mượn kết luận Đạt của hôm qua');
+  assert.equal(verdict(never), 'none');
+  assert.equal(verdict(assay(level(yesterday), level(null))), 'none', 'thiếu mức của hôm qua không phải việc hôm nay');
+  assert.equal(verdict(assay(level(today), level(yesterday))), 'incomplete');
+  assert.equal(verdict(assay(level(today), level(null))), 'incomplete');
+  assert.equal(verdict(assay(level(yesterday, { latestVerdict: 'rej' }))), 'rej');
+  assert.equal(verdict(assay(level(yesterday, { latestRunRejectedBy: [2] }))), 'rej');
+  assert.equal(verdict(assay(level(null, { latestRequiresRerun: true }))), 'rej');
+  assert.equal(verdict(assay(level(yesterday, { latestVerdict: 'warn' }))), 'warn');
+  assert.equal(verdict(assay(level(yesterday, { mean: null }))), 'unevaluated');
+  // Nhóm lô không ghi Đạt khi còn xét nghiệm chưa chạy, ở bất kỳ thứ tự nào.
+  assert.equal(verdict(idle, never), 'none');
+  assert.equal(verdict(done, done), 'ok');
+  for (const other of [idle, never]) {
+    assert.equal(verdict(done, other), 'incomplete');
+    assert.equal(verdict(other, done), 'incomplete');
+  }
+  assert.equal(verdict(done, assay(level(yesterday, { latestVerdict: 'warn' }))), 'warn');
 });
 
 test('EN09: chạy lại MỘT mức không đủ để đóng ngày khi mức kia còn kẹt trong lần chạy hỏng', () => {

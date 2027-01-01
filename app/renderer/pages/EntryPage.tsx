@@ -284,6 +284,13 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
     if (Number.isNaN(val)) {
       return { saved: false, fieldError: `"${raw.trim()}" không phải một giá trị số. Dùng dấu chấm hoặc dấu phẩy cho phần thập phân, ví dụ 5.25 hoặc 5,25.` };
     }
+    // Ngày đã chạy QC bằng lô trước khi đổi: hỏi lại để kết quả không ghi nhầm lô.
+    const oldLots = column.parallel || column.points.some(point => !point.voided && point.date === date) ? []
+      : previousLotSeries.filter(series => series.level === column.level && series.points.some(point => !point.voided && point.date === date));
+    if (oldLots.length && !await confirmDialog(
+      `Mức ${column.level} ngày ${vnDate(date)} đã có kết quả của lô ${oldLots.map(series => series.lot).join(', ')}. Kết quả này sẽ ghi cho lô ${column.lot} đang dùng.`,
+      { title: 'Ngày này đã có QC của lô cũ', confirmLabel: 'Vẫn lưu', cancelLabel: 'Kiểm tra lại', danger: false },
+    )) return { saved: false };
     // Điểm nhập lùi ngày phải được hỏi theo đúng dải sẽ ghi vào điểm QC.
     const level = column.parallel ? undefined : levels.find(item => item.level === column.level);
     const { mean, sd } = level ? meanSdOnDate(level.mean_sd_history_json, level.qc_lot_id || '', date,
@@ -333,7 +340,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
     else if (result.data.verdict === 'warn' || retroRejects) showToast(`${result.data.verdict === 'warn' ? `Mức ${column.level}${lotSuffix} cảnh báo${rules ? ` — ${rules}` : ''}.` : `Đã lưu Mức ${column.level}${lotSuffix} ngày ${vnDate(date)}.`}${retro}`, 'warn');
     else showToast(`Đã lưu Mức ${column.level}${lotSuffix} ngày ${vnDate(date)}.${retro}`);
     return { saved: true };
-  }, [testId, testName, decimals, unit, addPoint, clockError, levels]);
+  }, [testId, testName, decimals, unit, addPoint, clockError, levels, previousLotSeries]);
 
   const saveDayNote = useCallback(async (date: string, note: string, expectedNote: string, expectedNotes?: string[]) => {
     try {
@@ -390,7 +397,7 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
             <TreeToggleIcon />
           </button>
 
-          <EntryTree summaries={operationalSummaries} instruments={instruments} catalog={catalog} testId={testId}
+          <EntryTree summaries={operationalSummaries} instruments={instruments} catalog={catalog} testId={testId} today={today}
             treeCollapsed={treeCollapsed} onSelect={selectFromTree} onCollapse={collapseTree} />
 
           <div className="entry-main" ref={entryMainRef} aria-busy={!!testId && !windowReady && !windowError}>

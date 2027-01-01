@@ -12,8 +12,8 @@ const ALL = { month: '', year: '' };
  * Tình trạng, Thiết kế QC và MU. Biểu đồ và báo cáo tổng hợp giữ đủ lịch sử. */
 export function useSigmaHistory(testId: string, periods: SigmaPeriodView[]) {
   const [selectedId, select] = useState<string | null>(null);
-  const [filters, setFilters] = useState<typeof ALL | null>(null);
-  const { month, year } = filters ?? ALL;
+  const [filters, setFilters] = useState(ALL);
+  const { month, year } = filters;
   const years = useMemo(() => {
     const values = new Set(periods.map(p => p.period.slice(0, 4)));
     // Năm đang lọc có thể vừa bị xoá kỳ cuối cùng từ máy khác.
@@ -25,17 +25,17 @@ export function useSigmaHistory(testId: string, periods: SigmaPeriodView[]) {
   ), [periods, month, year]);
   const selected = visible.find(p => p.id === selectedId) ?? visible.at(-1);
   const shownId = selected?.id;
-  useEffect(() => { select(null); setFilters(null); }, [testId]);
+  useEffect(() => { select(null); setFilters(ALL); }, [testId]);
   useEffect(() => {
     if (shownId && shownId !== selectedId) select(shownId);
   }, [shownId, selectedId]);
 
   function selectAdded(added: SigmaPeriodView) {
     select(added.id);
-    setFilters(old => old && {
+    setFilters(old => ({
       month: old.month === added.period.slice(5) ? old.month : '',
       year: old.year === added.period.slice(0, 4) ? old.year : '',
-    });
+    }));
   }
   return { hasPeriods: periods.length > 0, visible, selected, select, selectAdded, filters, setFilters, years, clear: () => setFilters(ALL) };
 }
@@ -57,7 +57,7 @@ export function SigmaPeriodHeader({ history, stale, onAdd, onRemove, onPrint, on
   return <div className="sg-data-head">
     <h2 className="panel-title">Số liệu theo kỳ</h2>
     {history.hasPeriods && <div className="sg-data-head-actions">
-      {filters && <div className="sg-period-history-filter">
+      <div className="sg-period-history-filter">
         <select value={filters.month} onChange={e => setFilters({ ...filters, month: e.target.value })} aria-label="Lọc lịch sử theo tháng" title="Lọc theo tháng">
           <option value="">Tất cả tháng</option>
           {MONTHS.map(month => <option key={month} value={month}>Tháng {month}</option>)}
@@ -66,7 +66,7 @@ export function SigmaPeriodHeader({ history, stale, onAdd, onRemove, onPrint, on
           <option value="">Tất cả năm</option>
           {years.map(year => <option key={year} value={year}>{year}</option>)}
         </select>
-      </div>}
+      </div>
       <MoreActions label="Xuất báo cáo" items={[
         ...(selected ? [
           { label: `PDF kỳ ${label}`, icon: <PrintIcon />, disabled: stale, run: onPrint },
@@ -76,13 +76,9 @@ export function SigmaPeriodHeader({ history, stale, onAdd, onRemove, onPrint, on
         { label: 'Excel tổng hợp các kỳ', icon: <SpreadsheetIcon />, disabled: stale, run: onExportAll },
       ]}><DownloadIcon />Xuất báo cáo<ChevronDownIcon /></MoreActions>
       {onAdd && <button className="btn teal" onClick={onAdd}>+ Thêm kỳ</button>}
-      <MoreActions label="Tuỳ chọn kỳ Sigma" items={[
-        { label: filters ? 'Đóng bộ lọc và xem tất cả' : 'Lọc theo tháng và năm', icon: <ChevronDownIcon />,
-          run: () => setFilters(filters ? null : ALL) },
-        ...(onRemove && selected ? [{
-          label: `Xoá kỳ ${label}`, icon: <TrashIcon />, separate: true, danger: true, run: onRemove,
-        }] : []),
-      ]} />
+      {onRemove && selected && <MoreActions label="Tuỳ chọn kỳ Sigma" items={[{
+        label: `Xoá kỳ ${label}`, icon: <TrashIcon />, danger: true, run: onRemove,
+      }]} />}
     </div>}
   </div>;
 }

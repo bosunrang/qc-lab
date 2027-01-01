@@ -193,6 +193,9 @@ export function createWestgardHandlers(db: Db) {
         }
       }
       const last = points.at(-1);
+      // Lần đã huỷ mới nhất còn chờ chạy lại, tính cả khi mức không còn điểm nào.
+      const rerun = required.filter(p => p.level === lv.level && p.lot === lv.lot_no && (!last || compareQcPointOrder(p, last) >= 0))
+        .sort(compareQcPointOrder).at(-1);
       // CV mẫu của các run được chấp nhận; n < 2 chưa đủ tính SD mẫu.
       const observed = observedStats(points.filter(p => accepted.has(p)));
       return {
@@ -201,7 +204,7 @@ export function createWestgardHandlers(db: Db) {
         pointCount: points.length, todayPointCount: points.filter(p => p.date === today).length,
         cv: observed.cv,
         latestRunRejectedBy: last ? byPoint.get(last)?.runRejectedBy ?? [] : [],
-        latestRequiresRerun: required.some(p => p.level === lv.level && p.lot === lv.lot_no && (!last || compareQcPointOrder(p, last) >= 0)),
+        latestRequiresRerun: !!rerun, rerunOf: rerun ? { date: rerun.date, runId: rerun.run_id } : null,
         latest: last ? { id: last.id, date: last.date, runId: last.run_id, runContext: last.run_context, val: last.val, valueDecimals: last.value_decimals } : null,
       };
     });

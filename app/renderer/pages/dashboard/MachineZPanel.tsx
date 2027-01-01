@@ -16,7 +16,11 @@ interface MachineProps {
   canOpenEntry: boolean;
 }
 
-const runName = (run: string) => run || 'Không có mã';
+/** Mã tự sinh `ngày-số` chỉ cần số lần vì ngày đã chọn ở trên. Mã LIS giữ nguyên. */
+const runName = (run: string, date: string) => {
+  const ordinal = run.startsWith(date + '-') ? run.slice(date.length + 1) : '';
+  return /^[0-9]+$/.test(ordinal) ? 'Lần ' + ordinal : run || 'Không có mã';
+};
 const levelText = (point?: MachineQcPoint) => !point ? '—' : point.z == null ? 'Thiếu Mean/SD' : qcZText(point.z, 'SD');
 const limit = 5;
 const ticks = [3, 2, 0, -2, -3];
@@ -68,7 +72,8 @@ function useChartWindow(count: number, levelCount: number, expanded: boolean, in
   return { scroll, axis, dense, start, end, capacity, move, track };
 }
 
-function ZChart({ data, onOpen, expanded }: {
+function ZChart({ data, date, onOpen, expanded }: {
+  date: string;
   data: ReturnType<typeof machineZGroups>;
   expanded: boolean;
   onOpen?: (test: TestSummary) => void;
@@ -116,7 +121,7 @@ function ZChart({ data, onOpen, expanded }: {
       </div>
       {groups.map(({ test, label, levels: points, runId }, index) => {
         const values = levels.map(level => 'M' + level + ' ' + levelText(points.get(level)));
-        const description = test.testName + ' · ' + runName(runId) + ' · ' + values.join(', ');
+        const description = test.testName + ' · ' + runName(runId, date) + ' · ' + values.join(', ');
         return <button key={test.testId} type="button" className="mz-test" style={{ gridColumn: index + 2 }}
           data-inspected={view.dense && index === current}
           onFocus={() => setInspected(index)}
@@ -147,7 +152,7 @@ function ZChart({ data, onOpen, expanded }: {
       })}
     </div>
     <div className="mz-values" aria-live="polite">
-      <strong>{selected.test.testName} · {runName(selected.runId)}</strong>
+      <strong>{selected.test.testName} · {runName(selected.runId, date)}</strong>
       {levels.map(level => {
         const point = selected.levels.get(level);
         return <span key={level}><i data-level={level} />M{level} {levelText(point)}</span>;
@@ -194,8 +199,8 @@ export function MachineZPanel({ device, today, canOpenEntry }: MachineProps) {
         <select aria-label="Lần chạy theo máy" value={run === null ? '' : 'r:' + run}
           disabled={!runs.length && run === null} onChange={event => setRun(event.target.value ? event.target.value.slice(2) : null)}>
           <option value="">Gần nhất từng xét nghiệm</option>
-          {run !== null && !runs.includes(run) && <option value={'r:' + run}>{runName(run)} · Không còn dữ liệu</option>}
-          {runs.map(id => <option value={'r:' + id} key={id}>{runName(id)}</option>)}
+          {run !== null && !runs.includes(run) && <option value={'r:' + run}>{runName(run, date)} · Không còn dữ liệu</option>}
+          {runs.map(id => <option value={'r:' + id} key={id}>{runName(id, date)}</option>)}
         </select>
       </div>
       <button type="button" className="btn ghost mz-zoom" title={zoomLabel} aria-label={zoomLabel}
@@ -212,7 +217,7 @@ export function MachineZPanel({ device, today, canOpenEntry }: MachineProps) {
         : !date ? <EmptyState size="compact" title="Chọn ngày QC" />
         : !loaded ? <div role="status" className="hint">Đang tải kết quả QC…</div>
         : !points.length ? <EmptyState size="compact" title="Chưa có kết quả QC của lô đang dùng trong ngày này" />
-        : <ZChart key={JSON.stringify([date, run])} expanded={expanded} data={machineZGroups(members, points, run)} onOpen={canOpenEntry
+        : <ZChart key={JSON.stringify([date, run])} date={date} expanded={expanded} data={machineZGroups(members, points, run)} onOpen={canOpenEntry
           ? test => navigate('/entry', { state: { testId: test.testId, chartDate: date } })
           : undefined} />}
     </div>

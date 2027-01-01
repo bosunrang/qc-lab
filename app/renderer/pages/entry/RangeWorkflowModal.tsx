@@ -11,7 +11,7 @@ import { useFormError } from '../../lib/useFormError';
 import { useEntryStore } from '../../store/entry-store';
 import { useAuthStore } from '../../store/auth-store';
 import { hasUserCapability, QC_CONFIG_DENIED_MESSAGE } from '../../../main/domain/capabilities';
-import { rangeDeviations, needsStabilityReview, MANUAL_MEAN_SHIFT_LIMIT_SD, MANUAL_SD_RATIO_LIMIT } from '../../../main/domain/range-workflow';
+import { editableRange, rangeDeviations, needsStabilityReview, MANUAL_MEAN_SHIFT_LIMIT_SD, MANUAL_SD_RATIO_LIMIT } from '../../../main/domain/range-workflow';
 import type { RangeCandidateView } from '../../../shared/qc-api';
 import { RangeComparison, RangeConditions, RangeSummary, stabilitySummary } from './RangeComparison';
 
@@ -65,8 +65,8 @@ function RangeForm({ mode, testId, testName, unit, rangeCandidate, decimals, onC
   const [reviewed, setReviewed] = useState(false);
   const [justification, setJustification] = useState('');
   const [rangeSelection, setRangeSelection] = useState<'proposed' | 'manual'>('proposed');
-  const [rangeManualMean, setRangeManualMean] = useState(() => (proposed ? proposed.mean.toFixed(decimals) : ''));
-  const [rangeManualSd, setRangeManualSd] = useState(() => (proposed?.sd?.toFixed(4) ?? ''));
+  const [rangeManualMean, setRangeManualMean] = useState(() => editableRange(proposed).mean);
+  const [rangeManualSd, setRangeManualSd] = useState(() => editableRange(proposed).sd);
   const formIssue = useFormError({
     'reason-too-short': 'rangeReasonInput',
     'incomplete-manual-range': ['rangeManualMean', 'rangeManualSd'],

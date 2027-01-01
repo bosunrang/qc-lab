@@ -1,12 +1,13 @@
 import type { SigmaPeriodView } from '../../../shared/qc-api';
 
-export type SigmaEditResult = SigmaPeriodView | boolean | 'conflict';
+/** `false` khi người dùng tự dừng; `'rejected'` khi lưu không thành và còn giữ số vừa nhập. */
+export type SigmaEditResult = SigmaPeriodView | boolean | 'rejected';
 type Commit = (period: SigmaPeriodView) => Promise<SigmaEditResult>;
 
 /** Kết quả ghi dùng TEa lịch sử. Chỉ dùng biên nhận để đối chiếu phiên bản,
  * rồi lấy kết quả tính theo TEa vận hành từ danh sách đã tải lại. */
 export function periodAfterEdit(selected: SigmaPeriodView, result: SigmaEditResult, periods: SigmaPeriodView[]) {
-  if (!result || result === 'conflict') return;
+  if (!result || result === 'rejected') return;
   const receipt = result === true ? selected : result;
   if (receipt.id !== selected.id || receipt.testId !== selected.testId) return;
   return periods.find(p => p.id === selected.id && p.testId === selected.testId && p.revision === receipt.revision);

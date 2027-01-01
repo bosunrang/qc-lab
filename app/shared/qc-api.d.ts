@@ -383,6 +383,8 @@ export interface TestSummary {
     latestVerdict: 'ok' | 'warn' | 'rej'; latestRules: string[];
     latestRunRejectedBy?: number[];
     latestRequiresRerun?: boolean;
+    /** Lần QC đã huỷ do sự cố đang chờ chạy lại. Máy chủ cũ không trả trường này. */
+    rerunOf?: { date: string; runId: string } | null;
     pointCount: number; todayPointCount: number;
     /** Tổng hợp theo ngày của lô đang chạy. Máy chủ cũ có thể chưa trả trường này. */
     daily?: { date: string; evaluated: number; passed: number; rejected?: number }[];
@@ -399,6 +401,8 @@ export interface LevelAnalysis {
   evaluationNote?: string;
   points: {
     id: string; date: string; runId: string; val: number; z: number;
+    /** Luồng của lần chạy; lô song song có thể trùng ngày và mã lần với lô chính. */
+    runContext?: string;
     /** 'none' khi mức chưa có Mean/SD hợp lệ — điểm CHƯA ĐƯỢC ĐÁNH GIÁ. */
     verdict: 'ok' | 'warn' | 'rej' | 'none'; rules: string[]; supportRules: string[]; accepted: boolean;
     /** Cả lần chạy bị loại khỏi thống kê, kể cả mức không tự vi phạm luật. */
@@ -408,7 +412,7 @@ export interface LevelAnalysis {
      * một chuyện về cùng một điểm. Rỗng khi lần chạy không bị loại. */
     runRejectedBy?: number[];
     targetMean: number | null; targetSd: number | null;
-    /** CUSUM vượt ±h là cảnh báo xu hướng độc lập, không tự loại điểm QC. */
+    /** CUSUM đạt ±h là cảnh báo xu hướng độc lập, không tự loại điểm QC. */
     cusumSignal: 'CUSUM +h' | 'CUSUM −h' | 'CUSUM ±h' | null;
     errorType: string; errorDesc: string;
   }[];

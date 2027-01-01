@@ -57,6 +57,22 @@ function setup(t, method) {
   t.after(() => { globalThis.window = previousWindow; });
   return pending;
 }
+test('Six Sigma: lần tải bị thay thế chờ lần tải mới nhất trước khi báo xong', async t => {
+  const pending = setup(t, 'listSigmaPeriods');
+  globalThis.window.qcApi.listTestLevels = async () => [];
+  sigma.setState({ testId: '', ready: false, periods: [] });
+  const { loadPeriods } = sigma.getState();
+  let finished = false;
+  const old = loadPeriods('A').then(() => { finished = true; });
+  const current = loadPeriods('A');
+  pending[0].resolve([{ id: 'p', testId: 'A', revision: 'cũ' }]);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(finished, false);
+  pending[1].resolve([{ id: 'p', testId: 'A', revision: 'mới' }]);
+  await Promise.all([old, current]);
+  assert.equal(sigma.getState().periods[0].revision, 'mới');
+});
+
 test('Cấu hình giữ mức mới nhất của từng xét nghiệm khi tải song song', async t => {
   const pending = setup(t, 'listTestLevels');
   const old = manage.getState().loadLevels('A');

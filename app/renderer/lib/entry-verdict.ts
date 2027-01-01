@@ -25,23 +25,31 @@ export function entryDaySummary(runsByLevel: QcPointView[][]) {
   };
 }
 
-const rank = { none: 0, ok: 1, unevaluated: 2, warn: 3, incomplete: 4, rej: 5 };
+const rank = { ok: 0, none: 1, unevaluated: 2, warn: 3, incomplete: 4, rej: 5 };
+/** `none`: hôm nay chưa chạy. */
 export type TreeVerdict = keyof typeof rank;
 
-export function treeVerdict(tests: TestSummary[]): TreeVerdict {
-  let worst: TreeVerdict = 'none';
+/** Nhãn của danh mục Nhập QC theo ngày máy chủ. Chưa có điểm hôm nay thì không
+ * mượn kết luận Đạt của ngày trước, nhưng vẫn giữ lần bị loại, cảnh báo và mức
+ * thiếu Mean/SD để không che việc cần xử lý. */
+export function treeVerdict(tests: TestSummary[], today: string): TreeVerdict {
+  let worst: TreeVerdict = tests.length ? 'ok' : 'none', started = false;
+  const raise = (status: TreeVerdict) => { if (rank[status] > rank[worst]) worst = status; };
   for (const test of tests) {
-    const last = test.levels.find(level => level.latest)?.latest;
     if (test.levels.some(level => level.latestRequiresRerun)) return 'rej';
-    if (last && test.levels.some(level => !level.latest || level.latest.date !== last.date || level.latest.runId !== last.runId
-      || level.latest.runContext !== last.runContext)
-      && rank[worst] < rank.incomplete) worst = 'incomplete';
+    const ranToday = test.levels.some(level => level.latest?.date === today);
+    if (ranToday) {
+      started = true;
+      const last = test.levels.find(level => level.latest)?.latest;
+      if (test.levels.some(level => level.latest?.date !== last?.date || level.latest?.runId !== last?.runId
+        || level.latest?.runContext !== last?.runContext)) raise('incomplete');
+    } else raise('none');
     for (const level of test.levels) {
       if (!level.latest) continue;
-      const status = level.latestRunRejectedBy?.length ? 'rej' : Number.isFinite(level.mean) && level.sd != null && Number.isFinite(level.sd) && level.sd > 0
-        ? level.latestVerdict : 'unevaluated';
-      if (rank[status] > rank[worst]) worst = status;
+      raise(level.latestRunRejectedBy?.length ? 'rej' : Number.isFinite(level.mean) && level.sd != null && Number.isFinite(level.sd) && level.sd > 0
+        ? level.latestVerdict : 'unevaluated');
     }
   }
-  return worst;
+  // Nhóm đã bắt đầu nhưng còn xét nghiệm chưa chạy, cùng cách gọi với thẻ máy ở Tổng quan.
+  return worst === 'none' && started ? 'incomplete' : worst;
 }

@@ -22,15 +22,18 @@ export interface DashboardTestItem extends TestSummary {
   alertLevel?: LevelSummary;
   missingTarget?: LevelSummary;
   entry: ReturnType<typeof qcEntryState>;
-  latest: { date: string; runId: string; val: number; level: number } | null;
+  latest: { date: string; runId: string; runContext?: string; val: number; level: number } | null;
 }
+
+type AlertPoint = { id?: string; date: string; runId: string; val?: number; valueDecimals?: number };
 
 /** Một cảnh báo trong ca ứng với một mức QC của xét nghiệm. */
 export interface DashboardAlertItem {
   key: string;
   test: DashboardTestItem;
   level: LevelSummary;
-  point: NonNullable<LevelSummary['latest']>;
+  /** Lần QC đã huỷ chỉ còn ngày và mã lần chạy, không còn giá trị để hiện. */
+  point: AlertPoint;
   rules: string[];
 }
 
@@ -68,10 +71,10 @@ export function dashboardNceOverdue(record: Pick<NceSummaryRow, 'overdue_days' |
 
 /** Thứ tự xét nghiệm trong thẻ thiết bị: loại bỏ → cảnh báo → chưa đủ QC hôm nay
  * → đạt → trạng thái khác. */
-export function dashboardTestRank(test: Pick<DashboardTestItem, 'status' | 'todayCount' | 'levels'>): number {
+export function dashboardTestRank(test: Pick<DashboardTestItem, 'status' | 'missingToday'>): number {
   if (test.status === 'rej') return 0;
   if (test.status === 'warn') return 1;
-  if (test.todayCount < test.levels.length) return 2;
+  if (test.missingToday) return 2;
   if (test.status === 'ok') return 3;
   return 4;
 }
@@ -105,15 +108,24 @@ export function levelTargetOk(level: LevelSummary): boolean {
   return level.mean != null && level.sd != null && Number.isFinite(level.mean) && Number.isFinite(level.sd) && level.sd > 0;
 }
 
+/** Vị trí cần mở khi mức bị báo động: lần đã huỷ đang chờ chạy lại mới hơn
+ * mọi điểm còn hiệu lực của mức. */
+function alertPoint(level: LevelSummary): AlertPoint | null {
+  return (level.latestRequiresRerun && level.rerunOf) || level.latest;
+}
+
 /** Thẻ máy và liên kết nhập QC cùng dùng mức cần chú ý nhất của xét nghiệm. */
 function summarizeTest(test: TestSummary, today: string): DashboardTestItem {
   // Cờ riêng của điểm vẫn dùng cho biểu đồ. Khi mức gây loại đã chạy
   // lại, giữ cảnh báo cho mức đi kèm chưa có kết quả được chấp nhận.
   const levels = test.levels.map(level => {
+    // Huỷ điểm do sự cố không phải là QC đạt. Cùng cách xét với cây Nhập QC.
+    if (level.latestRequiresRerun) return { ...level, latestVerdict: 'rej' as const, latestRules: ['Đã huỷ điểm QC, cần chạy lại'] };
     const causes = level.latestRunRejectedBy;
     if (!causes?.length || level.latestVerdict === 'rej' || !level.latest) return level;
-    const triggerVisible = test.levels.some(other => causes.includes(other.level) && other.latestVerdict === 'rej'
-      && other.latest?.runId === level.latest?.runId && other.latest?.date === level.latest?.date);
+    const triggerVisible = test.levels.some(other => causes.includes(other.level)
+      && (other.latestVerdict === 'rej' || other.latestRequiresRerun)
+      && alertPoint(other)?.runId === level.latest?.runId && alertPoint(other)?.date === level.latest?.date);
     if (triggerVisible) return level;
     return { ...level, latestVerdict: 'rej' as const,
       latestRules: ['Cùng lần chạy bị loại ở ' + causes.map(n => 'M' + n).join(', '), ...level.latestRules] };
@@ -122,14 +134,12 @@ function summarizeTest(test: TestSummary, today: string): DashboardTestItem {
   let latest: DashboardTestItem['latest'] = null;
   let alertLevel: LevelSummary | undefined;
   let missingTarget: LevelSummary | undefined;
-  let pending: LevelSummary | undefined;
   let hasUnratedPoint = false;
   let todayCount = 0, totalPoints = 0;
 
   for (const level of levels) {
     totalPoints += level.pointCount;
     if (level.todayPointCount > 0) todayCount++;
-    else pending ??= level;
 
     const point = level.latest;
     if (point && (!latest || (compareIsoDate(point.date, latest.date) || compareRunId(point.runId, latest.runId)) >= 0)) {
@@ -138,17 +148,25 @@ function summarizeTest(test: TestSummary, today: string): DashboardTestItem {
     if (!levelTargetOk(level)) {
       missingTarget ??= level;
       if (point) hasUnratedPoint = true;
-    } else if (point && RANK[level.latestVerdict] > RANK[status]) {
+    }
+    if (level.latestRequiresRerun) {
+      if (status !== 'rej') alertLevel = level;
+      status = 'rej';
+    } else if (levelTargetOk(level) && point && RANK[level.latestVerdict] > RANK[status]) {
       status = level.latestVerdict;
       if (status !== 'ok') alertLevel = level;
     }
   }
+  // Đủ mức khi mọi mức có kết quả hôm nay trong cùng lần chạy mới nhất. Hai mức
+  // đạt ở hai lần khác nhau chưa thay được một lần QC đủ mức.
+  const pending = levels.find(({ todayPointCount, latest: own }) => !todayPointCount || !own || !latest
+    || own.date !== latest.date || own.runId !== latest.runId || own.runContext !== latest.runContext);
   // Điểm thiếu dải QC ngăn kết luận đạt, vẫn giữ cảnh báo và vi phạm của mức khác.
   if (status === 'ok' && hasUnratedPoint) status = 'unevaluated';
   const attention = alertLevel ?? missingTarget;
   const entryLevel = attention ?? pending ?? test.levels[0];
   // Cảnh báo giữ đúng ngày của điểm. Mức chờ nhập dẫn tới hôm nay dù đã có điểm cũ.
-  const point = !attention && pending ? null : entryLevel?.latest;
+  const point = (!attention && pending) || !entryLevel ? null : alertPoint(entryLevel);
   return {
     ...test, levels, status, totalPoints, todayCount, latest, alertLevel, missingTarget,
     missingToday: Boolean(pending),
@@ -272,12 +290,13 @@ export function buildDashboardViewModel(
   const noTarget: DashboardMissingTargetItem[] = [];
   for (const test of tests) {
     for (const level of test.levels) {
+      const point = alertPoint(level);
       if (!levelTargetOk(level)) {
         noTarget.push({ key: `${test.testId}:${level.level}`, test, level });
-        continue;
+        if (!level.latestRequiresRerun) continue;
       }
-      if (level.latestVerdict === 'ok' || !level.latest) continue;
-      const item: DashboardAlertItem = { key: `${test.testId}:${level.level}`, test, level, point: level.latest, rules: level.latestRules };
+      if (level.latestVerdict === 'ok' || !point) continue;
+      const item: DashboardAlertItem = { key: `${test.testId}:${level.level}`, test, level, point, rules: level.latestRules };
       (level.latestVerdict === 'rej' ? urgent : watch).push(item);
     }
   }

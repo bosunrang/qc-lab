@@ -35,8 +35,9 @@ function DeviceNotes({ device }: { device: DashboardDevice }) {
 function DeviceTest({ test, today, canOpenEntry }: { test: DashboardTestItem; today: string; canOpenEntry: boolean }) {
   const { alertLevel: alert, missingTarget: missing, entry } = test;
   const note = alert ? (alert.latestVerdict === 'rej' ? 'Bị loại' : 'Cảnh báo')
-    : missing ? 'Thiếu Mean/SD' : test.missingToday ? 'Chưa nhập hôm nay' : 'Đạt';
-  const date = alert?.latest?.date;
+    : missing ? 'Thiếu Mean/SD' : test.missingToday
+      ? test.todayCount < test.levels.length ? 'Chưa nhập hôm nay' : 'Chưa đủ mức' : 'Đạt';
+  const date = alert && entry.sheetDate;
   const rules = alert?.latestRules.join(' · ');
   const summary = (alert || missing || test.missingToday ? 'M' + entry.level : test.levels.length + ' mức') + ' · ' + note;
   const title = [test.testName, summary, date && viDate(date), rules].filter(Boolean).join(' · ');

@@ -25,14 +25,13 @@ export class RuleChangeError extends Error {
 const invalid = (code: string, message: string) => ({ ok: false, error: { code, message } }) as const;
 
 /** Kiểm toàn bộ thay đổi trước khi ghi; một luật sai thì không luật nào được đổi. */
-export function planRuleChanges(db: Db, testId: string, changes: TestRuleChanges): IpcResult<RuleChangePlan> {
+export function planRuleChanges(db: Db, testId: string, changes: TestRuleChanges, levelCount = countOperationalLevels(db, testId)): IpcResult<RuleChangePlan> {
   const row = db.prepare(`SELECT t.name, i.name AS instrument_name, t.rule_actions_json, t.rule_scopes_json
     FROM tests t LEFT JOIN instruments i ON i.id=t.instrument_id WHERE t.id=?`).get(testId) as
     { name: string; instrument_name: string | null; rule_actions_json: string; rule_scopes_json: string } | undefined;
   if (!row) return invalid('not-found', 'Không tìm thấy xét nghiệm.');
   const before = { rules: parseRuleActions(row.rule_actions_json), scopes: parseRuleScopes(row.rule_scopes_json) };
   const after = { rules: { ...before.rules }, scopes: { ...before.scopes } };
-  const levelCount = countOperationalLevels(db, testId);
   const actionOf = makeRuleActionLayered({}, before.rules, levelCount);
   const actionDetails: string[] = [], scopeDetails: string[] = [];
 
@@ -74,10 +73,11 @@ export function planRuleChanges(db: Db, testId: string, changes: TestRuleChanges
   } };
 }
 
-/** Áp cùng thay đổi cho các xét nghiệm vừa lưu, trong giao dịch đang mở. */
-export function applyRuleChanges(db: Db, tx: WriteTx, testIds: readonly string[], changes: TestRuleChanges, changedBy: string): void {
+/** Áp cùng thay đổi cho các xét nghiệm vừa lưu, trong giao dịch đang mở.
+ * Máy vừa gán chưa có mức QC nên phạm vi luật xét theo số mức của máy nguồn. */
+export function applyRuleChanges(db: Db, tx: WriteTx, testIds: readonly string[], changes: TestRuleChanges, changedBy: string, levelCount?: number): void {
   for (const testId of testIds) {
-    const plan = planRuleChanges(db, testId, changes);
+    const plan = planRuleChanges(db, testId, changes, levelCount);
     if (!plan.ok) throw new RuleChangeError(plan.error.code, plan.error.message);
     if (plan.data.details.length) plan.data.write(tx, changedBy);
   }

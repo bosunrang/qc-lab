@@ -118,6 +118,16 @@ export function needsStabilityReview(evidence: RangeEvidence): boolean {
     || evidence.noTarget || evidence.longestSeries < parseInt(evidence.shiftRule, 10));
 }
 
+/** Số điền sẵn vào ô chỉnh tay. Số lẻ tính theo SD chứ không theo số lẻ hiển
+ * thị của xét nghiệm, để chỉ sửa SD không vô tình làm lệch Mean. */
+export function editableRange(proposed: { mean: number; sd: number | null } | null | undefined): { mean: string; sd: string } {
+  if (!proposed) return { mean: '', sd: '' };
+  const { mean, sd } = proposed;
+  const digits = sd != null && sd > 0 ? Math.min(12, Math.max(0, 3 - Math.floor(Math.log10(sd)))) : 6;
+  const text = (value: number) => String(Number(value.toFixed(digits)));
+  return { mean: text(mean), sd: sd != null ? text(sd) : '' };
+}
+
 /** Dùng cùng ngưỡng nội bộ cho cả thay đổi so với dải hiện hành và
  * chỉnh tay so với số liệu quan sát. Không làm tròn trước khi so sánh. */
 export function rangeDeviations(candidate: RangeCandidateView, manual?: { mean: number; sd: number }) {

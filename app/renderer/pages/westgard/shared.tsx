@@ -29,6 +29,10 @@ type PointCard = {
   notes: ReactNode;
 };
 
+// Lô song song có thể trùng ngày và mã lần với lô chính nhưng là lần chạy khác.
+// Gộp chung sẽ đặt điểm Đạt của luồng này cạnh điểm bị loại của luồng kia.
+const rowKey = (point: Point) => `${qcRunKey(point)}\u0000${point.runContext || ''}`;
+
 // Mỗi lần chạy có một dòng chung. Chỉ chọn điểm đại diện để lọc và chia trang,
 // còn số liệu, kết luận và bằng chứng luôn lấy từ đúng mức và lô.
 function groupRuns(cards: PointCard[]) {
@@ -36,7 +40,7 @@ function groupRuns(cards: PointCard[]) {
   const columns = cards.map(card => {
     const points = new Map<string, Point>();
     for (const point of card.points) {
-      const key = qcRunKey(point);
+      const key = rowKey(point);
       points.set(key, point);
       const current = runs.get(key);
       if (!current || matchesFilter(point, 'rej') || (!matchesFilter(current, 'rej') && matchesFilter(point, 'warn'))) {
@@ -100,7 +104,7 @@ export function WestgardPointTable({ cards, decimals, summary }: { cards: PointC
                     <tbody>
                       {!view.rows.length && <tr><td colSpan={6} className="hint wg-table-empty">Không có lần chạy nào thuộc nhóm "{POINT_FILTERS.find((item) => item.key === filter)?.label}".</td></tr>}
                       {view.rows.map(run => {
-                        const key = qcRunKey(run);
+                        const key = rowKey(run);
                         const p = card.points.get(key);
                         const { text, detail } = runLabel(run);
                         const identity = (
@@ -109,7 +113,7 @@ export function WestgardPointTable({ cards, decimals, summary }: { cards: PointC
                           </td>
                         );
                         if (!p) return (
-                          <tr key={key} className="hint" title="Mức này không có điểm trong lần chạy">
+                          <tr key={key} className="hint" title="Lô đang xem của mức này không có điểm trong lần chạy">
                             {identity}<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>
                           </tr>
                         );
@@ -126,7 +130,7 @@ export function WestgardPointTable({ cards, decimals, summary }: { cards: PointC
                             <td className="wg-evidence-cell">
                               <div className="wg-rule-chips">
                                 {p.rules.map((r) => <span className="pill" key={r}>{r}</span>)}
-                                {p.cusumSignal && <span className="pill warn" title="CUSUM vượt ngưỡng h; cần rà soát xu hướng">{p.cusumSignal}</span>}
+                                {p.cusumSignal && <span className="pill warn" title="CUSUM đạt ngưỡng h; cần rà soát xu hướng">{p.cusumSignal}</span>}
                                 {p.supportRules.map((r) => <span className="pill wg-support-rule" key={`s-${r}`} title="Điểm lịch sử cấu thành quy tắc — chỉ là bằng chứng" aria-label={`Bằng chứng lịch sử cho luật ${r}`}><span aria-hidden="true">↩</span><span>{r}</span></span>)}
                                 {!p.rules.length && !p.cusumSignal && !p.supportRules.length && '—'}
                               </div>

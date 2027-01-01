@@ -3,7 +3,7 @@
 // mới với Mean/SD của hồ sơ, đánh dấu lô cũ hết dùng, tách lô cũ ra một nhóm
 // lưu trữ. Gọi BÊN TRONG transaction của handler.
 import type { Db } from './sqlite-like';
-import { appendMeanSdHistory } from '../domain/manage-validation';
+import { appendMeanSdHistory, rangeStartForLot } from '../domain/manage-validation';
 import { cleanId, uid } from '../domain/text-utils';
 
 export interface TransitionLot { id: string; lot_no: string; opened: string }
@@ -35,7 +35,7 @@ export function applyLotTransitionCascade(db: Db, input: {
           effectiveFrom: level.mean_sd_effective_from || fromLot.opened || '',
           effectiveTo: startDate || toLot.opened || at.slice(0, 10), source: level.applied,
         }, at),
-        toLot.opened || startDate || at.slice(0, 10), level.id);
+        rangeStartForLot(level.mean_sd_history_json, toLot, item, toLot.opened || startDate || at.slice(0, 10), startDate || at.slice(0, 10)).from, level.id);
     db.prepare('DELETE FROM planned_targets WHERE test_id=? AND level=? AND qc_lot_id=?')
       .run(item.testId, item.level, toLotId);
   }

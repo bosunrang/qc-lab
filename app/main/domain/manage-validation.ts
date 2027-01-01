@@ -230,14 +230,38 @@ export function meanSdOnDate(
   if (!current.effectiveFrom || date >= current.effectiveFrom) return now;
   let history: MeanSdHistoryEntry[];
   try { history = JSON.parse(historyJson || '[]'); if (!Array.isArray(history)) return now; } catch { return now; }
+  let latest: MeanSdHistoryEntry | undefined;
   for (let i = history.length - 1; i >= 0; i--) {
     const entry = history[i];
-    if (!entry || entry.qcLotId !== qcLotId || !entry.effectiveTo || date >= entry.effectiveTo) continue;
+    if (!entry || entry.qcLotId !== qcLotId || !entry.effectiveTo || !usableRange(entry)) continue;
     if (entry.effectiveFrom && date < entry.effectiveFrom) continue;
-    if (!Number.isFinite(Number(entry.mean)) || !(Number(entry.sd) > 0)) continue;
-    return { mean: Number(entry.mean), sd: Number(entry.sd), fromHistory: true };
+    if (date < entry.effectiveTo) return { mean: Number(entry.mean), sd: Number(entry.sd), fromHistory: true };
+    if (!latest || (entry.effectiveFrom || '') > (latest.effectiveFrom || '')) latest = entry;
   }
-  return now;
+  // Ngày nằm giữa lúc lô rời vận hành và lúc được gán lại: dải gần nhất trước
+  // ngày đó, không phải dải đặt sau khi lô quay lại.
+  return latest ? { mean: Number(latest.mean), sd: Number(latest.sd), fromHistory: true } : now;
+}
+
+function usableRange(entry: MeanSdHistoryEntry): boolean {
+  return entry.mean != null && Number.isFinite(Number(entry.mean)) && Number(entry.sd) > 0;
+}
+
+/** Ngày bắt đầu hiệu lực của Mean/SD khi gán lô vào mức. Lô mới tính từ ngày
+ * mở lô. Lô từng dùng quay lại thì nối tiếp mốc cũ nếu giữ nguyên Mean/SD, hoặc
+ * tính từ hôm nay nếu đổi số. Lấy lại ngày mở lô sẽ che các dải trước đó,
+ * làm điểm nhập bù mang sai Mean/SD (N9). */
+export function rangeStartForLot(
+  historyJson: string | null | undefined, lot: { id: string; opened?: string | null },
+  target: { mean: number | null; sd: number | null }, fallback: string, today: string,
+): { from: string; returning: boolean } {
+  let history: unknown;
+  try { history = JSON.parse(historyJson || '[]'); } catch { history = []; }
+  const last = (Array.isArray(history) ? history as MeanSdHistoryEntry[] : [])
+    .filter(entry => entry?.qcLotId === lot.id && usableRange(entry)).at(-1);
+  if (!last) return { from: fallback, returning: false };
+  const same = Number(last.mean) === target.mean && Number(last.sd) === target.sd;
+  return { from: same ? last.effectiveFrom || fallback : today, returning: true };
 }
 
 export function appendMeanSdHistory(

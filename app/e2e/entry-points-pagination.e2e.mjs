@@ -170,8 +170,15 @@ test('Điểm trong khoảng xem ghép đúng ngày và lần chạy khi thiếu
     assert.ok(rejected.ok, JSON.stringify(rejected.error));
     await first.locator('.qc-run-excluded').waitFor();
     await checkAligned(10);
+    // Không đủ 520px mỗi thẻ thì xếp dọc: cùng thứ tự dòng và không cột nào bị che.
     await resizeAndWaitForLayout(page, 1560, 820);
-    await checkAligned(10);
+    const stacked = await cards.evaluateAll(items => items.map(card => ({
+      top: card.getBoundingClientRect().top, hidden: card.scrollWidth - card.clientWidth,
+      dates: Array.from(card.querySelectorAll('tbody tr'), row => row.cells[0].innerText),
+    })));
+    assert.ok(stacked[1].top > stacked[0].top);
+    assert.ok(stacked.every(card => card.hidden <= 0));
+    assert.deepEqual(stacked[0].dates, stacked[1].dates);
     assert.deepEqual(errors, []);
   } finally {
     await app.close();

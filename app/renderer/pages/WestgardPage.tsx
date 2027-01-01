@@ -53,8 +53,8 @@ function CusumPlot(props: { series: QcMultiCusumSeries[] } | { analysis: LevelAn
         : <QcChart className="cusumChart" mode="cusum" points={props.analysis.points} cusum={props.analysis.cusum} height={300} responsiveHeight />}
     </div>
     <div className="hint wg-cusum-note">{summary
-      ? 'Mỗi mức tính CUSUM riêng theo Mean/SD của mức đó. Lọc ngày giữ nguyên giá trị cộng dồn. Dấu +/− trong chú giải chỉ nhánh CUSUM. Tam giác vàng báo vượt h, cần rà soát xu hướng. Tín hiệu này không tự loại điểm QC.'
-      : 'CUSUM+ và CUSUM− cộng dồn độ lệch z-score. Tam giác vàng báo vượt vạch đỏ ±h, cần rà soát xu hướng. Tín hiệu này không tự loại điểm QC. Đường xám nét đứt là trung bình động 5 điểm.'}</div>
+      ? 'Mỗi mức tính CUSUM riêng theo Mean/SD của mức đó. Lọc ngày giữ nguyên giá trị cộng dồn. Dấu +/− trong chú giải chỉ nhánh CUSUM. Tam giác vàng báo đạt ngưỡng h, cần rà soát xu hướng. Tín hiệu này không tự loại điểm QC.'
+      : 'CUSUM+ và CUSUM− cộng dồn độ lệch z-score. Tam giác vàng báo chạm hoặc vượt vạch đỏ ±h, cần rà soát xu hướng. Tín hiệu này không tự loại điểm QC. Đường xám nét đứt là trung bình động 5 điểm.'}</div>
   </>;
 }
 
@@ -122,14 +122,17 @@ export function WestgardPage() {
   const levelNums = useMemo(() => levelKey ? levelKey.split(',').map(Number) : [], [levelKey]);
   const targetKey = JSON.stringify(allLevels.map(l => [l.level, l.qcLotId, l.lot, l.mean, l.sd]));
   const sameSelection = analysisTestId === testId && analysisKey === targetKey;
-  const excluded = useMemo(() => new Set(group.data?.excludedPointIds), [group.data]);
+  const isPrevOpen = useCallback((level: number) => operating && prevOpen.has(`${testId}|${level}`), [operating, testId, prevOpen]);
+  // Đang đối chiếu lô cũ thì mức dùng chung lô phải hiện cả điểm của các lần
+  // chạy trước khi đổi lô, nếu không sẽ thiếu đúng điểm cùng gây loại.
+  const comparing = operating && chartMode === 'lj' && levelNums.some(isPrevOpen);
+  const excluded = useMemo(() => new Set(comparing ? [] : group.data?.excludedPointIds), [comparing, group.data]);
   const analysisByLevel = useMemo(() => sameSelection
     ? Object.fromEntries(Object.entries(loadedAnalysis).map(([level, analysis]) => [level, visibleAnalysis(analysis, { excluded })]))
     : {}, [sameSelection, loadedAnalysis, excluded]);
   const analysisReady = !!group.data && (!operating || (sameSelection && !analysisError && levelNums.every(level => !!analysisByLevel[level])));
   const viewingLj = operating && chartMode === 'lj';
-  const isPrevOpen = useCallback((level: number) => operating && prevOpen.has(`${testId}|${level}`), [operating, testId, prevOpen]);
-  const previous = usePreviousWestgard(testId, viewingLj, viewingLj && analysisReady && levelNums.some(isPrevOpen));
+  const previous = usePreviousWestgard(testId, viewingLj, analysisReady && comparing);
   const { blocks: previousLotBlocks, refresh: refreshPrevious } = previous;
   // Bộ luật mặc định theo số mức của xét nghiệm đang xem (WG-26).
   const ruleLevelCount = levelNums.length || 2;
@@ -423,7 +426,7 @@ export function WestgardPage() {
             <RefreshNotice error={eventError} what="sự kiện máy trên biểu đồ" onRetry={() => { void reloadEvents(); }} />
             <div className="chart-scroll"><QcMultiChart className="wgLJMulti" chartTitle={operating && showMultiChart ? ljTitle : undefined}
               series={multiSeries} events={shownEvents} height={300} responsiveHeight decimals={currentSummary?.decimalPlaces ?? 2} /></div>
-            <QcChartLegend events={shownEvents} />
+            <QcChartLegend events={shownEvents} ruleNames={false} />
           </> : <EmptyChartRange range={ljRange} />}
         </div>
       )}

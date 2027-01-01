@@ -170,6 +170,7 @@ export const EntrySheet = memo(function EntrySheet({
     [column, indexByDay(column.points, monthPrefix)])), [entryColumns, monthPrefix]);
   const previous = useMemo(() => indexPreviousLots(previousLotSeries, monthPrefix), [previousLotSeries, monthPrefix]);
   const mainColumns = entryColumns.filter(column => !column.parallel);
+  const previousLots = useMemo(() => new Set(previousLotSeries.map(item => `${item.level}|${item.lot}`)), [previousLotSeries]);
   function pointsForColumnDay(column: EntryColumn, date: string) {
     return pointsByColumn.get(column)?.get(date) ?? [];
   }
@@ -229,13 +230,21 @@ export const EntrySheet = memo(function EntrySheet({
               const oldDay = previous.get(date);
               const dayPoints = [...(oldDay?.points ?? []), ...entryColumns.flatMap((column) => pointsForColumnDay(column, date))];
               const staff = Array.from(new Set(dayPoints.map((p) => p.operator_code || initialsFromName(p.operator_name)).filter(Boolean)));
+              // Ngày trước khi đổi lô vẫn là một ngày đã chạy QC: kết luận và đủ mức
+              // tính cả điểm lô cũ của chính mức đó, lô đang dùng đứng sau khi trùng lần.
+              const dayRuns = (column: EntryColumn) => {
+                const old = column.parallel ? [] : (oldDay?.levels.get(column.level) ?? []).map(item => item.point);
+                const own = pointsForColumnDay(column, date);
+                return old.length ? [...old, ...own].sort((a, b) => compareRunId(a.run_id, b.run_id)) : own;
+              };
               const needsRerun = (column: EntryColumn) => {
-                const last = pointsForColumnDay(column, date).at(-1);
-                return worksheetVoids.some(p => p.date === date && p.level === column.level && p.lot === column.lot
+                const last = dayRuns(column).at(-1);
+                return worksheetVoids.some(p => p.date === date && p.level === column.level
+                  && (p.lot === column.lot || (!column.parallel && previousLots.has(`${p.level}|${p.lot}`)))
                   && p.void_requires_rerun && (!last || compareRunId(p.run_id, last.run_id) >= 0));
               };
               const { verdict, pendingLevels, filled, rejRules, warnRules } =
-                entryDaySummary(mainColumns.map(column => pointsForColumnDay(column, date)));
+                entryDaySummary(mainColumns.map(dayRuns));
               const worst = mainColumns.some(needsRerun) ? 'rej' : verdict;
               const notes = dayNotes?.[date];
               const dayNote = notes?.find(Boolean) || dayPoints.find((p) => p.note)?.note || '';
@@ -262,12 +271,16 @@ export const EntrySheet = memo(function EntrySheet({
                       <td key={column.key} ref={isTarget ? targetCell : null}
                         className={`num qc-run-cell${column.parallel ? ' qc-parallel-cell' : ''}`} data-has-qc={runs.length > 0 || undefined}>
                         <div className={`qc-run-grid${showAddBtn ? ' has-add-btn' : ''}`}>
-                          {previousRuns.map(({ point, lot, mean, sd }) => (
-                            <div className="qc-run-slot prev-lot-slot" key={`previous:${lot}:${point.id}`} title={`Lô cũ ${lot} · đã chuyển tiếp · chỉ đọc`}>
-                              <b className="qc-value-cell prev">{qcMeasurement(point.val, decimals)}</b>
-                              <small>{zText(point, { mean, sd })} · Lô {lot}</small>
-                            </div>
-                          ))}
+                          {previousRuns.map(({ point, lot, mean, sd }) => {
+                            const excluded = runExcludedNote(point), oldVerdict = entryVerdict(point);
+                            return (
+                              <div className="qc-run-slot prev-lot-slot" key={`previous:${lot}:${point.id}`} title={[`Lô cũ ${lot} · đã thay · chỉ đọc`, excluded].filter(Boolean).join(' · ')}>
+                                <b className="qc-value-cell prev">{qcMeasurement(point.val, decimals)}</b>
+                                <small>{zText(point, { mean, sd })} · {VERDICT_LABEL[oldVerdict]} · Lô {lot}</small>
+                                {excluded && oldVerdict !== 'rej' && <small className="qc-exclusion">Lần bị loại</small>}
+                              </div>
+                            );
+                          })}
                           {runs.map((p) => {
                             // Màu thể hiện kết luận riêng của điểm. Nét đứt và nhãn riêng giải thích
                             // vì sao điểm đạt hoặc cảnh báo vẫn bị loại khỏi thống kê của lần chạy.

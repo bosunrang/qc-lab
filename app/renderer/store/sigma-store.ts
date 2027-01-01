@@ -22,6 +22,9 @@ interface SigmaState {
 }
 
 let requestRevision = 0;
+/** Lần tải mới nhất. Lần tải bị thay thế chờ nó xong, để thao tác đang đợi số
+ * liệu vừa lưu không đối chiếu với danh sách cũ rồi bị bỏ qua. */
+let latestLoad: Promise<void> = Promise.resolve();
 export const useSigmaStore = create<SigmaState>((set, get) => ({
   testId: '', loading: false, ready: false, error: '',
   /** Nguồn + giá trị TEa: đổi TEa làm mọi kỳ Sigma tính lại, nên nạp lại
@@ -34,7 +37,7 @@ export const useSigmaStore = create<SigmaState>((set, get) => ({
 
   levels: [], periods: [],
 
-  loadPeriods: async (testId) => {
+  loadPeriods: (testId) => latestLoad = (async () => {
     const revision = ++requestRevision;
     // Nạp lại cùng xét nghiệm (sau khi lưu, hay khi QC đổi) thì giữ danh sách
     // kỳ đang hiện: xoá trắng làm vùng làm việc unmount và mất chữ đang gõ.
@@ -50,7 +53,8 @@ export const useSigmaStore = create<SigmaState>((set, get) => ({
     } catch {
       if (revision === requestRevision) set({ loading: false, error: 'Không tải được dữ liệu Sigma. Vui lòng thử lại.' });
     }
-  },
+    if (revision !== requestRevision) await latestLoad;
+  })(),
   loadCohorts: (testId, period, levels) => window.qcApi.listSigmaCohorts(testId, period, levels),
 
   removePeriod: async ({ id, testId, revision }) => {

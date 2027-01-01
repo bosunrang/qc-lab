@@ -644,7 +644,8 @@ test('xoá kỳ trong menu chỉ dành cho quản trị viên và ghi rõ tháng
   const sigmaPage = readSigmaPageSources();
   assert.match(sigmaPage, /onRemove=\{admin \? \(\) => afterEdit\(removePeriodRow\) : undefined\}/);
   assert.match(sigmaPage, /const label = selected && vnPeriod\(selected\.period\)/);
-  assert.match(sigmaPage, /onRemove && selected \? \[\{\s*label: `Xoá kỳ \$\{label\}`, icon: <TrashIcon \/>, separate: true, danger: true, run: onRemove/);
+  assert.match(sigmaPage, /onRemove && selected && <MoreActions/);
+  assert.match(sigmaPage, /label: `Xoá kỳ \$\{label\}`, icon: <TrashIcon \/>, danger: true, run: onRemove/);
 });
 
 test('header sticky chỉ có một đường đáy', () => {

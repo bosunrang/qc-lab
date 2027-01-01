@@ -184,14 +184,16 @@ const LJ = {
  * ±3SD vẫn bị loại theo 2-2s hay R-4s; 1-2s có thể cấu hình thành luật loại
  * hoặc tắt hẳn. Trước 02/11/2026 nhãn ghi "Trong ±2SD", "Cảnh báo 2–3SD",
  * "Loại bỏ ngoài 3SD". */
-export function QcChartLegend({ events = [] }: {
+export function QcChartLegend({ events = [], ruleNames = true }: {
+  /** Biểu đồ tổng hợp nhiều mức không ghi tên luật cạnh điểm. */
+  ruleNames?: boolean;
   /** Sự kiện máy đang có vạch trên biểu đồ. Canvas không đọc được nên liệt kê lại cho trình đọc màn hình. */
   events?: readonly InstrumentEventRow[];
 }) {
   return <ul className="qc-legend" aria-label="Chú giải biểu đồ Levey-Jennings">
     <li><span className="qc-mark ok" aria-hidden="true" />Đạt · không vi phạm luật đang bật</li>
     <li><span className="qc-mark warn" aria-hidden="true" />Cảnh báo · vi phạm luật chỉ cảnh báo (thường là 1-2s)</li>
-    <li><span className="qc-mark rej" aria-hidden="true" />Loại bỏ theo luật Westgard · kèm tên luật</li>
+    <li><span className="qc-mark rej" aria-hidden="true" />Loại bỏ theo luật Westgard{ruleNames && ' · kèm tên luật'}</li>
     <li><span className="qc-mark excluded" aria-hidden="true" />Hình rỗng · lần chạy bị loại, không vào thống kê</li>
     {events.length > 0 && <li><span className="qc-mark event" aria-hidden="true" />Sự kiện máy
       <span className="sr-only">: {events.map((event) => [INSTRUMENT_EVENT_LABEL[event.kind], vnDate(event.event_date), afterRunText(event.after_run), eventLotText(event)].filter(Boolean).join(', ')).join('; ')}</span></li>}

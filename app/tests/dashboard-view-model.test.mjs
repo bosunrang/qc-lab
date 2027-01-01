@@ -408,13 +408,48 @@ assert.equal(dashboardNceOverdue(null).overdue, false);
 
 // ── 10) Thứ tự trong khung trượt: loại → cảnh báo → chưa QC → đạt ───────────────
 assert.deepEqual([
-  { status: 'ok', todayCount: 1, levels: [level()] },
-  { status: 'ok', todayCount: 0, levels: [level()] },
-  { status: 'warn', todayCount: 1, levels: [level()] },
-  { status: 'rej', todayCount: 1, levels: [level()] },
-].sort((a, b) => dashboardTestRank(a) - dashboardTestRank(b)).map(item => `${item.status}:${item.todayCount}`), [
-  'rej:1', 'warn:1', 'ok:0', 'ok:1',
+  { status: 'ok', missingToday: false },
+  { status: 'ok', missingToday: true },
+  { status: 'warn', missingToday: false },
+  { status: 'rej', missingToday: false },
+].sort((a, b) => dashboardTestRank(a) - dashboardTestRank(b)).map(item => `${item.status}:${item.missingToday}`), [
+  'rej:false', 'warn:false', 'ok:true', 'ok:false',
 ]);
+
+test('Lần QC đã huỷ do sự cố, chưa chạy lại vẫn là việc cần xử lý', () => {
+  const now = new Date(2026, 8, 2), today = '2026-09-02';
+  const voided = { latestRequiresRerun: true, rerunOf: { date: today, runId: '1' }, todayPointCount: 0 };
+  const view = (...levels) => buildDashboardViewModel([{ testId: 'A', instrumentId: 'm', instrumentName: 'Máy', testName: 'A', levels }], [], now);
+  // Mức không còn điểm nào, mức còn điểm đạt hôm trước, và mức thiếu Mean/SD.
+  for (const over of [{ latest: null, pointCount: 0 }, {}, { sd: null }]) {
+    const result = view(level({ ...voided, ...over }));
+    assert.equal(result.kpi.rejected, 1);
+    assert.equal(result.mood, 'Cần xử lý ngay');
+    assert.equal(result.devices[0].state, 'rej');
+    assert.deepEqual(result.urgent.map(item => [item.point.date, item.rules]), [[today, ['Đã huỷ điểm QC, cần chạy lại']]]);
+    assert.deepEqual(result.tests[0].entry, { testId: 'A', level: 1, sheetDate: today, pointId: undefined });
+  }
+  // Mức đi kèm trong lần bị huỷ không lặp thêm một việc nữa.
+  const pair = view(level({ latest: { date: today, runId: '1', val: 100 }, latestRunRejectedBy: [2] }), level({ level: 2, ...voided, latest: null }));
+  assert.deepEqual(pair.urgent.map(item => item.level.level), [2]);
+});
+
+test('Đủ mức chỉ khi các mức có kết quả trong cùng lần chạy mới nhất', () => {
+  const now = new Date(2026, 8, 2), today = '2026-09-02';
+  const view = (first, second) => buildDashboardViewModel([{ testId: 'A', instrumentId: 'm', instrumentName: 'Máy', testName: 'A', levels: [
+    level({ latest: { date: today, runId: '3', val: 100, runContext: 'x', ...first } }),
+    level({ level: 2, latest: { date: today, runId: '3', val: 100, runContext: 'x', ...second } }),
+  ] }], [], now);
+  assert.equal(view({}, {}).mood, 'Đang trong kiểm soát');
+  assert.equal(view({}, {}).kpi.completeTests, 1);
+  for (const second of [{ runId: '1' }, { runContext: 'y' }]) {
+    const split = view(...(second.runId ? [{}, second] : [second, {}]));
+    assert.equal(split.mood, 'Còn QC cần nhập');
+    assert.equal(split.devices[0].state, 'partial');
+    assert.equal(split.kpi.completeTests, 0);
+    assert.equal(split.tests[0].entry.level, second.runId ? 2 : 1);
+  }
+});
 
 console.log('app dashboard view-model tests passed');
 

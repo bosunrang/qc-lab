@@ -64,6 +64,6 @@ export function createPercentCommit(
     const result = await save(period, levelsPayloadFrom(period, number, patch));
     if (result.ok) return result.data;
     await reportError(result.error.message);
-    return result.error.code === 'stale-sigma-period' ? 'conflict' : false;
+    return 'rejected';
   };
 }

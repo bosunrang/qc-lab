@@ -2,7 +2,8 @@
 // Mean/SD (kế hoạch kiến trúc C.1, tách khỏi `ipc/config-lot-handlers.ts`).
 // Handler lo kiểm dữ liệu, transaction, nhật ký; module này lo truy vấn.
 import type { Db } from './sqlite-like';
-import { appendMeanSdHistory } from '../domain/manage-validation';
+import { appendMeanSdHistory, rangeStartForLot } from '../domain/manage-validation';
+import { isoLocalDate } from '../domain/local-date';
 import { lotTargetSnapshot, type LotTarget } from '../domain/lot-target';
 import { isLotGroupInUse } from './lot-groups';
 
@@ -76,7 +77,9 @@ export function applyLotGroupActivation(db: Db, input: {
   for (const candidate of candidates) {
     const oldLot = candidate.prevLotId ? db.prepare('SELECT lot_no, opened FROM qc_lots WHERE id=?').get(candidate.prevLotId) as
       { lot_no: string; opened: string } | undefined : undefined;
-    const nextFrom = lots.find((lot) => lot.id === candidate.lotId)?.opened || at.slice(0, 10);
+    const today = isoLocalDate(new Date(at));
+    const opened = lots.find((lot) => lot.id === candidate.lotId)?.opened || today;
+    const { from: nextFrom, returning } = rangeStartForLot(candidate.historyJson, { id: candidate.lotId }, candidate, opened, today);
     db.prepare(`INSERT INTO test_levels(id,test_id,level) VALUES (?,?,?) ON CONFLICT(id) DO NOTHING`)
       .run(candidate.levelId, candidate.testId, candidate.level);
     db.prepare('UPDATE test_levels SET qc_lot_id=?, mean=?, sd=?, low=?, high=?, applied=?, mfg_mean=?, mfg_sd=?, mean_sd_history_json=?, mean_sd_effective_from=? WHERE id=?')
@@ -84,7 +87,7 @@ export function applyLotGroupActivation(db: Db, input: {
         appendMeanSdHistory(candidate.historyJson,
           { mean: candidate.prevMean, sd: candidate.prevSd, low: candidate.prevLow, high: candidate.prevHigh,
             qcLotId: candidate.prevLotId || '', lot: oldLot?.lot_no || '',
-            effectiveFrom: candidate.prevEffectiveFrom || oldLot?.opened || '', effectiveTo: nextFrom,
+            effectiveFrom: candidate.prevEffectiveFrom || oldLot?.opened || '', effectiveTo: returning ? today : nextFrom,
             source: candidate.prevApplied }, at),
         nextFrom, candidate.levelId);
     // Đã áp rồi thì hàng dự kiến hết vai trò; giữ lại sẽ áp lại đúng số

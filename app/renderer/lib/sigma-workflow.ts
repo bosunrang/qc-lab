@@ -32,6 +32,15 @@ export function teaText(period: SigmaPeriodView): string | number {
   return values.length === 1 ? values[0] : values.length > 1 ? 'Theo mức QC' : '—';
 }
 
+/** TEa đã lưu cùng kỳ, để đối chiếu bản in lại với bản đã ký. Hồ sơ đời cũ chỉ
+ * lưu một TEa chung cho cả kỳ thì dùng số đó; kỳ chưa từng lưu TEa trả `null`. */
+export function savedTea(period: SigmaPeriodView): { source: string; levels: Array<{ level: number; tea: number | null }> } {
+  const saved = period.savedTea ?? { tea: period.tea, source: period.teaSource };
+  const shared = period.levels.every(level => level.teaSnapshot == null) ? saved.tea : null;
+  return { source: saved.source, levels: [...period.levels].sort((a, b) => a.level - b.level)
+    .map(level => ({ level: level.level, tea: level.teaSnapshot ?? shared })) };
+}
+
 /** Mức có đủ điều kiện dùng cho thiết kế QC hay không — đọc kết quả của main,
  * không dò lại điều kiện. `listPeriods()` chỉ để `qualityDesign` khác `null`
  * khi CV lấy từ IQC theo lô, cohort `eligible`, đã rà soát, dữ liệu nền chưa

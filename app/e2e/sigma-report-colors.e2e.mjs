@@ -71,9 +71,12 @@ async function readWorkbook(file, page) {
   await book.xlsx.readFile(file);
   const sheet = book.worksheets[0], images = sheet.getImages();
   assert.ok(images.length > 2, '24 kỳ phải được tách thành nhiều nhóm');
+  assert.equal(sheet.getCell('A27').master.address, 'A4');
+  assert.equal(sheet.getCell('A4').alignment.horizontal, 'center', 'Tên xét nghiệm căn giữa ô gộp');
+  assert.equal(sheet.getCell('A4').alignment.vertical, 'middle');
   assert.equal(sheet.getCell('B4').text, '01/2025');
   assert.equal(sheet.getCell('B27').text, '12/2026');
-  assert.equal(sheet.getCell('AM4').value, -3.5);
+  assert.equal(sheet.getCell('AN4').value, -3.5);
   sheet.eachRow(row => row.eachCell(cell => {
     if (!cell.text || cell.master !== cell) return;
     const fg = '#' + cell.font.color.argb.slice(2);
@@ -83,7 +86,7 @@ async function readWorkbook(file, page) {
   const notes = sheet.getColumn(1).values.join(' ');
   assert.match(notes, /Điểm trùng · Mức 1, 2/);
   assert.match(notes, /Điểm gần nhau · Mức 1, 2/);
-  const low = sheet.getCell('D5'), at = sheet.getCell('K5');
+  const low = sheet.getCell('E5'), at = sheet.getCell('L5');
   assert.ok(Math.abs(low.value - (10 - 3.26) / 2.25) < 1e-8);
   assert.equal(at.value, 3);
   assert.equal(low.numFmt, '0.000');
@@ -167,7 +170,7 @@ test('Excel và PDF tổng hợp 24 kỳ, sáu mức QC có Sigma âm giữ đ�
     await page.locator('.sg-mdc-point').first().waitFor();
     const table = page.locator('.sg-period-table');
     assert.equal(await table.locator('th[scope="colgroup"]').count(), 6);
-    assert.equal(await table.locator('tbody tr').count(), 12);
+    assert.equal(await table.locator('tbody tr').count(), 6);
     const scroll = page.locator('.sg-period-scroll');
     const position = await scroll.evaluate(el => {
       const bounds = el.getBoundingClientRect();
@@ -180,10 +183,31 @@ test('Excel và PDF tổng hợp 24 kỳ, sáu mức QC có Sigma âm giữ đ�
     });
     assert.deepEqual(position, { pinnedLeft: true, inputs: 12 });
     const pages = page.getByRole('navigation', { name: 'Phân trang kỳ Sigma' });
+    const footer = await pages.evaluate(el => {
+      const panel = el.closest('.panel');
+      const head = panel.querySelector('.sg-data-head').getBoundingClientRect();
+      const table = panel.querySelector('.sg-period-scroll').getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      return {
+        fullWidth: rect.left === head.left && rect.right === head.right,
+        atBottom: rect.bottom === panel.getBoundingClientRect().bottom - parseFloat(getComputedStyle(panel).borderBottomWidth),
+        separated: rect.top > table.bottom,
+      };
+    });
+    assert.deepEqual(footer, { fullWidth: true, atBottom: true, separated: true }, 'Thanh phân trang sát đáy khung và tách khỏi viền bảng');
+    assert.equal(await pages.getByRole('status').innerText(), '1–6 / 24 kỳ');
     await pages.getByRole('button', { name: 'Trang sau' }).click();
-    assert.equal(await table.locator('.is-selected .sg-pick-period').innerText(), '12/2025');
+    assert.equal(await pages.getByRole('status').innerText(), '7–12 / 24 kỳ');
+    assert.equal(await table.locator('.is-selected .sg-pick-period').innerText(), '06/2026');
+    assert.equal(await table.locator('.sg-pick-period').last().innerText(), '01/2026');
     await pages.getByRole('button', { name: 'Trang trước' }).click();
     assert.equal(await table.locator('.is-selected .sg-pick-period').innerText(), '12/2026');
+    const monthFilter = page.getByLabel('Lọc lịch sử theo tháng', { exact: true });
+    await monthFilter.selectOption('12');
+    assert.deepEqual(await table.locator('.sg-pick-period').allTextContents(), ['12/2026', '12/2025']);
+    assert.equal(await pages.count(), 0, 'Ẩn phân trang khi các kỳ đã lọc nằm gọn trong một trang');
+    await monthFilter.selectOption('');
+    await pages.waitFor();
     const setup = await page.locator('.sg-top-grid').boundingBox();
     const status = await page.locator('.sg-status-panel').boundingBox();
     const improvement = await page.locator('.sg-improvement-card').boundingBox();
@@ -284,7 +308,7 @@ test('Sigma đúng nửa bước, MU quanh 100% và ghi chú MDC trong bản in 
     const book = new ExcelJS.Workbook();
     await book.xlsx.readFile(excel);
     const sheet = book.worksheets[0];
-    for (const [address, value, format] of [['D4', 2.9995, '0.0000'], ['K4', 3, '0.00'], ['R4', 3.9995, '0.0000'], ['Y4', 4, '0.00']]) {
+    for (const [address, value, format] of [['D4', 20, '0.00'], ['E4', 2.9995, '0.0000'], ['L4', 3, '0.00'], ['S4', 3.9995, '0.0000'], ['Z4', 4, '0.00']]) {
       assert.equal(sheet.getCell(address).value, value);
       assert.equal(sheet.getCell(address).numFmt, format);
     }
@@ -304,7 +328,7 @@ test('Sigma đúng nửa bước, MU quanh 100% và ghi chú MDC trong bản in 
         }
       }
       assert.ok(checked);
-      for (const value of ['2,9995', '3,9995', '99,99%', '100,0%', '100,01%']) assert.ok(text.includes(value), value);
+      for (const value of ['TEa lúc lưu kỳ', '20,00% · EFLM', '2,9995', '3,9995', '99,99%', '100,0%', '100,01%']) assert.ok(text.includes(value), value);
     } finally { await task.destroy(); }
     assert.deepEqual(errors, []);
   } finally { await app.close(); }

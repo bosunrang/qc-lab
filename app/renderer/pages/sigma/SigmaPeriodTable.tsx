@@ -9,7 +9,7 @@ import type { createSigmaEditQueue } from './sigma-edit-queue';
 import { editablePercent, type CommitPercent } from './sigma-period-changes';
 import { groupedNumber, missingSigmaInputs, sigmaZone, vnDate, vnPeriod } from './shared';
 
-const PAGE_SIZE = 12;
+const PAGE_SIZE = 6;
 
 interface TableProps {
   periods: SigmaPeriodView[];
@@ -63,7 +63,7 @@ function CurrentLevel({ lv, table }: { lv: SigmaLevelResult; table: TableProps }
       {lv.eqaSourceIssue && <div className="sg-level-source" role="alert">{lv.eqaSourceIssue} Đang hiển thị Bias đã lưu.</div>}
     </td>
     <td className="sg-level-sigma">
-      <b className="sg-score" style={{ color: zone.c }}>{formatSigma(lv.sigma?.sigma)}</b>
+      <b style={{ color: zone.c }}>{formatSigma(lv.sigma?.sigma)}</b>
       <span style={{ color: zone.c }}>{lv.sigma ? zone.label : lv.cvIssue ?? `Thiếu ${missingSigmaInputs(lv).join(', ')}`}</span>
     </td>
   </>;
@@ -86,7 +86,7 @@ function LevelCells({ level, table }: { level?: SigmaLevelResult; table?: TableP
       {level.eqaSourceIssue && <div className="hint" title={level.eqaSourceIssue}>Cần rà soát Bias</div>}
     </td>
     <td>{level.sigma
-      ? <b className="sg-score" title={zone.label}>{formatSigma(level.sigma.sigma)}</b>
+      ? <b style={{ color: zone.c }} title={zone.label}>{formatSigma(level.sigma.sigma)}</b>
       : <span className="hint">{issue}</span>}</td>
   </>;
 }
@@ -97,40 +97,42 @@ export function SigmaPeriodTable(props: TableProps) {
   const rows = [...periods].reverse();
   const page = Math.floor(rows.indexOf(selected) / PAGE_SIZE) + 1;
   const bounds = pageBounds(page, PAGE_SIZE, rows.length);
-  return <div className="sg-period-workspace">
-    <div className="sg-period-scroll">
-      <table className="sg-period-table" data-levels={levels.length} aria-label="Số liệu Sigma theo kỳ">
-        <thead>
-          <tr>
-            <th className="sg-month" scope="col" rowSpan={2}>Kỳ</th>
-            {levels.map(level => <th key={level} className="sg-group-start" colSpan={3} scope="colgroup">
-              <div className="sg-level-heading">
-                <span className="sg-level-name">Mức {level}</span>
-                <LevelIdentity lv={levelAt(selected, level)} period={selected} unit={props.unit} />
-              </div>
-            </th>)}
-          </tr>
-          <tr>{levels.map(level => <Fragment key={level}>
-            <th className="sg-group-start" scope="col" title="CV IQC">CV%</th>
-            <th scope="col" title="Bias EQA/EQC">Bias%</th>
-            <th scope="col">Sigma</th>
-          </Fragment>)}</tr>
-        </thead>
-        <tbody>{rows.slice(bounds.from - 1, bounds.to).map(p => {
-          const active = selected.id === p.id;
-          const month = vnPeriod(p.period);
-          return <tr key={p.id} className={active ? 'is-selected' : undefined} onClick={active ? undefined : () => onSelect(p.id)}>
-            <td className="sg-month">
-              <button type="button" className="sg-pick-period" aria-pressed={active}
-                aria-label={`Chọn kỳ ${month}`}>{month}</button>
-            </td>
-            {levels.map(level => <LevelCells key={level} level={levelAt(p, level)} table={active ? props : undefined} />)}
-          </tr>;
-        })}</tbody>
-      </table>
+  return <>
+    <div className="sg-period-workspace">
+      <div className="sg-period-scroll">
+        <table className="sg-period-table" data-levels={levels.length} aria-label="Số liệu Sigma theo kỳ">
+          <thead>
+            <tr>
+              <th className="sg-month" scope="col" rowSpan={2}>Kỳ</th>
+              {levels.map(level => <th key={level} className="sg-group-start" colSpan={3} scope="colgroup">
+                <div className="sg-level-heading">
+                  <span className="sg-level-name">Mức {level}</span>
+                  <LevelIdentity lv={levelAt(selected, level)} period={selected} unit={props.unit} />
+                </div>
+              </th>)}
+            </tr>
+            <tr>{levels.map(level => <Fragment key={level}>
+              <th className="sg-group-start" scope="col" title="CV IQC">CV%</th>
+              <th scope="col" title="Bias EQA/EQC">Bias%</th>
+              <th scope="col">Sigma</th>
+            </Fragment>)}</tr>
+          </thead>
+          <tbody>{rows.slice(bounds.from - 1, bounds.to).map(p => {
+            const active = selected.id === p.id;
+            const month = vnPeriod(p.period);
+            return <tr key={p.id} className={active ? 'is-selected' : undefined} onClick={active ? undefined : () => onSelect(p.id)}>
+              <td className="sg-month">
+                <button type="button" className="sg-pick-period" aria-pressed={active}
+                  aria-label={`Chọn kỳ ${month}`}>{month}</button>
+              </td>
+              {levels.map(level => <LevelCells key={level} level={levelAt(p, level)} table={active ? props : undefined} />)}
+            </tr>;
+          })}</tbody>
+        </table>
+      </div>
     </div>
     {rows.length > PAGE_SIZE && <Pagination footer page={page} pageCount={Math.ceil(rows.length / PAGE_SIZE)}
       {...bounds} total={rows.length} unit="kỳ" label="Phân trang kỳ Sigma"
       onPageChange={next => onSelect(rows[(next - 1) * PAGE_SIZE].id)} />}
-  </div>;
+  </>;
 }

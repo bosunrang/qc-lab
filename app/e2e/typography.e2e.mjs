@@ -535,8 +535,6 @@ async function checkSigmaDetails(page, seed, userDataDir, checkTypography) {
     assert.ok(labels.every(label => label.fontSize === '13px' && label.opaqueBackground && label.contrast >= 4.5),
       `${name}: nhãn 13px cần tương phản tối thiểu 4,5:1 trên nền thực tế — ${JSON.stringify(labels)}`);
   }
-  await page.locator('.sg-data-head .more-actions-trigger').click();
-  await page.getByRole('button', { name: 'Lọc theo tháng và năm' }).click();
   const filters = await page.locator('.sg-period-history-filter select').evaluateAll(fields => fields.map(field => {
     const style = getComputedStyle(field), spacer = getComputedStyle(field, '::after');
     const ctx = document.createElement('canvas').getContext('2d');

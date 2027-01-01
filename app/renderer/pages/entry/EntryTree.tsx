@@ -11,7 +11,7 @@ import { treeVerdict, type TreeVerdict } from '../../lib/entry-verdict';
 import type { Instrument, TestSummary } from '../../../shared/qc-api';
 
 /** Nhãn ngắn dùng riêng cho cây điều hướng ('Loại', không phải 'Loại bỏ'). */
-const TREE_STATE: Record<TreeVerdict, string> = { incomplete: 'Chưa đủ mức', unevaluated: 'Chưa đánh giá', rej: 'Loại', warn: 'Cảnh báo', ok: 'Đạt', none: 'Chưa có' };
+const TREE_STATE: Record<TreeVerdict, string> = { incomplete: 'Chưa đủ mức', unevaluated: 'Chưa đánh giá', rej: 'Loại', warn: 'Cảnh báo', ok: 'Đạt', none: 'Chưa chạy' };
 
 /** Khoảng kéo được, cùng giới hạn với danh sách ở Phân tích ngoại kiểm. */
 const TREE_MIN_WIDTH = 280;
@@ -37,11 +37,13 @@ function TreeNodeToggleIcon({ open }: { open: boolean }) {
   );
 }
 
-export const EntryTree = memo(function EntryTree({ summaries, instruments, catalog, testId, treeCollapsed, onSelect, onCollapse }: {
+export const EntryTree = memo(function EntryTree({ summaries, instruments, catalog, testId, today, treeCollapsed, onSelect, onCollapse }: {
   summaries: TestSummary[];
   instruments: Instrument[];
   catalog: OperationalCatalog;
   testId: string;
+  /** Ngày máy chủ, để biết xét nghiệm đã chạy hôm nay chưa. */
+  today: string;
   treeCollapsed: boolean;
   onSelect: (summary: TestSummary) => void;
   onCollapse: () => void;
@@ -117,7 +119,7 @@ export const EntryTree = memo(function EntryTree({ summaries, instruments, catal
               </div>
               {machineOpen && Array.from(machine.groups, ([groupKey, group]) => {
                 const open = needle ? !closedMatches.has(groupKey) : openGroups.has(groupKey);
-                const groupWorst = treeVerdict(group.tests);
+                const groupWorst = treeVerdict(group.tests, today);
                 return (
                   <div key={groupKey}>
                     <div className={`tnode tn-test${open ? ' open' : ''}`} role="treeitem" aria-expanded={open}
@@ -127,7 +129,7 @@ export const EntryTree = memo(function EntryTree({ summaries, instruments, catal
                       <span className={`tag ${groupWorst === 'unevaluated' || groupWorst === 'incomplete' ? 'none' : groupWorst}`}>{TREE_STATE[groupWorst]}</span>
                     </div>
                     {open && group.tests.map((s) => {
-                      const state = treeVerdict([s]);
+                      const state = treeVerdict([s], today);
                       return (
                         <div key={s.testId} className={`tnode tn-config${testId === s.testId ? ' on' : ''}`} role="treeitem"
                           tabIndex={0} onKeyDown={handleTreeKeyDown}

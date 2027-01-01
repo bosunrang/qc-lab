@@ -39,6 +39,8 @@ import { SigmaChartsPanel, SigmaMuPanel, SigmaQcDesignPanel, SigmaStatusPanel } 
 import { ImprovementCard } from './sigma/ImprovementCard';
 import { TEA_SOURCES, isKnownTeaSource, vnPeriod } from './sigma/shared';
 
+const STALE_MESSAGE = 'Chưa cập nhật được dữ liệu mới nhất. Vui lòng bấm Thử lại rồi lưu.';
+
 export function SigmaPage() {
   const { tests: catalogTests, teaRefs, loadTests, instruments } = useManageStore(useShallow((s) => ({
     tests: s.tests, teaRefs: s.teaRefs, loadTests: s.loadTests, instruments: s.instruments,
@@ -66,7 +68,8 @@ export function SigmaPage() {
   currentTest.current = testId;
   const history = useSigmaHistory(testId, periods);
   const displayPeriod = history.selected;
-  const { beginEdit, afterEdit, afterAllEdits, afterLevelEdit, isDisplayed } = useSigmaPeriodActions(testId, displayPeriod);
+  const { beginEdit, afterEdit, afterViewing, afterAllEdits, afterLevelEdit, isDisplayed } = useSigmaPeriodActions(testId, displayPeriod,
+    () => void errorDialog(STALE_MESSAGE));
   const [biasModal, setBiasModal] = useState<PeriodLevel | null>(null);
   const [muModal, setMuModal] = useState<PeriodLevel | null>(null);
   const [cohortModal, setCohortModal] = useState<{ period: SigmaPeriodView; cohorts: SigmaCohortView[] } | null>(null);
@@ -89,7 +92,7 @@ export function SigmaPage() {
   /** Tải lại ngầm bị lỗi: vẫn xem và giữ phần nhập dở, nhưng không lưu hay
    * xuất từ TEa, mức QC hoặc kỳ có thể đã cũ. */
   const stale = !!catalog.error || !!loadError;
-  const staleView = { ok: false as const, error: { code: 'stale-sigma-view', message: 'Chưa cập nhật được dữ liệu mới nhất. Vui lòng bấm Thử lại rồi lưu.' } };
+  const staleView = { ok: false as const, error: { code: 'stale-sigma-view', message: STALE_MESSAGE } };
 
   const test = tests.find((t) => t.id === testId);
   // Cả hai màn hình đọc cùng nguồn đã lưu; không giữ lựa chọn so sánh riêng.
@@ -345,7 +348,7 @@ export function SigmaPage() {
         )}
         {displayPeriod ? <SigmaPeriodTable periods={history.visible} selected={displayPeriod} writable={writable} unit={test.unit}
           beginEdit={beginEdit} onCommit={commitPercent}
-          onSelect={id => void afterEdit(() => history.select(id))}
+          onSelect={id => void afterViewing(() => history.select(id))}
           onCohorts={() => void afterEdit(openCohorts)}
           onBias={number => void afterLevelEdit(number, setBiasModal)} />
           : periods.length > 0 ? <EmptyState size="compact" title="Không có kỳ phù hợp"

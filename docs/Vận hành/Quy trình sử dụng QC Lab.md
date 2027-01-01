@@ -164,7 +164,7 @@ Thêm lịch → chạy mẫu → ghi nhận nộp → nhập báo cáo PDF → 
 **Dùng để** xem việc cần làm trong ca. **Người dùng:** mọi vai trò.
 
 1. **Công việc trong ca** chia hai nhóm. Bấm **Xem tất cả** hoặc chuông **Công việc** để mở danh sách và đi tới từng việc.
-   - **Cần xử lý** gồm điểm bị loại, hồ sơ NCE và lịch ngoại kiểm quá hạn, lô hết hạn, tồn dưới mức tối thiểu, bảo trì quá hạn và lỗi hoặc trễ sao lưu tự động.
+   - **Cần xử lý** gồm điểm bị loại, điểm đã huỷ do sự cố mà chưa chạy lại, hồ sơ NCE và lịch ngoại kiểm quá hạn, lô hết hạn, tồn dưới mức tối thiểu, bảo trì quá hạn và lỗi hoặc trễ sao lưu tự động.
    - **Theo dõi** gồm mức thiếu Mean/SD, cảnh báo QC, hạn sắp tới, lô đã xuất chưa so sánh (kể cả khi đã hết tồn hoặc hết hạn) và công việc cuối tháng.
    - **Xem biên bản** mở tháng liền trước có dữ liệu QC chưa khoá khi chưa ký hoặc cần ký lại. Khi bản ký đã khớp, quản trị viên thấy **Xem kỳ** để kiểm tra trước khi khoá.
    - Trong **Cài đặt & Kết nối → Nhắc việc trên Tổng quan**, quản trị viên trên máy chính chọn máy và ngày bảo trì hoặc mặt hàng và số lượng tối thiểu. Bấm **Lưu mốc nhắc**. Để xoá mốc đã đặt, chọn lại rồi bấm **Bỏ mốc**.
@@ -190,7 +190,7 @@ Tỷ lệ đạt (%) = Số điểm đạt / Số điểm đã đánh giá × 10
 
 ### 5.1. Nhập kết quả
 
-1. Chọn máy và xét nghiệm trong **Danh mục nội kiểm**.
+1. Chọn máy và xét nghiệm trong **Danh mục nội kiểm**. **Chưa chạy** là hôm nay chưa có kết quả QC. Xét nghiệm có lần gần nhất bị loại hoặc cảnh báo vẫn ghi **Loại** hoặc **Cảnh báo** cho tới khi chạy lại. Nhóm lô mới chạy một phần ghi **Chưa đủ mức**.
 2. Ở **Bảng nhập QC**, bấm **Tới hôm nay** để về hàng của ngày hiện tại.
 3. Gõ kết quả từng mức. Dấu chấm hoặc dấu phẩy thập phân đều được. Rời ô hoặc nhấn Enter là lưu.
 4. Xem các cột **Cảnh báo**, **Loại bỏ** và **Chấp nhận**: `A` là đạt, `W(A)` là đạt kèm cảnh báo, `R` là bị loại.
@@ -258,7 +258,7 @@ Phần **Thống kê toàn bộ & Dải kiểm soát** hiện nút **Thiết l�
 Các bước:
 
 1. Bấm **Thiết lập dải PXN**, xem số liệu và phần rà soát tính ổn định.
-2. Nếu app báo có xu hướng (7T) hoặc dịch chuyển (10x với 1–2 mức, 12x từ 3 mức), kiểm tra chuỗi rồi xác nhận đã rà soát.
+2. App yêu cầu rà soát khi có một trong các dấu hiệu: xu hướng (7T), dịch chuyển (10x với 1–2 mức, 12x từ 3 mức), vi phạm luật báo sai số hệ thống, có điểm thiếu Mean/SD, hoặc chuỗi liên tục dài nhất chưa đủ 10 điểm (12 điểm từ 3 mức). Kiểm tra chuỗi rồi xác nhận đã rà soát.
 3. Chọn **Dải đề xuất** hoặc **Chỉnh thủ công**.
 4. Ghi giải trình từ 10 ký tự nếu Mean lệch hơn 1 SD hoặc SD lớn hơn 1,5 lần.
 5. Nếu đang có sai số hệ thống: xác nhận đã xử lý nguyên nhân và nhập Bias đo được. `|Bias|` phải không quá `TEa / 4`. Ví dụ TEa 10% thì Bias phải trong ±2,5%.
@@ -318,7 +318,9 @@ C− = min(0; C− trước + Z + k)
 Báo tín hiệu khi C+ ≥ h hoặc C− ≤ −h        (mặc định k = 0,5; h = 4)
 ```
 
-*Ví dụ:* Z lần lượt 1,2 – 1,5 – 1,8 – 1,6 → C+ = 0,7 – 1,7 – 3,0 – **4,1**. Lần thứ tư báo tín hiệu dù chưa điểm nào vượt 2SD.
+*Ví dụ:* Z lần lượt 0,9 – 1,8 – 0,9 – 1,9 – 0,9 – 0,9 → C+ = 0,4 – 1,7 – 2,1 – 3,5 – 3,9 – **4,3**. Lần thứ sáu báo tín hiệu dù chưa điểm nào vượt 2SD.
+
+Điểm thuộc lần chạy bị loại không được cộng dồn vào CUSUM.
 
 ---
 
@@ -329,8 +331,8 @@ Báo tín hiệu khi C+ ≥ h hoặc C− ≤ −h        (mặc định k = 0,5
 ### 7.1. Các bước cho một kỳ
 
 1. Chọn xét nghiệm ở **Thiết lập phân tích**, kiểm tra **Nguồn TEa vận hành**.
-2. Ở **Số liệu theo kỳ**, bấm **+ Thêm kỳ** hoặc chọn dòng cần sửa. Chỉ dòng đang chọn hiện các ô nhập CV% và Bias% theo từng mức QC. Dùng **… → Lọc theo tháng và năm** để tìm kỳ cũ.
-3. Bấm biểu tượng **Nạp lô** (mũi tên xuống) trong ô **CV%**, chọn lô cho từng mức, bấm **Dùng dữ liệu đã chọn**, rồi **Xác nhận rà soát IQC**. Nếu nhập CV bằng tay, ứng dụng ghi nguồn là "Nhập tay" và bỏ liên kết lô của mức đó sau khi bạn xác nhận.
+2. Ở **Số liệu theo kỳ**, bấm **+ Thêm kỳ** hoặc chọn dòng cần sửa. Chỉ dòng đang chọn hiện các ô nhập CV% và Bias% theo từng mức QC. Chọn tháng và năm ngay trên thanh tiêu đề để tìm kỳ cũ. Chọn **Tất cả tháng** và **Tất cả năm** để xem lại toàn bộ lịch sử.
+3. Bấm biểu tượng **Nạp lô** (mũi tên xuống) trong ô **CV%**, chọn lô cho từng mức, bấm **Dùng dữ liệu đã chọn**, rồi **Xác nhận rà soát IQC**. Mức đang có CV nhập tay mặc định là **Giữ nguyên**, chỉ bị thay khi bạn chọn lô cho mức đó. Nếu nhập CV bằng tay, ứng dụng ghi nguồn là "Nhập tay" và bỏ liên kết lô của mức đó sau khi bạn xác nhận.
 4. Bấm biểu tượng **Chi tiết** (máy tính) trong ô **Bias%**. Chọn **Lấy từ ngoại kiểm** hoặc thêm từng vòng, rồi bấm **Áp dụng Bias%**. Các ô CV và Bias nhập tay tự lưu khi bạn rời ô.
 5. Đọc Sigma, **Tình trạng**, **Thiết kế QC theo Westgard Sigma Rules** và **Khuyến nghị cải thiện**.
 6. Nếu cần MU, mở phần **Độ không đảm bảo đo (MU)**, bấm **Nhập MU** ở dòng của mức, nhập số liệu rồi **Áp dụng ngân sách MU**.
@@ -351,7 +353,7 @@ Quy tắc "lớn hơn giữa hai giá trị": TEa = max(TEa %; TEa quy đổi)
 
 Nếu Sigma báo mẫu ngoại kiểm đã thay đổi hoặc cần rà soát, app vẫn hiện Bias đã lưu nhưng không gợi ý thiết kế QC. Mở **Chi tiết** ở cột Bias để lấy lại mẫu.
 
-Mỗi kỳ giữ TEa đã lưu tại kỳ đó. Đổi bảng TEa sau này không làm đổi kỳ cũ.
+Mỗi kỳ vẫn lưu TEa lúc tạo để tra cứu, nhưng màn hình, Excel và PDF tính Sigma của mọi kỳ theo nguồn TEa vận hành hiện tại. Đổi nguồn hoặc bảng TEa thì Sigma của kỳ cũ cũng đổi, nên bản in lại có thể khác bản đã ký. Để đối chiếu, Excel có cột **TEa lúc lưu kỳ** và PDF ghi TEa này kèm nguồn ở Phụ lục A. Kỳ tạo lúc chưa có TEa thì để trống.
 
 ### 7.3. CV theo lô
 
@@ -363,7 +365,7 @@ App lấy điểm từ đầu lô tới cuối kỳ của cùng mức và cùng 
 | 20–29 | Tạm thời |
 | Từ 30 | Đủ điều kiện |
 
-Nếu lần chạy bị loại chưa có hồ sơ NCE đóng, app báo ngoài kiểm soát và không cho dùng CV đó.
+Nếu lần chạy bị loại chưa có hồ sơ NCE đóng, app báo **Mất kiểm soát chưa xử lý**. CV vẫn nạp được để tính Sigma ước tính, nhưng app không gợi ý thiết kế QC cho tới khi xử lý xong.
 
 ### 7.4. Bias từ ngoại kiểm
 
@@ -879,7 +881,8 @@ Chọn **Toàn máy** để áp dụng theo danh mục hiện tại của máy. 
 | Không chọn được lần QC xác minh | Đọc lý do app liệt kê. Thường do thiếu mức, chạy trước lần bị loại cuối hoặc trước ngày phát hiện |
 | Không cho hoạt động trở lại được | Mở danh sách điều kiện còn thiếu ở đầu hồ sơ |
 | Không duyệt được hồ sơ | Bạn đã tham gia hồ sơ. Nhờ người có quyền duyệt khác |
-| Không dùng được CV cho Sigma | Lần chạy bị loại chưa có hồ sơ NCE đóng, hoặc lô chưa đủ điểm |
+| Không chọn được lô để nạp CV | Lô cần ít nhất 2 điểm và CV lớn hơn 0 |
+| Sigma ghi "Ước tính", không có gợi ý thiết kế QC | CV nhập tay, chưa xác nhận rà soát IQC, lô dưới 30 điểm, hoặc lần chạy bị loại chưa có hồ sơ NCE đóng |
 | Sigma không có TEa | Lập hồ sơ TEa hoặc chọn nguồn TEa cho xét nghiệm |
 | Không nhập hay sửa được ngày cũ | Kỳ đã khoá. Quản trị viên mở khoá có lý do nếu thật sự cần |
 | Máy trạm không vào được | Kiểm tra máy chính đang mở, đúng địa chỉ `https://`, đã cài chứng chỉ gốc |

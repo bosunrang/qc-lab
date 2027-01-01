@@ -68,7 +68,7 @@ test('QcChart vẽ mọi điểm qua traceMarker, không còn chấm tròn tự 
   assert.doesNotMatch(legend, /ngoài 3SD|2–3SD|Trong ±2SD/, 'chú giải không gắn kết luận với khoảng SD');
   assert.match(legend, /Loại bỏ theo luật Westgard/);
   for (const file of ['pages/entry/EntryLjPanel.tsx', 'pages/WestgardPage.tsx']) {
-    assert.match(fs.readFileSync(path.join(APP, 'renderer', file), 'utf8'), /<QcChartLegend events=\{shownEvents\} \/>/, `${file} có chú giải hình điểm và vạch sự kiện máy`);
+    assert.match(fs.readFileSync(path.join(APP, 'renderer', file), 'utf8'), /<QcChartLegend events=\{shownEvents\}( ruleNames=\{false\})? \/>/, `${file} có chú giải hình điểm và vạch sự kiện máy`);
   }
 });
 

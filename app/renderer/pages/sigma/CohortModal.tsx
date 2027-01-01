@@ -17,6 +17,8 @@ export function CohortModal({ period, cohorts, onClose, onSubmit }: {
 }) {
   const byLevel = useMemo(() => new Map(period.levels.map((level) => [level.level, cohorts.filter((cohort) => cohort.level === level.level)])), [period.levels, cohorts]);
   const [choices, setChoices] = useState<Record<number, string | undefined>>(() => Object.fromEntries(period.levels.map(level => {
+    // CV nhập tay chỉ bị thay khi người dùng chủ động chọn lô cho mức đó.
+    if (level.cvSource !== 'iqc-cohort' && level.cv != null) return [level.level, undefined];
     const available = byLevel.get(level.level)?.filter(usable);
     const choice = level.sourceLot ? available?.find(c => c.lot === level.sourceLot) : available?.at(-1);
     return [level.level, choice?.lot];
@@ -30,7 +32,7 @@ export function CohortModal({ period, cohorts, onClose, onSubmit }: {
       changed.push(`Mức ${level} (lô ${cohort.lot || '—'})`);
     } else kept.push(`Mức ${level}`);
   }
-  const summary = changed.length ? `Nạp CV cho ${changed.join(', ')}.${kept.length ? ` Giữ nguyên ${kept.join(', ')}.` : ''}` : 'Không có lô được chọn có CV hợp lệ.';
+  const summary = changed.length ? `Nạp CV cho ${changed.join(', ')}.${kept.length ? ` Giữ nguyên ${kept.join(', ')}.` : ''}` : 'Chưa chọn lô nào để nạp CV.';
   async function submit() {
     if (!changed.length) return;
     const confirmed = await confirmDialog(
@@ -47,9 +49,23 @@ export function CohortModal({ period, cohorts, onClose, onSubmit }: {
       {period.levels.flatMap((level) => {
         const rows = byLevel.get(level.level) || [];
         if (!rows.length) return <tr key={level.level}><td className="table-emphasis">Mức {level.level}</td><td colSpan={5} className="hint">Chưa có điểm IQC hợp lệ theo lô trong kỳ này.</td></tr>;
-        return rows.map((cohort, index) => (
+        const keep = <tr key={level.level + ':keep'}>
+          <td className="sg-cohort-level">Mức {level.level}</td>
+          <td>
+            <label>
+              <input type="radio" name={`cohort-${level.level}`} checked={choices[level.level] == null}
+                onChange={() => setChoices((old) => ({ ...old, [level.level]: undefined }))} />
+              Giữ nguyên
+            </label>
+          </td>
+          <td>{level.cvSource === 'iqc-cohort' ? `Lô ${level.sourceLot || '—'}` : level.cv != null ? 'Nhập tay' : '—'}</td>
+          <td className="num">{level.cohortN ?? '—'}</td>
+          <td className="num">{level.cv != null ? `${level.cv.toFixed(2)}%` : '—'}</td>
+          <td />
+        </tr>;
+        return [keep, ...rows.map((cohort) => (
           <tr key={`${level.level}:${cohort.lot}:${cohort.start}`}>
-            <td className="sg-cohort-level">{index === 0 ? `Mức ${level.level}` : ''}</td>
+            <td className="sg-cohort-level" />
             <td>
               <label>
                 <input type="radio" disabled={!usable(cohort)} name={`cohort-${level.level}`} checked={choices[level.level] === cohort.lot}
@@ -68,7 +84,7 @@ export function CohortModal({ period, cohorts, onClose, onSubmit }: {
               {cohort.issues.length ? <div className="sg-cohort-issue">{cohort.issues.join(' · ')}</div> : null}
             </td>
           </tr>
-        ));
+        ))];
       })}
     </tbody></table></div>
     <p role="status">{summary}</p>

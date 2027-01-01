@@ -57,10 +57,8 @@ test('Sigma: lọc rỗng không thao tác nhầm kỳ và thêm kỳ mở đún
       width: el.clientWidth, table: el.scrollWidth, cells: [...el.querySelectorAll('td')].map(cell => cell.offsetWidth),
     }));
     assert.ok(sizes.table <= sizes.width, JSON.stringify(sizes));
-    await page.locator('.sg-data-head .more-actions-trigger').click();
-    await page.getByRole('button', { name: 'Lọc theo tháng và năm' }).click();
-    assert.ok(await filter.isVisible());
     const yearFilter = page.getByLabel('Lọc lịch sử theo năm', { exact: true });
+    assert.ok(await filter.isVisible() && await yearFilter.isVisible(), 'Cả hai bộ lọc hiện ngay khi mở bảng');
     assert.deepEqual(await page.locator('.sg-period-history-filter option:checked').allTextContents(), ['Tất cả tháng', 'Tất cả năm']);
     const toolbar = await page.locator('.sg-data-head-actions').evaluate(el => {
       const controls = [...el.querySelectorAll('select, .more-actions-trigger')].map(control => control.getBoundingClientRect());
@@ -143,6 +141,8 @@ test('Sigma: lọc rỗng không thao tác nhầm kỳ và thêm kỳ mở đún
     await page.getByRole('button', { name: 'Huỷ', exact: true }).click();
     await filter.selectOption('02');
     await page.getByRole('button', { name: 'Xoá bộ lọc' }).waitFor();
+    assert.ok(await filter.isVisible() && await yearFilter.isVisible(), 'Vẫn đổi được tháng, năm khi lọc không có kết quả');
+    assert.equal(await page.locator('.sg-data-head .more-actions-trigger').count(), 0);
     assert.equal(await table.count(), 0);
     assert.equal(await page.locator('#sgStatus, .sg-design-table, .sg-mu-summary-table').count(), 0);
     await page.getByRole('button', { name: 'Xoá bộ lọc' }).click();
