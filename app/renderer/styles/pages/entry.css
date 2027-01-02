@@ -232,7 +232,7 @@ button.entry-tree-expand svg{transform:rotate(180deg);}
 .qc-table-card td.num,.qc-table-card th.num{text-align:center;font-variant-numeric:tabular-nums;}
 .qc-table-card th:first-child{width:120px;}
 .qc-table-card td:first-child{white-space:nowrap;}
-.qc-table-card th:nth-child(4){width:96px;}
+.qc-table-card th:nth-child(4){width:112px;}
 .qc-table-card th:nth-child(6){width:86px;white-space:nowrap;}
 /* Ghim nút huỷ khi thẻ hẹp, giữ màu nền theo kết luận của hàng. */
 .qc-table-card td:nth-child(6),.qc-table-card th:nth-child(6){position:sticky;right:0;}

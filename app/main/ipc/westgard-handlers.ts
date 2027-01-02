@@ -268,7 +268,7 @@ export function createWestgardHandlers(db: Db) {
     const scopes = iqcLotScopes(db, testId);
     const options = scopes.map(scope => scope.option);
     const selected = scopes.find(scope => scope.option.id === scopeId) ?? scopes[0];
-    if (!selected) return { options, selectedId: '', lotIds: [], blocks: [], excludedPointIds: [] };
+    if (!selected) return { options, selectedId: '', lotIds: [], blocks: [], excludedPointIds: [], voidedPoints: [] };
     const { option, members, keys } = selected;
     const lotIds = members.map(lot => lot.id);
     // Chỉ cần tách theo lần chạy khi một mức vẫn dùng chung lô sau chuyển tiếp.
@@ -291,7 +291,10 @@ export function createWestgardHandlers(db: Db) {
     } else if (option.kind === 'history') {
       blocks = option.group ? listArchivedBlocks(testId, option.group.id) : analyzeLotBlocks(testId, members);
     }
-    return { options, selectedId: option.id, lotIds, excludedPointIds, blocks: blocks.filter(block => lotIds.includes(block.lotId)) };
+    // Bảng có thể đối chiếu cả lô cũ. Chỉ gửi khoá ô, tách khỏi chuỗi điểm còn hiệu lực.
+    const voidedPoints = db.prepare(`SELECT id, level, lot, date, run_id, run_context
+      FROM qc_points WHERE test_id=? AND voided=1`).all(testId) as WestgardLotScope['voidedPoints'];
+    return { options, selectedId: option.id, lotIds, excludedPointIds, voidedPoints, blocks: blocks.filter(block => lotIds.includes(block.lotId)) };
   }
   const listPreviousLotBlocks = (testId: string): ArchivedBlock[] => previousLotsOf(db, testId).blocks;
   const listPreviousLotLevels = (testId: string): number[] => [...new Set(listPreviousLotMetadata(db, testId).map(lot => lot.level))];

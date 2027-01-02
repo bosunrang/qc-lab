@@ -21,6 +21,13 @@ test('bộ lọc Westgard chỉ có Cảnh báo, Loại bỏ và Tất cả, k�
   assert.equal(pointRows([point('a')], 'rej', 1).total, 0);
 });
 
+test('Lần chỉ còn điểm đã huỷ chỉ xuất hiện khi chọn Tất cả', () => {
+  const voidedRun = { date: '2026-12-24', runId: '1', runContext: 'main:x' };
+  assert.deepEqual(filterCounts([voidedRun]), { warn: 0, rej: 0, all: 1 });
+  assert.deepEqual(pointRows([voidedRun], 'all', 1).rows, [voidedRun]);
+  for (const filter of ['warn', 'rej']) assert.equal(pointRows([voidedRun], filter, 1).total, 0);
+});
+
 test('mới nhất trước, giữ đúng điểm gốc khi lọc và chia trang', () => {
   const points = Array.from({ length: 60 }, (_, i) => point(`p${i + 1}`, i % 2 ? 'warn' : 'ok'));
   const first = pointRows(points, 'all', 1);

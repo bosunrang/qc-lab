@@ -538,6 +538,8 @@ export interface WestgardLotScope {
   selectedId: string;
   lotIds: string[];
   excludedPointIds: string[];
+  /** Chỉ nhận diện ô đã huỷ trong bảng, không đưa giá trị đã huỷ vào phân tích. */
+  voidedPoints: (Pick<VoidedQcPointView, 'id' | 'level' | 'lot' | 'date' | 'run_id'> & { run_context: string })[];
   blocks: ArchivedBlock[];
 }
 

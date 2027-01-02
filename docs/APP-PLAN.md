@@ -265,7 +265,11 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   25 được ghép theo nhóm lô gom được nhiều mức nhất của chính lần chạy, tính
   cả nhóm lưu trữ. Nhập thêm điểm mới không đổi cách ghép này.
 - Bảng điểm Westgard tách hàng theo luồng khi lô song song trùng mã lần với
-  lô chính. Gán thêm máy chép luật riêng của máy nguồn. Nhật ký ghi ngưỡng
+  lô chính. Cả Westgard và Nhập QC hiện “Đã huỷ” đúng mức, lô và lần chạy,
+  ưu tiên điểm nhập lại và để “—” khi chưa nhập. Lần chỉ còn điểm đã huỷ
+  hiện trong “Tất cả”, không tính vào thống kê. Nếu mức khác làm loại cả
+  lần chạy, nhãn “Bị loại ở Mức …” nêu mức gây loại.
+- Gán thêm máy chép luật riêng của máy nguồn. Nhật ký ghi ngưỡng
   CUSUM cũ và mới. Nhập lô mới vào ngày đã có QC lô cũ phải xác nhận.
 - Đổi k, h của CUSUM không hồi tố, mốc theo thứ tự nhập như luật Westgard
   (`cusum_config_history`). Lần chạy đã có giữ giá trị và tín hiệu; lần nhập

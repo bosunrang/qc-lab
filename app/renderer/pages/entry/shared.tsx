@@ -1,19 +1,15 @@
 import { qcZText } from '../../lib/westgard-view';
+import { runExclusionLabel } from '../../lib/qc-point-rows';
 import { pointZ } from '../../../main/domain/westgard-engine';
 import { vnDate as formatVnDate } from '../../lib/format';
 import type { QcPointView } from '../../../shared/qc-api';
 
 export const VERDICT_LABEL: Record<string, string> = { ok: 'Đạt', warn: 'Cảnh báo', rej: 'Loại bỏ', none: 'Chưa đánh giá' };
 
-/** Nhãn phụ cho điểm KHÔNG vào Mean/SD/CV thực mà TỰ NÓ không vi phạm: cả
- * lần chạy bị loại vì một mức khác (`acceptedRunPoints()` loại theo run).
- * Không có nhãn này thì điểm hiện "Đạt" rồi lặng lẽ bị trừ khỏi n — người
- * dùng đếm 11 chấm trên hình mà thống kê ghi n=9 và không có cách nào biết
- * vì sao. Điểm tự bị loại đã có nhãn "Loại bỏ" nên không lặp lại ở đây. */
+/** Chỉ giải thích điểm bị loại khỏi thống kê do mức khác cùng lần chạy. */
 export function runExcludedNote(point: QcPointView): string | null {
-  const by = point.runRejectedBy || [];
-  if (point.accepted !== false || point.verdict === 'rej' || !by.length) return null;
-  return `Lần chạy bị loại ở ${by.map((level) => `Mức ${level}`).join(', ')}`;
+  if (point.accepted !== false || point.verdict === 'rej' || !point.runRejectedBy?.length) return null;
+  return runExclusionLabel(point.runRejectedBy);
 }
 
 export const vnDate = (iso: string) => formatVnDate(iso, iso || '—');

@@ -31,6 +31,7 @@ import { useWestgardLotScope } from './westgard/useWestgardLotScope';
 import { usePreviousWestgard } from './westgard/usePreviousWestgard';
 import { TestPicker } from '../components/TestPicker';
 import { useTestSelection } from '../lib/useTestSelection';
+import { indexVoidedPoints } from '../lib/qc-point-rows';
 import { isLanStation } from '../lib/runtime';
 import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
 import { useBusinessDay } from '../lib/useBusinessDay';
@@ -177,6 +178,10 @@ export function WestgardPage() {
       analysis: visibleAnalysis(b.analysis, { excluded }), previous: false })),
     [operating, levels, analysisByLevel, previousLotBlocks, isPrevOpen, group.data, excluded]);
   const displayBlocks = useMemo(() => filterWestgardBlocks(fullDisplayBlocks, ljRange), [fullDisplayBlocks, ljRange]);
+  const voidedFor = useMemo(() => {
+    const points = filterWestgardPoints(group.data?.voidedPoints ?? [], ljRange);
+    return indexVoidedPoints(points.filter(point => !excluded.has(point.id)));
+  }, [group.data, ljRange, excluded]);
   const multiSeries: QcMultiLevelSeries[] = useMemo(
     () => !operating ? displayBlocks.map(block => ({ level: block.level, lot: block.lot, points: block.analysis.points })) : levels.flatMap((l) => {
       const current = { level: l.level, lot: l.lot || '—', points: filterWestgardPoints(analysisByLevel[l.level]?.points || [], ljRange) };
@@ -453,6 +458,7 @@ export function WestgardPage() {
               return {
                 key: level + ':' + block.lot,
                 level, points: missingPrevious ? [] : analysis?.points ?? [],
+                voidedPoints: missingPrevious ? [] : voidedFor(block),
                 archived: block.previous || group.selected?.kind === 'history',
                 header: (
                   <h3 className="table-title">

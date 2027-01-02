@@ -230,10 +230,7 @@ test('WG17: lý do lần chạy bị loại đọc từ main, không tự dò l�
   // bản dò lại chỉ nêu được một mức, và khi bảng đang mở "Xem lô cũ" thì nó
   // tra nhầm sang chuỗi của lô đang chạy.
   const page = readWestgardPageSources();
-  assert.match(page, /const runExclusionLabel = \(point: \{ runRejectedBy\?: number\[\] \}\)/);
-  // Từ 2026-09-26 hai bảng là MỘT component `WestgardPointTable`, nên nhãn chỉ
-  // được gọi ở một chỗ và bảng đó được dùng cho cả hai nơi.
-  assert.equal((page.match(/runExclusionLabel\(p\)/g) || []).length, 1, 'nhãn chỉ dựng ở bảng dùng chung');
+  assert.equal((page.match(/runExclusionLabel\(p\.runRejectedBy\)/g) || []).length, 1, 'nhãn lấy các mức gây loại từ đúng điểm trong bảng');
   assert.equal((page.match(/<WestgardPointTable /g) || []).length, 1, 'mọi nhóm lô hiển thị qua cùng một bảng');
   assert.doesNotMatch(page, /candidate\.verdict === 'rej'/, 'không còn vòng dò lại ở renderer');
 });

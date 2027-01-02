@@ -169,6 +169,7 @@ test('Điểm trong khoảng xem ghép đúng ngày và lần chạy khi thiếu
     const rejected = await page.evaluate(data => window.qcApi.addPoint({ data }), { testId, date: today, runId: today + '-2', level: 2, val: 17.1 });
     assert.ok(rejected.ok, JSON.stringify(rejected.error));
     await first.locator('.qc-run-excluded').waitFor();
+    assert.equal(await first.locator('.qc-run-excluded').innerText(), 'Bị loại ở Mức 2');
     await checkAligned(10);
     // Không đủ 520px mỗi thẻ thì xếp dọc: cùng thứ tự dòng và không cột nào bị che.
     await resizeAndWaitForLayout(page, 1560, 820);

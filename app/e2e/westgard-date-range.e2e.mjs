@@ -59,6 +59,7 @@ test('Westgard căn theo lần chạy, đồng bộ bộ lọc và phân trang k
     assert.match(await cards.first().locator('h3').innerText(), /27 điểm/);
     assert.match(await cards.last().locator('h3').innerText(), /28 điểm/);
     assert.equal(await rows(1).nth(2).locator('td').nth(1).innerText(), '—');
+    assert.equal(await rows(1).nth(2).locator('td').nth(3).innerText(), '—', 'chưa nhập khác với đã huỷ');
     assert.equal(await rows(2).nth(2).locator('td').nth(1).innerText(), '15.00');
     assert.match(await rows(2).first().innerText(), /Loại bỏ/);
     const note = rows(1).first().getByText('Bị loại ở Mức 2', { exact: true });
@@ -96,6 +97,18 @@ test('Westgard căn theo lần chạy, đồng bộ bộ lọc và phân trang k
     await filter.getByRole('button', { name: /Cảnh báo/ }).click();
     assert.equal(await range.innerText(), '0–0 / 0 lần chạy');
     assert.ok(await before.isDisabled() && await after.isDisabled());
+    await filter.getByRole('button', { name: /Tất cả/ }).click();
+    const cancelled = await page.evaluate(async id => {
+      const api = window.qcApi;
+      const p = (await api.queryPoints(id, 1)).find(p => p.run_id === '27');
+      return api.voidPoint({ data: { pointId: p.id, kind: 'data-entry', reason: 'Đối chiếu sổ phát hiện nhập sai mức 1' } });
+    }, testId);
+    assert.ok(cancelled.ok, JSON.stringify(cancelled.error));
+    await rows(1).nth(1).getByText('Đã huỷ', { exact: true }).waitFor();
+    assert.equal(await rows(1).nth(2).locator('td').nth(3).innerText(), '—');
+    await cards.first().getByText('26 điểm', { exact: true }).waitFor();
+    assert.equal(await range.innerText(), '1–25 / 28 lần chạy');
+    await checkAlignment(25);
     assert.deepEqual(errors, []);
   } finally {
     await app.close();

@@ -1,23 +1,18 @@
 // Bảng điểm dùng chung cho lô đang vận hành, lô cũ và nhóm lô đã dừng hoặc lưu trữ.
 import { qcMeasurement, qcZText } from '../../lib/westgard-view';
+import { runExclusionLabel } from '../../lib/qc-point-rows';
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createQcRunLabel, vnDate as formatVnDate } from '../../lib/format';
-import type { LevelAnalysis } from '../../../shared/qc-api';
+import type { LevelAnalysis, WestgardLotScope } from '../../../shared/qc-api';
 import { compareQcRunKey, qcRunKey } from '../../../main/domain/sort-order';
 import { alignPointCards } from '../../lib/align-point-cards';
 import { Pagination, pageBounds } from '../../components/Pagination';
 import { ResultFilterButton } from '../../components/ResultFilterButton';
-import { POINT_FILTERS, POINT_PAGE_SIZE, filterCounts, matchesFilter, pointRows, type PointFilter } from './point-filter';
+import { POINT_FILTERS, POINT_PAGE_SIZE, filterCounts, matchesFilter, pointRows, type PointFilter, type PointRun } from './point-filter';
 
 const VERDICT_LABEL: Record<string, string> = { ok: 'Đạt', warn: 'Cảnh báo', rej: 'Loại bỏ', none: 'Chưa đánh giá' };
 /** Định dạng ngày ISO theo cách hiển thị tiếng Việt. */
 export const vnDate = (iso: string) => formatVnDate(iso, '—');
-/** Lấy mức gây loại từ kết quả của chính lần chạy đang xem, tránh dò nhầm
- * sang lô đang vận hành khi xem dữ liệu lịch sử. */
-const runExclusionLabel = (point: { runRejectedBy?: number[] }) => {
-  const by = point.runRejectedBy || [];
-  return by.length ? `Bị loại ở ${by.map((level) => `Mức ${level}`).join(', ')}` : 'Bị loại ở mức khác';
-};
 
 type Point = LevelAnalysis['points'][number];
 type PointCard = {
@@ -25,6 +20,7 @@ type PointCard = {
   level: number;
   archived: boolean;
   points: Point[];
+  voidedPoints: WestgardLotScope['voidedPoints'];
   header: ReactNode;
   empty: ReactNode;
   notes: ReactNode;
@@ -32,14 +28,15 @@ type PointCard = {
 
 // Lô song song có thể trùng ngày và mã lần với lô chính nhưng là lần chạy khác.
 // Gộp chung sẽ đặt điểm Đạt của luồng này cạnh điểm bị loại của luồng kia.
-const rowKey = (point: Point) => `${qcRunKey(point)}\u0000${point.runContext || ''}`;
+const rowKey = (point: PointRun) => `${qcRunKey(point)}\u0000${point.runContext || ''}`;
 
 // Mỗi lần chạy có một dòng chung. Chỉ chọn điểm đại diện để lọc và chia trang,
 // còn số liệu, kết luận và bằng chứng luôn lấy từ đúng mức và lô.
 function groupRuns(cards: PointCard[]) {
-  const runs = new Map<string, Point>();
+  const runs = new Map<string, PointRun>();
   const columns = cards.map(card => {
-    const points = new Map<string, Point>();
+    // Giống Nhập QC, null là điểm đã huỷ, thiếu khoá là chưa nhập.
+    const points = new Map<string, Point | null>();
     for (const point of card.points) {
       const key = rowKey(point);
       points.set(key, point);
@@ -47,6 +44,13 @@ function groupRuns(cards: PointCard[]) {
       if (!current || matchesFilter(point, 'rej') || (!matchesFilter(current, 'rej') && matchesFilter(point, 'warn'))) {
         runs.set(key, point);
       }
+    }
+    for (const point of card.voidedPoints) {
+      const run = { date: point.date, runId: point.run_id, runContext: point.run_context };
+      const key = rowKey(run);
+      if (points.has(key)) continue; // Đã nhập lại thì giữ điểm còn hiệu lực.
+      points.set(key, null);
+      if (!runs.has(key)) runs.set(key, run);
     }
     return { ...card, points };
   });
@@ -112,8 +116,8 @@ export function WestgardPointTable({ cards, decimals, summary }: { cards: PointC
                           </td>
                         );
                         if (!p) return (
-                          <tr key={key} className="hint" title="Lô đang xem của mức này không có điểm trong lần chạy">
-                            {identity}<td>—</td><td>—</td><td>—</td><td>—</td><td>—</td>
+                          <tr key={key} className="hint" title={p === null ? 'Điểm QC đã huỷ' : 'Lô đang xem của mức này không có điểm trong lần chạy'}>
+                            {identity}<td>—</td><td>—</td><td>{p === null ? 'Đã huỷ' : '—'}</td><td>—</td><td>—</td>
                           </tr>
                         );
                         return (
@@ -123,7 +127,7 @@ export function WestgardPointTable({ cards, decimals, summary }: { cards: PointC
                             <td className="num">{qcZText(p.z, 's')}</td>
                             <td className="wg-verdict-cell">
                               <span className={`tag ${p.verdict}`}>{VERDICT_LABEL[p.verdict]}</span>
-                              {p.runRejected && p.verdict !== 'rej' && <span className="qc-run-excluded" title="Điểm này không được dùng cho thống kê vì một mức khác trong cùng lần chạy bị loại">{runExclusionLabel(p)}</span>}
+                              {p.runRejected && p.verdict !== 'rej' && <span className="qc-run-excluded" title="Điểm này không được dùng cho thống kê vì một mức khác trong cùng lần chạy bị loại">{runExclusionLabel(p.runRejectedBy)}</span>}
                               {p.cusumSignal && <span className="tag warn" title="Tín hiệu xu hướng CUSUM; không tự loại điểm QC">Cảnh báo CUSUM</span>}
                             </td>
                             <td className="wg-evidence-cell">
