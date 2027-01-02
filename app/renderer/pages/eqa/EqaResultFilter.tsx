@@ -2,10 +2,12 @@
 import { useState } from 'react';
 import { EQA_CLASS_LABEL, eqaCounts, type EqaCounts } from '../../../main/domain/eqa/evaluation';
 import type { EqaClassView, EqaResultRow, EqaSeriesView } from '../../../shared/qc-api';
+import { ResultFilterButton } from '../../components/ResultFilterButton';
 import { eqaResultNotes } from './shared';
 
 export type EqaResultFilterValue = 'all' | 'attention' | EqaClassView;
 const RATINGS = ['ok', 'warn', 'rej'] as const;
+const ROUND_FILTERS = [...RATINGS, 'all'] as const;
 
 // Ghi nhận phạm vi mới ngay khi đổi để quay lại vẫn bắt đầu từ tất cả.
 export function useEqaResultFilter(key: string) {
@@ -38,24 +40,30 @@ export function filterEqaResults<T extends Result>(rows: readonly T[], filter: E
   return { results, attentionCount, totals };
 }
 
-export function EqaResultFilter({ value, onChange, label, attentionCount, totals }: {
-  value: EqaResultFilterValue; onChange: (value: EqaResultFilterValue) => void; label: string;
-  attentionCount: number; totals: EqaCounts;
-}) {
-  const reviewing = value === 'attention';
-  const rating = value === 'all' || reviewing ? '' : value;
-  return <div className="dayseg eqa-result-filters" role="group" aria-label="Lọc kết quả">
-    <button type="button" className={value === 'all' ? 'on' : ''} aria-pressed={value === 'all'}
-      onClick={() => onChange('all')}>Tất cả</button>
-    {(attentionCount > 0 || reviewing) && <button type="button" className={reviewing ? 'on' : ''} aria-pressed={reviewing}
-      title="Gồm cảnh báo, kết quả không chấp nhận, tín hiệu chuỗi, vượt TEa hoặc có lưu ý"
-      onClick={() => onChange('attention')}>
-      Cần xem <span className="count warn">{attentionCount}</span>
-    </button>}
-    <select className={rating ? 'on' : ''} aria-label={label} value={rating}
-      onChange={(event) => onChange(event.target.value as EqaClassView)}>
-      <option value="" hidden disabled>Đánh giá</option>
-      {RATINGS.map((key) => <option key={key} value={key} data-count={totals[key]}>{EQA_CLASS_LABEL[key]}</option>)}
-    </select>
+type FilterProps = {
+  value: EqaResultFilterValue;
+  onChange: (value: EqaResultFilterValue) => void;
+  totals: EqaCounts;
+};
+
+/** Xếp loại chính thức của máy trong đợt, cùng số đếm với dải tổng hợp. */
+export function EqaRoundFilters({ value, onChange, totals }: FilterProps) {
+  return <div className="dayseg compact eqa-round-filters" role="group" aria-label="Lọc kết quả">
+    {ROUND_FILTERS.map(key => (
+      <ResultFilterButton key={key} tone={key} active={value === key} onClick={() => onChange(key)}
+        label={key === 'all' ? 'Tất cả' : EQA_CLASS_LABEL[key]} count={key === 'all' ? totals.total : totals[key]} />
+    ))}
   </div>;
+}
+
+export function EqaResultFilter({ value, onChange, label, attentionCount, totals }: FilterProps & {
+  label: string; attentionCount: number;
+}) {
+  return <select className="eqa-series-filter" aria-label={label} value={value}
+    title={value === 'attention' ? 'Gồm cảnh báo, kết quả không chấp nhận, tín hiệu chuỗi, vượt TEa hoặc có lưu ý' : undefined}
+    onChange={(event) => onChange(event.target.value as EqaResultFilterValue)}>
+    <option value="all">Tất cả kết quả ({totals.total})</option>
+    <option value="attention">Cần xem ({attentionCount})</option>
+    {RATINGS.map((key) => <option key={key} value={key}>{EQA_CLASS_LABEL[key]} ({totals[key]})</option>)}
+  </select>;
 }

@@ -2,17 +2,16 @@ import { useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useStoreInvalidation } from '../../lib/useStoreInvalidation';
 import { eqaContextParams, type useEqaScope } from './useEqaScope';
-import { useEqaRead, useEqaRevision } from './useEqaRead';
+import { useEqaRead } from './useEqaRead';
 
-export function EqaWorkBar({ scope, overdue, due, onSchedule }: {
-  scope: ReturnType<typeof useEqaScope>; overdue: number; due: number; onSchedule: () => void;
+export function EqaWorkBar({ scope, revision, overdue, due, onSchedule }: {
+  scope: ReturnType<typeof useEqaScope>; revision: string; overdue: number; due: number; onSchedule: () => void;
 }) {
   const { year, programId, instrumentId } = scope;
-  const revision = useEqaRevision();
   const [, setParams] = useSearchParams();
   const read = useCallback(() => instrumentId && programId
     ? window.qcApi.getEqaWorkload({ year, programId, instrumentId }) : Promise.resolve(null), [year, programId, instrumentId]);
-  const work = useEqaRead(`${year}:${programId}:${instrumentId}:${revision}`, read);
+  const work = useEqaRead(JSON.stringify([programId, year, instrumentId, revision]), read);
   useStoreInvalidation(['eqa_decisions', 'nce_records', 'nce_actions', 'nce_decisions', 'tests', 'instruments'], undefined, work.retry);
   const pending = work.data?.rounds.filter(r => r.state === 'pending');
   function open(action: 'review' | 'required' | 'ongoing') {

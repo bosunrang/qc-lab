@@ -28,6 +28,9 @@ export interface QcChartPoint {
 export interface QcChartComparison {
   title: string;
   xTitle: string;
+  /** Khung đã có tiêu đề bên ngoài. Đánh dấu đợt và ghi giá trị cạnh mẫu đang chọn. */
+  compact?: boolean;
+  selectedLabel?: string;
   unit: 'z' | '%';
   warning: number | null;
   rejection: number | null;
@@ -331,7 +334,7 @@ export function QcChart({ mode, points, cusum, mean, sd, lot, decimals = 2, heig
     const hasTarget = mean != null && sd != null && sd > 0;
     const targetMean = hasTarget ? (mean as number) : 0, targetSd = hasTarget ? (sd as number) : 1;
     const { x: plainX, clampY, padL, padT, cw, ch, markPad } = geometry(rect.width, rect.height, points.length, targetMean, targetSd,
-      comparison ? comparisonScale(points, comparison).limit : undefined, comparison ? COMPARISON_PAD_R : undefined);
+      comparison ? comparisonScale(points, comparison).limit : undefined, comparison ? COMPARISON_PAD_R : undefined, comparison?.compact);
     const x = groupLayout(points.length, comparison, padL, cw, markPad)?.x ?? plainX;
     const px = event.clientX - rect.left, py = event.clientY - rect.top;
     let hit: QcChartPoint | null = null;
@@ -388,8 +391,8 @@ export function QcChart({ mode, points, cusum, mean, sd, lot, decimals = 2, heig
 /** Hình học biểu đồ: chừa 56px bên trái cho bậc SD,
  * 78px bên phải cho giá trị thật, 34px trên cho tiêu đề, 48px dưới cho ngày;
  * trục Y phủ ±3.25SD (rộng hơn ±3 để dải "ngoài 3SD" có chỗ hiện). */
-function geometry(width: number, height: number, count: number, mean: number, sd: number, extent = 3.25, padR = LJ_PAD_RIGHT) {
-  const padL = LJ_PAD_LEFT, padT = 34, padB = 48;
+function geometry(width: number, height: number, count: number, mean: number, sd: number, extent = 3.25, padR = LJ_PAD_RIGHT, compact = false) {
+  const padL = LJ_PAD_LEFT, padT = compact ? 8 : 34, padB = compact ? 32 : 48;
   const cw = width - padL - padR, ch = height - padT - padB, markPad = 10;
   const top = mean + extent * sd, bottom = mean - extent * sd;
   const y = (value: number) => padT + ((top - value) / (top - bottom)) * ch;
@@ -516,7 +519,7 @@ function drawLJ(
   const sd = hasTarget ? (sdIn as number) : 1;
   const n = points.length;
   const scale = comparison ? comparisonScale(points, comparison) : null;
-  const { padL, padT, cw, ch, markPad, y, clampY, x: plainX } = geometry(width, height, n, mean, sd, scale?.limit, comparison ? COMPARISON_PAD_R : undefined);
+  const { padL, padT, cw, ch, markPad, y, clampY, x: plainX } = geometry(width, height, n, mean, sd, scale?.limit, comparison ? COMPARISON_PAD_R : undefined, comparison?.compact);
   const layout = groupLayout(n, comparison, padL, cw, markPad);
   const x = layout?.x ?? plainX;
   const gridLevels = scale?.ticks ?? [3, 2, 1, 0, -1, -2, -3];
@@ -546,6 +549,17 @@ function drawLJ(
     const right = i === n - 1 ? padL + cw : (x(i) + x(i + 1)) / 2;
     ctx.fillStyle = LJ.okBand; ctx.fillRect(left, y(limit), right - left, y(-limit) - y(limit));
   });
+  // Tô cả đợt, nhưng vạch chọn luôn đi qua đúng mẫu trong đợt.
+  const selectedGroup = comparison?.compact ? comparison.groups?.[comparison.selectedIndex] : undefined;
+  if (layout && selectedGroup !== undefined && comparison && Number.isFinite(points[comparison.selectedIndex]?.z)) {
+    const px = x(comparison.selectedIndex);
+    ctx.save();
+    ctx.fillStyle = LJ.line; ctx.globalAlpha = 0.07;
+    ctx.fillRect(layout.boundary(selectedGroup), padT, layout.boundary(selectedGroup + 1) - layout.boundary(selectedGroup), ch);
+    ctx.strokeStyle = LJ.line; ctx.globalAlpha = 0.55; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+    ctx.beginPath(); ctx.moveTo(px, padT); ctx.lineTo(px, padT + ch); ctx.stroke();
+    ctx.restore();
+  }
   // Đường kẻ theo bậc SD; bậc 0 (Mean) đậm hơn — `leveyJenningsGridLines`.
   for (const z of gridLevels) {
     const gy = y(mean + z * sd);
@@ -581,7 +595,7 @@ function drawLJ(
 
   ctx.font = fonts.title;
   ctx.fillStyle = LJ.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-  ctx.fillText(comparison?.title ?? 'Levey-Jennings', padL + cw / 2, padT - 8);
+  if (!comparison?.compact) ctx.fillText(comparison?.title ?? 'Levey-Jennings', padL + cw / 2, padT - 8);
 
   // Trục Y: bậc SD bên trái ('> +3'/'< -3' ở hai đầu), giá trị thật bên phải.
   // Biểu đồ đối chiếu chỉ có nhãn bên trái: bên phải sẽ lặp đúng giá trị đó.
@@ -614,9 +628,13 @@ function drawLJ(
     ctx.setLineDash([]);
     ctx.beginPath();
     // Gom theo nhóm: mỗi thứ tự trong nhóm (mẫu 1, mẫu 2…) là một đường riêng.
+    // Nhóm không có số liệu nào làm đứt mọi đường, không nối qua đợt thiếu.
+    const groups = comparison?.groups;
+    const filled = new Set(points.flatMap((p, i) => Number.isFinite(valueOf(p)) ? [groups?.[i]] : []));
     for (let lane = 0; lane < (layout?.widest ?? 1); lane++) {
       let connected = false, x1 = 0, y1 = 0;
       points.forEach((point, i) => {
+        if (groups && !filled.has(groups[i])) { connected = false; return; }
         if (layout && layout.order[i] !== lane) return;
         const value = valueOf(point);
         if (!Number.isFinite(value)) { connected = false; return; }
@@ -642,7 +660,7 @@ function drawLJ(
       ctx.strokeStyle = LJ.line; ctx.lineWidth = 1.5; ctx.setLineDash([]); ctx.stroke();
     }
     drawPoint(ctx, p, px, py, comparison && p.verdict === 'none' ? LJ.neutral : verdictColor(p.verdict, LJ.okPoint));
-    return [{ p, px, py, radius: outerRadius }];
+    return [{ p, px, py, radius: outerRadius, selectedLabel: selected ? comparison?.selectedLabel : undefined }];
   });
   ctx.restore();
 
@@ -650,11 +668,11 @@ function drawLJ(
   ctx.font = fonts.label;
   ctx.textAlign = 'center';
   const tea = comparison?.unit === '%';
-  const annotated = marks.filter(({ p }) => p.verdict === (tea ? 'warn' : 'rej') && p.rules.length);
+  const annotated = marks.filter(({ p, selectedLabel }) => selectedLabel || (p.verdict === (tea ? 'warn' : 'rej') && p.rules.length));
   // Tâm nhãn kẹp trong vùng vẽ: điểm sát hai đầu trục không đẩy nhãn đè lên
   // nhãn trục Y ở hai bên.
   const labels = annotated.map((m) => {
-    const text = comparison ? m.p.rules[0] : rejectRuleLabel(m.p.rules);
+    const text = m.selectedLabel ?? (comparison ? m.p.rules[0] : rejectRuleLabel(m.p.rules));
     const metrics = ctx.measureText(text);
     const width = metrics.width;
     const x = Math.min(padL + cw - width / 2, Math.max(padL + width / 2, m.px));
@@ -691,7 +709,9 @@ function drawLJ(
       ctx.textBaseline = 'middle';
     }
     ctx.lineWidth = 3; ctx.strokeStyle = CHART_SURFACE; ctx.lineJoin = 'round'; ctx.strokeText(text, tx, ty);
-    ctx.fillStyle = tea ? CHART_WARNING_TEXT : LJ.rejectPoint; ctx.fillText(text, tx, ty);
+    ctx.fillStyle = m.selectedLabel && m.p.verdict !== 'rej' && m.p.verdict !== 'warn' ? LJ.ink
+      : tea || m.p.verdict === 'warn' ? CHART_WARNING_TEXT : LJ.rejectPoint;
+    ctx.fillText(text, tx, ty);
   }
 
   ctx.fillStyle = LJ.label; ctx.font = fonts.label;
@@ -708,12 +728,15 @@ function drawLJ(
       if (last - picks[picks.length - 1] < step) picks.pop();
       picks.push(last);
     }
-    for (const g of picks) ctx.fillText(comparison?.groupLabels?.[g] ?? '', layout.center(g), padT + ch + 10);
+    for (const g of picks) {
+      ctx.fillStyle = g === selectedGroup ? LJ.line : LJ.label;
+      ctx.fillText(comparison?.groupLabels?.[g] ?? '', layout.center(g), padT + ch + 10);
+    }
   } else for (const tick of ticksOf(points, comparison ? Math.max(1, Math.floor(cw / 140)) : 5)) {
     const label = comparison ? comparison.labels[tick.index] ?? '' : tick.label;
     ctx.fillText(label, x(tick.index), padT + ch + 10);
   }
-  if (comparison) { ctx.textBaseline = 'bottom'; ctx.fillText(comparison.xTitle, padL + cw / 2, height - 2); }
+  if (comparison && !comparison.compact) { ctx.textBaseline = 'bottom'; ctx.fillText(comparison.xTitle, padL + cw / 2, height - 2); }
   return hits;
 }
 

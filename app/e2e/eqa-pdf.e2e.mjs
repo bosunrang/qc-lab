@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { bootstrapAndLogin, launchApp, openPage } from './helpers.mjs';
+import { veqasPdf } from './veqas-pdf.mjs';
 
 const RIQAS = JSON.parse(readFileSync(new URL('../tests/fixtures/riqas-mc-cycle23-sample7.json', import.meta.url), 'utf8'));
 
@@ -51,10 +52,14 @@ test('nhập báo cáo PDF: pdf.js mở file và trích chữ trong app đóng g
     await alert.waitFor();
     const text = await alert.innerText();
     assert.match(text, /GLUC/, `pdf.js phải trích được chữ của trang thông số: ${text}`);
-    assert.doesNotMatch(text, /không đọc được file PDF/);
+    assert.doesNotMatch(text, /không đọc được tệp PDF/);
     assert.equal(workers.length, 1, 'chỉ mở luồng PDF khi chọn tệp');
     assert.equal(page.workers().filter(isPdfWorker).length, 0, 'trả tài nguyên khi đọc xong');
     assert.equal(await page.evaluate(() => !!globalThis.pdfjsWorker), false);
+    assert.match(await modal.locator('.eqa-import-files tbody').innerText(), /Không nhập tệp này/);
+    await modal.getByRole('button', { name: /^Bỏ tệp VEQAS_TEST/ }).click();
+    await modal.locator('.eqa-import-files').waitFor({ state: 'hidden' });
+    await modal.locator('#eqaFile').setInputFiles(veqasPdf());
     // Mẫu VEQAS có hai ô sửa trực tiếp. Kiểm tra phần chữ bên trong cả khi đang nhập.
     for (const [label, value] of [['Năm của đợt cho', '2026'], ['Mã mẫu cho', '08-01'], ['Mã mẫu cho', '888-888']]) {
       const input = modal.getByLabel(label);
@@ -73,7 +78,9 @@ test('nhập báo cáo PDF: pdf.js mở file và trích chữ trong app đóng g
     await results.nth(1).waitFor();
     assert.match(await results.first().innerText(), /loi\.pdf[\s\S]*Có lỗi/);
     assert.match(await results.nth(1).innerText(), /RIQAS_C23_S7\.pdf[\s\S]*Đọc được/);
-    assert.equal(workers.length, 2, 'dùng chung một luồng cho cả lượt chọn mới');
+    assert.match(await modal.getByRole('alert').innerText(), /loi\.pdf: không đọc được tệp PDF\. Tệp có thể bị hỏng/);
+    await modal.getByText('1 tệp thuộc 1 đợt', { exact: false }).waitFor();
+    assert.equal(workers.length, 3, 'dùng chung một luồng cho cả lượt chọn mới');
     assert.equal(page.workers().filter(isPdfWorker).length, 0);
     assert.deepEqual(errors, []);
   } finally {
@@ -170,7 +177,7 @@ test('nhập PDF chỉ hiện xét nghiệm đúng máy, phải sửa ánh xạ 
     await page.getByRole('button', { name: 'Quay lại', exact: true }).click();
     await page.locator('.eqa-zmap').getByRole('button', { name: /Chloride · CYCLE 23 SAMPLE 7/ }).click();
     await page.locator('.eqa-inspector').getByText('MAY-2', { exact: true }).waitFor();
-    await page.locator('.eqa-inspector').getByText('Ngày báo cáo: 15/01/2026', { exact: true }).waitFor();
+    await page.locator('.eqa-inspector').getByText('15/01/2026', { exact: true }).waitFor();
     assert.equal(await page.evaluate(async () => (await window.qcApi.listEqaRounds()).length), 2);
     assert.deepEqual(errors, []);
   } finally {

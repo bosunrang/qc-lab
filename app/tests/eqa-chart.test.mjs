@@ -161,3 +161,12 @@ test('vượt TEa là tam giác cảnh báo, không thay thế đánh giá z c�
   assert.equal(official.shape, 'square');
   assert.equal(official.color, flat('--chart-point-reject'));
 });
+
+test('đợt không có kết quả làm đứt mọi đường mẫu, không nối qua khoảng trống', () => {
+  const points = [point(1), point(-1), point(NaN, 'none'), point(1.2), point(-1.2), point(1), point(-1)];
+  const { shapes, paths } = render(points, profile({ labels: points.map((_, i) => String(i)), groups: [0, 0, 1, 2, 2, 3, 3], groupLabels: ['1', '2', '3', '4'] }));
+  assert.equal(shapes.length, 6, 'đợt trống không vẽ điểm');
+  const line = paths.find(p => p.color === colors.CHART_TEAL).path.filter(p => p[0] === 'moveTo' || p[0] === 'lineTo');
+  assert.deepEqual(line.map(p => p[0]), ['moveTo', 'moveTo', 'lineTo', 'moveTo', 'moveTo', 'lineTo']);
+  assert.ok(shapes[2].x - shapes[0].x > 1.5 * (shapes[4].x - shapes[2].x), 'giữ chỗ cho đợt trống');
+});

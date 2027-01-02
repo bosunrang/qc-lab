@@ -12,6 +12,11 @@ export function TeaTag({ row }: { row: TeaComparison }) {
   return <span className={`tag ${tone}`}>{row.within_tea ? 'Trong' : 'Vượt'} TEa {teaDisplay(row, 1).limit}</span>;
 }
 
+export function signedZ(value: number | null | undefined) {
+  const text = numText(value);
+  return Number(text) > 0 ? `+${text}` : text;
+}
+
 export function numText(value: number | null | undefined, digits = 2): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   return (digits === 2 ? eqaRoundZ(value) : value).toFixed(digits);
@@ -48,14 +53,6 @@ export function eqaResultNotes(row: Pick<EqaResultRow, 'assigned_check' | 'provi
 /** Giữ nhãn đánh giá và lưu ý giống nhau ở bảng từng đợt và chi tiết đợt. */
 export function EqaAssessmentTags({ cls, notes }: { cls: EqaClassView; notes: readonly string[] }) {
   return <span className="eqa-tags"><ClassTag cls={cls} />{notes.length > 0 && <span className="tag warn" title={notes.join('\n')}>Có lưu ý</span>}</span>;
-}
-
-/** Chọn kết quả mặc định theo mức đánh giá trước, rồi theo |z|. Không dùng
- * thứ tự dòng vì một đợt có thể có nhiều mẫu của cùng xét nghiệm. */
-export function worstEqaResult<T extends { class: EqaClassView; z: number }>(rows: readonly T[]): T | undefined {
-  const rank = (row: T) => (row.class === 'rej' ? 2 : row.class === 'warn' ? 1 : 0);
-  return rows.reduce<T | undefined>((worst, row) => !worst || rank(row) > rank(worst)
-    || (rank(row) === rank(worst) && Math.abs(row.z) > Math.abs(worst.z)) ? row : worst, undefined);
 }
 
 export function RoundStatusTag({ status }: { status: string }) {

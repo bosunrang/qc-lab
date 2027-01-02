@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dayTasks, dueOrder, monthCells, scheduleEvents, scheduleList, scheduleYears } from '../renderer/pages/eqa/schedule-model.ts';
+import { dayTasks, dueOrder, groupScheduleRows, monthCells, scheduleEvents, schedulePageRows, scheduleYears } from '../renderer/pages/eqa/schedule-model.ts';
 
 function row(id, program, round, due) {
   return {
@@ -14,10 +14,26 @@ test('lịch ngoại kiểm: nhóm theo chương trình rồi đợt, giữ th�
     row('a', 'p', 1, '2026-01-10'), row('b', 'q', 1, '2026-01-11'),
     row('c', 'p', 2, '2026-01-12'), row('d', 'p', 1, '2026-01-13'),
   ];
-  const list = scheduleList(rows.reverse().sort(dueOrder));
+  const list = schedulePageRows(groupScheduleRows(rows.reverse().sort(dueOrder)));
   assert.deepEqual(list.map(x => [x.row.id, x.programRowSpan, x.roundRowSpan]), [
     ['a', 3, 2], ['d', 0, 0], ['c', 0, 1], ['b', 1, 1],
   ]);
+});
+
+test('lịch ngoại kiểm: nhóm trước khi phân trang, lặp ô chương trình và đợt tại ranh giới trang', () => {
+  const rows = [
+    row('a', 'p', 1, '2026-01-10'), row('b', 'q', 2, '2026-01-11'),
+    row('c', 'p', 2, '2026-01-12'), row('d', 'p', 2, '2026-01-13'),
+    row('e', 'p', 2, '2026-01-14'), row('f', 'p', 2, '2026-01-15'),
+  ];
+  const ordered = groupScheduleRows(rows);
+  const first = schedulePageRows(ordered.slice(0, 3));
+  const last = schedulePageRows(ordered.slice(3));
+  assert.deepEqual([...first, ...last].map(x => [x.row.id, x.programRowSpan, x.roundRowSpan]), [
+    ['a', 3, 1], ['c', 0, 2], ['d', 0, 0],
+    ['e', 2, 2], ['f', 0, 0], ['b', 1, 1],
+  ]);
+  assert.deepEqual(schedulePageRows([]), []);
 });
 
 test('lịch ngoại kiểm: giữ mốc khác năm và ba mốc cùng ngày, gộp thao tác theo mã lịch', () => {

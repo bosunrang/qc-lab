@@ -14,7 +14,9 @@ rộng hoặc chỉnh sửa mã nguồn.
 - Tổng quan bỏ máy đã ngừng khỏi danh sách theo dõi trong ca. Khi một mức chưa chạy lại sau lần bị loại hoặc sau khi huỷ điểm do sự cố, thẻ máy vẫn cảnh báo và việc nằm trong Cần xử lý. Dấu vết gốc của từng điểm được giữ lại.
 - Ở So sánh hoá chất, đối chiếu Bias với ngưỡng trước khi làm tròn. Trung bình lô gốc bằng 0 không đủ điều kiện sàng lọc. Hệ số hoặc kiểm định không xác định được trả về bằng `null`.
 - Ngoại kiểm dùng ngày của từng mẫu cho Bias, kiểm tra ánh xạ trước khi ghi và giữ quan hệ giữa các bước ký. Khi đối chiếu hiệu lực hành động, kiểm tra ngày phát hành báo cáo của từng mẫu.
-- Một tệp PDF ngoại kiểm chỉ được tính một lần cho mỗi máy, nhận ra bằng mã băm trên mọi đợt chưa huỷ. Nhập lại tệp trong cùng đợt với mã mẫu khác là sửa mã mẫu: cần lý do, mã mới thay mã cũ, phiếu của máy đó cần ký lại, hồ sơ NCE đã lập vẫn gắn với kết quả. Tệp đang dùng ở đợt hoặc năm khác bị chặn cho tới khi huỷ đợt nhập sai. Mở lại đợt đã huỷ không đưa lại mẫu có tệp đang dùng ở đợt khác.
+- Một tệp PDF ngoại kiểm chỉ được tính một lần, cho một máy, nhận ra bằng mã băm trên mọi đợt chưa huỷ. Nhập lại tệp trong cùng đợt với mã mẫu khác là sửa mã mẫu: cần lý do, mã mới thay mã cũ, phiếu của máy đó cần ký lại, hồ sơ NCE đã lập vẫn gắn với kết quả, kể cả khi chỉ đổi cách viết mã mẫu. Nhập lại cho máy khác trong cùng đợt là chuyển kết quả sang máy đó. Tệp đang dùng ở đợt hoặc năm khác bị chặn cho tới khi huỷ đợt nhập sai. Mở lại đợt đã huỷ không đưa lại mẫu có tệp đang dùng ở đợt khác. Lượt nhập cũ chỉ ghi mã băm theo máy vẫn được nhận ra khi máy đó còn đúng một mẫu chưa rõ nguồn.
+- Ánh xạ xét nghiệm ngoại kiểm dùng tiếp sau khi đổi tên máy. Khi so lần nhập lại với kết quả đang lưu, không so tên máy. Bảng tổng hợp VEQAS được đối chiếu theo cả mã và đơn vị của trang chi tiết, nhận đơn vị trống hoặc nhiều từ.
+- Lịch ngoại kiểm: nhật ký ghi từng trường cũ và mới, chỉ phân công được tài khoản vào được trang Ngoại kiểm, không gỡ máy cuối khi đợt đã có báo cáo của máy khác.
 - Ngày nhận báo cáo không được trước ngày phát hành ghi trên báo cáo. Báo cáo không ghi ngày phát hành (VEQAS, hoặc RIQAS thiếu Issue Date) chỉ có ngày tạo tệp PDF, nên khi ngày nhận sớm hơn, ứng dụng hỏi lại trước khi ký và không chặn.
 - Lược đồ 26 giữ tên người nhận việc NCE theo mã tài khoản. Lược đồ 27 giữ hạn dùng cũ của dòng kho, thông tin huỷ nháp kiểm kê và lịch sử xử lý yêu cầu sửa phiếu. Tài khoản phải bàn giao việc đang mở trước khi xoá.
 - Gateway và QC Lab cùng phiên bản hỗ trợ giữ bản tin LIS trong lúc nhận. Bản gộp Firebase đã phục hồi nhưng chưa đẩy lên có thể thử lại riêng bước đẩy. Mã máy nhận LIS và mốc sao lưu thuộc máy cục bộ.
@@ -873,16 +875,29 @@ hoặc trạng thái xử lý. Lọc theo xếp loại chỉ lọc xét nghiệm
 mẫu để đối chiếu; đổi phạm vi rồi quay về vẫn đặt lại bộ lọc về tất cả.
 Lỗi tải có trạng thái và nút thử lại riêng, không hiển thị như danh sách rỗng
 hoặc kết luận không có tín hiệu. Bảng tổng hợp z-score dùng nhãn số đợt/năm; đường z nhỏ có cùng thang đo,
-tách đường theo mẫu và ngắt khi thiếu đợt. Chi tiết chỉ mở khi chọn đúng ô,
-không tự thay bằng kết quả khác. Tín hiệu chuỗi vẫn lấy từ main theo toàn
+tách đường theo mẫu và ngắt khi thiếu đợt. Khi chọn ô, ngăn “Kết quả đang chọn”
+trượt từ cạnh phải. Bảng giữ độ rộng cột và cuộn ngang để lộ ô được chọn.
+Chọn ô khác để cập nhật nội dung, dùng Esc hoặc nút đóng để quay lại bảng.
+Chi tiết chỉ mở cho đúng ô, không tự thay bằng kết quả khác. Tín hiệu chuỗi vẫn lấy từ main theo toàn
 bộ lịch sử chương trình. Phần tín hiệu chỉ hiển thị đúng máy–chương trình–năm
-đang chọn, không có bảng hoặc thông báo tín hiệu ngoài phạm vi.
+đang chọn. Nút Phân tích trên dòng tín hiệu mở đúng kết quả đại diện của
+đợt và mẫu trên dòng đó, kể cả khi đã có kết quả của năm sau.
 Danh sách Đợt báo cáo có bộ lọc Đợt và Máy riêng trên tiêu đề, mặc định
 Tất cả đợt và Tất cả máy; kết hợp hai bộ lọc để tìm nhanh và không đổi
-bảng z-score phía trên. Mỗi dòng là một máy trong một
-đợt; tên máy và số kết quả/xếp loại lấy theo đúng máy đó. Mở dòng nào thì
-chi tiết giữ máy của dòng đó, kể cả khi tải lại. Quay lại giữ bộ lọc danh
-sách, kể cả trạng thái Hiện đợt đã huỷ; khi ẩn đợt đã huỷ thì bỏ lựa chọn
+bảng z-score phía trên. Mỗi đợt có một dòng, cộng kết quả và xếp loại
+của các máy khớp bộ lọc. Phiếu tổng hợp luôn thuộc cả đợt. Tiến độ ký
+chỉ tính các phiếu máy đã ký đầy đủ còn hiệu lực. Mỗi đợt cần hiển thị
+đọc mã mẫu và trạng thái ký qua `getEqaRoundSummary`. Phiếu tổng hợp có
+thể bao phủ công việc của máy nhưng không thay chữ ký trên phiếu riêng.
+Khi đọc lỗi, dòng đó cho phép thử lại và không tính là chưa ký.
+Mặc định mở đợt đầu,
+có thể thu gọn hoặc mở một đợt khác để xem máy, mẫu và ngày riêng nếu
+ngày báo cáo khác nhau. Nút Xem mở đúng máy, kể cả khi tải lại.
+Danh sách nhớ lựa chọn “Phiếu xem xét” hoặc “Kết quả” gần nhất của từng
+tài khoản trên máy đang dùng, kể cả khi đổi phạm vi, chuyển thẻ hoặc tải
+lại. Lần đầu chưa có lựa chọn thì hiện “Phiếu xem xét”.
+Quay lại giữ đợt đang mở và bộ lọc danh sách, kể cả trạng thái Hiện đợt
+đã huỷ. Khi ẩn đợt đã huỷ thì bỏ lựa chọn
 đợt đã huỷ đang lọc. Đổi năm/chương trình đặt lại hai dropdown về Tất cả.
 Thông tin, dải tổng hợp và
 bảng kết quả chi tiết cùng dùng máy đã mở. Máy chưa có dữ liệu không tự
@@ -890,17 +905,20 @@ chuyển sang xem tất cả máy. Vẫn tra cứu được theo máy khi mọi 
 Chi tiết đợt không có dropdown đổi máy hoặc chế độ Tất cả máy: chỉ hiện máy
 đã mở từ danh sách, chuỗi xét nghiệm hoặc lịch một máy. Liên kết cũ chỉ suy
 ra máy khi có kết quả cụ thể hoặc cả đợt có một máy; nếu chưa xác định được
-thì trở về danh sách chọn dòng máy cần đọc, không gộp kết quả các máy.
+thì hiện nút chọn máy ngay tại trang, không gộp kết quả các máy.
+Tải lại nền bị lỗi thì giữ số liệu lần trước kèm thông báo và nút thử lại.
 Kỳ báo cáo dùng cùng thứ tự với thanh tỷ lệ và Tổng quan. Các ô lần lượt là
 Tỷ lệ chấp nhận, Cảnh báo và Không chấp nhận của máy đã mở. Lọc xếp loại chỉ đổi bảng,
 không đổi mẫu số tổng hợp.
-Lọc xếp loại ở kỳ báo cáo dùng dropdown, mặc định “Tất cả xét nghiệm”,
-đồng bộ với thao tác bấm số liệu trên dải tổng hợp.
-Hai màn chi tiết dùng chung dropdown đánh giá; đổi máy, xét nghiệm hoặc
-phạm vi xem đặt lại bộ lọc về tất cả. Các lượt tải kỳ chồng nhau chỉ nhận
+Chi tiết đợt dùng bốn nút Chấp nhận, Cảnh báo, Không chấp nhận và Tất cả.
+Số trên mỗi nút đếm theo toàn bộ kết quả của máy trong đợt. Nút đang chọn
+đồng bộ với dải tổng hợp. Chi tiết chuỗi xét nghiệm giữ danh sách
+xổ xuống để lọc theo đánh giá. Đổi máy, xét nghiệm hoặc phạm vi xem
+đặt lại bộ lọc về tất cả. Các lượt tải kỳ chồng nhau chỉ nhận
 phản hồi mới nhất, không ghi đè dữ liệu đã cập nhật bằng phản hồi cũ.
-“Cần xem” ở cả hai màn chi tiết gồm cả kết quả vượt TEa nội bộ; tiêu chí
-lọc này không đổi đánh giá ngoại kiểm chính thức.
+Chỉ màn chi tiết chuỗi xét nghiệm có bộ lọc “Cần xem”, gồm cả kết quả
+vượt TEa nội bộ. Chi tiết đợt giữ các lưu ý và đối chiếu TEa trên từng
+dòng, không thay đổi đánh giá ngoại kiểm chính thức.
 Nhãn “Có lưu ý” và bộ lọc “Cần xem” ở bảng Kết quả từng đợt dùng cùng căn
 cứ với chi tiết đợt: độ không đảm bảo giá trị ấn định, đối chiếu z nhà cung
 cấp và cảnh báo báo cáo. Có thể đọc nhanh nội dung qua nhãn và mở đúng đợt
@@ -910,20 +928,59 @@ giữ hàng tiêu đề cột trên cùng khi cuộn dọc; cuộn ngang giữ t
 Trong chi tiết kết quả, z tính lại nằm trong mục đối chiếu; nếu main báo lệch
 hoặc ngược dấu nhà cung cấp thì nhắc ngay dưới z chính thức. Trạng thái chuỗi
 phân biệt thiếu dữ liệu, chưa đủ đợt và không có tín hiệu; vẫn hiện tín hiệu
-đã có khi chưa đủ đợt kết luận xu hướng. Mã và ngày báo cáo luôn hiện, tên tệp
-nguồn nằm trong mục mở rộng.
+đã có khi chưa đủ đợt kết luận xu hướng. Ngăn “Kết quả đang chọn” hiển thị
+trực tiếp phần đối chiếu và nhóm so sánh theo hai cột. Tên tệp nguồn nằm
+trên một hàng riêng dưới mã và ngày báo cáo, tự xuống dòng khi tên dài.
 Đối chiếu TEa chỉ ghi trong/vượt khi main đã trả kết luận; giá trị trống
 được hiển thị là chưa đủ dữ liệu đối chiếu.
-Chi tiết xét nghiệm chỉ có dòng tổng hợp nhỏ dưới tiêu đề biểu đồ; không có
-khối kết quả đang chọn riêng. Biểu đồ một đợt có chiều cao gọn, vẫn giữ điểm/mẫu riêng và ngắt ở
-dữ liệu thiếu; nhãn thiếu đợt lấy trạng thái của toàn bộ chương trình từ main.
-Bảng từng đợt giữ kết quả, giá trị ấn định, z và đánh giá chính thức; không có
-khối chi tiết mở rộng. Nút “Mở kỳ báo cáo” dẫn đến đúng kỳ và kết quả của dòng.
-Dropdown của bảng từng đợt mặc định “Tất cả kết quả”, có các lựa chọn cần xem,
-chấp nhận, cảnh báo và không chấp nhận; chỉ lọc bảng, giữ nguyên chuỗi biểu đồ.
-Danh sách xét nghiệm giữ vị trí cuộn khi đổi xét nghiệm hoặc mở kỳ rồi quay
-lại; thay đổi cấu hình nạp lại cả chuỗi lẫn danh sách. Biểu đồ phần trăm có
+Chi tiết xét nghiệm có danh sách đổi nhanh bên trái, chuyển thành dải ngang
+khi cửa sổ hẹp. Các đường z thu nhỏ dùng chung thang đo và cùng khoảng xem
+với biểu đồ chính. Mỗi đợt lấy mẫu có xếp loại nặng nhất, nếu ngang nhau thì
+ưu tiên |z| lớn hơn. Khi cả hai tiêu chí bằng nhau, đường thu nhỏ và biểu đồ
+chọn cùng mẫu theo thứ tự tự nhiên của mã mẫu (M2 trước M10). Quy tắc này
+chỉ dùng để hiển thị. Số bên cạnh là z có dấu của mẫu đại diện ở đợt mới
+nhất có dữ liệu. Tìm theo tên hoặc đơn vị không làm thay đổi thang đo.
+
+Nút quay lại nằm cạnh tiêu đề Xét nghiệm. Danh sách, biểu đồ, tỷ lệ chấp nhận
+và bảng từng đợt cùng lấy năm, chương trình và máy của màn hình mở chi tiết.
+Đổi xét nghiệm giữ nguyên phạm vi này. Tiêu đề biểu đồ ghi tên xét nghiệm,
+tỷ lệ chấp nhận, máy và nút đổi giữa z-score và % lệch / TEa. Căn cứ đánh giá
+ghi rõ năm đang xem và phạm vi tính tín hiệu trên toàn bộ lịch sử chương trình,
+kể cả các đợt trước năm đang xem. Biểu đồ chính giữ từng mẫu riêng
+và ngắt ở dữ liệu thiếu. Nhãn thiếu đợt lấy trạng thái của toàn bộ chương trình
+từ main. Chọn điểm sẽ cuộn bảng đến đúng dòng. Chọn dòng sẽ tô sáng đợt và
+mẫu tương ứng trên biểu đồ. Bảng ghi đơn vị chung ở tiêu đề nếu các mẫu cùng
+đơn vị, giữ đơn vị từng giá trị khi khác nhau và thêm cột lệch ở chế độ % lệch / TEa.
+
+Bộ lọc mặc định “Tất cả kết quả”, có các lựa chọn cần xem, chấp nhận, cảnh báo
+và không chấp nhận. Bộ lọc chỉ thu hẹp bảng, giữ nguyên chuỗi và tỷ lệ chấp nhận.
+Nếu bộ lọc ẩn mẫu đang chọn, tạm tô sáng dòng đầu tiên còn lại. Chọn một điểm
+đang bị ẩn trên biểu đồ sẽ đưa bảng về tất cả. Nút mở đợt ở đầu bảng dẫn đến
+đúng máy, đợt và mẫu của dòng tô sáng. Nút bị vô hiệu khi không có dòng phù hợp
+hoặc liên kết yêu cầu một mẫu không còn trong phạm vi. Nếu liên kết cũ chỉ
+ghi đợt thì chọn mẫu đại diện trong đúng đợt đó. Khi mã kết quả không khớp
+với đợt, người dùng cần chọn lại một mẫu để mở báo cáo.
+Danh sách xét nghiệm giữ vị trí cuộn trong cùng phạm vi khi đổi xét nghiệm
+hoặc mở kỳ rồi quay lại. Xóa từ khóa tìm kiếm sẽ đưa xét nghiệm đang chọn
+vào vùng nhìn thấy. Thay đổi cấu hình nạp lại cả chuỗi lẫn danh sách. Biểu đồ phần trăm có
 chú giải riêng cho điểm chưa có đối chiếu TEa, không coi là trong/vượt TEa.
+
+Đợt của chương trình mà xét nghiệm chưa có kết quả vẫn giữ một vị trí trống
+trên biểu đồ chuỗi (`series-slots.ts`); đường nối không chạy qua đợt thiếu.
+
+Nhập báo cáo PDF: mỗi tệp là báo cáo của một máy, nhận ra bằng mã băm.
+Chọn lại máy khác trong cùng đợt là chuyển kết quả sang máy đó, bắt buộc ghi
+lý do và không giữ bản ở máy cũ; hồ sơ NCE của máy cũ không chuyển theo.
+Tệp đã có ở đợt khác hoặc chọn cho hai máy trong một lượt thì bị chặn. Ngày
+báo cáo in ở tương lai bị chặn, ngày tạo tệp thì không xét. Khi lịch cùng số
+đợt của năm trước còn chờ báo cáo, bước xem trước nhắc kiểm tra lại năm. Tệp
+hỏng hiện lỗi riêng và bỏ được từng tệp, không chặn các tệp đọc được. Ánh xạ
+và lý do nhập lại được giữ khi quay lại chọn máy hoặc mở đợt khác trong lượt.
+
+Ghi nhận nộp lưu ngày nộp thực tế của từng máy, hoặc của cả đợt khi lịch
+không khai máy. Ngày mặc định là hôm nay, sửa được về sau, không sau hôm nay
+và không trước ngày chạy mẫu trong lịch. Nhật ký ghi số ngày nộp trễ theo
+ngày nộp, không theo lúc bấm.
 
 Biểu mẫu thêm và sửa lịch ngoại kiểm dùng hai khối như biểu mẫu thêm xét nghiệm.
 Thông tin đợt ở bên trái. Chương trình chiếm một hàng. Loại mẫu, Ngày chạy mẫu
@@ -947,13 +1004,19 @@ không lọc danh sách cả năm theo tháng. Tháng thể hiện đủ ngày
 nhận mẫu, chạy mẫu và hạn nộp, kể cả khi trùng ngày; thu gọn còn hai mốc và
 báo số mốc còn lại. Chọn
 ngày hiện đủ công việc, gộp các mốc cùng đợt để không lặp thao tác nộp.
-Danh sách chiếm trọn chiều ngang. Khung công việc ngày chỉ hiện trong Lịch tháng, đổi
+Danh sách dùng viền ngoài của khung, hàng tên cột nằm sát thanh công cụ.
+Mỗi trang hiển thị tối đa 8 lịch, đếm theo từng dòng sau khi lọc năm và loại mẫu.
+Chân phân trang luôn ở đáy khung, kể cả khi chỉ có một trang hoặc danh sách trống.
+Đổi năm hay loại mẫu về trang đầu. Chỉ phần dữ liệu cuộn khi thiếu chỗ.
+Khung công việc ngày chỉ hiện trong Lịch tháng, đổi
 cách xem vẫn giữ ngày đang chọn. Danh sách nhóm các lịch cùng mã chương trình thành các hàng liền nhau và
 gộp ô Chương trình theo chiều dọc, hiện tên và trung tâm một lần. Trong mỗi
 chương trình, nhóm tiếp theo số đợt chuẩn hoá và gộp ô Đợt, kể cả khi các
 hạn nộp xen kẽ đợt khác; không gộp cùng số đợt giữa các chương trình. Loại mẫu
 là cột riêng cho từng lịch; bỏ cột Nhận mẫu, giữ ngày chạy và hạn nộp riêng.
-Lọc loại mẫu tính lại số hàng gộp; máy, trạng thái và thao tác vẫn theo từng lịch.
+Nhóm lịch trước khi phân trang và tính số hàng gộp riêng trong mỗi trang.
+Nếu một nhóm trải qua nhiều trang, đầu trang sau hiện lại tên chương trình và đợt.
+Máy, trạng thái và thao tác vẫn theo từng lịch.
 Ô gộp chạm đáy bảng bỏ đường kẻ cuối như các ô khác; nhóm ở giữa vẫn có
 đường phân cách. Rê chuột vào ngày cuối tuần vẫn dùng nền tương tác chung,
 còn ngày được chọn hoặc có hạn cảnh báo giữ nguyên màu trạng thái.
@@ -1001,31 +1064,38 @@ không đồng bộ đám mây và không bị thay bằng giấy phép trong b�
 
 ## 6. Kiểm chứng thay đổi
 
-Tab Khắc phục ngoại kiểm (17/11/2026) dùng bộ chọn năm/chương trình/đợt/máy,
-dải tổng hợp và danh sách theo trạng thái, kèm khung căn cứ. Bốn thẻ tổng hợp
-đặt số đếm bên phải nhãn và mô tả. Khi thiếu chỗ, di chuột lên thẻ để đọc
-mô tả. Bảng kết quả giữ
-lề hai bên và đáy theo khoảng đệm panel. Số lượng nằm cạnh tiêu đề; bộ lọc
-trạng thái và ô tìm kiếm nằm cùng header, tự xuống hàng khi khung hẹp. Main phân biệt
+Tab Khắc phục ngoại kiểm dùng bộ chọn năm/chương trình/đợt/máy và danh sách
+theo trạng thái, kèm khung căn cứ. Bảng kết quả nằm ngay dưới bộ chọn,
+dùng chung viền ngoài với khung danh sách. Tổng số kết quả sau lọc nằm ở
+chân phân trang. Bộ lọc trạng thái và ô tìm kiếm cùng hàng với tiêu đề, tự xuống
+hàng khi khung hẹp. Mỗi trang có tối đa 5 kết quả. Chân phân trang luôn
+ở đáy khung, kể cả khi danh sách trống hoặc chỉ có một trang. Main phân biệt
 kết quả bắt buộc điều tra với cảnh báo đơn lẻ từ chính kết quả và tín hiệu
 chuỗi hiện có. Tạo hồ sơ qua quy trình NCE chung, không có bộ CAPA thứ hai;
 người có quyền ghi và quyền dùng Khắc phục sự cố được lập/mở hồ sơ ngay
 trong tab. Người chỉ xem được đọc danh sách và căn cứ, không ghi quyết định.
-Mặc định bảng chiếm trọn chiều rộng; khung căn cứ chỉ xuất hiện khi chọn
-Xem căn cứ hoặc tên xét nghiệm. Đóng khung để bảng mở rộng trở lại.
-Khi mở căn cứ, thanh chia dùng chung cho phép kéo chuột hoặc dùng bàn phím
-để chỉnh độ rộng; nhớ lựa chọn trên máy. Giới hạn theo bề ngang cửa sổ để
-hai khung còn đọc được; cửa sổ hẹp chuyển thành bố cục dọc và ẩn thanh kéo.
-Thanh chuyển thẻ, bộ chọn phạm vi và dải tổng hợp giữ nguyên vị trí. Bảng hồ sơ
-và khung căn cứ lấp đầy chiều cao còn lại của cửa sổ, kể cả khi bộ lọc trả về
-danh sách trống. Chỉ các hàng dữ liệu và phần thân căn cứ cuộn độc lập.
-Tiêu đề, bộ lọc, ô tìm kiếm, hàng tên cột và các nút trên đầu khung căn cứ
-luôn hiện. Đổi bộ lọc đưa danh sách về đầu. Khi đặt cạnh nhau, hai khung
-thẳng mép dưới. Khi xếp dọc, bảng hồ sơ chiếm phần lớn chiều cao phía trên.
-Khung căn cứ chỉ mở sẵn kết quả, giá trị ấn định, z chính thức và lý do điều
-tra. Số liệu báo cáo, nhóm so sánh, kết quả liên quan và nội kiểm nằm trong
-các mục thu gọn riêng; dữ liệu chi tiết trình bày bằng bảng. Ngày chạy mẫu
-để đối chiếu nằm trong mục Nội kiểm, có trạng thái tóm tắt ngay khi thu gọn.
+Bảng luôn chiếm trọn chiều rộng và lấp đầy chiều cao dưới bộ lọc. Chọn
+một dòng, tên xét nghiệm hoặc Xem căn cứ để mở ngăn Căn cứ điều tra từ
+cạnh phải. Ngăn rộng 500px, tối đa bằng cửa sổ, dùng chung cách mở với
+Kết quả đang chọn ở Tổng quan. Chọn dòng khác để đổi căn cứ ngay trong
+ngăn. Nút Mở hồ sơ vẫn dẫn thẳng đến hồ sơ đã lập. Bấm ngoài ngăn để
+đóng hoặc dùng nút × hay Esc để trả tiêu điểm về nút vừa mở. Khi lịch
+hoặc biểu mẫu đang mở, Esc xử lý lớp trên cùng trước.
+Các hàng dữ liệu và phần thân ngăn cuộn độc lập. Tiêu đề và nút đóng
+cố định ở đầu ngăn. Nút chính Lập hồ sơ nằm bên phải chân ngăn khi
+người dùng có quyền và kết quả chưa có hồ sơ. Đổi bộ lọc hoặc tìm kiếm
+đưa danh sách về trang đầu. Chuyển trang đóng căn cứ của trang trước.
+Ngăn hiện kết quả, giá trị ấn định, z chính thức, lý do điều tra và mở
+sẵn mục Số liệu báo cáo. Nhóm so sánh, kết quả liên quan và nội kiểm
+nằm trong các mục thu gọn riêng. Ngày chạy mẫu để đối chiếu nằm trong
+mục Nội kiểm, có trạng thái tóm tắt ngay khi thu gọn.
+Trước khi lập hồ sơ, ngăn cập nhật ngày chạy theo lịch của đúng máy và đợt.
+Chỉ lấy nét rồi rời ô vẫn giữ liên kết này. Chọn hoặc xoá ngày thủ công
+giữ lựa chọn đó trong lần xem hiện tại. Khi đổi ngày hoặc nội kiểm thay đổi,
+ẩn các lần chạy cũ và chờ tải xong căn cứ mới trước khi cho lập hồ sơ.
+Nếu nhập ngày sai, người dùng có thể sửa ngay trong ngăn. Với hồ sơ đã lập,
+chỉ hiển thị căn cứ đã lưu. Nếu không đọc được bản chụp thì báo thiếu căn cứ.
+
 Schema 15 thêm `eqa_result_id`, `eqa_source_key`, `eqa_snapshot_json` vào
 `nce_records`: chụp kết quả, tín hiệu, nhóm so sánh, đợt chấp nhận gần nhất,
 ngày chạy mẫu thật và QC cùng ngày. Không lấy ngày báo cáo thay ngày chạy.
@@ -1261,12 +1331,48 @@ vẫn kiểm tra xung đột nếu có bản cập nhật ngoài phiên. Khi b�
 lô hoặc ngoại kiểm thay đổi, kiểm lại điều kiện hiện tại và giữ ảnh chụp
 lúc ra quyết định. Khi thiếu điều kiện đóng hồ sơ vẫn có thể trả lại theo quyền.
 
-Tab Báo cáo trong Ngoại kiểm dùng bộ chọn chung và phiếu BMQL một trang A4
-dọc theo mẫu đã duyệt. Chỉ giữ thông tin đợt/máy, kết quả sơ khởi, phân tích
-và kết luận, truyền đạt và đề xuất CAR; không lặp bảng kết quả, biểu đồ hoặc
-dải tổng hợp của Tổng quan. Không hiển thị nút Dữ liệu gốc và Tệp nguồn trong
-tab Báo cáo. Lịch sử phiếu xem xét nằm cạnh bản xem trước, hiển thị lần ký mới
-nhất trước, người ký, thời điểm và trạng thái căn cứ; bấm một lần ký để đọc
+Tab Báo cáo trong Ngoại kiểm dùng bộ chọn chung. Phiếu theo đợt BMQL 14-01-24
+trên màn hình, PDF và Word có năm mục gồm thông tin chung, kết quả từng xét
+nghiệm theo máy và mẫu, phân tích và kết luận, xử lý bất thường, truyền đạt
+và xác nhận. Xếp loại theo z và đối chiếu TEa của PXN được trình bày riêng.
+Ngày chạy lấy từ hồ sơ NCE, nếu lấy từ lịch phải ghi rõ nguồn. Khi có ngày
+chạy, IQC chỉ tổng hợp các lượt của đúng xét nghiệm và ngày đó, không nhân
+đôi theo số mẫu. Hạn xem xét chưa thiết lập không dùng hạn nộp mẫu thay thế.
+
+Kết quả thuộc diện bắt buộc điều tra hoặc đã liên kết NCE có phụ lục riêng.
+Phụ lục phân biệt số gốc trên máy, số đã gửi và giá trị ấn định. Khi thiếu số
+gốc phải đối chiếu nhật ký máy hoặc LIS. Trạng thái đánh giá ảnh hưởng, hành
+động và hiệu lực lấy từ NCE theo quyền đọc, không tự suy ra kết luận. Ký
+phiếu lưu căn cứ IQC, TEa và NCE tại thời điểm ký. Nếu căn cứ thay đổi, bản
+đang xem có cảnh báo và bản nháp cũ cần đối chiếu lại trước khi ký. Dữ liệu
+mới không được dùng để điền thêm vào các bản ký cũ.
+
+Khung bên trái hiển thị liền mạch phần nhận xét, truyền đạt và đề xuất CAR.
+Khi đủ rộng, ngày nhận cùng hàng với đánh giá, ngày truyền đạt cùng hàng với
+đề xuất CAR. Chỉ hiện ô xử lý cảnh báo khi có cảnh báo trong phạm vi đang xem.
+Một cảnh báo trong đợt hiện tên xét nghiệm và z chính thức, nhiều cảnh báo
+hiện số lượng. Người dùng mở ô hẹn xem xét khi cần. Nếu đã có ngày hẹn hoặc
+đang xem xét hệ thống cả năm thì ô ngày hẹn luôn hiện trên biểu mẫu nhập.
+Nút ký ghi rõ bước đang chọn. Biểu mẫu kiểm tra các ô trước khi mở hộp
+xác nhận và chỉ ra ô cần sửa, kể cả phương pháp, lý do hoặc kết quả thay
+thế của từng xét nghiệm. Hộp xác nhận nêu phạm vi, đợt và chương trình.
+Máy chủ kiểm tra lại quyền, dữ liệu nhập, ngày làm việc, căn cứ và lần
+ký gần nhất trước khi ghi quyết định. Một lần bấm nêu mọi ô còn thiếu.
+
+Ký phân tích và ký phiếu năm đòi mọi kết quả thuộc diện bắt buộc điều tra
+trong phạm vi đã liên kết hồ sơ NCE. Các mẫu chỉ có tín hiệu qua nhiều đợt đi
+chung một hồ sơ theo xét nghiệm, máy và đợt (`eqaCaseGroups`). Phiếu năm còn đòi mọi đợt trong phạm vi
+đã ký đủ sơ khởi và phân tích, và phải xem lại khi có đợt cần ký lại. Mã `NCE-…` ghi trên phiếu phải có thật. Dấu
+vân tay của lần ký chỉ gồm số liệu: đổi tên máy, tên xét nghiệm không làm mất
+hiệu lực; lần ký trước khi nâng cấp được đối chiếu bằng ảnh chụp đã lưu. Danh
+mục hôm nay không làm đổi phiếu của năm đã qua. Một trạng thái dùng chung cho
+khung soạn và khung xem trước. Trình duyệt hỏi trước khi tải lại trang còn
+bản nháp.
+
+Không hiển thị nút Dữ liệu gốc và Tệp nguồn trong tab Báo cáo. Nút Lịch sử
+trên tiêu đề khung nhập hiển thị số lần ký trong phạm vi đang chọn. Bấm nút
+để mở danh sách ngay dưới tiêu đề, lần ký mới nhất trước. Mỗi dòng cho biết
+người ký, thời điểm và trạng thái căn cứ. Bấm một lần ký để đọc
 nội dung đã lưu ngay trong khung xem trước, không mở hộp thoại. Phiếu lịch
 sử dùng đúng ảnh chụp số liệu và chữ ký tại thời điểm ký; nhận xét hay dữ
 liệu nhập sau không được ghép vào phiếu cũ. Dòng được chọn có dấu nhận diện,
@@ -1274,34 +1380,41 @@ có nút trở về bản đang sửa và giữ nguyên bản nháp. Khi xem phi
 trái hiển thị đúng các trường của lần ký đó, tự chọn bước sơ khởi/phân tích/
 hệ thống tương ứng và chỉ cho xem; không lấy trường trống từ lần ký khác.
 Trong lúc tải hoặc lỗi không hiển thị nhầm dữ liệu bản nháp. Quay lại bản
-đang sửa khôi phục toàn bộ trường và bước đang nhập. PDF/Word xuất đúng phiếu đang xem. Cửa sổ vừa thu gọn lịch
-sử xuống dưới bản xem trước, cửa sổ
-hẹp xếp ba khung dọc. Không còn nút mở danh sách lịch sử phía trên phiếu.
+đang sửa khôi phục toàn bộ trường và bước đang nhập. PDF/Word xuất đúng phiếu
+đang xem. Ở bố cục hai cột, bộ lọc, tiêu đề hai khung và hàng nút ký giữ
+nguyên vị trí. Bản xem trước cuộn độc lập. Khi thiếu chỗ, chỉ phần nội dung
+nhập cuộn trong khung trái. Cửa sổ hẹp xếp bản xem trước dưới khung nhập,
+cửa sổ quá thấp dùng cuộn trang để không che các trường.
 Mặc định mở đợt gần nhất; vẫn chọn được xem
 xét hệ thống cả năm. Bao phủ 12 tháng được ghi nhận trong hồ sơ xem xét hệ
 thống, không dựng lại bảng trên phiếu. Xem xét sơ khởi/phân tích/hệ thống lưu nối tiếp
 trong `eqa_decisions`, chụp số liệu cùng dấu vân tay, người ký từ phiên và
 quyền `nce.approve`. Nhập lại dữ liệu đã xem xét phải có lý do, tạo phiên bản
 mới; lần ký cũ được giữ nhưng báo cần xem xét lại. PDF và Word đọc lại dữ
-liệu cùng hồ sơ đơn vị/biểu mẫu tại thời điểm xuất. Word là `.docx` OOXML,
-cùng bố cục một trang với PDF. Nhận xét mới giới hạn theo từng mục để vừa
-phiếu; nhận xét cũ dài hơn vẫn giữ đầy đủ trong lịch sử, yêu cầu ghi xem xét
-ngắn gọn mới trước khi xuất một trang. Không cắt ngầm nội dung đã ký.
+liệu cùng hồ sơ đơn vị/biểu mẫu tại thời điểm xuất. Word là `.docx` OOXML.
+Phiếu đợt dùng A4 dọc, tự phân trang, lặp tiêu đề bảng dài và bắt đầu mỗi
+phụ lục ở trang mới. Phiếu xem xét hệ thống cả năm vẫn dùng mẫu một trang.
+Trong bản xem trước, mỗi bảng kết quả có viền ngoài 1 px, góc vuông,
+cùng màu đường kẻ ô. Tên máy và thông tin mẫu nằm phía trên bảng.
+Giữ giới hạn nhập theo từng mục và không cắt ngầm nội dung đã ký.
 
-Khung nhập thông tin bên trái, biểu mẫu xem trước ở giữa và lịch sử bên
-phải; toàn bộ bố cục trải hết chiều ngang và thẳng hai mép với bộ chọn báo
-cáo phía trên, cột xem trước nhận phần chiều rộng còn lại. Cả ba khung dùng
-cùng kiểu panel và tiêu đề thẳng hàng; nút xuất nằm trong tiêu đề khung xem
-trước, nhãn trạng thái nằm cạnh tên khung trên cùng một hàng. Khi xem lịch
-sử, thông tin lần ký và nút trở về bản đang sửa nằm phía dưới. Giấy báo cáo đặt trên nền nhẹ
-với khoảng đệm đều. Header không chừa thêm margin phía dưới; khung nhập
-dùng một nguồn khoảng cách là `--panel-padding` (20 px), tránh cộng dồn với
-khoảng chừa 16 px của header. Cửa sổ hẹp xếp
-khung nhập phía trên. Bản nháp cập nhật trực tiếp trên phiếu, ghi rõ chưa
-ký và giữ riêng theo người dùng, chương trình, năm, đợt, máy và bước xem xét.
-Hai nút Bỏ thay đổi/Ký xem xét nằm trên một hàng riêng cuối khung nhập,
-ngoài vùng nội dung cuộn và có đường phân cách. Nội dung giữ đủ chỗ để đọc
-và thao tác tới ô cuối, không bị hàng nút che; chế độ chỉ xem ẩn hàng nút.
+Bộ chọn, khung nhập và bản xem trước thẳng hai mép. Nút xuất nằm trên tiêu
+đề khung xem trước. Khi xem lịch sử, thông tin lần ký và nút trở về bản
+đang sửa nằm ngay dưới tiêu đề. Hàng nút cuối khung nhập nằm ngoài vùng
+cuộn và được ẩn khi chỉ xem.
+
+Bản nháp cập nhật trực tiếp trên phiếu, ghi rõ chưa ký và giữ riêng theo
+người dùng, chương trình, năm, đợt, máy và bước xem xét. Khi đối chiếu
+với báo cáo đính chính, phiếu mới bỏ ghi chú xử lý nếu không còn cảnh báo.
+Phiếu năm chỉ giữ phương pháp thay thế cho các xét nghiệm còn thiếu ngoại
+kiểm. Bản đã ký trong lịch sử vẫn giữ các nội dung tại thời điểm ký.
+
+Phiếu đọc lịch sử ký riêng theo phạm vi. Dữ liệu nguồn từng đợt không
+kèm bản chụp các lần ký khác. Trước khi xuất PDF hoặc Word, ứng dụng đọc
+lại báo cáo, thông tin đơn vị và mẫu in, đối chiếu cả chữ ký và nội dung
+phụ lục với bản xem trước. Nếu có thay đổi, ứng dụng tải lại phiếu và
+yêu cầu xem lại trước khi xuất.
+
 Bộ chọn báo cáo có Máy xét nghiệm, mặc định Tất cả máy hoặc chọn riêng từng
 máy. Số liệu, tín hiệu điều tra, bao phủ, hồ sơ xem xét và PDF/Word đều theo
 phạm vi máy đã chọn. Bản ký tất cả máy và từng máy độc lập; hồ sơ cũ không

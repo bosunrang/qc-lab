@@ -1,10 +1,13 @@
-// Phiếu BMQL một trang: cùng mô hình nội dung trên màn hình, PDF và Word.
+// Phiếu BMQL theo đợt có phụ lục. Phiếu hệ thống cả năm giữ mẫu riêng.
 import type { EqaReportView, EqaReviewKind, EqaReviewDraft } from '../../shared/qc-api';
 import { REPORT_PALETTE_CSS } from '../../main/domain/report-palette';
 import { REPORT_FONT_FAMILY, REPORT_FONT_SIZE, REPORT_TYPOGRAPHY_CSS } from '../../main/domain/report-typography';
 import { assertCompactEqaPaper, eqaPaperModel, EQA_ASSESSMENT_LABELS, type EqaPaperStage } from '../../main/domain/eqa/report-form';
 import { escapeHtml, type PrintIdentity } from './print-document';
 import EQA_PAPER_CSS from '../print/eqa.css?raw';
+import { roundSheets } from './eqa-round-paper';
+import { roundPaperHtml, roundPaperIdentity } from './eqa-round-html';
+import { roundPaperWord, wordText } from './eqa-round-word';
 
 export const EQA_REVIEW_LABELS: Record<EqaReviewKind, string> = {
   preliminary_review: 'Xem xét sơ khởi', analysis_review: 'Xem xét phân tích', system_review: 'Xem xét hệ thống',
@@ -18,16 +21,26 @@ function signatureHtml(stage: EqaPaperStage): string {
   return `<p class="eqa-paper-sign"><b>Người xem xét / người được uỷ quyền:</b> ${text(stage.reviewer)}<br/><b>Ngày xem xét:</b> ${text(stage.date)}</p>`;
 }
 
-/** Nội dung đã escape toàn bộ dữ liệu; dùng nguyên bản cho phần xem trước và PDF. */
-export function buildEqaPaperBody(identity: PrintIdentity, report: EqaReportView, drafts: readonly EqaReviewDraft[] = []): string {
-  const m = eqaPaperModel(report, drafts);
+/** Dựng một lần cho mỗi bản xem trước hoặc lần đọc lại trước khi xuất.
+ * Cả hai định dạng dùng đúng dữ liệu và các phụ lục đã đối chiếu trên màn hình. */
+export function prepareEqaPaper(identity: PrintIdentity, report: EqaReportView, drafts: readonly EqaReviewDraft[], forExport = false) {
+  const model = forExport ? assertCompactEqaPaper(report, drafts) : eqaPaperModel(report, drafts);
+  const round = report.scope.roundId
+    ? { header: roundPaperIdentity(identity, report, model), sheets: roundSheets(report, model) } : null;
+  const body = round ? roundPaperHtml(round.header, round.sheets) : annualBody(identity, report, model);
+  return { identity, report, model, round, body, className: round ? 'eqa-round-papers' : 'eqa-paper' };
+}
+
+export type EqaPaper = ReturnType<typeof prepareEqaPaper>;
+
+function annualBody(identity: PrintIdentity, report: EqaReportView, m: ReturnType<typeof eqaPaperModel>) {
   const meta = [['Chương trình', report.program_name], ['Đợt / năm', m.period], ['Thiết bị', m.instruments], ['Mã báo cáo', m.reportCode], ['Ngày nhận', m.receivedDate], ['Ngày báo cáo', m.reportDate]];
   return `<header class="eqa-paper-header"><div><b>${text(identity.labName || 'Đơn vị xét nghiệm')}</b>${identity.labDept ? `<span>${text(identity.labDept)}</span>` : ''}</div><div><b>${text(identity.form.formCode)}</b><span>${m.isDraft ? 'BẢN NHÁP · CHƯA KÝ' : report.reviews.some((r) => r.current) ? 'Hồ sơ xem xét' : 'Chưa ký xem xét'}</span></div></header>
     <h2 class="eqa-paper-title">${m.title}</h2>
     <dl class="eqa-paper-meta">${meta.map(([label, value]) => `<div><dt>${label}:</dt><dd>${text(value)}</dd></div>`).join('')}</dl>
     <section class="eqa-paper-section"><h3>1. Kết quả sơ khởi</h3><div>
       <p><b>Theo nhà cung cấp:</b> ${text(m.totals)}</p><p><b>Kết quả cần lưu ý:</b> ${text(m.attention)}</p>
-      <p><b>Nhận xét:</b> ${text(m.preliminary.conclusion)}</p>${assessmentHtml(m.preliminary)}${signatureHtml(m.preliminary)}
+      ${m.signedRounds ? `<p><b>Xem xét từng đợt:</b> ${text(m.signedRounds)}</p>` : ''}
     </div></section>
     <section class="eqa-paper-section"><h3>2. Kết quả phân tích và kết luận</h3><div>
       <p><b>Xu hướng qua các đợt:</b> ${text(m.trend)}</p>${m.coverage ? `<p><b>Bao phủ:</b> ${text(m.coverage)}</p>` : ''}
@@ -43,22 +56,20 @@ export function buildEqaPaperBody(identity: PrintIdentity, report: EqaReportView
     <footer class="eqa-paper-footer"><span>Phiên bản: ${text(identity.form.version)}${identity.form.effectiveDate ? ` · Ngày hiệu lực: ${text(identity.form.effectiveDate)}` : ''}</span><span>Trang 1 / 1</span></footer>`;
 }
 
-export function buildEqaReportHtml(identity: PrintIdentity, report: EqaReportView, drafts: readonly EqaReviewDraft[] = []): string {
-  assertCompactEqaPaper(report, drafts);
-  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${eqaPaperModel(report, drafts).title}</title><style>${REPORT_TYPOGRAPHY_CSS}${REPORT_PALETTE_CSS}${EQA_PAPER_CSS}</style></head><body><article class="eqa-paper">${buildEqaPaperBody(identity, report, drafts)}</article></body></html>`;
+export function buildEqaReportHtml({ model, body, className }: EqaPaper): string {
+  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${model.title}</title><style>${REPORT_TYPOGRAPHY_CSS}${REPORT_PALETTE_CSS}${EQA_PAPER_CSS}</style></head><body><article class="${className}">${body}</article></body></html>`;
 }
 
 /** Gói Word OOXML thật, dùng cùng nội dung phiếu và giữ nguyên kết luận đã ký. */
-export async function buildEqaReportDocx(identity: PrintIdentity, report: EqaReportView, drafts: readonly EqaReviewDraft[] = []): Promise<Blob> {
-  assertCompactEqaPaper(report, drafts);
+export async function buildEqaReportDocx({ identity, report, model: m, round }: EqaPaper): Promise<Blob> {
   const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
-  const m = eqaPaperModel(report, drafts);
-  const p = (s: string, bold = false, title = false, keepNext = false, size: number = title ? REPORT_FONT_SIZE.title : REPORT_FONT_SIZE.body) => `<w:p><w:pPr>${title ? '<w:pStyle w:val="Title"/><w:jc w:val="center"/>' : ''}${keepNext ? '<w:keepNext/>' : ''}<w:spacing w:after="50" w:line="225" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="${REPORT_FONT_FAMILY.split(',')[0]}" w:hAnsi="${REPORT_FONT_FAMILY.split(',')[0]}"/>${bold ? '<w:b/>' : ''}<w:sz w:val="${size * 2}"/></w:rPr><w:t xml:space="preserve">${text(s)}</w:t></w:r></w:p>`;
+  if (round) return roundPaperWord(zip, round.header, round.sheets);
+  const p = (s: string, bold = false, title = false, keepNext = false, size: number = title ? REPORT_FONT_SIZE.title : REPORT_FONT_SIZE.body) => `<w:p><w:pPr>${title ? '<w:pStyle w:val="Title"/><w:jc w:val="center"/>' : ''}${keepNext ? '<w:keepNext/>' : ''}<w:spacing w:after="50" w:line="225" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="${REPORT_FONT_FAMILY.split(',')[0]}" w:hAnsi="${REPORT_FONT_FAMILY.split(',')[0]}"/>${bold ? '<w:b/>' : ''}<w:sz w:val="${size * 2}"/></w:rPr><w:t xml:space="preserve">${wordText(s)}</w:t></w:r></w:p>`;
   const choice = (s: EqaPaperStage) => (['appropriate', 'not_appropriate', 'pending'] as const).map((key) => `[${s.assessment === key ? 'X' : ' '}] ${EQA_ASSESSMENT_LABELS[key]}`).join('     ');
   const sig = (s: EqaPaperStage) => [p(`Người xem xét / người được uỷ quyền: ${s.reviewer}`, false, false, true), p(`Ngày xem xét: ${s.date}`)].join('');
   const sections = [
-    p('1. Kết quả sơ khởi', true, false, true, REPORT_FONT_SIZE.section) + p(`Theo nhà cung cấp: ${m.totals}`, false, false, true) + p(`Kết quả cần lưu ý: ${m.attention}`, false, false, true) + p(`Nhận xét: ${m.preliminary.conclusion}`, false, false, true) + p(choice(m.preliminary), false, false, true) + sig(m.preliminary),
+    p('1. Kết quả sơ khởi', true, false, true, REPORT_FONT_SIZE.section) + p(`Theo nhà cung cấp: ${m.totals}`, false, false, true) + p(`Kết quả cần lưu ý: ${m.attention}`) + (m.signedRounds ? p(`Xem xét từng đợt: ${m.signedRounds}`) : ''),
     p('2. Kết quả phân tích và kết luận', true, false, true, REPORT_FONT_SIZE.section) + p(`Xu hướng qua các đợt: ${m.trend}`, false, false, true) + (m.coverage ? p(`Bao phủ: ${m.coverage}`, false, false, true) : '') + p(`Nhận định và hướng xử lý: ${m.analysis.conclusion}`, false, false, true) + (m.warning ? p(`Xử lý cảnh báo: ${m.warning}`, false, false, true) : '') + p(choice(m.analysis), false, false, true) + sig(m.analysis),
     p('3. Truyền đạt kết quả và đề xuất CAR', true, false, true, REPORT_FONT_SIZE.section) + p(`Đã trao đổi: ${m.communication}`, false, false, true) + p(`Thời điểm: ${m.communicationDate}`, false, false, true) + p(`Đề xuất CAR: ${m.carLabel}`, false, false, true) + p(`Mã hồ sơ CAR / NCE: ${m.carReference}`, false, false, true) + (m.requiresInvestigation ? p('Có kết quả hoặc tín hiệu thuộc diện cần điều tra; theo dõi xử lý bằng hồ sơ NCE.', false, false, true) : '') + (m.nextReviewDate ? p(`Hẹn xem xét: ${m.nextReviewDate}`) : p('')),
   ];

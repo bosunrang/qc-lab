@@ -14,7 +14,7 @@
 //     so sánh, σp, z-score;
 //   - trang tổng hợp: mỗi thông số một dòng (mã, đơn vị, kết quả, giá trị ấn
 //     định, σp, z) — dùng để đối chiếu, lệch trang chi tiết là lỗi chặn.
-// Báo cáo không ghi năm: lấy theo ngày tạo file PDF và cho người dùng sửa.
+// Báo cáo không ghi năm: lấy theo ngày tạo tệp PDF và cho người dùng sửa.
 import { canonicalEqaRound, eqaAssignedLevel, eqaFold, eqaSameValue, type EqaPeer, type EqaPeerLevel, type EqaPeerStats } from './evaluation';
 import type { EqaParsedSource, EqaRowInput } from './import';
 
@@ -177,18 +177,24 @@ function parseDetailPage(lines: readonly Line[], page: number, instrumentGroup: 
   return { page, name, code, unit, result, assigned, sigmaP, z, peer, methodGroup, level: eqaAssignedLevel(peer, assigned) };
 }
 
+const summaryKey = (code: string) => fold(code).replace(/[^a-z0-9]/g, '');
 /** Đọc đủ các dòng để phát hiện cùng mã xuất hiện hai lần trong bảng tổng hợp. */
-function parseSummary(lines: readonly Line[]) {
+function parseSummary(lines: readonly Line[], details: readonly DetailRow[]) {
   const head = lines.findIndex((l) => { const t = fold(l.text); return t.startsWith('thong so') && t.includes('don vi do') && t.includes('z-score'); });
   if (head < 0) return [];
   const out: { key: string; unit: string; nums: number[] }[] = [];
+  const squash = (value: string) => value.normalize('NFKC').replace(/\s+/g, '');
   for (const line of lines.slice(head + 1)) {
-    // Mã, đơn vị đo, kết quả, giá trị ấn định, σp, z: đơn vị là từ cuối của phần nhãn.
+    // Mã, đơn vị đo, kết quả, giá trị ấn định, σp, z. Đơn vị có thể trống (pH, INR)
+    // hoặc gồm nhiều từ (mL/min/1.73 m2), nên trước hết khớp đúng cả mã và đơn vị
+    // của trang chi tiết. Không khớp thì coi từ cuối của nhãn là đơn vị.
     const { label, nums } = splitTrailingNumbers(line.text, 4);
     if (nums.length < 4 || !label) continue;
+    const known = details.find((row) => squash(`${row.code}${row.unit}`) === squash(label));
+    if (known) { out.push({ key: summaryKey(known.code), unit: known.unit, nums }); continue; }
     const tokens = label.split(/\s+/);
     const unit = tokens.length > 1 ? tokens.pop()! : '';
-    out.push({ key: fold(tokens.join(' ')).replace(/[^a-z0-9]/g, ''), unit, nums });
+    out.push({ key: summaryKey(tokens.join(' ')), unit, nums });
   }
   return out;
 }
@@ -222,10 +228,10 @@ export function parseVeqasReport(doc: EqaPdfDocument): EqaPdfReport {
     if ('error' in parsed) errors.push(`${doc.fileName}: ${parsed.error}.`);
     else details.push(parsed);
   });
-  if (!details.length) errors.push(`${doc.fileName}: không tìm thấy trang thông số nào — file không phải bản phân tích kết quả ngoại kiểm của TTKCXN TP.HCM.`);
+  if (!details.length) errors.push(`${doc.fileName}: không tìm thấy trang thông số nào — tệp không phải bản phân tích kết quả ngoại kiểm của TTKCXN TP.HCM.`);
 
   // Đối chiếu trang tổng hợp: lệch là lỗi chặn (đọc nhầm cột hoặc báo cáo sai).
-  const summary = pages.flatMap(parseSummary);
+  const summary = pages.flatMap((lines) => parseSummary(lines, details));
   const recovered = new Set<number>();
   if (!summary.length) {
     warnings.push(`${doc.fileName}: không có trang tổng hợp để đối chiếu.`);
@@ -234,13 +240,13 @@ export function parseVeqasReport(doc: EqaPdfDocument): EqaPdfReport {
   else {
     const seen = new Set<string>();
     for (const row of details) {
-      const key = fold(row.code).replace(/[^a-z0-9]/g, '');
+      const key = summaryKey(row.code);
       seen.add(key);
       const values = summary.filter(s => s.key === key);
       if (!values.length) { errors.push(`${doc.fileName}: thông số ${row.code} (trang ${row.page}) không có trong trang tổng hợp.`); continue; }
       if (values.length > 1) { errors.push(`${doc.fileName}: thông số ${row.code} có nhiều dòng trong trang tổng hợp. Kiểm tra báo cáo gốc.`); continue; }
       const [result, assigned, sigmaP, z] = values[0].nums;
-      if (!row.unit || row.unit.normalize('NFKC') !== values[0].unit.normalize('NFKC') ||
+      if (row.unit.normalize('NFKC') !== values[0].unit.normalize('NFKC') ||
         !eqaSameValue(row.result, result) || !eqaSameValue(row.assigned, assigned) || !eqaSameValue(row.sigmaP, sigmaP) || (row.z !== null && !eqaSameValue(row.z, z))) {
         errors.push(`${doc.fileName}: thông số ${row.code} — số liệu trang ${row.page} khác trang tổng hợp.`);
       } else if (row.z === null) {
@@ -256,7 +262,7 @@ export function parseVeqasReport(doc: EqaPdfDocument): EqaPdfReport {
   const assignedLevel = levels.size === 1 && details[0]?.level ? ASSIGNED_LEVEL_TEXT[details[0].level] : levels.size > 1 ? 'Theo từng thông số' : '';
   if (details.some((row) => row.level === null)) warnings.push(`${doc.fileName}: có thông số mà giá trị ấn định so sánh không trùng nhóm nào trong bảng so sánh.`);
   const year = doc.creationDate ? Number(doc.creationDate.slice(0, 4)) : null;
-  if (year) warnings.push(`Báo cáo không ghi năm: năm ${year} lấy theo ngày tạo file PDF (${doc.creationDate.split('-').reverse().join('/')}). Sửa lại nếu báo cáo thuộc năm khác.`);
+  if (year) warnings.push(`Báo cáo không ghi năm: năm ${year} lấy theo ngày tạo tệp PDF (${doc.creationDate.split('-').reverse().join('/')}). Sửa lại nếu báo cáo thuộc năm khác.`);
   else errors.push(`${doc.fileName}: không xác định được năm của báo cáo; nhập năm trước khi ghi.`);
   const sample = doc.fileName.match(/_(\d{1,3}-\d{1,3})_/)?.[1] ?? '';
 
@@ -375,7 +381,7 @@ export function parseRiqasReport(doc: EqaPdfDocument): EqaPdfReport {
   const instrumentGroup = parts.at(-1) ?? '';
   const issueDate = dateFromDmy(allText.match(/Issue Date:\s*\d{2}\/\d{2}\/\d{4}/i)?.[0] ?? '');
   const reportDate = issueDate || doc.creationDate;
-  if (!issueDate && doc.creationDate) warnings.push(`${doc.fileName}: không đọc được Issue Date; dùng ngày tạo file PDF ${doc.creationDate}.`);
+  if (!issueDate && doc.creationDate) warnings.push(`${doc.fileName}: không đọc được Issue Date; dùng ngày tạo tệp PDF ${doc.creationDate}.`);
 
   const details: RiqasDetailRow[] = [];
   pages.forEach((lines, index) => {
@@ -384,7 +390,7 @@ export function parseRiqasReport(doc: EqaPdfDocument): EqaPdfReport {
     if ('error' in parsed) errors.push(`${doc.fileName}: ${parsed.error}.`);
     else details.push(parsed);
   });
-  if (!details.length) errors.push(`${doc.fileName}: không tìm thấy trang kết quả — file không phải báo cáo RIQAS Monthly Clinical Chemistry.`);
+  if (!details.length) errors.push(`${doc.fileName}: không tìm thấy trang kết quả — tệp không phải báo cáo RIQAS Monthly Clinical Chemistry.`);
 
   const summary = pages.map(parseRiqasSummary).find((value) => value && value.size) ?? null;
   if (!summary) warnings.push(`${doc.fileName}: không có trang tổng hợp để đối chiếu.`);

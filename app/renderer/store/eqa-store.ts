@@ -10,11 +10,8 @@ interface EqaState {
   schedule: EqaScheduleRow[];
   programs: EqaProgramOption[];
   /** Vị trí cuộn của danh sách xét nghiệm trong màn phân tích. */
-  analysisListScroll: number;
-  analysisListScrollTarget: number | null;
-  setAnalysisListScroll: (top: number) => void;
-  rememberAnalysisListScroll: (top: number) => void;
-  finishAnalysisListScrollRestore: () => void;
+  analysisListScroll: { scopeKey: string; top: number } | null;
+  setAnalysisListScroll: (scopeKey: string, top: number) => void;
   loading: boolean;
   /** Đã nạp xong ít nhất một lần (thành công hay lỗi): trước đó danh sách rỗng
    * nghĩa là "chưa biết", không phải "chưa có kỳ nào". */
@@ -29,8 +26,8 @@ interface EqaState {
   importRound: (data: EqaImportInput) => Promise<IpcResult<EqaRoundView>>;
   cancel: (id: string, expectedVersion: number, reason: string) => Promise<IpcResult<EqaRoundView>>;
   saveSchedule: (data: EqaScheduleInput, row: EqaScheduleRow | null) => Promise<IpcResult<EqaScheduleRow>>;
-  /** Lịch có máy chỉ gửi trạng thái đã thay đổi của từng máy. */
-  markSubmitted: (row: EqaScheduleRow, submitted: boolean | EqaSubmissionChange[]) => Promise<IpcResult<EqaScheduleRow>>;
+  /** Mỗi máy gửi riêng trạng thái đã đổi; lịch không khai máy gửi một dòng có mã máy rỗng. */
+  markSubmitted: (row: EqaScheduleRow, changes: EqaSubmissionChange[]) => Promise<IpcResult<EqaScheduleRow>>;
   removeSchedule: (row: EqaScheduleRow) => Promise<IpcResult<{ id: string }>>;
 }
 
@@ -39,11 +36,8 @@ export const useEqaStore = create<EqaState>((set) => ({
   rounds: [],
   schedule: [],
   programs: [],
-  analysisListScroll: 0,
-  analysisListScrollTarget: null,
-  setAnalysisListScroll: (analysisListScroll) => set({ analysisListScroll }),
-  rememberAnalysisListScroll: (top) => set({ analysisListScroll: top, analysisListScrollTarget: top }),
-  finishAnalysisListScrollRestore: () => set({ analysisListScrollTarget: null }),
+  analysisListScroll: null,
+  setAnalysisListScroll: (scopeKey, top) => set({ analysisListScroll: { scopeKey, top } }),
   loading: false,
   loaded: false,
   error: '',
@@ -68,7 +62,7 @@ export const useEqaStore = create<EqaState>((set) => ({
   importRound: (data) => window.qcApi.importEqaRound({ data }),
   cancel: (id, expectedVersion, reason) => window.qcApi.cancelEqaRound({ data: { id, expectedVersion, reason } }),
   saveSchedule: (data, row) => window.qcApi.saveEqaSchedule({ id: row?.id, expectedVersion: row?.edit_version, data }),
-  markSubmitted: (row, submitted) => window.qcApi.markEqaSubmitted({ data: Array.isArray(submitted)
-    ? { id: row.id, changes: submitted } : { id: row.id, submitted, expectedSubmittedAt: row.submitted_at } }),
+  markSubmitted: (row, changes) => window.qcApi.markEqaSubmitted({ data: row.instruments.length
+    ? { id: row.id, changes } : { id: row.id, submitted: changes[0].submitted, submittedDate: changes[0].submittedDate, expectedSubmittedAt: changes[0].expectedSubmittedAt } }),
   removeSchedule: (row) => window.qcApi.removeEqaSchedule({ data: { id: row.id, expectedVersion: row.edit_version } }),
 }));

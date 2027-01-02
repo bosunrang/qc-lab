@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEqaStore } from '../../store/eqa-store';
 import { useManageStore } from '../../store/manage-store';
@@ -8,19 +8,21 @@ import { EmptyState } from '../../components/EmptyState';
 import type { SearchSelectOption } from '../../lib/search-options';
 import type { EqaImportPreview } from '../../../shared/qc-api';
 import { errorDialog } from '../../state/dialog-store';
+import { showToast } from '../../state/toast-store';
 import { Facts, roundLabel } from './shared';
 import { EqaMappingTable } from './EqaMappingTable';
 import { EqaResultsSummary } from './EqaResultsSummary';
-import { groupImportMappings, importInput, IMPORT_TITLE, suggestedMappings, type EqaBatchItem, type MappingDraft } from './import-model';
+import { EMPTY_IMPORT_DRAFT, groupImportMappings, importInput, IMPORT_TITLE, suggestedMappings, type EqaBatchItem, type ImportDraft, type ImportDraftUpdate } from './import-model';
 
-export function EqaImportReview({ item, onClose, onBack, onImported, backLabel = 'Quay lại chọn máy' }: {
-  item: EqaBatchItem; onClose: () => void; onBack: () => void; onImported: (roundId: string, instrumentId: string) => void; backLabel?: string;
+export function EqaImportReview({ item, draft = EMPTY_IMPORT_DRAFT, onDraft, onClose, onBack, onImported, backLabel = 'Quay lại chọn máy' }: {
+  item: EqaBatchItem; draft?: ImportDraft; onDraft: ImportDraftUpdate; onClose: () => void; onBack: () => void; onImported: (roundId: string, instrumentId: string) => void; backLabel?: string;
 }) {
   const { source, sourceName } = item;
   const { preview: runPreview, importRound } = useEqaStore(useShallow((s) => ({ preview: s.preview, importRound: s.importRound })));
   const { tests, instruments } = useManageStore(useShallow((s) => ({ tests: s.tests, instruments: s.instruments })));
-  const [mappings, setMappings] = useState<Record<string, MappingDraft>>({});
-  const [replaceReason, setReplaceReason] = useState('');
+  const { mappings, replaceReason } = draft;
+  const setMappings = useCallback((change: (mappings: ImportDraft['mappings']) => ImportDraft['mappings']) =>
+    onDraft(item.key, (d) => ({ ...d, mappings: change(d.mappings) })), [item.key, onDraft]);
   const [showFacts, setShowFacts] = useState(false);
   const [preview, setPreview] = useState<EqaImportPreview | null>(null);
   const [loading, setLoading] = useState(false);
@@ -61,12 +63,12 @@ export function EqaImportReview({ item, onClose, onBack, onImported, backLabel =
         const initial = suggestedMappings(result.data.pairs);
         if (Object.keys(initial).length) {
           setLoading(true);
-          setMappings(initial);
+          setMappings((current) => ({ ...initial, ...current }));
         }
       }
     }).catch((e) => { if (alive) { setLoading(false); setError(e instanceof Error ? e.message : 'Không xem trước được dữ liệu.'); } });
     return () => { alive = false; };
-  }, [previewInput, runPreview]);
+  }, [previewInput, runPreview, setMappings]);
 
   const needsReplaceReason = !!preview?.existing?.needs_reason && replaceReason.trim().length < 10;
   const review = useMemo(() => preview && groupImportMappings(preview), [preview]);
@@ -83,6 +85,7 @@ export function EqaImportReview({ item, onClose, onBack, onImported, backLabel =
         if (result.error.code === 'stale-mapping' || result.error.code === 'stale') setMappings(previous => ({ ...previous }));
         return;
       }
+      if (!preview?.existing?.unchanged) showToast(`Đã ghi ${roundLabel(source.round)}.`);
       // Đợt có thể chứa cả máy nhập từ trước. Chỉ mở thẳng khi lượt này có đúng một máy.
       const machines = new Set(previewInput.rows.map(row => row.instrumentId));
       onImported(result.data.round.id, machines.size === 1 ? previewInput.rows[0].instrumentId || '' : '');
@@ -115,12 +118,13 @@ export function EqaImportReview({ item, onClose, onBack, onImported, backLabel =
           </div>
           {showFacts && <Facts items={[
             ['Đơn vị tổ chức', source.round.provider], ['Mã chương trình', source.round.programCode], ['Mã đơn vị', source.round.unitCode],
-            ['Mã báo cáo', source.round.reportCode], ['Số kết quả', String(source.rows.length)], ['File', sourceName],
+            ['Mã báo cáo', source.round.reportCode], ['Số kết quả', String(source.rows.length)], ['Tệp', sourceName],
           ]} />}
           {preview && <EqaResultsSummary totals={{ ...preview.counts, acceptPct: preview.counts.accept_pct }}
             ariaLabel="Kết quả ngoại kiểm trên PDF" description="Kết quả trên PDF" />}
           {source.errors.length > 0 && <div className="alert rej eqa-pre" role="alert">{source.errors.join('\n')}</div>}
           {!!source.warnings?.length && <div className="alert warn eqa-pre">{source.warnings.join('\n')}</div>}
+          {preview?.waiting_last_year && <div className="alert warn">Lịch {preview.waiting_last_year} của chương trình này đang chờ báo cáo, còn tệp đang chọn năm {source.round.year}. Nếu đây là báo cáo của {preview.waiting_last_year}, quay lại sửa năm trước khi ghi.</div>}
           {preview?.complete_provider && <div className="alert warn">Chương trình cùng tên chưa có đơn vị tổ chức. Ghi đợt này sẽ bổ sung đơn vị “{preview.round.provider}” từ PDF vào chương trình đã có. Hãy đối chiếu trước khi ghi.</div>}
           {preview?.existing && !preview.round_errors.length && (
             <div className="eqa-replace">
@@ -128,8 +132,9 @@ export function EqaImportReview({ item, onClose, onBack, onImported, backLabel =
                 <div className="alert info">Số liệu trùng khớp kết quả đang lưu của đợt này. Ghi sẽ không tạo phiên bản mới và không làm thay đổi phiếu xem xét đã ký.</div>
               ) : preview.existing.needs_reason ? (
                 <div className="alert warn">
-                  {preview.existing.renamed.map(({ instrument, from, to }) => <div key={instrument + from}>
-                    Tệp PDF này đã nhập trên {instrument} với mã mẫu {from}. Ghi sẽ đổi mã mẫu {from} thành {to}, không cộng thêm mẫu. Nếu đã ký phiếu có mẫu này, cần ký lại.</div>)}
+                  {preview.existing.renamed.map(({ instrument, from, to, from_instrument }) => <div key={instrument + from}>{from_instrument
+                    ? `Tệp PDF này đã nhập cho ${from_instrument}. Ghi sẽ chuyển kết quả mẫu ${to} sang ${instrument} và không giữ ở ${from_instrument}. Phiếu đã ký hoặc hồ sơ khắc phục của ${from_instrument} cho kết quả này cần xem lại.`
+                    : `Tệp PDF này đã nhập trên ${instrument} với mã mẫu ${from}. Ghi sẽ đổi mã mẫu ${from} thành ${to}, không cộng thêm mẫu. Nếu đã ký phiếu có mẫu này, cần ký lại.`}</div>)}
                   {preview.existing.dropped.map((label) => <div key={label}>Không giữ lại kết quả cũ của {label}.</div>)}
                   {preview.existing.status === 'cancelled'
                     ? `Đợt này đã có trong app nhưng đã huỷ. Nhập lại sẽ mở lại đợt với phiên bản ${preview.existing.version + 1}${preview.existing.instruments.length ? `; kết quả cũ của ${preview.existing.instruments.join(', ')} được giữ, trừ đúng máy và mẫu có trong lần nhập này` : ''}.`
@@ -145,7 +150,7 @@ export function EqaImportReview({ item, onClose, onBack, onImported, backLabel =
               {preview.existing.needs_reason && (
                 <div className="field">
                   <label htmlFor="eqaReplaceReason">Lý do nhập lại (ít nhất 10 ký tự)</label>
-                  <input id="eqaReplaceReason" value={replaceReason} onChange={(e) => setReplaceReason(e.target.value)} />
+                  <input id="eqaReplaceReason" value={replaceReason} onChange={(e) => { const reason = e.target.value; onDraft(item.key, (d) => ({ ...d, replaceReason: reason })); }} />
                 </div>
               )}
             </div>

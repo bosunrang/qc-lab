@@ -167,6 +167,8 @@
   --radius-sm:var(--radius-md);
   --radius-lg:var(--radius-md);
   --radius-full:999px;
+  /* Nửa chiều cao nhãn: một dòng vẫn bo tròn, xuống dòng không thành hình bầu dục. */
+  --radius-badge:calc(var(--badge-h) / 2);
 
   --font-sans:"Manrope",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
 
@@ -520,6 +522,12 @@
   /* Khoảng ngang co theo cửa sổ giữa tiêu đề và tài khoản. */
   --page-header-content-gap:clamp(var(--space-3),1.4vw,var(--space-5));
   --page-gutter:clamp(var(--space-5),2.4vw,var(--space-6));
+  /* Ngoại kiểm: giữ cột xét nghiệm và ít nhất một điểm bên cạnh ngăn kết quả. */
+  --eqa-zmap-test-width:180px;
+  --eqa-zmap-scroll-padding:var(--eqa-zmap-test-width);
+  --eqa-inspector-width:400px;
+  --eqa-evidence-width:500px;
+  --eqa-zmap-covered:clamp(0px,calc(var(--eqa-inspector-width) - var(--page-gutter) - var(--panel-padding) + var(--space-3)),calc(100cqi - 260px));
 
   --scrollbar-track:var(--gray-100);
   --scrollbar-thumb:var(--scrollbar-thumb-base);

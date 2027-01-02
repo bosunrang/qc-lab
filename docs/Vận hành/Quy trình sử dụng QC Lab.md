@@ -522,14 +522,18 @@ Thẻ có bốn chế độ: **Tổng quan**, **Lịch**, **Báo cáo** và **Kh
 ### 10.1. Các bước cho một đợt
 
 1. **Lịch** → **Thêm đợt**: chương trình, loại mẫu, đợt, năm, ngày chạy, hạn nộp, người phụ trách, máy. App nhắc từ 7 ngày trước hạn và nhắc khi đăng nhập trong 3 ngày cuối.
-2. Chạy mẫu như mẫu bệnh nhân, nộp kết quả cho trung tâm, rồi bấm **Ghi nhận nộp**.
+2. Chạy mẫu như mẫu bệnh nhân, nộp kết quả cho trung tâm, rồi bấm **Ghi nhận nộp**, tích máy đã nộp và ghi **Ngày nộp** thực tế. Ngày này sửa được bằng **Sửa đã nộp**, không được trước ngày chạy mẫu trong lịch.
 3. Khi có báo cáo: **Tổng quan** → **Nhập báo cáo PDF** → chọn máy, năm, mã mẫu → **Xem trước** → ghép tên xét nghiệm → **Ghi đợt**. Đối chiếu số trên màn hình với PDF trước khi ghi.
+   - Tệp hỏng hoặc có mật khẩu hiện lỗi riêng. Bỏ tệp đó rồi nhập tiếp các tệp còn lại.
+   - Nếu đã nhập nhầm máy, nhập lại đúng tệp đó với máy đúng và ghi lý do. App chuyển kết quả sang máy đúng, không giữ ở máy cũ.
+   - Nếu đã nhập nhầm năm hoặc đợt, huỷ đợt nhập sai trước rồi nhập lại.
 4. Mở **Báo cáo** và chọn đợt. Ở ô **Máy xét nghiệm**, chọn **Tất cả máy** để xem phiếu tổng hợp hoặc chọn tên máy để xem phiếu riêng. Cũng có thể bấm vào trạng thái ký trong bảng **Đợt báo cáo** ở **Tổng quan**.
    - Kiểm tra tên phiếu và đợt trên bản xem trước. Dùng **Phóng to** để đọc toàn bộ phiếu, **Thu nhỏ** để trở về biểu mẫu.
-   - Nhập nhận xét **Sơ khởi**, mở **Truyền đạt & đề xuất CAR** để ghi nội dung truyền đạt. Người có quyền duyệt hồ sơ bấm **Ký phiếu** theo đúng phạm vi và xác nhận đợt, máy, phần xem xét. Sau đó làm tương tự với **Phân tích**.
+   - Nhập nhận xét **Sơ khởi**, nội dung truyền đạt và đề xuất CAR. Người có quyền duyệt hồ sơ bấm **Ký sơ khởi** rồi xác nhận đợt, máy. Sau đó làm tương tự với **Phân tích** và **Ký phân tích**.
+   - Kết quả không chấp nhận hoặc có tín hiệu qua nhiều đợt phải có hồ sơ ở bước 5 thì mới ký được **Phân tích**.
    - Trạng thái ký, bản nháp và **Lịch sử ký** tách riêng theo từng phiếu. Mở lịch sử để đọc bản đã ký, bấm **Trở về bản đang sửa** để tiếp tục.
-5. **Khắc phục**: lập hồ sơ cho kết quả không chấp nhận hoặc có tín hiệu lặp lại. Hồ sơ mở ở thẻ Khắc phục sự cố và luôn xử lý theo CAPA.
-6. Cuối năm in **Tổng kết năm**.
+5. **Khắc phục**: lập hồ sơ cho kết quả không chấp nhận hoặc có tín hiệu lặp lại. Mỗi mẫu không chấp nhận một hồ sơ; khi lỗi do tín hiệu qua nhiều đợt, các mẫu còn lại của xét nghiệm trên máy đó đi chung một hồ sơ. Hồ sơ mở ở thẻ Khắc phục sự cố và luôn xử lý theo CAPA.
+6. Cuối năm mở **Tổng kết năm**, ký và in. Chỉ ký được khi mọi đợt trong phạm vi đã ký đủ sơ khởi và phân tích.
 
 ### 10.2. Công thức
 
@@ -568,7 +572,7 @@ Khi u / σp trên 0,3, giá trị ấn định kém chắc chắn. Khi đó z′
 | 6 đợt cùng phía | 6 đợt liên tiếp cùng dấu |
 | Điểm J | Cộng dồn từ 8 trở lên |
 
-Điểm J mỗi đợt là 0, 2, 4 hoặc 8 khi |z| dưới 1, dưới 2, dưới 3 hoặc từ 3. Điểm mang dấu của z, cộng dồn qua các đợt và bắt đầu lại khi đổi dấu. Cần từ 6 đợt để xem xu hướng.
+Điểm J mỗi đợt là 0, 2, 4 hoặc 8 khi |z| dưới 1, dưới 2, dưới 3 hoặc từ 3. Điểm mang dấu của z, cộng dồn qua các đợt và bắt đầu lại khi đổi dấu. Cần từ 6 đợt để xem xu hướng. Một kết quả |z| ≥ 3 đơn lẻ tự đủ 8 điểm: kết quả đó phải điều tra, các mẫu khác của đợt thì không.
 
 ---
 

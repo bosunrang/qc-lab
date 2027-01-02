@@ -80,25 +80,25 @@ test('E03, E14 · sơ khởi thay thế không ghép với phân tích cũ và m
   const { round } = add();
   const scope = { programId: round.program_id, year: round.year, roundId: round.id };
   const sign = (view, kind, extra = {}) => e.reviewEqaReport({ data: {
-    scope, expectedFingerprint: view.fingerprint, expectedReviewId: view.reviews[0]?.id ?? '', kind,
+    scope, expectedFingerprint: view.fingerprint, expectedEvidence: view.evidence_key, expectedReviewId: view.reviews[0]?.id ?? '', kind,
     conclusion: 'Nhận định sơ khởi A', communication: 'Đã truyền đạt cho nhân viên.', warningNote: '', receivedDate: round.report_date,
     nextReviewDate: '', alternatives: [], carDecision: 'pending', ...extra,
   } }, actor);
   const first = must(sign(e.getEqaReport(scope), 'preliminary_review'));
-  const signed = must(sign(first, 'analysis_review', { conclusion: 'Phân tích lần A.', carDecision: 'recorded', carReference: 'NCE-001' }));
+  const signed = must(sign(first, 'analysis_review', { conclusion: 'Phân tích lần A.', carDecision: 'recorded', carReference: 'CAR-001' }));
   assert.equal(signed.reviews[0].preliminary_id, first.reviews[0].id);
   assert.equal(sign(first, 'preliminary_review').error.code, 'stale');
-  const pending = eqaPaperModel(signed, [{ kind: 'preliminary_review', receivedDate: round.report_date, carDecision: 'pending', carReference: 'NCE-001' }]);
+  const pending = eqaPaperModel(signed, [{ kind: 'preliminary_review', receivedDate: round.report_date, carDecision: 'pending', carReference: 'CAR-001' }]);
   assert.equal(pending.analysis.signed, false);
   assert.equal(pending.carReference, '—');
-  const second = must(sign(signed, 'preliminary_review', { conclusion: 'Nhận định sơ khởi B', carDecision: 'not_required', carReference: 'NCE-001' }));
+  const second = must(sign(signed, 'preliminary_review', { conclusion: 'Nhận định sơ khởi B', carDecision: 'not_required', carReference: 'CAR-001' }));
   const model = eqaPaperModel(second);
   assert.equal(model.analysis.signed, false);
   assert.equal(model.carReference, '—');
   assert.equal(JSON.parse(db.prepare('SELECT payload_json FROM eqa_decisions WHERE id=?').get(second.reviews[0].id).payload_json).draft.carReference, '');
   assert.equal(e.getEqaWorkload(scope).rounds[0].state, 'preliminary');
   const history = eqaPaperModel(e.getEqaReport(scope, signed.reviews[0].id));
-  assert.equal(history.carReference, 'NCE-001');
+  assert.equal(history.carReference, 'CAR-001');
   assert.equal(history.preliminary.conclusion, 'Nhận định sơ khởi A');
   assert.equal(history.analysis.signed, true);
   assert.equal(must(sign(second, 'analysis_review')).reviews[0].preliminary_id, second.reviews[0].id);
@@ -111,7 +111,7 @@ const pdfInput = (input, instrumentId) => (sample, hash = 'a', { row = {}, metad
 });
 const signer = e => (scope, kind, extra = {}) => {
   const report = e.getEqaReport(scope);
-  return e.reviewEqaReport({ data: { scope: report.scope, kind, expectedFingerprint: report.fingerprint, expectedReviewId: report.reviews[0]?.id ?? '',
+  return e.reviewEqaReport({ data: { scope: report.scope, kind, expectedFingerprint: report.fingerprint, expectedEvidence: report.evidence_key, expectedReviewId: report.reviews[0]?.id ?? '',
     conclusion: 'Đã đối chiếu báo cáo.', communication: 'Đã trao đổi với tổ.', warningNote: '', receivedDate: round.reportDate,
     nextReviewDate: '', alternatives: [], ...extra } }, actor);
 };
@@ -195,14 +195,14 @@ test('Cùng PDF đổi năm bị chặn, huỷ đợt nhập sai thì nhập l�
   const n = db.prepare('SELECT count(*) AS n FROM activity').get().n;
   const preview = must(e.previewEqaImport({ data: pdf('M1') }));
   assert.equal(preview.blocking, 1);
-  assert.match(preview.round_errors.join(' '), /VEQAS · ĐỢT 01\/2025 \(mẫu M1\).*huỷ đợt đó trước/);
+  assert.match(preview.round_errors.join(' '), /VEQAS · ĐỢT 01\/2025 \(Máy A \(mẫu M1\)\).*huỷ đợt đó trước/);
   assert.equal(e.importEqaRound({ data: { ...pdf('M2'), replaceReason: reason } }, actor).error.code, 'blocking', 'đổi cả mã mẫu vẫn nhận ra tệp');
   assert.equal(db.prepare('SELECT count(*) AS n FROM activity').get().n, n);
-  // Tệp chung cho máy khác không phải bản trùng của máy này.
+  // Mỗi tệp là báo cáo của một máy: chọn máy khác ở năm khác vẫn là nhập trùng.
   const second = must(c.saveTest({ data: { ...assay, instrumentId: b } }, actor)).id;
   const otherMachine = pdf('M1', 'a', { row: { instrument: 'Máy B' }, report: { instrumentId: b } });
   otherMachine.mappings[0].testId = second;
-  assert.equal(must(e.previewEqaImport({ data: otherMachine })).blocking, 0);
+  assert.match(must(e.previewEqaImport({ data: otherMachine })).round_errors.join(' '), /ĐỢT 01\/2025 \(Máy A/);
   must(e.cancelEqaRound({ data: { id: real.round.id, expectedVersion: 2, reason: 'Ghi sai năm của báo cáo M1' } }, actor));
   must(e.importEqaRound({ data: pdf('M1') }, actor));
   // Mở lại đợt 2025 bằng mẫu thật: mẫu M1 đã chuyển sang 2026 không quay lại.
@@ -302,7 +302,7 @@ test('Ngày nhận theo nguồn muộn nhất thuộc đúng máy và mẫu, ng�
   const scope = { programId: round.program_id, year: round.year, roundId: round.id };
   const sign = (instrumentId, receivedDate, communicationDate, kind = 'preliminary_review') => {
     const report = e.getEqaReport({ ...scope, instrumentId });
-    return e.reviewEqaReport({ data: { scope: report.scope, expectedFingerprint: report.fingerprint, expectedReviewId: report.reviews[0]?.id ?? '',
+    return e.reviewEqaReport({ data: { scope: report.scope, expectedFingerprint: report.fingerprint, expectedEvidence: report.evidence_key, expectedReviewId: report.reviews[0]?.id ?? '',
       kind, conclusion: 'Đã đối chiếu báo cáo.', communication: 'Đã trao đổi với tổ.', warningNote: '',
       receivedDate, communicationDate, nextReviewDate: '', alternatives: [] } }, actor);
   };

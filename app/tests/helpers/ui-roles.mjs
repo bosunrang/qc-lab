@@ -223,11 +223,10 @@ export const roles = [
   role(['.tag', '.pill', '.count'], badge),
   role(['.lj-point-count', '.qc-table-count'], { ...badge, color: '--text-tertiary' }),
   role(['.pill'], colors('--text-tertiary', '--surface-subtle')),
-  role(['.count'], colors('--filter-count-text', '--surface-sunken'), '.count:not(.on>.count,.warn,.nce-urgent)'),
+  role(['.count'], colors('--filter-count-text', '--surface-sunken'), '.count:not(.on>.count,.nce-urgent)'),
   role(['.nce-overview button:not(.on)>.nce-urgent'], colors('--danger-text', '--danger-surface')),
-  role(['.on>.count'], primary, '.on>.count:not(.warn)'),
-  role(['.count.warn'], colors('--warning-text', '--warning-surface')),
-  role(['.dayseg button.on', '.dayseg>select.on'], colors('--on-accent', '--surface-inverse-soft')),
+  role(['.on>.count'], primary),
+  role(['.dayseg button.on'], colors('--on-accent', '--surface-inverse-soft')),
   ...Object.entries({ ok: 'success', warn: 'warning', rej: 'danger', none: 'neutral' }).map(([state, tone]) =>
     role([`.tag.${state}`], colors(`--${tone}-text`, `--${tone}-surface`))),
 

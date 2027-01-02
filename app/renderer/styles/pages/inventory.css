@@ -106,7 +106,7 @@
 .stock-table td>.row-action{margin:auto;}
 .stock-link{border:0;background:transparent;padding:0;font:inherit;font-weight:var(--table-emphasis-weight);color:var(--text-accent);cursor:pointer;overflow-wrap:anywhere;}
 .stock-link:hover{text-decoration:underline;}
-.stock-log-toolbar .dayseg{flex:none;min-height:var(--control-h);}
+.stock-log-toolbar .dayseg{flex:none;}
 .stock-log-filters{display:contents;align-items:center;flex-wrap:wrap;gap:var(--toolbar-gap);order:1;flex-basis:100%;}
 .stock-log-filters>.search-input{min-width:0;max-width:310px;flex:1 1 160px;}
 .stock-log-actions,.stock-period{display:flex;align-items:center;gap:var(--toolbar-gap);}

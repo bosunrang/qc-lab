@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bootstrapAndLogin, launchApp, openPage } from './helpers.mjs';
-import { checkColors } from './ui-roles.mjs';
+import { checkColors, checkRoles } from './ui-roles.mjs';
 
 async function seed(page) {
   return page.evaluate(async () => {
@@ -47,6 +47,18 @@ async function navigate(page, query) {
   await page.evaluate((query) => { location.hash = `/eqa?${new URLSearchParams(query)}`; }, query);
 }
 
+test('ngoại kiểm: liên kết cũ trên hồ sơ trống kết thúc tải cả danh sách lẫn chuỗi', { timeout: 60_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    await navigate(page, { test: 'xet-nghiem-khong-con' });
+    await page.getByText('Không tìm thấy xét nghiệm trên máy đã chọn', { exact: true }).waitFor();
+    await page.getByText('Không có xét nghiệm phù hợp', { exact: true }).waitFor();
+    assert.equal(await page.locator('.eqa-assay-list').getByText('Đang tải danh sách…').count(), 0);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
+});
+
 test('ngoại kiểm: đổi tên xét nghiệm cập nhật bảng z, kết quả đang chọn và phân tích chuyên sâu', { timeout: 60_000 }, async () => {
   const { app, page, errors } = await launchApp();
   try {
@@ -69,14 +81,19 @@ test('ngoại kiểm: đổi tên xét nghiệm cập nhật bảng z, kết qu�
     assert.ok(ring.visible && ring.width > 0 && ring.inset > ring.width + 2, 'vòng lấy nét cách viền chọn 2 px');
     assert.match(ring.shadow, /inset/);
     await checkColors(page, '.eqa-spark-point.is-rej', { fill: '--chart-point-reject' });
+    await page.keyboard.press('Escape');
+    await inspector.waitFor({ state: 'detached' });
     await grid.getByRole('button', { name: 'Phân tích chuyên sâu' }).click();
     const assay = page.getByRole('combobox', { name: 'Xét nghiệm và máy' });
     await assay.waitFor();
     const name = 'Xét nghiệm đã cập nhật';
     await rename(page, context, name);
     await grid.getByRole('button', { name, exact: true }).waitFor({ timeout: 10_000 });
-    await inspector.getByRole('heading', { name }).waitFor({ timeout: 10_000 });
     await page.waitForFunction(name => document.querySelector('#eqa-assay')?.value.includes(name), name, { timeout: 10_000 });
+    await page.keyboard.press('Escape');
+    await assay.waitFor({ state: 'detached' });
+    await grid.locator('.eqa-cell-button').click();
+    await inspector.getByRole('heading', { name }).waitFor({ timeout: 10_000 });
     assert.equal(await grid.locator('.eqa-cell-button[aria-pressed=true]').innerText(), '3.40');
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
@@ -89,9 +106,10 @@ test('ngoại kiểm: chi tiết xét nghiệm cập nhật cả chuỗi và dan
     const context = await seed(page);
     await openPage(page, 'Phân tích ngoại kiểm');
     await navigate(page, { test: context.assay.id, year: '2026', program: context.round.program_id, machine: context.instrument.id });
-    await page.getByRole('heading', { name: 'Xét nghiệm gốc · Máy rà soát', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Diễn biến Xét nghiệm gốc', exact: true }).waitFor();
     await rename(page, context, 'Xét nghiệm đã đổi tên');
-    await page.getByRole('heading', { name: 'Xét nghiệm đã đổi tên · Máy rà soát', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Diễn biến Xét nghiệm đã đổi tên', exact: true }).waitFor();
+    await page.locator('.eqa-series-context').getByText('Máy rà soát', { exact: true }).waitFor();
     const list = page.getByRole('region', { name: 'Danh sách xét nghiệm', exact: true });
     await list.getByText('Xét nghiệm đã đổi tên', { exact: true }).waitFor();
     assert.equal(await list.getByText('Xét nghiệm gốc', { exact: true }).count(), 0, 'chuỗi và danh sách không dùng hai phiên bản tên khác nhau');
@@ -102,9 +120,10 @@ test('ngoại kiểm: chi tiết xét nghiệm cập nhật cả chuỗi và dan
     const canvas = page.locator('[data-eqa-chart] canvas');
     await canvas.focus();
     await page.keyboard.press('End');
-    // Hai đợt có % lệch 0,4 và 3,4; thang phần trăm được vẽ từ -4 đến +4.
+    // Chỉ đợt 2026 có mặt, điểm 3,4 nằm giữa trục X. Thang phần trăm từ -4 đến +4.
+    assert.equal(await page.locator('.eqa-series-results tbody tr').count(), 1);
     const box = await canvas.boundingBox();
-    await page.mouse.move(box.x + 66 + 1.5 * (box.width - 100) / 2, box.y + 34 + (4 - 3.4) / 8 * (box.height - 82));
+    await page.mouse.move(box.x + 66 + (box.width - 100) / 2, box.y + 8 + (4 - 3.4) / 8 * (box.height - 40));
     await page.locator('.qc-chart-tooltip').getByText('Đối chiếu TEa: Chưa khai TEa', { exact: true }).waitFor();
 
     await failNextRead(app, 'eqa:getInstrumentGrid');
@@ -113,9 +132,17 @@ test('ngoại kiểm: chi tiết xét nghiệm cập nhật cả chuỗi và dan
     await list.getByRole('button', { name: 'Thử lại', exact: true }).click();
     await list.getByText('Xét nghiệm cập nhật lần hai', { exact: true }).waitFor();
 
-    await navigate(page, { test: context.assay.id, year: '2026', program: context.round.program_id, machine: context.instrument.id, point: 'mau-khong-con' });
+    const detailScope = { test: context.assay.id, year: '2026', program: context.round.program_id, machine: context.instrument.id };
+    await navigate(page, { ...detailScope, point: context.resultId, round: 'dot-khac' });
+    await page.getByText('Mẫu đã chọn không có trong phạm vi hiện tại.', { exact: true }).waitFor();
+    assert.ok(await page.getByRole('button', { name: 'Mở đợt báo cáo', exact: true }).isDisabled());
+    await navigate(page, { ...detailScope, round: context.round.id, sample: 'A' });
+    await page.locator('.eqa-series-results tr.is-selected').waitFor();
+    assert.ok(await page.getByRole('button', { name: 'Mở đợt báo cáo', exact: true }).isEnabled());
+    await navigate(page, { ...detailScope, point: 'mau-khong-con' });
     await page.getByText('Mẫu đã chọn không có trong phạm vi hiện tại.', { exact: true }).waitFor();
     assert.equal(await page.locator('.eqa-test .eqa-test-link[aria-pressed=true]').count(), 0, 'không tự chọn mẫu khác');
+    assert.ok(await page.getByRole('button', { name: 'Mở đợt báo cáo', exact: true }).isDisabled());
 
     // Giữ lỗi qua cả lượt tải trước và sau khi danh sách kỳ khởi tạo xong.
     await app.evaluate(({ ipcMain }) => {
@@ -129,7 +156,7 @@ test('ngoại kiểm: chi tiết xét nghiệm cập nhật cả chuỗi và dan
     await list.getByText('Xét nghiệm cập nhật lần hai', { exact: true }).waitFor();
     await app.evaluate(({ ipcMain }) => { ipcMain._invokeHandlers.set('eqa:getSeries', ipcMain.__eqaReviewSeries); });
     await main.getByRole('button', { name: 'Thử lại', exact: true }).click();
-    await page.getByRole('heading', { name: 'Xét nghiệm cập nhật lần hai · Máy rà soát', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Diễn biến Xét nghiệm cập nhật lần hai', exact: true }).waitFor();
     await main.getByRole('region', { name: 'Kết quả từng đợt', exact: true }).getByRole('button', { name: 'Mở đợt báo cáo', exact: true }).first().waitFor();
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
@@ -193,8 +220,11 @@ test('ngoại kiểm: chi tiết kỳ bỏ phản hồi cũ, thử lại đúng 
     });
     await navigate(page, { id: older.id });
     await results.getByText('Chấp nhận', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Cần xem 1', exact: true }).click();
-    assert.equal(await results.locator('tbody>tr').count(), 1, 'Cần xem giữ kết quả vượt TEa nội bộ');
+    const filters = page.getByRole('group', { name: 'Lọc kết quả', exact: true });
+    await filters.getByRole('button', { name: /^Chấp nhận/ }).click();
+    assert.equal(await results.locator('tbody>tr').count(), 1, 'vượt TEa nội bộ không thay đổi xếp loại chính thức');
+    await results.getByText('Vượt TEa 0.1%', { exact: true }).waitFor();
+    await checkRoles(page, 'eqaRound');
     await results.getByText('Chấp nhận', { exact: true }).waitFor();
     await results.getByRole('button', { name: 'Chi tiết', exact: true }).click();
     const detail = page.getByRole('dialog', { name: 'Chi tiết kết quả ngoại kiểm' });
@@ -258,12 +288,18 @@ test('Ngoại kiểm hiển thị rõ hai phía TEa, điểm loại không bị 
     await navigate(page, context);
     await page.getByRole('button', { name: '% lệch / TEa', exact: true }).click();
     const canvas = page.locator('[data-eqa-chart=pct] canvas');
-    await canvas.scrollIntoViewIfNeeded();
-    const box = await canvas.boundingBox();
-    // Hai đợt, mẫu đầu ở đợt sau cách tâm nhóm 14 px. Trục chạy từ −4 tới +4.
-    for (const [i, pair] of ['1.50% · TEa: 1.50%', '1.501% · TEa: 1.500%'].entries()) {
-      const x = 66 + (i + .5) * (box.width - 100) / 2 - i * 14;
-      await canvas.hover({ position: { x, y: 34 + (4 - 1.5) / 8 * (box.height - 82) } });
+    // Mỗi năm có một đợt. Năm 2026 có ba mẫu, A cách tâm nhóm 14 px.
+    for (const [year, limit, offset, pair] of [
+      ['2026', 4, 14, '1.501% · TEa: 1.500%'],
+      ['2025', 2, 0, '1.50% · TEa: 1.50%'],
+    ]) {
+      if (year !== context.year) await navigate(page, { ...context, year });
+      await page.locator('.eqa-series-results .eqa-test-link').filter({ hasText: 'ĐỢT ' + year }).first().waitFor();
+      assert.equal(await page.locator('.eqa-series-results tbody tr').count(), year === '2026' ? 3 : 1);
+      await canvas.scrollIntoViewIfNeeded();
+      const box = await canvas.boundingBox();
+      const x = 66 + (box.width - 100) / 2 - offset;
+      await canvas.hover({ position: { x, y: 8 + (limit - 1.5) / (2 * limit) * (box.height - 40) } });
       await page.locator('.qc-chart-tooltip').getByText('% lệch: ' + pair, { exact: true }).waitFor();
     }
     assert.deepEqual(errors, []);

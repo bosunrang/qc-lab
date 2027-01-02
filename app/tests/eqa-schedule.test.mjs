@@ -182,7 +182,7 @@ test('cùng chương trình và đợt: nhóm máy có loại mẫu, ngày chạ
     const easy = must(config.saveInstrument({ data: { name: 'EasyLyte Plus' } }, admin), 'máy điện giải').id;
     const cobas = must(config.saveInstrument({ data: { name: 'Cobas c501' } }, admin), 'máy sinh hóa khác').id;
     const chemistry = must(eqa.saveEqaSchedule(plan({ sampleType: 'Sinh hóa', instrumentIds: [au], runDate: isoLocalDate(), dueDate: isoLocalDateAfter(3) }), tech), 'sinh hóa');
-    const electrolyte = must(eqa.saveEqaSchedule(plan({ programId: chemistry.program_id, sampleType: 'Điện giải', instrumentIds: [easy], runDate: isoLocalDateAfter(1), dueDate: isoLocalDateAfter(5) }), tech), 'điện giải cùng đợt');
+    const electrolyte = must(eqa.saveEqaSchedule(plan({ programId: chemistry.program_id, sampleType: 'Điện giải', instrumentIds: [easy], runDate: isoLocalDateAfter(-1), dueDate: isoLocalDateAfter(5) }), tech), 'điện giải cùng đợt');
     const secondChemistry = must(eqa.saveEqaSchedule(plan({ programId: chemistry.program_id, sampleType: 'Sinh hóa', instrumentIds: [cobas], dueDate: isoLocalDateAfter(7) }), tech), 'cùng loại mẫu nhưng máy/hạn khác');
     assert.equal(eqa.listEqaSchedule().length, 3);
     const get = id => eqa.listEqaSchedule().find(row => row.id === id);

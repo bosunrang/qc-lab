@@ -35,27 +35,30 @@ test('ngoại kiểm: nhãn Có lưu ý và Cần xem nhất quán giữa chuỗ
     const markers = await results.locator('tbody > tr[data-eqa-attention] > td:first-child')
       .evaluateAll(cells => cells.map(cell => getComputedStyle(cell).boxShadow));
     assert.deepEqual(markers, ['none', 'none'], 'hai dòng cần xem trong chuỗi xét nghiệm không có vạch màu bên trái');
-    const review = results.getByRole('button', { name: 'Cần xem 2', exact: true });
-    await review.click();
-    assert.equal(await review.getAttribute('aria-pressed'), 'true');
-    assert.equal(await filter.inputValue(), '');
+    const open = results.getByRole('button', { name: 'Mở đợt báo cáo', exact: true });
+    await filter.selectOption('attention');
+    assert.equal(await filter.locator('option:checked').innerText(), 'Cần xem (2)');
     assert.equal(await rows.count(), 2, 'Cần xem giữ mẫu có lưu ý dù xếp loại chấp nhận');
-    await results.getByRole('button', { name: 'Tất cả', exact: true }).click();
-    assert.equal(await review.getAttribute('aria-pressed'), 'false');
+    await filter.selectOption('all');
+    assert.equal(await filter.inputValue(), 'all');
     assert.equal(await rows.count(), 3);
     await filter.selectOption('ok');
     assert.equal(await rows.count(), 3);
     await filter.selectOption('warn');
     await results.getByText('Không có kết quả phù hợp bộ lọc', { exact: true }).waitFor();
-    await review.click();
-    assert.equal(await filter.inputValue(), '', 'lọc nhanh bỏ xếp loại đã chọn');
-    assert.equal(await results.locator('h2 .count').innerText(), '2/3');
+    assert.equal(await open.isEnabled(), false, 'không mở một đợt đã bị bộ lọc ẩn');
+    await filter.selectOption('attention');
+    assert.equal(await filter.inputValue(), 'attention');
+    assert.equal(await filter.locator('option:checked').innerText(), 'Cần xem (2)');
     for (const width of [1600, 900]) {
       await page.setViewportSize({ width, height: 1000 });
       await results.scrollIntoViewIfNeeded();
       await page.screenshot({ path: path.join(userDataDir, `eqa-result-notes-${width}.png`) });
     }
-    await uncertain.getByRole('button', { name: 'Mở đợt báo cáo', exact: true }).click();
+    await uncertain.locator('td').nth(1).click();
+    await uncertain.locator('button[aria-pressed=true]').waitFor();
+    assert.match(await open.getAttribute('title'), /ĐỢT 02 \/ 2026/);
+    await open.click();
     const roundResults = page.getByRole('region', { name: 'Kết quả ngoại kiểm', exact: true });
     await roundResults.getByText('Có lưu ý', { exact: true }).waitFor();
     await roundResults.locator('tbody > tr').getByText('Chấp nhận', { exact: true }).waitFor();
@@ -86,11 +89,13 @@ test('ngoại kiểm: nhãn Có lưu ý và Cần xem nhất quán giữa chuỗ
     await page.keyboard.press('Escape');
     await drawer.waitFor({ state: 'detached' });
     const quickFilter = roundResults.getByRole('group', { name: 'Lọc kết quả', exact: true });
-    await quickFilter.getByRole('combobox').selectOption('rej');
+    await quickFilter.getByRole('button', { name: /^Không chấp nhận/ }).click();
+    await roundResults.getByText('Không có kết quả phù hợp bộ lọc', { exact: true }).waitFor();
     assert.ok(await quickFilter.evaluate(el => el.scrollWidth <= el.clientWidth
       && [...el.children].every(item => item.scrollWidth <= item.clientWidth)),
     'ở 480px, thanh lọc hiển thị đủ nút và nhãn Không chấp nhận');
-    await roundResults.getByRole('button', { name: 'Cần xem 1', exact: true }).click();
+    await quickFilter.getByRole('button', { name: /^Chấp nhận/ }).click();
+    assert.equal(await roundResults.getByRole('button', { name: /^Cần xem/ }).count(), 0);
     assert.equal(await roundResults.locator('tr[data-eqa-attention="warn"]').count(), 1);
     assert.equal(await roundResults.locator('tr[data-eqa-result]').getByText('0.98', { exact: true }).count(), 1, 'bảng chính dùng z nhà cung cấp');
     const trigger = roundResults.getByRole('button', { name: 'Chi tiết', exact: true });

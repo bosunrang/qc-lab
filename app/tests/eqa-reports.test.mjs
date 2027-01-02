@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 import { annualSummary } from '../renderer/pages/eqa/annual-model.ts';
-import { eqaReportDraftKey, initialEqaReportDraft, sameEqaReportDraft } from '../renderer/lib/eqa-report-draft.ts';
+import { eqaReportDraftKey, initialEqaReportDraft, rebaseEqaReportDraft, sameEqaReportDraft, staleEqaDraft } from '../renderer/lib/eqa-report-draft.ts';
 const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handlers.js');
@@ -26,7 +26,7 @@ function setup(z = 0.5) {
     source: 'pdf', sourceName: 'veqas.pdf', mappings: [{ code: 'GLUC', instrument: 'Máy A', testId: assay.id }] };
   const round = must(eqa.importEqaRound({ data: input }, admin)).round;
   const scope = { programId: round.program_id, year: round.year, roundId: round.id };
-  const draft = (report, kind = 'preliminary_review', extra = {}) => ({ scope: report.scope, expectedFingerprint: report.fingerprint, expectedReviewId: report.reviews[0]?.id ?? '', kind,
+  const draft = (report, kind = 'preliminary_review', extra = {}) => ({ scope: report.scope, expectedFingerprint: report.fingerprint, expectedEvidence: report.evidence_key, expectedReviewId: report.reviews[0]?.id ?? '', kind,
     conclusion: 'Đã đối chiếu toàn bộ kết quả với báo cáo.', communication: 'Đã truyền đạt cho các nhân viên liên quan.', warningNote: '', receivedDate: today, nextReviewDate: '', alternatives: [], ...extra });
   return { db, c, eqa, round, assay, machine, scope, input, draft };
 }
@@ -67,6 +67,31 @@ test('cảnh báo phải được ghi nhận; tín hiệu điều tra không b�
   try { assert.equal(other.eqa.getEqaReport(other.scope).requires_investigation, true); } finally { other.db.close(); }
 });
 
+test('nhập lại hết cảnh báo: phiếu mới không mang ghi chú ẩn, lịch sử giữ nguyên chữ ký và nội dung cũ', () => {
+  const { db, eqa, scope, input, draft } = setup(2.5);
+  try {
+    const warningNote = 'Đã đối chiếu cảnh báo với báo cáo gốc.';
+    const old = must(eqa.reviewEqaReport({ data: draft(eqa.getEqaReport(scope), 'preliminary_review', { warningNote }) }, admin));
+    must(eqa.importEqaRound({ data: { ...input, replaceReason: 'Cập nhật báo cáo đã đính chính.',
+      rows: [{ ...input.rows[0], result: 5.5, zProvider: 0.5 }] } }, admin));
+    const current = eqa.getEqaReport(scope);
+    assert.equal(current.totals.warn, 0);
+    const edited = initialEqaReportDraft(old, 'preliminary_review');
+    assert.equal(staleEqaDraft(edited, current), true);
+    const updated = rebaseEqaReportDraft(edited, current);
+    assert.equal(staleEqaDraft(updated, current), false);
+    assert.equal(updated.warningNote, '');
+    assert.equal(updated.conclusion, edited.conclusion);
+    assert.equal(edited.warningNote, warningNote);
+    const next = draft(current, 'preliminary_review', { warningNote });
+    assert.equal(eqaPaperModel(current, [next]).warning, '');
+    const signed = must(eqa.reviewEqaReport({ data: next }, admin));
+    assert.equal(signed.reviews[0].warning_note, '');
+    const saved = eqa.getEqaReport(scope, old.reviews[0].id);
+    assert.equal(eqaPaperModel(saved).warning, warningNote);
+  } finally { db.close(); }
+});
+
 test('nhập lại sau xem xét cần lý do; snapshot cũ giữ nguyên, chữ ký cũ không còn hiện hành', () => {
   const { db, eqa, scope, input, draft } = setup();
   try {
@@ -104,7 +129,14 @@ test('bao phủ xét mọi chương trình; xem xét hệ thống bắt buộc p
   const { db, c, eqa, scope, machine, draft } = setup();
   try {
     const missing = must(c.saveTest({ data: { name: 'Cholesterol', instrumentId: machine.id } }, admin));
-    const report = eqa.getEqaReport({ ...scope, roundId: undefined });
+    const annual = { ...scope, roundId: undefined };
+    assert.deepEqual(eqa.getEqaReport(annual).unsigned_rounds, ['ĐỢT 01']);
+    assert.equal(eqa.reviewEqaReport({ data: draft(eqa.getEqaReport(annual), 'system_review') }, admin).error.code, 'unsigned-rounds');
+    must(eqa.reviewEqaReport({ data: draft(eqa.getEqaReport(scope)) }, admin));
+    assert.deepEqual(eqa.getEqaReport(annual).unsigned_rounds, ['ĐỢT 01'], 'mới ký sơ khởi chưa đủ');
+    must(eqa.reviewEqaReport({ data: draft(eqa.getEqaReport(scope), 'analysis_review') }, admin));
+    const report = eqa.getEqaReport(annual);
+    assert.deepEqual(report.unsigned_rounds, []);
     assert.deepEqual(report.coverage.missing.map((r) => r.test_id), [missing.id]);
     const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
     const next = isoLocalDate(tomorrow);
@@ -114,6 +146,26 @@ test('bao phủ xét mọi chương trình; xem xét hệ thống bắt buộc p
     assert.equal(saved.reviews[0].alternatives[0].testId, missing.id);
     assert.equal(saved.reviews[0].current, true);
     assert.equal(saved.totals.total, 1);
+  } finally { db.close(); }
+});
+
+test('đối chiếu nháp năm chỉ giữ phương pháp thay thế của xét nghiệm còn thiếu ngoại kiểm', () => {
+  const { db, c, eqa, scope, machine, input } = setup();
+  try {
+    const extra = ['AST', 'ALT'].map(name => must(c.saveTest({ data: { name, instrumentId: machine.id } }, admin)));
+    const annual = { programId: scope.programId, year: scope.year };
+    const before = eqa.getEqaReport(annual);
+    const draft = initialEqaReportDraft(before, 'system_review');
+    draft.alternatives = extra.map(t => ({ testId: t.id, method: 'Liên phòng', reason: 'Chưa có mẫu', result: 'Đã đối chiếu' }));
+    must(eqa.importEqaRound({ data: { ...input, round: { ...input.round, round: 'ĐỢT 02' },
+      rows: [{ ...input.rows[0], code: 'AST', ref: 'AST' }],
+      mappings: [{ code: 'AST', instrument: machine.name, testId: extra[0].id }] } }, admin));
+    const after = eqa.getEqaReport(annual);
+    assert.equal(staleEqaDraft(draft, after), true);
+    const updated = rebaseEqaReportDraft(draft, after);
+    assert.deepEqual(updated.alternatives, [draft.alternatives[1]]);
+    assert.equal(draft.alternatives.length, 2);
+    assert.equal(staleEqaDraft(updated, after), false);
   } finally { db.close(); }
 });
 
@@ -145,13 +197,17 @@ test('chuyển ngày không làm chữ ký mất hiệu lực; danh mục chưa 
   } finally { db.close(); }
 });
 
-test('đủ số đợt tối thiểu hoặc sửa TEa không làm chữ ký đợt cũ mất hiệu lực', () => {
+test('đợt nhập sau hoặc sửa TEa không đổi kết luận xu hướng và không làm chữ ký đợt cũ mất hiệu lực', () => {
   const { db, eqa, scope, input, assay, draft } = setup();
   try {
     must(eqa.reviewEqaReport({ data: draft(eqa.getEqaReport(scope)) }, admin));
     for (let n = 2; n <= 6; n++) must(eqa.importEqaRound({ data: { ...input, round: { ...input.round, round: `ĐỢT 0${n}` } } }, admin));
     const report = eqa.getEqaReport(scope);
-    assert.equal(report.rounds[0].results[0].trend.enough, true, 'đợt thứ 6 làm chuỗi đủ để kết luận xu hướng');
+    assert.equal(report.rounds[0].results[0].trend.enough, false, 'phiếu đợt 1 vẫn chỉ có một đợt làm căn cứ');
+    assert.match(eqaPaperModel(report).trend, /Chưa đủ số đợt/);
+    const last = eqa.listEqaRounds()[0];
+    assert.equal(last.round, 'ĐỢT 06');
+    assert.equal(eqa.getEqaRound(last.id).results[0].trend.enough, true, 'đợt thứ 6 mới đủ để kết luận');
     assert.equal(report.reviews[0].current, true);
     const teaBefore = report.rounds[0].results[0].tea_pct;
     db.prepare("UPDATE tests SET tea=7.5, tea_source='ricos' WHERE id=?").run(assay.id);
@@ -179,17 +235,25 @@ test('tổng kết năm đếm riêng số mẫu và số đợt, bao phủ theo
 });
 
 test('công việc theo máy nhận chữ ký tất cả máy và mở lại khi dữ liệu thay đổi', () => {
-  const { db, eqa, input, machine, round, scope, draft } = setup(3.5);
+  const { db, eqa, input, machine, round, scope, draft } = setup(2.5);
+  const warningNote = 'Đã đối chiếu cảnh báo với báo cáo gốc.';
   try {
     const read = () => eqa.getEqaWorkload({ ...scope, instrumentId: machine.id });
-    assert.deepEqual(read(), { rounds: [{ round_id: round.id, state: 'pending' }], required: 1, ongoing: 0, closed: 0 });
-    must(eqa.reviewEqaReport({ data: draft(eqa.getEqaReport(scope)) }, admin));
+    const summary = () => eqa.getEqaRoundSummary(round.id);
+    assert.throws(() => eqa.getEqaRoundSummary(''), /Không tìm thấy/);
+    assert.deepEqual(summary(), { review: 'pending', machines: [{ instrument_id: machine.id, samples: ['M1'], review: 'pending' }] });
+    assert.deepEqual(read(), { rounds: [{ round_id: round.id, state: 'pending' }], required: 0, ongoing: 0, closed: 0 });
+    must(eqa.reviewEqaReport({ data: draft(eqa.getEqaReport(scope), undefined, { warningNote }) }, admin));
     assert.equal(read().rounds[0].state, 'preliminary');
-    must(eqa.reviewEqaReport({ data: draft(eqa.getEqaReport(scope), 'analysis_review') }, admin));
+    assert.equal(summary().review, 'preliminary');
+    must(eqa.reviewEqaReport({ data: draft(eqa.getEqaReport(scope), 'analysis_review', { warningNote }) }, admin));
     assert.equal(read().rounds[0].state, 'analysis');
+    assert.deepEqual(summary(), { review: 'signed', machines: [{ instrument_id: machine.id, samples: ['M1'], review: 'pending' }] },
+      'phiếu tổng hợp bao phủ công việc nhưng không thay chữ ký riêng của máy');
     must(eqa.importEqaRound({ data: { ...input, replaceReason: 'Sửa kết quả theo báo cáo mới',
       rows: [{ ...input.rows[0], result: 5, zProvider: 0 }] } }, admin));
     assert.equal(read().rounds[0].state, 'pending');
+    assert.equal(summary().review, 'stale');
     assert.equal(read().required, 0);
   } finally { db.close(); }
 });
@@ -216,12 +280,16 @@ test('S1: bổ sung máy vào đợt đã ký không cần lý do; bản ký ri�
     assert.equal(a.reviews[0].current, true, 'bản ký riêng máy A giữ hiệu lực');
     assert.equal(a.rounds[0].round.report_code, 'BC-A', 'phiếu máy A giữ mã báo cáo của máy A');
     assert.equal(eqa.getEqaReport(scopeAll).reviews[0].current, false, 'phiếu tất cả máy cần ký lại để gồm máy B');
+    const summary = eqa.getEqaRoundSummary(round.id);
+    assert.equal(summary.review, 'stale');
+    assert.deepEqual(summary.machines.map(m => [m.instrument_id, m.review]), [[machine.id, 'preliminary'], [other.id, 'pending']]);
 
     // Thay số liệu máy A thì bản ký máy A hết hiệu lực, cần lý do.
     const changedA = { ...input, round: { ...input.round, reportCode: 'BC-A2' }, rows: [{ ...input.rows[0], result: 5.8, zProvider: 0.8 }] };
     assert.equal(eqa.importEqaRound({ data: changedA }, admin).error.code, 'replace-reason');
     must(eqa.importEqaRound({ data: { ...changedA, replaceReason: 'Trung tâm phát hành lại báo cáo máy A.' } }, admin));
     assert.equal(eqa.getEqaReport(scopeA).reviews[0].current, false);
+    assert.equal(eqa.getEqaRoundSummary(round.id).machines.find(m => m.instrument_id === machine.id).review, 'stale');
   } finally { db.close(); }
 });
 
@@ -360,11 +428,12 @@ test('phiếu gọn: kiểm dữ liệu CAR, ngày truyền đạt và giới h�
       [{ conclusion: 'a'.repeat(501) }, 'conclusion'], [{ communication: 'a'.repeat(251) }, 'communication'],
       [{ carDecision: 'not_required' }, 'carDecision'], [{ carDecision: 'recorded', carReference: '' }, 'carReference'],
       [{ communicationDate: '2099-01-01' }, 'communicationDate'], [{ assessment: 'tự động đạt' }, 'assessment'],
+      [{ assessment: ['appropriate'] }, 'assessment'], [{ carDecision: ['recorded'] }, 'carDecision'],
     ]) assert.equal(eqa.reviewEqaReport({ data: draft(r, 'preliminary_review', patch) }, admin).error.code, code);
   } finally { db.close(); }
 });
 
-test('phiếu gọn: không cắt kết luận cũ quá dài và không in chữ ký cũ lên dữ liệu mới', () => {
+test('phiếu đợt nhiều trang: giữ đủ kết luận dài và không in chữ ký cũ lên dữ liệu mới', () => {
   const { db, eqa, scope, draft, input } = setup();
   try {
     const r = eqa.getEqaReport(scope);
@@ -375,7 +444,8 @@ test('phiếu gọn: không cắt kết luận cũ quá dài và không in chữ
     db.prepare('UPDATE eqa_decisions SET payload_json=? WHERE id=?').run(JSON.stringify(stored), d.id);
     const long = eqa.getEqaReport(scope);
     assert.equal(eqaPaperModel(long).preliminary.conclusion, stored.draft.conclusion.trim());
-    assert.throws(() => assertCompactEqaPaper(long), /quá dài/);
+    assert.doesNotThrow(() => assertCompactEqaPaper(long));
+    assert.equal(eqaPaperModel(long).canExport, true);
     must(eqa.importEqaRound({ data: { ...input, rows: [{ ...input.rows[0], result: 5.6, zProvider: 0.6 }], replaceReason: 'Nhập lại theo báo cáo mới từ nhà cung cấp.' } }, admin));
     const current = eqa.getEqaReport(scope), model = eqaPaperModel(current);
     assert.equal(current.reviews[0].conclusion, stored.draft.conclusion);
@@ -456,6 +526,8 @@ test('phạm vi máy: số liệu, điều tra, bản ký và ảnh chụp độ
     must(eqa.reviewEqaReport({ data: draft(a, 'preliminary_review', { carDecision: 'not_required' }) }, admin));
     assert.equal(eqa.getEqaReport(scope).reviews.length, 0);
     assert.equal(eqa.getEqaReport(bScope).reviews.length, 0);
+    assert.equal(eqa.getEqaReport(bScope).rounds[0].decisions.some(d => d.type.endsWith('_review')), false,
+      'phiếu máy B không kèm bản chụp lần ký của máy A trong lịch sử nguồn');
     assert.equal(eqa.reviewEqaReport({ data: draft(all, 'analysis_review') }, admin).error.code, 'preliminary');
     assert.equal(eqa.reviewEqaReport({ data: draft(b, 'analysis_review') }, admin).error.code, 'preliminary');
     assert.equal(eqa.reviewEqaReport({ data: { ...draft(a), scope } }, admin).error.code, 'stale');

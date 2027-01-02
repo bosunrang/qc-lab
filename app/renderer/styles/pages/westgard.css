@@ -232,8 +232,8 @@
 .wg-date-filter{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--toolbar-gap);min-width:0;max-width:100%;}
 .wg-date-filter .lj-date-field{grid-template-columns:minmax(54px,max-content) 164px;}
 .wg-date-filter .lj-date-field>p{grid-column:2;}
-.wg-date-presets{height:var(--control-h);flex:none;max-width:100%;}
-.wg-date-presets button{padding-inline:var(--space-2);padding-block:0;}
+.wg-date-presets{flex:none;max-width:100%;}
+.wg-date-presets button{padding-inline:var(--space-2);white-space:nowrap;}
 
 /* Cùng kích thước HIỂN THỊ với `canvas.entryLJStack`: không để quy tắc
    canvas dùng chung ép về tối đa 1320px. Nếu bị thu nhỏ sau khi vẽ, chữ và
@@ -276,10 +276,6 @@
 .wg-table-filter{scroll-margin-block-start:calc(var(--panel-header-h) * 2);}
 .wg-points-title h2{margin:0;}
 .wg-table-filter>.dayseg{margin-inline-start:auto;max-width:100%;}
-.wg-table-filter [data-count-tone="warn"]{color:color-mix(in srgb,var(--warning-accent) 70%,var(--warning-text));font-weight:var(--weight-bold);}
-.wg-table-filter [data-count-tone="rej"]{color:var(--danger-text);font-weight:var(--weight-bold);}
-.wg-table-filter .on [data-count-tone="warn"]{color:var(--warning-border);}
-.wg-table-filter .on [data-count-tone="rej"]{color:var(--danger-border);}
 .wg-table-filter + .chart-scroll{box-sizing:border-box;padding:var(--panel-content-gap) var(--panel-padding);}
 .wg-table td.wg-table-empty{padding:var(--space-5) var(--space-4);text-align:center;}
 

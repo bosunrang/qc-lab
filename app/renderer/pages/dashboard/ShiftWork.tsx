@@ -96,7 +96,7 @@ function workDetails(row: DashboardWorkItem) {
       const { id, sample_type, program_name, round, year, instruments, days_left, due_date } = row.item;
       const progress = instruments.length ? 'Đã nộp ' + instruments.filter(m => m.submitted_at || m.reported).length + '/' + instruments.length + ' máy' : '';
       return {
-        title: 'Ngoại kiểm · ' + (sample_type || program_name) + ' · Đợt ' + round + '/' + year,
+        title: 'Ngoại kiểm · ' + (sample_type || program_name) + ' · ' + (/^\d+$/.test(round) ? 'Đợt ' : '') + round + '/' + year,
         status: days_left < 0 ? 'Quá hạn ' + -days_left + ' ngày' : days_left === 0 ? 'Hạn hôm nay' : 'Còn ' + days_left + ' ngày',
         meta: [viDate(due_date), ...instruments.map(m => m.instrument_name), progress, sample_type && program_name].filter(Boolean).join(' · '),
         page: 'eqa', to: '/eqa?view=lich&schedule=' + encodeURIComponent(id), label: 'Mở lịch ngoại kiểm',

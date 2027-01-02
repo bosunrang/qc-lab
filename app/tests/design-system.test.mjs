@@ -579,14 +579,19 @@ test('bản đồ z dùng đúng chữ tiêu đề cột của bảng hệ thố
   );
 });
 
-test('bộ chuyển cách xem lịch cao bằng select cùng hàng', () => {
-  const eqa = readFileSync(join(STYLE_DIR, 'pages', 'eqa.css'), 'utf8');
-  const schedule = readFileSync(join(ROOT, 'renderer', 'pages', 'eqa', 'EqaSchedule.tsx'), 'utf8');
-  assert.match(schedule, /className="dayseg eqa-schedule-view"/);
-  assert.match(eqa, /\.eqa-schedule-view\{height:var\(--control-h\);\}/,
-    'bộ chuyển Lịch tháng/Danh sách phải cao 36px như các ô chọn dữ liệu');
-  assert.match(eqa, /\.eqa-schedule-view button\{[^}]*align-self:stretch;[^}]*height:auto;[^}]*min-height:0;/,
-    'hai nút phải lấp đầy khung 36px mà không cộng thêm chiều cao riêng');
+test('nhóm chuyển chế độ cao bằng ô chọn cùng hàng, bộ lọc phụ dùng cỡ gọn', () => {
+  assert.equal(styleOf('.dayseg').height, 'var(--control-h)');
+  assert.equal(styleOf('.dayseg.compact').height, 'var(--control-h-compact)');
+  const button = styleOf('.dayseg button');
+  assert.equal(button['align-self'], 'stretch');
+  assert.equal(button.height, 'auto');
+  assert.equal(button['min-height'], '0');
+  for (const [file, label] of [['EqaSchedule', 'Cách xem lịch'], ['EqaRoundPanel', 'Nội dung danh sách đợt']]) {
+    const source = readFileSync(join(ROOT, 'renderer', 'pages', 'eqa', file + '.tsx'), 'utf8');
+    const group = source.match(new RegExp('<div className="([^"]+)" role="group" aria-label="' + label + '"'))?.[1];
+    assert.ok(group?.split(' ').includes('dayseg'), label);
+    assert.ok(!group.split(' ').includes('compact'), label + ' phải cao bằng ô chọn');
+  }
 });
 
 test('nhãn đứng trên control dùng thang form chung', () => {
@@ -741,8 +746,8 @@ test('mật độ control dùng token component, không viết lại số chuẩ
 });
 
 test('mọi var() trong CSS đều có định nghĩa và không tham chiếu vòng', () => {
-  // Màu Sigma và độ rộng người dùng kéo được đặt inline từ renderer.
-  const RUNTIME = new Set(['--sg-color', '--eqa-evidence-width', '--lot-columns']);
+  // Màu Sigma và số cột nhóm lô được đặt trực tiếp từ renderer.
+  const RUNTIME = new Set(['--sg-color', '--lot-columns']);
   // Token bản in được khai trong CSS độc lập, không đưa vào cascade giao diện.
   const printTokens = new Set([...(REPORT_TYPOGRAPHY_CSS + REPORT_PALETTE_CSS).matchAll(/(--report-[a-z-]+)\s*:/g)].map((match) => match[1]));
   const missing = new Set();
@@ -1048,7 +1053,8 @@ test('nút đóng hộp thoại xác nhận không ghi đè màu rê chuột dù
 test('ô z đã chọn dành khoảng trống riêng cho vòng lấy nét bàn phím', () => {
   const offset = styleOf('.eqa-cell-button[aria-pressed=true]:focus-visible')['outline-offset'];
   assert.equal(offset, 'var(--focus-ring-offset-selected)');
-  assert.equal(offset, styleOf('.eqa-overview-summary button[aria-pressed=true]:focus-visible')['outline-offset']);
+  assert.equal(offset, styleOf('.eqa-round .eqa-overview-summary button[aria-pressed=true]:focus-visible')['outline-offset']);
+  assert.equal(styleOf('.eqa-overview-summary button:focus-visible')['outline-offset'], 'var(--focus-ring-offset-inset)');
 });
 
 test('điểm loại bỏ trên biểu đồ nhỏ ngoại kiểm dùng màu điểm của biểu đồ chi tiết', () => {
@@ -1171,11 +1177,12 @@ test('lịch sử hồ sơ phân nhóm ngày bằng đường kẻ mảnh, khôn
   assert.equal(styleOf('.nce-event-day:first-child li:first-child::after').background, 'var(--accent)');
 });
 
-test('thẻ khắc phục ngoại kiểm dùng đúng nền rê chuột, nền chọn và dấu chọn', () => {
-  const selected = styleOf('.eqa-corrective-summary>.nce-summary-card.is-active');
+test('khắc phục ngoại kiểm dùng viền của khung và căn chân phân trang theo tiêu đề', () => {
+  const scroll = styleOf('.eqa-corrective-list>.eqa-results-scroll');
+  assert.equal(scroll.border, '0');
+  assert.equal(scroll['border-radius'], '0');
+  assert.equal(styleOf('.eqa-corrective-list>.table-pagination.is-footer')['padding-inline-start'], 'var(--panel-header-px)');
   assert.equal(styleOf('.nce-summary-card:hover').background, 'var(--filter-hover-bg)');
-  assert.equal(selected.background, 'var(--filter-selected-bg)');
-  assert.equal(selected['box-shadow'], 'var(--filter-selected-mark)');
 });
 
 test('sáu mức QC có sáu màu riêng khớp với token theo số mức', () => {
@@ -2137,8 +2144,6 @@ test('bộ đếm và số thứ tự bước: hai kiểu dùng chung, một kí
       const hit = lasts.find((l) => /\.(?:count|step-number)(?![\w-])/.test(l));
       if (hit) {
         for (const d of m[2].matchAll(/(?:^|;)\s*([a-z-]+)\s*:/g)) {
-          // Bộ đếm cần xem chỉ đổi hai màu chung đã được kiểm tra theo vai trò.
-          if (file.endsWith('app.css') && m[1].trim() === '.count.warn' && /^(?:background|color)$/.test(d[1])) continue;
           if (SHAPE.test(d[1]) || (/count/.test(hit) && /^(?:background|color)$/.test(d[1]))) bad.push(`${relative(ROOT, file)}: ${m[1].trim()} đổi ${d[1]}`);
         }
       }
@@ -2226,8 +2231,10 @@ test('EQA tách nền chọn khỏi di chuột và dùng viền theo vai trò ch
   const button = '.eqa-overview-summary button:enabled';
   assert.equal(styleOf(button + ':hover').background, 'var(--filter-hover-bg)');
   assert.equal(styleOf(button + '[aria-pressed=true]').background, 'var(--filter-selected-bg)');
+  assert.equal(styleOf(button + '[aria-pressed=true]')['box-shadow'], undefined);
+  assert.equal(styleOf('.eqa-overview-head button.eqa-accept-summary:enabled').background, 'var(--surface)');
   for (const [selector, token] of [
-    [button + '[aria-pressed=true]', '--filter-selected-mark'],
+    ['.eqa-round .eqa-overview-summary button[aria-pressed=true]', '--filter-selected-mark'],
     ['.eqa-cal-day.is-selected', '--calendar-selected-mark'],
     ['.eqa-cell-button:enabled:hover', '--cell-hover-mark'],
     ['.eqa-cell-button:enabled[aria-pressed=true]', '--cell-selected-mark'],

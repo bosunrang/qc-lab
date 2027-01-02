@@ -20,6 +20,7 @@ import { preserveSigmaTeaHistory } from '../db/sigma-tea-history';
 import { selectSigmaEqaBias, resolveSigmaEqaWindow, SIGMA_EQA_EXCLUSION_LABEL, type SigmaEqaBiasSelection, type SigmaEqaSample } from '../domain/sigma-eqa-bias';
 import { createEqaHandlers } from './eqa-handlers';
 import { eqaNceSourceKey } from './eqa-corrective-reader';
+import { eqaCaseGroups } from '../domain/eqa/investigation';
 import { createEqaSourceLookup, repeatedEqaPdfResults } from '../domain/eqa/report-source';
 
 const PERIOD_RE = /^\d{4}-\d{2}$/;
@@ -724,11 +725,13 @@ export function createSigmaHandlers(db: Db) {
 
   /** Dùng cùng nguồn và khoá nội dung với Khắc phục, tránh gán NCE cũ sang báo cáo sửa số.
    * Chỉ loại khi hồ sơ đã kết luận (xác định hoặc nghi ngờ) nguyên nhân hành chính hoặc
-   * chương trình/mẫu: "chưa xác định" giữ nhóm cũ trong CSDL nhưng không phải kết luận (N-11). */
+   * chương trình/mẫu: "chưa xác định" giữ nhóm cũ trong CSDL nhưng không phải kết luận (N-11).
+   * Hồ sơ chung của tín hiệu chuỗi kết luận cho mọi mẫu đi cùng. Hồ sơ của một mẫu bị
+   * loại chỉ kết luận cho chính mẫu đó. */
   function eqaSamples(testId: string): SigmaEqaSample[] {
-    const excludedSources = new Map((db.prepare(`SELECT eqa_source_key, cause_category FROM nce_records
-      WHERE source='eqa' AND status<>'cancelled' AND eqa_source_key<>'' AND cause_category IN ('eqa_administrative','eqa_program')
-        AND cause_status IN ('identified','suspected')`)
+    const causes = new Map((db.prepare(`SELECT eqa_source_key, CASE WHEN cause_category IN ('eqa_administrative','eqa_program')
+        AND cause_status IN ('identified','suspected') THEN cause_category ELSE '' END AS cause_category FROM nce_records
+      WHERE source='eqa' AND status<>'cancelled' AND eqa_source_key<>''`)
       .all() as { eqa_source_key: string; cause_category: string }[]).map(r => [r.eqa_source_key, r.cause_category]));
     const rounds = db.prepare(`SELECT DISTINCT r.id FROM eqa_rounds r JOIN eqa_results e ON e.round_id=r.id AND e.version=r.version
       WHERE e.test_id=? AND r.status='open'`).all(testId) as { id: string }[];
@@ -736,12 +739,16 @@ export function createSigmaHandlers(db: Db) {
     const repeated = repeatedEqaPdfResults(views, testId);
     return views.flatMap((view) => {
       const sourceOf = createEqaSourceLookup(view);
-      return view.results.filter(r => r.test_id === testId).map(result => ({
+      const results = view.results.filter(r => r.test_id === testId);
+      const causeOf = (result: typeof results[number]) => causes.get(eqaNceSourceKey({ round: view.round, result }));
+      const shared = new Map(eqaCaseGroups(results, r => causeOf(r) !== undefined)
+        .flatMap(({ lead, covers }) => lead.class === 'rej' ? [] : covers.map(r => [r.id, causeOf(lead) ?? ''] as const)));
+      return results.map(result => ({
         ...(repeated.has(result.id) ? { repeatedPdf: true } : {}),
         resultId: result.id, label: `${view.round.program_name} · ${view.round.round}/${view.round.year}${result.sample ? ` · mẫu ${result.sample}` : ''}`,
         reportDate: sourceOf(result.instrument_id, result.sample).report_date || view.round.created_at.slice(0, 10), result: result.result, assigned: result.assigned,
         assignedUncertain: !!result.assigned_check?.uncertain,
-        ncCauseCategory: excludedSources.get(eqaNceSourceKey({ round: view.round, result })) ?? '',
+        ncCauseCategory: causeOf(result) ?? shared.get(result.id) ?? '',
       }));
     });
   }

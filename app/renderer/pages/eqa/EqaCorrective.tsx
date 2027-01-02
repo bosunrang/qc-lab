@@ -1,8 +1,9 @@
 // Tab Khắc phục của Phân tích ngoại kiểm: kết quả cần xem xét theo phạm vi,
-// thẻ tổng hợp kiểu Khắc phục sự cố, khung căn cứ điều tra và hồ sơ NCE.
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+// danh sách phân trang, ngăn căn cứ điều tra và hồ sơ NCE.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import type { EqaNceEvidence } from '../../../shared/qc-api';
+import type { EqaCorrectiveRow, EqaNceEvidence } from '../../../shared/qc-api';
+import { eqaCorrectiveStatus } from '../../../main/domain/eqa/investigation';
 import { canUserAccessPage, canWriteRole } from '../../../main/domain/page-roles';
 import { useAuthStore } from '../../store/auth-store';
 import { useNceStore } from '../../store/nce-store';
@@ -11,17 +12,29 @@ import { useStoreInvalidation } from '../../lib/useStoreInvalidation';
 import { nceStatusBadge } from '../../lib/nce-labels';
 import { vnDate } from '../../lib/format';
 import { EmptyState } from '../../components/EmptyState';
-import { ResizeHandle, useStoredWidth } from '../../components/ResizeHandle';
+import { Pagination } from '../../components/Pagination';
 import { CreateNceModal } from '../actions/CreateNceModal';
 import { DossierPage } from '../actions/DossierPage';
 import { EqaCorrectiveEvidence } from './EqaCorrectiveEvidence';
+import { EqaInspector } from './EqaInspector';
 import { nceSearchText } from '../actions/workflow';
 import { useEqaRead, useEqaRevision } from './useEqaRead';
+import { useEqaListPage } from './useEqaListPage';
 import { EqaRoundControls, useEqaReportScope, useEqaScope } from './useEqaScope';
-import { ClassTag, numText } from './shared';
+import { ClassTag, numText, roundAxisLabel } from './shared';
 
-type Filter = 'pending' | 'required' | 'ongoing' | 'closed' | 'warning' | 'all';
-const EVIDENCE_MIN_WIDTH = 340, EVIDENCE_MAX_WIDTH = 640, LIST_MIN_WIDTH = 480;
+type Filter = 'pending' | 'all' | ReturnType<typeof eqaCorrectiveStatus>;
+const PAGE_SIZE = 5;
+const keyOf = (row: EqaCorrectiveRow) => row.record?.id || row.result.id;
+
+function matchesFilter(row: EqaCorrectiveRow, filter: Filter, search: string) {
+  const status = eqaCorrectiveStatus(row);
+  if (filter === 'pending' ? status === 'closed' : filter !== 'all' && filter !== status) return false;
+  if (!search) return true;
+  const { result, round, record } = row;
+  return nceSearchText([result.test_name, result.instrument_name, `${round.round}/${round.year}`, roundAxisLabel(round), record?.nce_id, record?.owner_name].join(' ')).includes(search);
+}
+
 export function EqaCorrective() {
   const scope = useEqaScope();
   const ready = useEqaStore(s => s.loaded && (!s.loading || s.rounds.length > 0));
@@ -43,8 +56,8 @@ export function EqaCorrective() {
   const { query: reportScope, scopeKey } = useEqaReportScope(scope, roundId, instrumentId);
   const read = useCallback(() => reportScope.programId
     ? window.qcApi.listEqaCorrective(reportScope) : Promise.resolve([]), [reportScope]);
-  const view = useEqaRead(`${scopeKey}:${revision}`, read);
-  useStoreInvalidation(['nce_records', 'nce_actions', 'nce_decisions', 'qc_points', 'tests', 'instruments', 'tea_refs', 'eqa_schedule'], undefined, view.retry);
+  const view = useEqaRead(`${scopeKey}:${revision}:${scope.today}`, read);
+  useStoreInvalidation(['nce_records', 'nce_actions', 'nce_decisions', 'tests', 'instruments', 'tea_refs'], undefined, view.retry);
   useEffect(() => { if (canManage) void loadNce(); }, [canManage, loadNce]);
   const [filter, setFilter] = useState<Filter>(() => {
     const status = params.get('fixStatus');
@@ -53,44 +66,24 @@ export function EqaCorrective() {
   const [query, setQuery] = useState('');
   const [selection, setSelection] = useState<{ scope: string; id: string } | null>(null);
   const evidenceTrigger = useRef<HTMLButtonElement | null>(null);
-  const workspaceRef = useRef<HTMLDivElement>(null);
   const listScrollRef = useRef<HTMLDivElement>(null);
-  const evidenceRef = useRef<HTMLElement>(null);
-  useEffect(() => { listScrollRef.current?.scrollTo({ top: 0 }); }, [scopeKey, filter, query]);
-  const [storedEvidenceWidth, setEvidenceWidth] = useStoredWidth('qclab.eqaCorrectiveEvidenceWidth', 420);
-  const evidenceWidth = Math.max(EVIDENCE_MIN_WIDTH, Math.min(EVIDENCE_MAX_WIDTH, storedEvidenceWidth ?? 420));
-  const evidenceMaxNow = () => {
-    const layout = workspaceRef.current;
-    if (!layout) return EVIDENCE_MAX_WIDTH;
-    const style = getComputedStyle(layout);
-    const gutter = (parseFloat(style.columnGap) || 0) * 2 + (parseFloat(style.getPropertyValue('--space-2')) || 0);
-    return Math.max(EVIDENCE_MIN_WIDTH, Math.min(EVIDENCE_MAX_WIDTH, layout.clientWidth - LIST_MIN_WIDTH - gutter));
-  };
-  function resizeEvidence(width: number) {
-    setEvidenceWidth(Math.round(Math.max(EVIDENCE_MIN_WIDTH, Math.min(width, evidenceMaxNow()))));
-  }
   const [creating, setCreating] = useState<EqaNceEvidence | null>(null);
-  const rows = view.data || [];
-  const keyOf = (r: typeof rows[number]) => r.record?.id || r.result.id;
-  // Một định nghĩa cho cả số đếm trên thẻ và bộ lọc danh sách.
-  const inFilter = (r: typeof rows[number], f: Filter): boolean => f === 'all' ? true
-    : f === 'required' ? r.required && !r.record
-    : f === 'ongoing' ? !!r.record && r.record.status !== 'closed'
-    : f === 'closed' ? r.record?.status === 'closed'
-    : f === 'warning' ? !r.required && !r.record
-    : r.record?.status !== 'closed';
-  const counts = Object.fromEntries((['required', 'ongoing', 'closed', 'warning'] as const)
-    .map(f => [f, rows.filter(r => inFilter(r, f)).length])) as Record<'required' | 'ongoing' | 'closed' | 'warning', number>;
-  const filtered = rows.filter(r => inFilter(r, filter)
-    && nceSearchText(`${r.result.test_name} ${r.result.instrument_name} ${r.round.round} ${r.record?.nce_id || ''} ${r.record?.owner_name || ''}`).includes(nceSearchText(query)));
-  const selected = selection?.scope === scopeKey ? filtered.find(r => keyOf(r) === selection.id) : undefined;
-  function showEvidence(id: string, trigger: HTMLButtonElement) {
+  const search = nceSearchText(query);
+  const filtered = useMemo(() => view.data?.filter(row => matchesFilter(row, filter, search)), [view.data, filter, search]);
+  const { visible, pagination, setPage } = useEqaListPage(filtered, PAGE_SIZE);
+  const selected = selection?.scope === scopeKey ? visible.find(r => keyOf(r) === selection.id) : undefined;
+  useEffect(() => { listScrollRef.current?.scrollTo({ top: 0 }); }, [scopeKey, filter, query, pagination.page]);
+  function changePage(next: number) {
+    setPage(next);
+    setSelection(null);
+  }
+  function showEvidence(id: string, trigger: HTMLButtonElement | null) {
     evidenceTrigger.current = trigger;
     setSelection({ scope: scopeKey, id });
   }
-  function closeEvidence() {
+  function closeEvidence(restoreFocus: boolean) {
     setSelection(null);
-    evidenceTrigger.current?.focus();
+    if (restoreFocus) evidenceTrigger.current?.focus({ preventScroll: true });
   }
   function openCase(id: string) { const next = new URLSearchParams(params); next.set('case', id); setParams(next); }
   const caseId = params.get('case');
@@ -102,49 +95,57 @@ export function EqaCorrective() {
   }} /></div>;
 
   return <div className="eqa-corrective">
-    <EqaRoundControls scope={scope} mode="fix" roundId={roundId} instrumentId={instrumentId} onChange={() => setSelection(null)} />
+    <EqaRoundControls scope={scope} mode="fix" roundId={roundId} instrumentId={instrumentId} onChange={() => changePage(1)} />
     {storeError || view.error ? <EmptyState title="Không tải được danh sách khắc phục" action={<button className="btn ghost" onClick={() => {
       if (storeError) void load();
       view.retry();
     }}>Thử lại</button>}>{storeError || view.error}</EmptyState>
       : !ready || view.data === undefined ? <EmptyState title="Đang tổng hợp kết quả cần xem xét…" /> : <>
-        {/* Cùng kiểu thẻ với trang Khắc phục sự cố; bấm thẻ để lọc danh sách. */}
-        <div className="nce-summary eqa-corrective-summary" role="group" aria-label="Tổng hợp khắc phục ngoại kiểm">{([
-          ['required', 'danger', 'Cần lập hồ sơ', counts.required, 'Bắt buộc điều tra, chưa có hồ sơ'],
-          ['ongoing', 'warning', 'Đang xử lý', counts.ongoing, 'Hồ sơ chưa đóng'],
-          ['closed', 'success', 'Đã đóng', counts.closed, 'Hồ sơ đã duyệt đóng'],
-          ['warning', 'info', 'Cảnh báo chưa lập hồ sơ', counts.warning, 'Cảnh báo đơn lẻ, ghi nhận khi xem xét đợt'],
-        ] as const).map(([value, tone, label, count, detail]) => <button type="button" key={value} title={detail}
-          className={`nce-summary-card is-${tone}${value === 'required' && count > 0 ? ' is-urgent' : ''}${filter === value ? ' is-active' : ''}`}
-          aria-pressed={filter === value} onClick={() => setFilter(filter === value ? 'pending' : value)}>
-          <span>{label}</span><b>{count}</b><small>{detail}</small>
-        </button>)}</div>
         {!canManage && <p className="eqa-note">Bạn có thể xem danh sách và căn cứ ngoại kiểm. Lập hoặc mở hồ sơ cần quyền ghi và quyền dùng phần Khắc phục sự cố.</p>}
         {nceError && canManage && <div className="alert rej" role="alert">{nceError}<button className="btn ghost sm" onClick={() => void loadNce()}>Thử tải thông tin hồ sơ</button></div>}
-        <div ref={workspaceRef} className={`eqa-corrective-workspace${selected ? ' has-evidence' : ''}`} style={{ '--eqa-evidence-width': `${evidenceWidth}px` } as CSSProperties}>
-          <section className="panel eqa-corrective-list" aria-label="Danh sách khắc phục ngoại kiểm">
-            <div className="panel-head table-title">
-              <div className="eqa-corrective-heading"><h2>Kết quả &amp; hồ sơ khắc phục</h2><span className="tag none">{filtered.length}</span></div>
-              <div className="eqa-corrective-toolbar"><select aria-label="Trạng thái khắc phục" value={filter} onChange={e => setFilter(e.target.value as Filter)}><option value="pending">Chưa hoàn tất</option><option value="required">Cần lập hồ sơ</option><option value="ongoing">Đang xử lý</option><option value="closed">Đã đóng</option><option value="warning">Cảnh báo chưa lập hồ sơ</option><option value="all">Tất cả</option></select><input type="search" aria-label="Tìm kết quả hoặc hồ sơ" placeholder="Tìm xét nghiệm, máy, mã hồ sơ…" value={query} onChange={e => setQuery(e.target.value)} /></div>
+        <section className="panel eqa-corrective-list" aria-label="Danh sách khắc phục ngoại kiểm">
+          <div className="panel-head table-title">
+            <h2>Kết quả &amp; hồ sơ khắc phục</h2>
+            <div className="eqa-corrective-toolbar">
+              <select aria-label="Trạng thái khắc phục" value={filter} onChange={e => { setFilter(e.target.value as Filter); changePage(1); }}>
+                <option value="pending">Chưa hoàn tất</option>
+                <option value="required">Cần lập hồ sơ</option>
+                <option value="ongoing">Đang xử lý</option>
+                <option value="closed">Đã đóng</option>
+                <option value="warning">Cảnh báo chưa lập hồ sơ</option>
+                <option value="all">Tất cả</option>
+              </select>
+              <input type="search" aria-label="Tìm kết quả hoặc hồ sơ" placeholder="Tìm xét nghiệm, máy, mã hồ sơ…"
+                value={query} onChange={e => { setQuery(e.target.value); changePage(1); }} />
             </div>
-            {!filtered.length ? <EmptyState size="compact" title={rows.length ? 'Không có kết quả khớp bộ lọc' : 'Chưa có kết quả cần khắc phục'}>{rows.length ? 'Thay đổi bộ lọc để xem các kết quả khác.' : 'Các kết quả không chấp nhận, cảnh báo hoặc có tín hiệu chuỗi sẽ hiển thị tại đây.'}</EmptyState>
-              : <div ref={listScrollRef} className="eqa-table-wrap eqa-results-scroll" role="region" aria-label="Vùng cuộn hồ sơ khắc phục" tabIndex={0}><table className="eqa-table eqa-center-rest eqa-corrective-table"><thead><tr><th>Xét nghiệm · máy</th><th>Đợt · mẫu</th><th>Căn cứ</th><th>Hồ sơ · hạn</th><th>Thao tác</th></tr></thead><tbody>{filtered.map(r => {
-                const badge = r.record ? nceStatusBadge(r.record) : null;
-                return <tr key={keyOf(r)} className={selected && keyOf(selected) === keyOf(r) ? 'is-selected' : undefined}>
-                  <td><button type="button" className="eqa-history-open" aria-expanded={!!selected && keyOf(selected) === keyOf(r)} onClick={event => showEvidence(keyOf(r), event.currentTarget)}>{r.result.test_name}</button><span className="eqa-sub">{r.result.instrument_name}</span></td>
-                  <td>{r.round.round}/{r.round.year}<span className="eqa-sub">Mẫu {r.result.sample || '—'}{!r.current && ' · Nguồn đã thay đổi'}</span></td>
-                  <td><ClassTag cls={r.result.class} /><span className="eqa-sub">z={numText(r.result.z_official)} · {r.required ? 'Bắt buộc điều tra' : 'Cảnh báo đơn lẻ'}</span>{r.reasons.filter(s => r.required && !s.startsWith('Kết quả')).map(s => <span key={s} className="eqa-sub">{s}</span>)}</td>
-                  <td>{r.record ? <><b className="eqa-strong">{r.record.nce_id}</b><span className={`tag ${badge!.tone}`}>{badge!.label}</span><span className="eqa-sub">{r.record.owner_name} · {vnDate(r.record.due_date)}{r.record.overdue_days ? ` · Quá hạn ${r.record.overdue_days} ngày` : ''}</span></> : <span className="eqa-sub">Chưa lập hồ sơ</span>}</td>
-                  <td>{r.record && canManage ? <button type="button" className="btn ghost sm" onClick={() => openCase(r.record!.id)}>Mở hồ sơ</button> : <button type="button" className="btn ghost sm" aria-expanded={!!selected && keyOf(selected) === keyOf(r)} onClick={event => showEvidence(keyOf(r), event.currentTarget)}>Xem căn cứ</button>}</td>
-                </tr>;
-              })}</tbody></table></div>}
-          </section>
-          {selected && <>
-            <ResizeHandle key={`resize:${scopeKey}:${keyOf(selected)}`} className="eqa-corrective-resize" targetRef={evidenceRef} edge="left" label="Độ rộng khung căn cứ điều tra"
-              value={evidenceWidth} min={EVIDENCE_MIN_WIDTH} max={EVIDENCE_MAX_WIDTH} maxNow={evidenceMaxNow} onResize={resizeEvidence} />
-            <EqaCorrectiveEvidence key={`${scopeKey}:${keyOf(selected)}`} panelRef={evidenceRef} row={selected} canCreate={canManage && !nceError} onCreate={setCreating} onClose={closeEvidence} />
-          </>}
-        </div>
+          </div>
+          {!pagination.total ? <EmptyState size="compact" title={view.data.length ? 'Không có kết quả khớp bộ lọc' : 'Chưa có kết quả cần khắc phục'}>{view.data.length ? 'Thay đổi bộ lọc để xem các kết quả khác.' : 'Các kết quả không chấp nhận, cảnh báo hoặc có tín hiệu chuỗi sẽ hiển thị tại đây.'}</EmptyState>
+            : <div ref={listScrollRef} className="eqa-table-wrap eqa-results-scroll" role="region" aria-label="Vùng cuộn hồ sơ khắc phục" tabIndex={0}>
+              <table className="eqa-table eqa-center-rest eqa-corrective-table">
+                <thead><tr>
+                  <th scope="col"><span>Xét nghiệm · máy</span></th><th scope="col">Đợt · mẫu</th>
+                  <th scope="col">Căn cứ</th><th scope="col">Hồ sơ · hạn</th><th scope="col">Thao tác</th>
+                </tr></thead>
+                <tbody>{visible.map(r => {
+                  const badge = r.record ? nceStatusBadge(r.record) : null;
+                  return <tr key={keyOf(r)} className={selected === r ? 'is-selected' : undefined}
+                    onClick={event => showEvidence(keyOf(r), event.target instanceof HTMLButtonElement ? event.target : event.currentTarget.querySelector('button'))}>
+                    <td><button type="button" className="eqa-history-open" aria-expanded={selected === r}>{r.result.test_name}</button><span className="eqa-sub">{r.result.instrument_name}</span></td>
+                    <td>{r.round.round}/{r.round.year}<span className="eqa-sub">Mẫu {[r.result.sample || '—', ...r.covered_samples].join(', ')}{!r.current && ' · Nguồn đã thay đổi'}</span></td>
+                    <td><ClassTag cls={r.result.class} /><span className="eqa-sub">z={numText(r.result.z_official)} · {r.required ? 'Bắt buộc điều tra' : 'Cảnh báo đơn lẻ'}</span>{r.reasons.filter(s => r.required && !s.startsWith('Kết quả')).map(s => <span key={s} className="eqa-sub">{s}</span>)}</td>
+                    <td>{r.record ? <><b className="eqa-strong">{r.record.nce_id}</b><span className={`tag ${badge!.tone}`}>{badge!.label}</span><span className="eqa-sub">{r.record.owner_name} · {vnDate(r.record.due_date)}{r.record.overdue_days ? ` · Quá hạn ${r.record.overdue_days} ngày` : ''}</span></> : <span className="eqa-sub">Chưa lập hồ sơ</span>}</td>
+                    <td>{r.record && canManage ? <button type="button" className="btn ghost sm" onClick={event => { event.stopPropagation(); openCase(r.record!.id); }}>Mở hồ sơ</button> : <button type="button" className="btn ghost sm" aria-expanded={selected === r}>Xem căn cứ</button>}</td>
+                  </tr>;
+                })}</tbody>
+              </table>
+            </div>}
+          <Pagination footer {...pagination}
+            unit="kết quả" label="Phân trang khắc phục ngoại kiểm" onPageChange={changePage} />
+        </section>
+        {selected && <EqaInspector title="Căn cứ điều tra" label="Căn cứ khắc phục ngoại kiểm" closeLabel="Đóng căn cứ điều tra"
+          className="eqa-corrective-inspector" keepOpenOn=".eqa-corrective-table tbody tr" onClose={closeEvidence}>
+          <EqaCorrectiveEvidence key={`${scopeKey}:${keyOf(selected)}`} row={selected} canCreate={canManage && !nceError} onCreate={setCreating} />
+        </EqaInspector>}
       </>}
     {creating && <CreateNceModal prefill={null} eqaPrefill={creating} onClose={() => { setCreating(null); view.retry(); }} onCreated={dossier => { setCreating(null); view.retry(); openCase(dossier.record.id); }} />}
   </div>;

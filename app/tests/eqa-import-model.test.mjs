@@ -90,3 +90,17 @@ test('ngoại kiểm: đếm theo mã và máy, giữ lỗi và cảnh báo củ
   assert.equal(review.unpaired.length, 1);
   assert.deepEqual(review.unpaired[0].errors, ['thiếu mã thông số']);
 });
+
+test('ngoại kiểm: tệp PDF hỏng hiện lỗi riêng, không giữ chân các tệp đọc được', async () => {
+  const { draftFiles, prepareFiles } = await server.ssrLoadModule('/pages/eqa/import-files.ts');
+  const machines = [{ id: 'a', name: 'AU480', model: '', active: true }];
+  const good = sample => ({ fileName: `${sample}.pdf`, instrumentGroup: 'Beckman AU480', samplePerFile: true,
+    round: { programCode: 'P', unitCode: 'U', round: 'ĐỢT 1', year: 2026 }, rows: [{ code: 'AST', sample }], errors: [], warnings: [] });
+  const broken = { fileName: 'hong.pdf', instrumentGroup: '', samplePerFile: false, round: { programCode: '', unitCode: '', round: '', year: null }, rows: [], errors: ['hong.pdf: không đọc được'], warnings: [] };
+  const prepared = prepareFiles(draftFiles([broken, good('A'), good('B')], machines), machines);
+  assert.deepEqual([prepared.ready, prepared.readable, prepared.groups.length], [true, 2, 1]);
+  assert.deepEqual(prepared.groups[0].indices, [1, 2], 'chỉ số nhóm trỏ về đúng tệp trong danh sách gốc');
+  assert.deepEqual(prepared.fileErrors[0], ['hong.pdf: không đọc được']);
+  assert.equal(prepared.merge()[0].sourceName, 'A.pdf, B.pdf');
+  assert.equal(prepareFiles(draftFiles([broken], machines), machines).ready, false);
+});

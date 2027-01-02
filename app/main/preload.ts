@@ -112,6 +112,7 @@ const api = {
   previewNceRelease: (input: unknown) => ipcRenderer.invoke('nce:previewRelease', input),
   listEqaRounds: () => ipcRenderer.invoke('eqa:listRounds'),
   getEqaRound: (id: string) => ipcRenderer.invoke('eqa:getRound', id),
+  getEqaRoundSummary: (id: string) => ipcRenderer.invoke('eqa:getRoundSummary', id),
   listEqaCorrective: (scope: unknown) => ipcRenderer.invoke('eqa:listCorrective', scope),
   getEqaCorrectiveEvidence: (input: unknown) => ipcRenderer.invoke('eqa:getCorrectiveEvidence', input),
   getEqaReport: (scope: unknown, reviewId?: unknown) => ipcRenderer.invoke('eqa:getReport', scope, reviewId),

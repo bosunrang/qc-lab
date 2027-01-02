@@ -83,12 +83,12 @@ export function mergeEqaSources(sources: readonly EqaParsedSource[], names: read
   const errors = sources.flatMap((source) => source.errors);
   const warnings = sources.flatMap((source) => source.warnings ?? []);
   const base = sources.find((source) => source.rows.length) ?? sources[0];
-  if (!base) return { round: cleanRound(null), rows: [], errors: ['Chưa chọn file nào.'], warnings };
+  if (!base) return { round: cleanRound(null), rows: [], errors: ['Chưa chọn tệp nào.'], warnings };
   const rows: EqaRowInput[] = [];
   sources.forEach((source, i) => {
     if (!source.rows.length) return;
     if (source !== base && eqaRoundSignature(source.round) !== eqaRoundSignature(base.round)) {
-      errors.push(`${names[i] || `File ${i + 1}`}: thuộc đợt khác (${source.round.programCode || source.round.program} / ${source.round.round} / ${source.round.year ?? '?'}); không nhập file này.`);
+      errors.push(`${names[i] || `Tệp ${i + 1}`}: thuộc đợt khác (${source.round.programCode || source.round.program} / ${source.round.round} / ${source.round.year ?? '?'}); không nhập file này.`);
       return;
     }
     rows.push(...source.rows);

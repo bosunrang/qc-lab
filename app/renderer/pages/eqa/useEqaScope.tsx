@@ -20,7 +20,7 @@ export function useEqaReportScope({ programId, year }: EqaReportScope, roundId: 
   return { query, scopeKey: JSON.stringify([programId, year, roundId, instrumentId]) };
 }
 
-const roundFilters = ['roundMachine', 'roundFilter', 'reportRound', 'reportMachine', 'fixRound', 'fixMachine'];
+const roundFilters = ['roundMachine', 'roundFilter', 'roundOpen', 'reportRound', 'reportMachine', 'fixRound', 'fixMachine'];
 
 /** Chỉ mang phạm vi đọc sang màn khác, không mang trạng thái hộp thoại. */
 export function eqaContextParams(params: URLSearchParams, context: EqaNavigationContext = {}): URLSearchParams {
@@ -74,29 +74,35 @@ export function useEqaScope(preferredInstrumentId?: string) {
   const requestedYear = Number(params.get('year'));
   const year = years.includes(requestedYear) ? requestedYear : years[0] ?? Number(today.slice(0, 4));
   const yearRounds = useMemo(() => rounds.filter(r => r.year === year), [rounds, year]);
-  // URL trống thì mở chương trình có kỳ đang dùng mới nhất của năm (ngày báo
-  // cáo, rồi số đợt), không theo chữ cái: tránh rơi vào chương trình ít dữ
-  // liệu hay chỉ còn kỳ đã huỷ. Danh sách chọn vẫn xếp theo tên.
-  const latestOf = new Map<string, string>();
-  for (const r of yearRounds) {
-    if (r.status !== 'open') continue;
-    const key = `${r.report_date || ''}|${String(r.round_no).padStart(6, '0')}`;
-    if (key > (latestOf.get(r.program_id) ?? '')) latestOf.set(r.program_id, key);
-  }
-  const programs = [...new Map(yearRounds.map((r) => [r.program_id, { id: r.program_id, name: programLabels.get(r.program_id) ?? r.program_name }])).values()]
-    .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-  const newest = [...programs].sort((a, b) => (latestOf.get(b.id) ?? '').localeCompare(latestOf.get(a.id) ?? ''))[0];
+  const { programs, newest } = useMemo(() => {
+    // URL trống thì mở chương trình có kỳ đang dùng mới nhất của năm (ngày báo
+    // cáo, rồi số đợt), không theo chữ cái: tránh rơi vào chương trình ít dữ
+    // liệu hay chỉ còn kỳ đã huỷ. Danh sách chọn vẫn xếp theo tên.
+    const latestOf = new Map<string, string>();
+    for (const r of yearRounds) {
+      if (r.status !== 'open') continue;
+      const key = `${r.report_date || ''}|${String(r.round_no).padStart(6, '0')}`;
+      if (key > (latestOf.get(r.program_id) ?? '')) latestOf.set(r.program_id, key);
+    }
+    const programs = [...new Map(yearRounds.map((r) => [r.program_id, { id: r.program_id, name: programLabels.get(r.program_id) ?? r.program_name }])).values()]
+      .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+    const newest = [...programs].sort((a, b) => (latestOf.get(b.id) ?? '').localeCompare(latestOf.get(a.id) ?? ''))[0];
+    return { programs, newest };
+  }, [yearRounds, programLabels]);
   const programId = programs.some((p) => p.id === params.get('program')) ? params.get('program')! : newest?.id ?? '';
   const scopedRounds = useMemo(() => activeProgramRounds(yearRounds, programId, year), [yearRounds, programId, year]);
-  // Máy đã khai nhưng chưa có báo cáo vẫn chọn được để người dùng thấy thiếu.
-  // Giữ cả máy chỉ còn đợt đã huỷ để vẫn tra cứu được theo máy đó.
-  const programRounds = yearRounds.filter(r => r.program_id === programId);
-  const machines = [...new Map(programRounds.flatMap((r) => [...r.by_instrument, ...r.missing_instruments])
-    .map((i) => [i.instrument_id, { id: i.instrument_id, name: i.instrument_name }])).values()]
-    .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+  const { programRounds, machines, defaultMachine } = useMemo(() => {
+    // Máy đã khai nhưng chưa có báo cáo vẫn chọn được để người dùng thấy thiếu.
+    // Giữ cả máy chỉ còn đợt đã huỷ để vẫn tra cứu được theo máy đó.
+    const programRounds = yearRounds.filter(r => r.program_id === programId);
+    const machines = [...new Map(programRounds.flatMap((r) => [...r.by_instrument, ...r.missing_instruments])
+      .map((i) => [i.instrument_id, { id: i.instrument_id, name: i.instrument_name }])).values()]
+      .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+    const activeMachineIds = new Set(scopedRounds.flatMap((r) => [...r.by_instrument, ...r.missing_instruments]).map((i) => i.instrument_id));
+    const defaultMachine = machines.find((i) => activeMachineIds.has(i.id)) ?? machines[0];
+    return { programRounds, machines, defaultMachine };
+  }, [yearRounds, programId, scopedRounds]);
   const wantedMachine = preferredInstrumentId || params.get('machine');
-  const activeMachineIds = new Set(scopedRounds.flatMap((r) => [...r.by_instrument, ...r.missing_instruments]).map((i) => i.instrument_id));
-  const defaultMachine = machines.find((i) => activeMachineIds.has(i.id)) ?? machines[0];
   const instrumentId = machines.some((i) => i.id === wantedMachine) ? wantedMachine! : preferredInstrumentId || defaultMachine?.id || '';
   const context: EqaNavigationContext = { year, programId, instrumentId };
 
@@ -109,8 +115,7 @@ export function useEqaScope(preferredInstrumentId?: string) {
     // Đổi phạm vi không giữ ô kết quả của phạm vi trước.
     setParams(query, { replace: true });
   }
-  /** `override` cho màn có phạm vi riêng (chuỗi xét nghiệm chọn chương trình
-   * theo dữ liệu của xét nghiệm), để chọn điểm không ghi đè phạm vi đó. */
+  /** Khi mở liên kết cũ, giữ phạm vi suy ra từ xét nghiệm lúc chọn điểm. */
   function select(selection: EqaSelection, override: Partial<EqaNavigationContext> = {}) {
     const query = eqaContextParams(params, { ...context, ...override, ...selection });
     if (selection.sample !== undefined) query.set('sample', selection.sample);
@@ -184,7 +189,7 @@ export function EqaRoundControls({ scope, mode, roundId, instrumentId, disabled,
       <select id={`${prefix}-round`} disabled={disabled} value={roundId} onChange={e => change('Round', e.target.value)}>
         <option value="">{report ? 'Xem xét hệ thống cả năm' : 'Tất cả đợt'}</option>
         {roundId && !scope.rounds.some(r => r.id === roundId) && <option value={roundId}>Đợt không còn trong phạm vi</option>}
-        {scope.rounds.map(r => <option key={r.id} value={r.id}>{r.round} / {r.year}</option>)}
+        {[...scope.rounds].reverse().map(r => <option key={r.id} value={r.id}>{r.round} / {r.year}</option>)}
       </select>
     </div>
     <div className="field eqa-scope-machine"><label htmlFor={`${prefix}-machine`}>Máy xét nghiệm</label>

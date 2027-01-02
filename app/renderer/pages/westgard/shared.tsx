@@ -6,6 +6,7 @@ import type { LevelAnalysis } from '../../../shared/qc-api';
 import { compareQcRunKey, qcRunKey } from '../../../main/domain/sort-order';
 import { alignPointCards } from '../../lib/align-point-cards';
 import { Pagination, pageBounds } from '../../components/Pagination';
+import { ResultFilterButton } from '../../components/ResultFilterButton';
 import { POINT_FILTERS, POINT_PAGE_SIZE, filterCounts, matchesFilter, pointRows, type PointFilter } from './point-filter';
 
 const VERDICT_LABEL: Record<string, string> = { ok: 'Đạt', warn: 'Cảnh báo', rej: 'Loại bỏ', none: 'Chưa đánh giá' };
@@ -77,12 +78,10 @@ export function WestgardPointTable({ cards, decimals, summary }: { cards: PointC
           <h2 id="wg-points-heading">Bảng điểm QC</h2>
           {summary}
         </div>
-        {!!ordered.length && <div className="dayseg" role="group" aria-label="Lọc lần chạy QC">
-          {POINT_FILTERS.map(({ key, label: text }) => (
-            <button type="button" key={key} className={filter === key ? 'on' : ''} aria-pressed={filter === key}
-              onClick={() => { setFilter(key); setPage(1); }}>
-              {text} (<span data-count-tone={key}>{counts[key]}</span>)
-            </button>
+        {!!ordered.length && <div className="dayseg compact" role="group" aria-label="Lọc lần chạy QC">
+          {POINT_FILTERS.map(({ key, label }) => (
+            <ResultFilterButton key={key} label={label} tone={key} count={counts[key]} active={filter === key}
+              onClick={() => { setFilter(key); setPage(1); }} />
           ))}
         </div>}
       </div>

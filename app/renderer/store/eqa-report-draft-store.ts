@@ -1,6 +1,7 @@
 // Chỉ giữ bản nháp trong phiên ứng dụng; lưu nghiệp vụ phải qua ký xem xét.
 import { create } from 'zustand';
 import type { EqaReviewDraft } from '../../shared/qc-api';
+import { guardUnload } from '../lib/unload-guard';
 
 export const useEqaReportDraftStore = create<{
   drafts: Record<string, EqaReviewDraft>;
@@ -15,3 +16,6 @@ export const useEqaReportDraftStore = create<{
     return { drafts };
   }),
 }));
+
+// Bản nháp còn nguyên khi chuyển thẻ trong ứng dụng nhưng mất khi tải lại trang.
+guardUnload(() => Object.keys(useEqaReportDraftStore.getState().drafts).length > 0);

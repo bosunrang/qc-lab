@@ -11,7 +11,7 @@ import { observationAt } from '../domain/nce/observation';
 import { createCapaReader, loadObservation } from '../db/nce-capa';
 import { remindStaleReview } from '../db/nce-repository';
 import { createEqaHandlers } from './eqa-handlers';
-import { eqaNceSourceKey } from './eqa-corrective-reader';
+import { eqaCoveringRecord, eqaNceSourceKey } from './eqa-corrective-reader';
 import { EQA_SOURCE_TYPES, slotKey, sourceIndex } from '../domain/eqa/report-source';
 import { sha256Hex } from '../domain/sha256';
 import { validateCompletionCorrection } from '../domain/nce/actions';
@@ -604,6 +604,8 @@ export function createNceHandlers(db: Db) {
       if (dateProblem) return fail('eqa-run-date', dateProblem);
       const existing = db.prepare("SELECT nce_id FROM nce_records WHERE eqa_source_key=? AND status<>'cancelled'").get(eqaNceSourceKey(eqaEvidence)) as { nce_id: string } | undefined;
       if (existing) return fail('eqa-has-record', `Kết quả này đã thuộc hồ sơ ${existing.nce_id}. Mở hồ sơ hiện có để tiếp tục xử lý.`);
+      const shared = eqaCoveringRecord(db, eqaEvidence.round, eqa.getEqaRound(eqaEvidence.round.id)!.results, eqaEvidence.result.id);
+      if (shared) return fail('eqa-has-record', `Tín hiệu qua nhiều đợt của xét nghiệm này đã được xem xét chung trong hồ sơ ${shared}. Mở hồ sơ hiện có để tiếp tục xử lý.`);
     }
     const checked = validateNceCreate({ ...raw, ...(eqaEvidence ? { testId: eqaEvidence.result.test_id, phase: 'exam' } : {}) }, today);
     if (!checked.ok) return fail(checked.code, checked.message);

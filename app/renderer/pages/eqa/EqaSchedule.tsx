@@ -1,22 +1,23 @@
 // Lịch ngoại kiểm: lịch tháng, danh sách theo năm và chi tiết ngày được chọn.
 // Trạng thái, số ngày còn lại và tiến độ từng máy lấy từ main.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useEqaStore } from '../../store/eqa-store';
 import { useAuthStore } from '../../store/auth-store';
 import { canWrite } from '../../lib/permissions';
 import { vnDate } from '../../lib/format';
 import { EmptyState } from '../../components/EmptyState';
+import { Pagination } from '../../components/Pagination';
 import { RowActionButton } from '../../components/RowActionButton';
 import { confirmDialog, errorDialog } from '../../state/dialog-store';
-import { showToast } from '../../state/toast-store';
 import { usePageDay } from '../../lib/useBusinessDay';
 import { EQA_SAMPLE_TYPES, needsAction } from '../../../main/domain/eqa/schedule';
 import type { EqaScheduleRow } from '../../../shared/qc-api';
 import { EqaScheduleModal } from './EqaScheduleModal';
 import { EqaSubmitModal } from './EqaSubmitModal';
 import type { EqaNavigationContext } from './useEqaScope';
-import { dayTasks, dueOrder, EVENT_LABELS, monthCells, scheduleEvents, scheduleList, scheduleYears, type EventKind } from './schedule-model';
+import { dayTasks, dueOrder, EVENT_LABELS, groupScheduleRows, monthCells, scheduleEvents, schedulePageRows, scheduleYears, type EventKind } from './schedule-model';
+import { useEqaListPage } from './useEqaListPage';
 
 const WEEKDAYS = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ nhật'];
 function scheduleStatus(row: EqaScheduleRow) {
@@ -61,9 +62,43 @@ function daysLeftText(row: EqaScheduleRow): string {
   return row.days_left > 0 ? `Còn ${row.days_left} ngày` : `Quá ${-row.days_left} ngày`;
 }
 
+const SCHEDULE_PAGE_SIZE = 8;
+
+function ScheduleList({ rows, empty, actions }: {
+  rows: EqaScheduleRow[]; empty: ReactNode; actions: (row: EqaScheduleRow) => ReactNode;
+}) {
+  const { visible, pagination, setPage } = useEqaListPage(rows, SCHEDULE_PAGE_SIZE);
+  const listRows = schedulePageRows(visible);
+
+  return <>
+    {!rows.length ? empty : <div key={pagination.page} className="eqa-table-wrap eqa-results-scroll" role="region" aria-label="Danh sách lịch ngoại kiểm" tabIndex={0}>
+      <table className="eqa-table eqa-schedule-list">
+        <thead><tr>
+          <th scope="col"><span>Chương trình</span></th><th scope="col">Loại mẫu</th><th scope="col">Đợt</th>
+          <th scope="col">Chạy mẫu</th><th scope="col">Hạn nộp</th><th scope="col">Máy</th>
+          <th scope="col">Phụ trách</th><th scope="col">Trạng thái</th><th scope="col" aria-label="Thao tác" />
+        </tr></thead>
+        <tbody>{listRows.map(({ row, programRowSpan, roundRowSpan }, index) => <tr key={row.id} data-schedule-id={row.id}>
+          {programRowSpan > 0 && <td rowSpan={programRowSpan} className={`eqa-schedule-program${index + programRowSpan === listRows.length ? ' is-last-span' : ''}`}><b className="eqa-strong">{row.program_name}</b><span className="eqa-sub">{row.provider || '—'}</span></td>}
+          <td>{row.sample_type || '—'}</td>
+          {roundRowSpan > 0 && <td rowSpan={roundRowSpan} className={`eqa-schedule-round${index + roundRowSpan === listRows.length ? ' is-last-span' : ''}`}>{row.round}</td>}
+          <td>{vnDate(row.run_date, '—')}</td>
+          <td>{vnDate(row.due_date)}<span className="eqa-sub">{daysLeftText(row)}</span></td>
+          <td>{row.instruments.length ? <MachineTags row={row} /> : '—'}</td>
+          <td>{row.assignee || '—'}</td>
+          <td><ScheduleStatusTag row={row} /><span className="eqa-sub">{submittedText(row)}</span></td>
+          <td>{actions(row)}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+    <Pagination footer {...pagination}
+      unit="lịch" label="Phân trang lịch ngoại kiểm" onPageChange={setPage} />
+  </>;
+}
+
 export function EqaSchedule({ onOpenRound, targetScheduleId = '' }: { onOpenRound: (id: string, resultId?: string, context?: EqaNavigationContext) => void; targetScheduleId?: string }) {
-  const { schedule, loading, loaded, error, load, markSubmitted, removeSchedule } = useEqaStore(useShallow((s) => ({
-    schedule: s.schedule, loading: s.loading, loaded: s.loaded, error: s.error, load: s.load, markSubmitted: s.markSubmitted, removeSchedule: s.removeSchedule,
+  const { schedule, loading, loaded, error, load, removeSchedule } = useEqaStore(useShallow((s) => ({
+    schedule: s.schedule, loading: s.loading, loaded: s.loaded, error: s.error, load: s.load, removeSchedule: s.removeSchedule,
   })));
   const writable = canWrite(useAuthStore((s) => s.user?.role));
   const today = usePageDay();
@@ -108,21 +143,15 @@ export function EqaSchedule({ onOpenRound, targetScheduleId = '' }: { onOpenRoun
   // Chỉ cảnh báo các đợt main xác định quá hạn; không để bộ lọc che nợ năm cũ.
   const overdueRows = useMemo(() => schedule.filter((r) => r.status === 'overdue').sort(dueOrder), [schedule]);
   const filtered = useMemo(() => schedule.filter(r => !sampleFilter || r.sample_type === sampleFilter).sort(dueOrder), [schedule, sampleFilter]);
-  const listRows = useMemo(() => layout === 'list' ? scheduleList(filtered.filter(r => r.year === year)) : [], [filtered, layout, year]);
-  const byDate = useMemo(() => scheduleEvents(filtered), [filtered]);
+  const listRows = useMemo(() => layout === 'list' ? groupScheduleRows(filtered.filter(row => row.year === year)) : [], [filtered, year, layout]);
+  const byDate = useMemo(() => layout === 'month' ? scheduleEvents(filtered) : null, [filtered, layout]);
   const years = useMemo(() => scheduleYears(schedule, year, today), [schedule, year, today]);
-  const dayRows = dayTasks(byDate.get(selectedDay));
+  const dayRows = dayTasks(byDate?.get(selectedDay));
   const cells = layout === 'month' ? monthCells(month) : [];
-  const monthHasEvents = cells.some(c => c.inMonth && byDate.has(c.date));
+  const monthHasEvents = cells.some(c => c.inMonth && byDate?.has(c.date));
 
   function startNew(dueDate = '') { setNewDueDate(dueDate); setEditing('new'); }
   function changeMonth(value: string) { setSelectedDay(`${value}-01`); }
-  async function submitted(row: EqaScheduleRow, value: boolean) {
-    if (row.instruments.length) { setSubmitting(row); return; }
-    const result = await markSubmitted(row, value);
-    if (!result.ok) { await errorDialog(result.error.message); return; }
-    showToast(value ? `Đã ghi nhận nộp ${row.program_name} ${row.round}/${row.year}.` : 'Đã bỏ đánh dấu đã nộp.');
-  }
   async function remove(row: EqaScheduleRow) {
     if (!(await confirmDialog(`Xoá ${row.program_name} ${row.round}/${row.year} khỏi lịch?`, { title: 'Xoá đợt trong lịch', intent: 'delete', confirmLabel: 'Xoá', danger: true }))) return;
     const result = await removeSchedule(row);
@@ -134,8 +163,8 @@ export function EqaSchedule({ onOpenRound, targetScheduleId = '' }: { onOpenRoun
         year: row.year, programId: row.program_id, instrumentId: row.instruments.length === 1 ? row.instruments[0].instrument_id : '',
       })}>Mở đợt báo cáo</button>}
       {writable && <>
-        {row.status !== 'reported' && <button type="button" className="btn ghost sm" onClick={() => void submitted(row, row.status !== 'submitted')}>
-          {row.status === 'submitted' ? row.instruments.length ? 'Sửa đã nộp' : 'Bỏ đã nộp' : 'Ghi nhận nộp'}
+        {row.status !== 'reported' && <button type="button" className="btn ghost sm" onClick={() => setSubmitting(row)}>
+          {row.status === 'submitted' ? 'Sửa đã nộp' : 'Ghi nhận nộp'}
         </button>}
         <RowActionButton kind="edit" label={`Sửa ${row.program_name} ${row.round}`} onClick={() => setEditing(row)} />
         {(row.status === 'planned' || row.status === 'overdue') && !row.instruments.some((m) => m.submitted_at || m.reported) &&
@@ -163,6 +192,8 @@ export function EqaSchedule({ onOpenRound, targetScheduleId = '' }: { onOpenRoun
   if (idle && !schedule.length && (!loaded || loading)) return <section className="panel"><EmptyState title="Đang tải lịch ngoại kiểm…" /></section>;
   if (idle && !schedule.length && error) return <section className="panel"><EmptyState title="Không tải được lịch ngoại kiểm" action={<button type="button" className="btn" onClick={() => void load()}>Thử lại</button>}>{error}</EmptyState></section>;
 
+  const noMatchingSample = !!sampleFilter && !filtered.length;
+  const clearFilter = sampleFilter ? <button type="button" className="btn ghost sm" onClick={() => setSampleFilter('')}>Xem mọi loại mẫu</button> : undefined;
   return <div className="eqa-schedule">
     {error && <div className="alert rej eqa-schedule-error" role="alert"><div>Không tải được lịch mới. Dữ liệu đang hiển thị là lần tải trước.<span className="eqa-sub">{error}</span></div><button type="button" className="btn ghost sm" disabled={loading} onClick={() => void load()}>Thử lại</button></div>}
     {overdueRows.length > 0 && <div className="alert warn eqa-action-alert" role="status">
@@ -190,9 +221,10 @@ export function EqaSchedule({ onOpenRound, targetScheduleId = '' }: { onOpenRoun
             {writable && <button type="button" className="btn" onClick={() => startNew()}>Thêm đợt</button>}
           </div>
         </div>
-        <div className="eqa-section-body">
-          {sampleFilter && !filtered.length ? <EmptyState title="Không có đợt thuộc loại mẫu đã chọn" action={<button type="button" className="btn ghost sm" onClick={() => setSampleFilter('')}>Xem mọi loại mẫu</button>} />
-          : layout === 'month' ? <>
+        {layout === 'list' ? <ScheduleList key={`${year}:${sampleFilter}`} rows={listRows} actions={actions}
+          empty={<EmptyState title={sampleFilter ? 'Không có đợt thuộc loại mẫu đã chọn' : `Không có đợt trong năm ${year}`} action={clearFilter} />} />
+        : <div className="eqa-section-body">
+          {noMatchingSample ? <EmptyState title="Không có đợt thuộc loại mẫu đã chọn" action={clearFilter} /> : <>
             <div className="eqa-cal" role="grid" aria-label={`Lịch tháng ${month.slice(5, 7)}/${year}`} onKeyDown={(event) => {
               if (!(event.target instanceof HTMLButtonElement)) return;
               const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
@@ -205,7 +237,7 @@ export function EqaSchedule({ onOpenRound, targetScheduleId = '' }: { onOpenRoun
             }}>
               <div className="eqa-cal-week" role="row">{WEEKDAYS.map((d) => <span key={d} className="eqa-cal-head" role="columnheader">{d}</span>)}</div>
               {Array.from({ length: cells.length / 7 }, (_, week) => <div className="eqa-cal-week" role="row" key={week}>{cells.slice(week * 7, week * 7 + 7).map(({ date, inMonth }, weekday) => {
-                const items = byDate.get(date) ?? [];
+                const items = byDate?.get(date) ?? [];
                 // Nền ô chỉ theo hạn nộp chưa hoàn tất; ngày chạy không tự
                 // thành cảnh báo. Quá hạn được ưu tiên khi có nhiều công việc.
                 const overdue = items.some(({ row, kind }) => kind === 'due' && row.status === 'overdue');
@@ -231,23 +263,8 @@ export function EqaSchedule({ onOpenRound, targetScheduleId = '' }: { onOpenRoun
               <span><span className="is-done" aria-hidden="true">●</span> Đã hoàn thành</span>
             </div>
             {schedule.length > 0 && !monthHasEvents && <span className="eqa-note">Không có công việc trong tháng này{sampleFilter ? ` với loại mẫu ${sampleFilter}` : ''}.</span>}
-          </> : !listRows.length
-            ? <EmptyState title={`Không có đợt trong năm ${year}`} action={sampleFilter ? <button type="button" className="btn ghost sm" onClick={() => setSampleFilter('')}>Xem mọi loại mẫu</button> : undefined} />
-            : <div className="eqa-table-wrap"><table className="eqa-table eqa-schedule-list">
-              <thead><tr><th>Chương trình</th><th>Loại mẫu</th><th>Đợt</th><th>Chạy mẫu</th><th>Hạn nộp</th><th>Máy</th><th>Phụ trách</th><th>Trạng thái</th><th aria-label="Thao tác" /></tr></thead>
-              <tbody>{listRows.map(({ row, programRowSpan, roundRowSpan }, index) => <tr key={row.id} data-schedule-id={row.id}>
-                {programRowSpan > 0 && <td rowSpan={programRowSpan} className={`eqa-schedule-program${index + programRowSpan === listRows.length ? ' is-last-span' : ''}`}><b className="eqa-strong">{row.program_name}</b><span className="eqa-sub">{row.provider || '—'}</span></td>}
-                <td>{row.sample_type || '—'}</td>
-                {roundRowSpan > 0 && <td rowSpan={roundRowSpan} className={`eqa-schedule-round${index + roundRowSpan === listRows.length ? ' is-last-span' : ''}`}>{row.round}</td>}
-                <td>{vnDate(row.run_date, '—')}</td>
-                <td>{vnDate(row.due_date)}<span className="eqa-sub">{daysLeftText(row)}</span></td>
-                <td>{row.instruments.length ? <MachineTags row={row} /> : '—'}</td>
-                <td>{row.assignee || '—'}</td>
-                <td><ScheduleStatusTag row={row} /><span className="eqa-sub">{submittedText(row)}</span></td>
-                <td>{actions(row)}</td>
-              </tr>)}</tbody>
-            </table></div>}
-        </div>
+          </>}
+        </div>}
       </section>
       {layout === 'month' && <section className="panel eqa-schedule-rail" aria-label="Công việc ngày được chọn">
         <div className="panel-head"><h2 aria-live="polite">Công việc ngày {vnDate(selectedDay)}</h2></div>

@@ -47,7 +47,7 @@ export function DailyPassChart({ daily }: { daily: Days }) {
   return <section className="panel dash-trend">
     <div className="panel-head">
       <h2 className="panel-title" title="Tỷ lệ trong kỳ bằng số điểm đạt chia cho tổng số điểm đã đánh giá của lô đang dùng. Điểm cảnh báo và điểm thuộc lần chạy bị loại không tính vào số đạt.">Tỷ lệ điểm QC đạt</h2>
-      <div className="dayseg" role="group" aria-label="Khoảng theo dõi QC">
+      <div className="dayseg compact" role="group" aria-label="Khoảng theo dõi QC">
         {[1, 7, 14, 30].map(n => <button key={n} type="button" className={period === n ? 'on' : ''}
           title={n === 1 ? 'Tổng hợp hôm nay và xem xu hướng 7 ngày gần nhất' : undefined}
           aria-pressed={period === n} onClick={() => setPeriod(n)}>{periodLabel(n)}</button>)}

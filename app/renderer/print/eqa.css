@@ -22,3 +22,40 @@ body{margin:0;color:var(--report-eqa-text);background:var(--report-paper);line-h
 .eqa-paper-choices i{width:3mm;height:3mm;border:0.5pt solid var(--report-muted-text);font-size:var(--report-size-fine);font-weight:700;line-height:3mm;text-align:center;font-style:normal;}
 .eqa-paper-sign,.eqa-paper-note{font-size:var(--report-size-note);}
 .eqa-paper-footer{display:flex;justify-content:space-between;gap:4mm;margin-top:auto;padding-top:2mm;border-top:0.5pt solid var(--report-eqa-border);font-size:var(--report-size-fine);}
+
+/* Phiếu đợt và phụ lục được ngắt theo nội dung. Chỉ giữ cùng trang từng dòng dữ liệu và chữ ký. */
+.eqa-bm-sheet{overflow-wrap:anywhere;print-color-adjust:exact;}
+.eqa-bm-sheet+.eqa-bm-sheet{break-before:page;}
+.eqa-bm-sheet .eqa-paper-header{border-color:var(--report-emphasis-text);break-after:avoid;}
+.eqa-bm-sheet .eqa-paper-title{margin:4mm 0 1mm;}
+.eqa-bm-subtitle{margin:0;text-align:center;color:var(--report-muted-text);font-weight:bold;break-after:avoid;}
+.eqa-bm-heading{display:flex;align-items:baseline;justify-content:space-between;gap:2mm;flex-wrap:wrap;border-bottom:.5pt solid var(--report-table-border);margin:4mm 0 2mm;padding-bottom:1.3mm;break-after:avoid;}
+.eqa-bm-heading h3{font-size:var(--report-size-section);margin:0;color:var(--report-emphasis-text);}
+.eqa-bm-heading span{font-weight:bold;font-size:var(--report-size-note);color:var(--report-muted-text);}
+.eqa-bm-heading .is-ok{color:var(--report-ok-text);}
+.eqa-bm-heading .is-rej{color:var(--report-rej-text);}
+.eqa-bm-heading .is-warn{color:var(--report-warn-text);}
+.eqa-bm-sheet dl{margin:0;}
+.eqa-bm-sheet dd{margin:0;}
+.eqa-bm-meta{display:grid;grid-template-columns:1fr 1fr;gap:1.3mm 4mm;font-size:var(--report-size-table);}
+.eqa-bm-meta div,.eqa-bm-lines div{display:grid;grid-template-columns:33mm 1fr;gap:2mm;break-inside:avoid;}
+.eqa-bm-meta dt{color:var(--report-muted-text);}
+.eqa-bm-meta dd,.eqa-bm-lines dt{font-weight:bold;}
+.eqa-bm-lines div+div{margin-top:1.3mm;}
+.eqa-bm-grid{border-collapse:collapse;width:100%;font-size:var(--report-size-dense);margin-bottom:2mm;}
+.eqa-bm-grid caption{text-align:left;font-weight:bold;padding-bottom:1.5mm;break-after:avoid;}
+.eqa-bm-grid thead{display:table-header-group;}
+.eqa-bm-grid tr{break-inside:avoid;}
+.eqa-bm-grid :is(th,td){padding:1.6mm 1.2mm;text-align:center;border:.5pt solid var(--report-table-border);}
+.eqa-bm-grid :is(th,td):first-child{text-align:left;font-weight:bold;}
+.eqa-bm-grid th{background:var(--report-table-head);}
+.eqa-bm-grid tr.is-rej{background:var(--report-rej-surface);}
+.eqa-bm-grid tr.is-warn{background:var(--report-warn-surface);}
+.eqa-bm-grid .is-rej :is(td:first-child,td:nth-child(5),td:last-child){color:var(--report-rej-text);font-weight:bold;}
+.eqa-bm-grid .is-warn :is(td:first-child,td:nth-child(5),td:last-child),.eqa-bm-grid .is-over{color:var(--report-warn-text);font-weight:bold;}
+.eqa-bm-scroll+.eqa-bm-lines{font-size:var(--report-size-note);}
+.eqa-bm-signatures{display:grid;grid-template-columns:1fr 1fr;break-inside:avoid;break-after:avoid;margin-top:5mm;border-top:.5pt solid var(--report-table-border);}
+.eqa-bm-signatures .eqa-paper-sign{display:grid;align-content:start;text-align:center;padding:3mm 2mm 11mm;gap:1mm;}
+.eqa-bm-signatures b{font-size:var(--report-size-body);color:var(--report-eqa-text);}
+.eqa-bm-signatures .eqa-paper-sign+.eqa-paper-sign{border-left:.5pt solid var(--report-table-border);}
+.eqa-bm-sheet .eqa-paper-footer{margin-top:4mm;break-before:avoid;break-inside:avoid;}

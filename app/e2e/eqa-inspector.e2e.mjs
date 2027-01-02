@@ -1,5 +1,4 @@
 // Chi tiết phải gọn khi khớp báo cáo, nhưng vẫn lộ sai lệch và tín hiệu đã có.
-import { checkRoles } from './ui-roles.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
@@ -48,28 +47,30 @@ test('ngoại kiểm: chi tiết điểm và xét nghiệm gọn, giữ đúng �
     await inspector.getByText('Chưa đủ số đợt để kết luận về xu hướng', { exact: true }).waitFor();
     assert.equal(await inspector.locator('.eqa-z-discrepancy').count(), 0);
     assert.equal(await inspector.getByText('Không có tín hiệu chuỗi', { exact: true }).count(), 0);
-    assert.equal(await inspector.getByText('z tính lại', { exact: true }).isVisible(), false);
-    assert.equal(await inspector.getByText(sourceName, { exact: true }).isVisible(), false);
+    assert.equal(await inspector.locator('summary,details').count(), 0, 'xem trực tiếp toàn bộ đối chiếu và nguồn');
+    await inspector.getByRole('heading', { name: 'Đối chiếu và nhóm so sánh' }).waitFor();
+    await inspector.getByText('Phương pháp enzyme', { exact: true }).waitFor();
+    await inspector.getByText('Beckman', { exact: true }).waitFor();
     await inspector.getByText('VEQAS-2026-01', { exact: true }).waitFor();
-    await inspector.getByText('Ngày báo cáo: 20/01/2026', { exact: true }).waitFor();
+    await inspector.getByText('Ngày báo cáo', { exact: true }).waitFor();
+    await inspector.getByText('20/01/2026', { exact: true }).waitFor();
     await inspector.screenshot({ path: path.join(shots, 'eqa-inspector-compact.png') });
-    await inspector.locator('summary', { hasText: 'Đối chiếu và nhóm so sánh' }).click();
-    await checkRoles(page, 'eqaDetails');
     await inspector.getByText('z tính lại', { exact: true }).waitFor();
     await inspector.getByText('z nhà cung cấp', { exact: true }).waitFor();
-    await inspector.locator('summary', { hasText: 'Tệp báo cáo' }).click();
+    await inspector.getByText('Tệp báo cáo', { exact: true }).waitFor();
     await inspector.getByText(sourceName, { exact: true }).waitFor();
-    await inspector.getByRole('button', { name: 'Phân tích xét nghiệm →', exact: true }).click();
+    await inspector.getByRole('button', { name: 'Phân tích xét nghiệm', exact: true }).click();
     const chart = page.getByRole('region', { name: 'Biểu đồ phân tích xét nghiệm' });
     const table = page.getByRole('region', { name: 'Kết quả từng đợt', exact: true });
     assert.equal(await page.locator('.eqa-series-summary').count(), 0, 'không có khối kết quả riêng phía trên biểu đồ');
-    await chart.getByText('1 đợt · 1 mẫu · Chấp nhận 1/1 (100.0%)', { exact: true }).waitFor();
+    await chart.getByText('Chấp nhận 1/1 (100.0%)', { exact: true }).waitFor();
+    assert.equal(await chart.locator('.eqa-series-counts').getAttribute('title'), '1 đợt · 1 mẫu');
     await chart.getByText('Chưa đủ đợt đánh giá xu hướng · 1/6', { exact: true }).waitFor();
     assert.equal(await page.locator('.eqa-analysis-main>.eqa-stats').count(), 0);
     assert.equal(await chart.locator('.alert').count(), 0, 'thiếu đợt dùng nhãn nhỏ thay dải thông báo');
     assert.ok((await chart.locator('canvas').boundingBox()).height <= 221, 'một đợt chỉ dùng biểu đồ cao 220px');
     assert.equal(await chart.getByText('Không có tín hiệu chuỗi', { exact: true }).count(), 0, 'chưa đủ đợt không kết luận không có tín hiệu');
-    assert.equal(await table.locator('thead th').count(), 6, 'bảng gồm năm cột số liệu và một cột thao tác');
+    assert.equal(await table.locator('thead th').count(), 5, 'năm cột số liệu, nút mở đợt nằm trên tiêu đề');
     await table.getByRole('columnheader', { name: 'Giá trị ấn định', exact: false }).waitFor();
     assert.equal(await page.getByRole('region', { name: 'Chi tiết dòng kết quả' }).count(), 0, 'bảng không có khối chi tiết mở rộng');
     assert.equal(await table.locator('tbody>tr').count(), 1);
@@ -94,14 +95,14 @@ test('ngoại kiểm: chi tiết điểm và xét nghiệm gọn, giữ đúng �
     await selectRound(2);
     await inspector.locator('.eqa-tags').getByText('|z| ≥ 3', { exact: true }).waitFor();
     await inspector.getByText('Chưa đủ số đợt để kết luận về xu hướng', { exact: true }).waitFor();
-    assert.equal(await inspector.getByText(sourceName, { exact: true }).isVisible(), false, 'đổi kỳ thì tên tệp mới thu gọn lại');
+    await inspector.getByText(sourceName, { exact: true }).waitFor();
     await addRound(page, context, 3, -3.4);
     await selectRound(3);
     await inspector.locator('.eqa-tags').getByText('Không thành công', { exact: true }).waitFor();
     await inspector.getByText('Chưa đủ số đợt để kết luận về xu hướng', { exact: true }).waitFor();
-    await inspector.getByRole('button', { name: 'Phân tích xét nghiệm →', exact: true }).click();
+    await inspector.getByRole('button', { name: 'Phân tích xét nghiệm', exact: true }).click();
     await chart.getByText('Chưa đủ đợt đánh giá xu hướng · 3/6', { exact: true }).waitFor();
-    await chart.locator('.eqa-zmap-legend').getByText('Không thành công', { exact: true }).waitFor();
+    await chart.locator('.eqa-series-latest').getByText('Không thành công', { exact: true }).waitFor();
     assert.ok((await chart.locator('canvas').boundingBox()).height >= 300, 'nhiều đợt giữ biểu đồ đủ cao');
     await back.click();
     await inspector.getByRole('heading', { name: 'Uric acid (UA)', exact: true }).waitFor();
@@ -110,7 +111,7 @@ test('ngoại kiểm: chi tiết điểm và xét nghiệm gọn, giữ đúng �
     await selectRound(6);
     await inspector.getByText('Không có tín hiệu chuỗi', { exact: true }).waitFor();
     assert.equal(await inspector.getByText('Chưa đủ số đợt để kết luận về xu hướng', { exact: true }).count(), 0);
-    assert.equal(await inspector.getByText('z tính lại', { exact: true }).isVisible(), false);
+    await inspector.getByText('z tính lại', { exact: true }).waitFor();
 
     await addRound(page, context, 7, 0.5, 2.4);
     await selectRound(7);
@@ -120,17 +121,19 @@ test('ngoại kiểm: chi tiết điểm và xét nghiệm gọn, giữ đúng �
     await inspector.screenshot({ path: path.join(shots, 'eqa-inspector-mismatch.png') });
     for (const width of [1000, 800]) {
       await page.setViewportSize({ width, height: 1000 });
-      await inspector.locator('summary', { hasText: 'Tệp báo cáo' }).click();
-      await inspector.getByText(sourceName, { exact: true }).waitFor();
-      assert.equal(await inspector.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true, 'tên tệp dài không đẩy tràn bảng chi tiết');
-      await inspector.locator('summary', { hasText: 'Tệp báo cáo' }).click();
+      const file = inspector.getByText(sourceName, { exact: true });
+      await file.waitFor();
+      assert.ok(await file.evaluate(node => node.clientWidth === node.closest('dl').clientWidth && node.scrollWidth <= node.clientWidth + 1),
+        'tên tệp dài dùng trọn hàng và tự xuống dòng');
+      assert.ok(await inspector.locator('.modal-b').evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     }
     // Giá trị TEa đã khai không đồng nghĩa với việc main tính được % lệch.
     await app.evaluate(({ ipcMain }) => {
       const handlers = ipcMain._invokeHandlers;
       const original = handlers.get('eqa:getRound');
+      // Cả danh sách đợt và ngăn chi tiết cùng đọc đợt khi tải lại.
+      // Giữ cùng dữ liệu giả lập cho hai lượt đọc đến hết phiên thử này.
       handlers.set('eqa:getRound', async (...args) => {
-        handlers.set('eqa:getRound', original);
         const view = await original(...args);
         return { ...view, results: view.results.map((row) => ({ ...row, pct: null, tea_pct: 5, within_tea: null })) };
       });
@@ -143,7 +146,7 @@ test('ngoại kiểm: chi tiết điểm và xét nghiệm gọn, giữ đúng �
   } finally { await app.close(); }
 });
 
-test('ngoại kiểm: khung kết quả cao bằng bảng z-score nhiều dòng khi đặt cạnh nhau', { timeout: 90_000 }, async () => {
+test('ngoại kiểm: ngăn bên phải giữ độ rộng bảng, đổi ô tại chỗ và trả tiêu điểm khi đóng', { timeout: 90_000 }, async () => {
   const { app, page, errors, userDataDir } = await launchApp();
   const shots = process.env.QCLAB_EQA_SCREENSHOT_DIR || userDataDir;
   mkdirSync(shots, { recursive: true });
@@ -171,19 +174,43 @@ test('ngoại kiểm: khung kết quả cao bằng bảng z-score nhiều dòng 
     await openPage(page, 'Phân tích ngoại kiểm');
     const map = page.getByRole('region', { name: 'Bảng tổng hợp z-score', exact: true });
     const inspector = page.getByRole('region', { name: 'Kết quả đang chọn' });
-    await map.getByRole('button', { name: /Alanine .*ĐỢT 11/ }).click();
+    const table = map.locator('.eqa-zmap');
+    const originalWidth = (await table.boundingBox()).width;
+    const alt = map.getByRole('button', { name: /Alanine .*ĐỢT 11/ });
+    const ast = map.getByRole('button', { name: /AST · ĐỢT 11/ });
+    await alt.click();
     await inspector.getByText('E2E-11', { exact: true }).waitFor();
-    for (const height of [1000, 1120]) {
-      await page.setViewportSize({ width: 1630, height });
-      const left = await map.boundingBox(), right = await inspector.boundingBox();
-      assert.ok(right.x > left.x && Math.abs(right.y - left.y) <= 1);
-      assert.ok(Math.abs(right.height - left.height) <= 1, 'mép dưới khớp cả phần chú giải');
-      assert.ok(await inspector.evaluate(node => node.scrollHeight <= node.clientHeight + 1));
+    await page.waitForFunction(() => Math.abs(document.querySelector('.eqa-inspector').getBoundingClientRect().right - innerWidth) < 1);
+    assert.ok(Math.abs((await table.boundingBox()).width - originalWidth) < 2, 'bảng giữ độ rộng khi mở ngăn');
+    await page.screenshot({ path: path.join(shots, 'eqa-inspector-drawer.png') });
+    await inspector.getByText('z nhà cung cấp', { exact: true }).waitFor();
+    await ast.click();
+    await inspector.getByRole('heading', { name: 'AST', exact: true }).waitFor();
+    await inspector.getByText('z tính lại', { exact: true }).waitFor();
+    assert.equal(await inspector.locator('summary').count(), 0);
+    assert.equal(await ast.getAttribute('aria-pressed'), 'true');
+    for (const [width, height] of [[1630, 1000], [1000, 600], [800, 600]]) {
+      await page.setViewportSize({ width, height });
+      const right = await inspector.boundingBox();
+      assert.equal(right.x + right.width, width);
+      assert.equal(right.width, 400);
+      assert.equal(right.y, 0);
+      assert.equal(right.height, height);
+      const footer = await inspector.locator('.modal-f').boundingBox();
+      assert.equal(footer.y + footer.height, height);
     }
-    await page.locator('.eqa-review-workspace').screenshot({ path: path.join(shots, 'eqa-inspector-aligned.png') });
-    await page.setViewportSize({ width: 1000, height: 1000 });
-    const top = await map.boundingBox(), below = await inspector.boundingBox();
-    assert.ok(below.y >= top.y + top.height && below.height < top.height, 'cửa sổ hẹp xếp dọc theo chiều cao nội dung');
+    const content = inspector.locator('.modal-b');
+    await content.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    assert.ok(await content.evaluate(node => node.scrollTop > 0 && node.scrollWidth <= node.clientWidth + 1));
+    const file = await inspector.getByText(sourceName, { exact: true }).boundingBox();
+    assert.ok(file.y + file.height <= (await inspector.locator('.modal-f').boundingBox()).y, 'cuộn hết thấy đủ tên tệp phía trên hai nút');
+    await page.keyboard.press('Escape');
+    await inspector.waitFor({ state: 'detached' });
+    assert.ok(await ast.evaluate(node => node === document.activeElement));
+    await alt.click();
+    await inspector.getByRole('button', { name: 'Mở đợt báo cáo' }).click();
+    await page.getByRole('dialog', { name: 'Chi tiết kết quả ngoại kiểm' }).waitFor();
+    assert.match(await page.locator('.eqa-results-table tr.is-selected').innerText(), /Alanine/);
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });

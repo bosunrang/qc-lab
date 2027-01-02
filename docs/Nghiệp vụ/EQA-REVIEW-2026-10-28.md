@@ -102,6 +102,33 @@ liệu của máy + mẫu đã có (hoặc mở lại đợt đã huỷ) mới c
 lực các bản ký có phạm vi chứa máy đó. Mỗi lần nhập ghi máy, mã và ngày báo cáo
 của chính nó; phiếu một máy dùng mã báo cáo của máy đó.
 
+Bổ sung 02/01/2027 sau rà soát chuyên sâu thẻ Phân tích ngoại kiểm:
+
+- N-08, N-09: chỉ ký được kết luận phân tích khi mọi kết quả bắt buộc điều tra
+  trong phạm vi đã có hồ sơ NCE. Kết luận sơ khởi vẫn ký được trong lúc lập hồ sơ.
+- N-08: phiếu xem xét hệ thống cả năm chỉ ký được khi mọi đợt trong phạm vi
+  đã ký đủ sơ khởi và phân tích.
+- N-01: một tệp PDF là báo cáo của đúng một máy trong một đợt. Nhập lại tệp đó
+  cho máy khác cùng đợt là sửa máy nhập nhầm, phải có lý do; không được tính
+  một mẫu cho hai máy. Tệp đã thuộc đợt khác thì phải huỷ đợt nhập sai trước.
+- Ngày nộp là ngày nộp thực tế do người dùng ghi, không sau hôm nay và không
+  trước ngày chạy mẫu trong lịch. Nộp trễ tính theo ngày này.
+- N-07: một |z| ≥ 3 đơn lẻ bắt buộc điều tra nhưng không gọi là tín hiệu qua
+  nhiều đợt trên phiếu. Khi điểm J đạt ngưỡng chỉ nhờ riêng đợt đó, các mẫu
+  khác của đợt không thuộc diện bắt buộc điều tra. Nếu J có phần cộng dồn từ
+  đợt trước thì mọi mẫu lệch cùng phía vẫn phải điều tra.
+- N-09: mỗi kết quả không chấp nhận có một hồ sơ NCE riêng. Tín hiệu qua nhiều
+  đợt (không thành công, 2/3, 6 đợt cùng phía, điểm J) là vấn đề của xét nghiệm
+  trên máy đó, nên các mẫu còn lại của đợt đi chung một hồ sơ. Nếu đợt có mẫu bị
+  loại mang chính tín hiệu chuỗi thì hồ sơ của mẫu đó bao gồm luôn. Hồ sơ chung
+  kết luận nguyên nhân hành chính hoặc chương trình thì mọi mẫu đi cùng không
+  tính vào Bias; hồ sơ của mẫu bị loại chỉ kết luận cho chính mẫu đó.
+- N-07, N-08: phiếu cả năm xét "đủ số đợt" ở đợt mới nhất của mỗi xét nghiệm.
+  Phiếu cả năm phải xem lại khi một đợt bên trong cần ký lại.
+- N-14: đợt thuộc năm của phiếu vẫn được tính bao phủ khi trung tâm phát hành
+  báo cáo sau khi hết năm.
+- Ngày chạy hoặc ngày nhận mẫu trong lịch không được sửa thành sau ngày đã nộp.
+
 | Mục kế hoạch | Thay đổi theo tài liệu này |
 | --- | --- |
 | E-05 (chuỗi dài hạn) | Thay bằng N-07: bỏ RSZ/SSZ làm tiêu chí; bộ tín hiệu thu gọn |

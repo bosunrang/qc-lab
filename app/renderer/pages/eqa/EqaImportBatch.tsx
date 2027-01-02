@@ -6,7 +6,7 @@ import { Modal } from '../../components/Modal';
 import type { EqaImportPreview, IpcResult } from '../../../shared/qc-api';
 import { roundLabel } from './shared';
 import { EqaImportReview } from './EqaImportReview';
-import { groupImportMappings, importInput, IMPORT_TITLE, type EqaBatchItem } from './import-model';
+import { groupImportMappings, importInput, IMPORT_TITLE, suggestedMappings, type EqaBatchItem, type ImportDraft, type ImportDraftUpdate } from './import-model';
 
 type EqaBatchState = 'checking' | 'ready' | 'append' | 'review' | 'error' | 'done';
 
@@ -14,7 +14,9 @@ type EqaBatchState = 'checking' | 'ready' | 'append' | 'review' | 'error' | 'don
  * trình; đợt không lỗi chặn, không cần lý do nhập lại thì nhập hàng loạt. Đợt
  * cần ánh xạ hay lý do mở bước xem trước riêng — ánh xạ ghi ở đó được lưu và
  * các đợt sau tự dùng, nên danh sách kiểm lại sau mỗi lần nhập. */
-export function EqaImportBatch({ items, onClose, onBack }: { items: readonly EqaBatchItem[]; onClose: () => void; onBack: () => void }) {
+export function EqaImportBatch({ items, drafts, onDraft, onClose, onBack }: {
+  items: readonly EqaBatchItem[]; drafts: Readonly<Record<string, ImportDraft>>; onDraft: ImportDraftUpdate; onClose: () => void; onBack: () => void;
+}) {
   const { preview: runPreview, importRound } = useEqaStore(useShallow((s) => ({ preview: s.preview, importRound: s.importRound })));
   const [previews, setPreviews] = useState<Record<string, IpcResult<EqaImportPreview> | { ok: false; error: { message: string } }>>({});
   const [done, setDone] = useState<Record<string, string>>({});
@@ -42,7 +44,7 @@ export function EqaImportBatch({ items, onClose, onBack }: { items: readonly Eqa
     if (!result) return 'checking';
     if (!result.ok || item.source.errors.length) return 'error';
     const p = result.data;
-    if (p.blocking > 0 || p.existing?.needs_reason || p.complete_provider) return 'review';
+    if (p.blocking > 0 || p.existing?.needs_reason || p.complete_provider || p.waiting_last_year) return 'review';
     return p.existing ? 'append' : 'ready';
   };
   const readyItems = items.filter((item) => ['ready', 'append'].includes(stateOf(item)));
@@ -71,7 +73,7 @@ export function EqaImportBatch({ items, onClose, onBack }: { items: readonly Eqa
 
   const current = items.find((item) => item.key === reviewing);
   if (current) {
-    return <EqaImportReview item={current} backLabel="Quay lại danh sách đợt" onClose={onClose}
+    return <EqaImportReview item={current} draft={drafts[current.key]} onDraft={onDraft} backLabel="Quay lại danh sách đợt" onClose={onClose}
       onBack={() => setReviewing(null)}
       onImported={(roundId) => { setDone((m) => ({ ...m, [current.key]: roundId })); setReviewing(null); }} />;
   }
@@ -89,18 +91,20 @@ export function EqaImportBatch({ items, onClose, onBack }: { items: readonly Eqa
     if (!result.ok) return result.error.message;
     const p = result.data;
     if (p.round_errors.length) return p.round_errors.join(' ');
+    if (p.waiting_last_year) return `Lịch ${p.waiting_last_year} đang chờ báo cáo. Kiểm tra lại năm của tệp.`;
     if (p.complete_provider) return `Đối chiếu đơn vị tổ chức “${p.round.provider}” trước khi bổ sung vào chương trình đã có.`;
     if (p.existing?.unchanged) return 'Trùng khớp kết quả đang lưu; không tạo phiên bản mới.';
     if (p.existing?.needs_reason) return [
-      ...p.existing.renamed.map(({ instrument, from, to }) => `Đổi mã mẫu ${from} thành ${to} trên ${instrument}`),
+      ...p.existing.renamed.map(({ instrument, from, to, from_instrument }) => from_instrument
+        ? `Chuyển mẫu ${to} từ ${from_instrument} sang ${instrument}` : `Đổi mã mẫu ${from} thành ${to} trên ${instrument}`),
       p.existing.replaces.length > 0 && `Đợt đã có kết quả của ${p.existing.replaces.join(', ')}`,
       p.existing.status === 'cancelled' && 'Đợt đã huỷ', 'cần lý do nhập lại.',
     ].filter(Boolean).join('; ');
     if (p.blocking > 0) {
       const { pairs, mapped, unpaired } = groupImportMappings(p);
-      const missing = pairs.length - mapped;
+      const suggested = Object.keys(suggestedMappings(p.pairs)).length, missing = pairs.length - mapped - suggested;
       const errors = p.round_errors.length + unpaired.length + pairs.filter((item) => item.hasError && !item.pair.mappingIssue).length;
-      return [missing && `Cần chọn hoặc sửa xét nghiệm cho ${missing}/${pairs.length} cặp mã và máy`, errors && 'Cần kiểm tra dữ liệu'].filter(Boolean).join(' · ');
+      return [missing && `Cần chọn hoặc sửa xét nghiệm cho ${missing}/${pairs.length} cặp mã và máy`, suggested && `Cần xác nhận ${suggested} cặp đã có gợi ý`, errors && 'Cần kiểm tra dữ liệu'].filter(Boolean).join(' · ');
     }
     return `${p.counts.ok} chấp nhận · ${p.counts.warn} cảnh báo · ${p.counts.rej} không chấp nhận`;
   };
@@ -119,7 +123,7 @@ export function EqaImportBatch({ items, onClose, onBack }: { items: readonly Eqa
         <p className="eqa-note" role="status">Đã nhập {items.length - pending}/{items.length} đợt.{pending > 0 && ' Các đợt cùng chương trình sẽ dùng lại ánh xạ đã lưu cho từng máy.'}</p>
         <div className="eqa-table-wrap">
           <table className="eqa-table">
-            <thead><tr><th>Đợt</th><th>File</th><th>Trạng thái</th><th>Chi tiết</th><th aria-label="Thao tác" /></tr></thead>
+            <thead><tr><th>Đợt</th><th>Tệp</th><th>Trạng thái</th><th>Chi tiết</th><th aria-label="Thao tác" /></tr></thead>
             <tbody>
               {items.map((item) => {
                 const state = stateOf(item);

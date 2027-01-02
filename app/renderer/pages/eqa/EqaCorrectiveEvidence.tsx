@@ -1,14 +1,22 @@
 import { qcZText } from '../../lib/westgard-view';
-import { useCallback, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { EqaCorrectiveRow, EqaNceEvidence } from '../../../shared/qc-api';
 import { EmptyState } from '../../components/EmptyState';
 import { DateField } from '../../components/DateField';
 import { vnDate } from '../../lib/format';
+import { useStoreInvalidation } from '../../lib/useStoreInvalidation';
 import { ClassTag, Facts, numText, rawNum } from './shared';
-import { useEqaRead } from './useEqaRead';
+import { EQA_IQC_TABLES, useEqaRead } from './useEqaRead';
 
-export function EqaEvidenceContent({ evidence, runDateControl }: { evidence: EqaNceEvidence; runDateControl?: ReactNode }) {
+export function EqaEvidenceContent({ evidence, runDateControl, drawer = false, runStatus }: {
+  evidence: EqaNceEvidence; runDateControl?: ReactNode; drawer?: boolean; runStatus?: string;
+}) {
   const r = evidence.result;
+  // Hồ sơ cũ có thể còn thông tin nguồn nhưng thiếu phần chi tiết. Không thay bằng dữ liệu hiện tại.
+  if (!Array.isArray(evidence.reasons) || !Array.isArray(r.peer) || !Array.isArray(evidence.related_results)
+    || !Array.isArray(evidence.iqc_runs) || evidence.iqc_runs.some(run => !Array.isArray(run?.points))) {
+    return <p className="alert rej">Không đọc được chi tiết căn cứ đã lưu.</p>;
+  }
   const extraReasons = evidence.reasons.filter(reason => reason !== 'Kết quả không chấp nhận' && !reason.startsWith('Cảnh báo đơn lẻ'));
   const points = evidence.iqc_runs.flatMap(run => run.points).filter(point => !point.voided);
   const iqcStatus = !evidence.run_date ? 'Chưa chọn ngày' : !evidence.iqc_runs.length ? 'Chưa có dữ liệu'
@@ -17,17 +25,20 @@ export function EqaEvidenceContent({ evidence, runDateControl }: { evidence: Eqa
     : !points.length || points.some(point => point.verdict !== 'ok') ? 'Chưa đủ dữ liệu' : 'Đủ dữ liệu đối chiếu';
   const peerValues = r.peer.map(p => [String(p.n ?? '—'), rawNum(p.mean), rawNum(p.sd), numText(p.cv), numText(p.sdi)]);
   return <div className="eqa-corrective-evidence-content">
-    <div><b>{r.test_name}</b><p className="eqa-note">{r.instrument_name} · {evidence.round.round}/{evidence.round.year} · Mẫu {r.sample || '—'}</p></div>
-    <div className="eqa-tags"><ClassTag cls={r.class} /></div>
+    <div>
+      {drawer ? <div className="eqa-inspector-title"><h4>{r.test_name}</h4><ClassTag cls={r.class} /></div> : <b>{r.test_name}</b>}
+      <p className="eqa-note">{r.instrument_name} · {evidence.round.round}/{evidence.round.year} · Mẫu {[r.sample || '—', ...(evidence.covered_samples ?? [])].join(', ')}</p>
+    </div>
+    {!drawer && <div className="eqa-tags"><ClassTag cls={r.class} /></div>}
     <dl className="eqa-facts eqa-evidence-metrics">
-      <div><dt>Kết quả</dt><dd>{rawNum(r.result)}<small>{r.unit || '—'}</small></dd></div>
+      <div><dt>Kết quả</dt><dd>{rawNum(r.result)} <small>{r.unit || '—'}</small></dd></div>
       <div><dt>Ấn định</dt><dd>{rawNum(r.assigned)}</dd></div>
       <div><dt>z chính thức</dt><dd>{numText(r.z_official)}</dd></div>
     </dl>
     {(evidence.required || r.class === 'warn') && <p className="eqa-note">{evidence.required ? ['Bắt buộc điều tra', ...extraReasons].join(' · ') : 'Xem xét có cần điều tra.'}</p>}
     {r.assigned_check?.uncertain && <p className="eqa-note">Giá trị ấn định kém chắc chắn · z′ = {numText(r.assigned_check.z_prime)}.</p>}
     <div className="eqa-evidence-disclosures">
-      <details className="eqa-details"><summary>Số liệu báo cáo</summary><div className="eqa-evidence-detail-body">
+      <details className="eqa-details" open={drawer}><summary>Số liệu báo cáo</summary><div className="eqa-evidence-detail-body">
         <Facts items={[[`Đơn vị`, r.unit || '—'], ['σp', rawNum(r.sigma_p)], ['z nhà cung cấp', numText(r.z_provider)], ['Mã báo cáo', evidence.round.report_code || '—'],
           ['Đợt chấp nhận gần nhất', evidence.last_accepted ? `${evidence.last_accepted.round}/${evidence.last_accepted.year}` : 'Chưa có dữ liệu'], ['Ngày báo cáo đợt đạt', evidence.last_accepted ? vnDate(evidence.last_accepted.report_date) : '—']]} />
         <p className="eqa-note">Dùng đợt đạt gần nhất để đối chiếu phạm vi rà soát kết quả bệnh nhân.</p>
@@ -44,9 +55,9 @@ export function EqaEvidenceContent({ evidence, runDateControl }: { evidence: Eqa
           return <tr key={p.id}><td className="table-emphasis">{p.test_name}{context && <span className="eqa-sub">{context}</span>}</td><td className="table-emphasis">{numText(p.z_official)}</td></tr>;
         })}</tbody></table></div>
       </div></details>}
-      <details className="eqa-details"><summary>Nội kiểm · {iqcStatus}</summary><div className="eqa-evidence-detail-body">
+      <details className="eqa-details"><summary>Nội kiểm · {runStatus ?? iqcStatus}</summary><div className="eqa-evidence-detail-body">
         {runDateControl || <Facts items={[[`Ngày chạy mẫu`, evidence.run_date ? vnDate(evidence.run_date) : 'Chưa ghi nhận']]} />}
-        {!evidence.iqc_runs.length ? <p className="eqa-note">Chưa có dữ liệu nội kiểm để đối chiếu.</p> : evidence.iqc_runs.map(run => <div key={`${run.date}:${run.run_id}`}>
+        {runStatus ? null : !evidence.iqc_runs.length ? <p className="eqa-note">Chưa có dữ liệu nội kiểm để đối chiếu.</p> : evidence.iqc_runs.map(run => <div key={`${run.date}:${run.run_id}`}>
           <p className="eqa-note">Lần {run.run_id || 'mặc định'} · {run.complete ? 'Đủ mức' : 'Chưa đủ mức'}</p>
           <div className="eqa-table-wrap"><table className="eqa-table eqa-center-rest eqa-evidence-table" aria-label={`Nội kiểm lần ${run.run_id || 'mặc định'}`}><thead><tr><th>Mức / lô</th><th>Kết quả</th><th>Kết luận</th></tr></thead><tbody>{run.points.map((p, i) => <tr key={i}>
             <td>Mức {p.level}<span className="eqa-sub">{p.lot}</span></td><td className="table-emphasis">{rawNum(p.value)}<span className="eqa-sub">z={qcZText(p.z)}</span></td>
@@ -58,23 +69,51 @@ export function EqaEvidenceContent({ evidence, runDateControl }: { evidence: Eqa
   </div>;
 }
 
-export function EqaCorrectiveEvidence({ row, canCreate, onCreate, onClose, panelRef }: { row: EqaCorrectiveRow; canCreate: boolean; onCreate: (evidence: EqaNceEvidence) => void; onClose: () => void; panelRef?: RefObject<HTMLElement | null> }) {
-  const [runDate, setRunDate] = useState<string | undefined>(undefined);
-  const read = useCallback(() => row.evidence ? Promise.resolve(row.evidence) : window.qcApi.getEqaCorrectiveEvidence({ resultId: row.result.id, ...(runDate !== undefined ? { runDate } : {}) }), [row.evidence, row.result.id, runDate]);
-  const view = useEqaRead(`${row.result.id}:${row.fingerprint}:${runDate}`, read);
-  // Đổi ngày chạy chỉ đọc lại nội kiểm: giữ căn cứ cũ trên màn hình trong lúc tải
-  // để ô ngày không bị gỡ và mất tiêu điểm; nút lập hồ sơ vẫn chờ căn cứ mới.
+export function EqaCorrectiveEvidence({ row, canCreate, onCreate }: {
+  row: EqaCorrectiveRow; canCreate: boolean; onCreate: (evidence: EqaNceEvidence) => void;
+}) {
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (document.activeElement?.matches('.eqa-corrective-table button:focus-visible')) body.current?.focus({ preventScroll: true });
+  }, []);
+  const [runDate, setRunDate] = useState<string>();
+  const [invalidDate, setInvalidDate] = useState(false);
+  const [revision, setRevision] = useState(0);
+  // Ngày do người dùng nhập (kể cả chủ động xoá) được ưu tiên hơn ngày từ lịch.
+  const live = !row.record;
+  useStoreInvalidation([...EQA_IQC_TABLES, 'tests', 'instruments', 'tea_refs', ...(runDate === undefined ? ['eqa_schedule'] : [])],
+    undefined, () => { if (live) setRevision(n => n + 1); });
+  const read = useCallback(() => window.qcApi.getEqaCorrectiveEvidence({
+    resultId: row.result.id, ...(runDate !== undefined ? { runDate } : {}),
+  }), [row.result.id, runDate]);
+  const view = useEqaRead(JSON.stringify([row.result.id, row.fingerprint, runDate, revision]), read, live);
+  // Giữ ô ngày khi tải lại nhưng ẩn các lần chạy cũ và chờ căn cứ mới trước khi cho lập hồ sơ.
   const lastData = useRef(view.data);
-  if (view.data) lastData.current = view.data;
-  const shown = view.data ?? (runDate !== undefined ? lastData.current : undefined);
-  return <section ref={panelRef} className="panel eqa-corrective-inspector" aria-label="Căn cứ khắc phục ngoại kiểm">
-    <div className="panel-head"><h2>Căn cứ điều tra</h2><div className="eqa-intro-actions">{!row.record && canCreate && <button type="button" className="btn ghost sm" disabled={!view.data || !!view.error} onClick={() => { if (view.data) onCreate(view.data); }}>Lập hồ sơ</button>}<button type="button" className="btn ghost sm" aria-label="Đóng căn cứ điều tra" onClick={onClose}>Đóng</button></div></div>
-    <div className="eqa-section-body" role="region" aria-label="Nội dung căn cứ điều tra" tabIndex={0}>
-      {view.error ? <EmptyState size="compact" title="Không tải được căn cứ" action={<button className="btn ghost sm" onClick={view.retry}>Thử lại</button>}>{view.error}</EmptyState>
+  useLayoutEffect(() => { if (view.data) lastData.current = view.data; }, [view.data]);
+  const shown = live ? view.data ?? lastData.current : row.evidence;
+  const date = runDate ?? shown?.run_date ?? '';
+  const dateControl = live && <DateField label="Ngày chạy mẫu" value={date} invalid={invalidDate}
+    onInvalidText={() => setInvalidDate(true)} onChange={value => {
+      setInvalidDate(false);
+      if (value !== date) setRunDate(value);
+    }} />;
+  const runStatus = invalidDate ? 'Ngày chạy mẫu không hợp lệ' : live && !view.data ? 'Đang tải…' : undefined;
+  const ready = !invalidDate && view.data;
+  return <>
+    <div ref={body} className="modal-b" role="region" aria-label="Nội dung căn cứ điều tra" aria-live="polite" tabIndex={0}>
+      {!live && !shown ? <EmptyState size="compact" title="Không có căn cứ được lưu khi lập hồ sơ" />
+        : view.error ? <>
+          <EmptyState size="compact" title="Không tải được căn cứ" action={<button className="btn ghost sm" onClick={view.retry}>Thử lại</button>}>{view.error}</EmptyState>
+          {dateControl}
+        </>
         : !shown ? <EmptyState size="compact" title="Đang tải căn cứ…" /> : <>
           {!row.current && <p className="alert warn">Báo cáo nguồn đã thay đổi. Đây là căn cứ được lưu khi lập hồ sơ.</p>}
-          <EqaEvidenceContent evidence={shown} runDateControl={!row.record ? <DateField label="Ngày chạy mẫu" value={runDate ?? shown.run_date} onChange={setRunDate} /> : undefined} />
+          <EqaEvidenceContent drawer evidence={shown} runStatus={runStatus} runDateControl={dateControl} />
         </>}
     </div>
-  </section>;
+    {live && canCreate && <div className="modal-f">
+      <button type="button" className="btn teal" disabled={!ready}
+        onClick={() => { if (ready) onCreate(ready); }}>Lập hồ sơ</button>
+    </div>}
+  </>;
 }

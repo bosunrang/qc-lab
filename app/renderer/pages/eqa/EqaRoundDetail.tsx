@@ -11,11 +11,12 @@ import { Modal } from '../../components/Modal';
 import { errorDialog } from '../../state/dialog-store';
 import type { EqaResultRow, EqaRoundView } from '../../../shared/qc-api';
 import { EQA_PEER_LABEL } from '../../../main/domain/eqa/evaluation';
+import { eqaShownSignals } from '../../../main/domain/eqa/investigation';
 import { EqaRoundInfo } from './EqaRoundInfo';
 import { EqaImportModal } from './EqaImportModal';
 import { TeaTag, EqaAssessmentTags, Facts, numText, pctText, rawNum, roundLabel, RoundStatusTag, TrendTags } from './shared';
 import { EqaResultsSummary } from './EqaResultsSummary';
-import { EqaResultFilter, filterEqaResults, useEqaResultFilter } from './EqaResultFilter';
+import { EqaRoundFilters, filterEqaResults, useEqaResultFilter } from './EqaResultFilter';
 import type { EqaNavigationContext } from './useEqaScope';
 import { useEqaRound } from './useEqaRead';
 
@@ -26,8 +27,8 @@ function peerGroupName(row: EqaResultRow, level: EqaResultRow['peer'][number]['l
   return '';
 }
 
-function hasTrend({ trend }: EqaResultRow) {
-  return !!trend && (trend.signals.length > 0 || trend.unsuccessful);
+function hasTrend(row: EqaResultRow) {
+  return !!row.trend && (eqaShownSignals(row).length > 0 || row.trend.unsuccessful);
 }
 
 export function EqaRoundDetail({ id, focusedResultId, onBack, onOpenTest }: { id: string; focusedResultId?: string; onBack: () => void; onOpenTest: (testId: string, context?: EqaNavigationContext) => void }) {
@@ -44,7 +45,7 @@ export function EqaRoundDetail({ id, focusedResultId, onBack, onOpenTest }: { id
   const [detailId, setDetailId] = useState(focusedResultId);
 
   const scopedResults = useMemo(() => (view?.results ?? []).filter((r) => r.instrument_id === instrument), [view, instrument]);
-  const { results, attentionCount, totals } = useMemo(() => filterEqaResults(scopedResults, filter), [scopedResults, filter]);
+  const { results, totals } = useMemo(() => filterEqaResults(scopedResults, filter), [scopedResults, filter]);
   // Mở từ tổng quan hoặc chuỗi xét nghiệm: cuộn dòng được chọn vào khung một
   // lần sau khi tải, không giật lại khi dữ liệu tự làm mới.
   const scrolled = useRef('');
@@ -58,13 +59,16 @@ export function EqaRoundDetail({ id, focusedResultId, onBack, onOpenTest }: { id
   // Giữ mã kết quả để lần tải lại không gắn chi tiết với dòng khác cùng vị trí.
   const detail = detailId ? results.find(({ row }) => row.id === detailId) : undefined;
 
-  if (error) return <section className="panel"><EmptyState title="Không tải được đợt ngoại kiểm" action={<button type="button" className="btn ghost sm" onClick={reload}>Thử lại</button>}>{error}</EmptyState></section>;
+  if (error && !view) return <section className="panel"><EmptyState title="Không tải được đợt ngoại kiểm" action={<>
+    <BackButton label="Về danh sách" onBack={onBack} /><button type="button" className="btn ghost sm" onClick={reload}>Thử lại</button></>}>{error}</EmptyState></section>;
   if (view === undefined) return <section className="panel"><EmptyState title="Đang tải đợt ngoại kiểm…" /></section>;
   if (view === null) return <section className="panel"><EmptyState title="Không tìm thấy đợt ngoại kiểm" action={<BackButton label="Về danh sách" onBack={onBack} />}>Đợt có thể đã bị xoá khi phục hồi dữ liệu.</EmptyState></section>;
-  if (!instrument) return <section className="panel"><EmptyState title="Chọn máy từ danh sách đợt báo cáo"
-    action={<BackButton label="Về danh sách" onBack={() => setParams({ year: String(view.round.year), program: view.round.program_id })} />}>
-    Đợt có nhiều máy. Bấm Xem tại dòng của máy cần đọc.
-  </EmptyState></section>;
+  const pickMachine = (id: string) => setParams((current) => { const next = new URLSearchParams(current); next.set('machine', id); return next; }, { replace: true });
+  if (!instrument) return <section className="panel">
+    <div className="panel-head"><h2>{view.round.program_name} · {roundLabel(view.round)}</h2><BackButton onBack={onBack} /></div>
+    <EmptyState title={view.instruments.length ? 'Chọn máy cần xem' : 'Đợt chưa có kết quả'} action={<>{view.instruments.map((item) =>
+      <button key={item.instrument_id} type="button" className="btn ghost" onClick={() => pickMachine(item.instrument_id)}>{item.instrument_name}</button>)}</>} />
+  </section>;
 
   const { round } = view;
   const machine = view.instruments.find((item) => item.instrument_id === instrument);
@@ -78,6 +82,7 @@ export function EqaRoundDetail({ id, focusedResultId, onBack, onOpenTest }: { id
 
   return (
     <div className="eqa-round">
+      {error && <div className="alert rej" role="alert">Không tải được số liệu mới. Đang hiển thị lần tải trước. {error} <button type="button" className="btn ghost sm" onClick={reload}>Thử lại</button></div>}
       <div className="eqa-round-bar">
         <BackButton onBack={onBack} />
         <div className="eqa-round-title">
@@ -101,10 +106,10 @@ export function EqaRoundDetail({ id, focusedResultId, onBack, onOpenTest }: { id
       <section className="panel eqa-results-panel" aria-label="Kết quả ngoại kiểm">
         <div className="panel-head table-title">
           <h2>Kết quả <span className="count" aria-live="polite">{filter === 'all' ? totals.total : `${results.length}/${totals.total}`}</span></h2>
-          <EqaResultFilter value={filter} onChange={setFilter} attentionCount={attentionCount} totals={totals} label="Lọc xét nghiệm theo đánh giá" />
+          <EqaRoundFilters value={filter} onChange={setFilter} totals={totals} />
         </div>
         <div className="eqa-section-body">
-          {!results.length ? <EmptyState size="compact" title="Không có kết quả phù hợp bộ lọc" /> : (
+          {!results.length ? <EmptyState size="compact" title={scopedResults.length ? 'Không có kết quả phù hợp bộ lọc' : 'Máy này chưa có kết quả trong đợt'} /> : (
             <div className="eqa-table-wrap eqa-results-scroll" tabIndex={0} role="region" aria-label="Vùng cuộn kết quả ngoại kiểm">
               <table className="eqa-table eqa-results-table">
                 <thead>
@@ -124,7 +129,7 @@ export function EqaRoundDetail({ id, focusedResultId, onBack, onOpenTest }: { id
                       <td className="num table-emphasis">{numText(r.z_official)}{r.z_provider === null && <span className="eqa-sub">QC Lab tính</span>}</td>
                       <td className="num">{teaDisplay(r, 1).deviation}</td>
                       <td><EqaAssessmentTags cls={r.class} notes={flags} /></td>
-                      {showTrend && <td className="eqa-trend-cell">{r.trend && hasTrend(r) ? <TrendTags signals={r.trend.signals} unsuccessful={r.trend.unsuccessful} /> : '—'}</td>}
+                      {showTrend && <td className="eqa-trend-cell">{r.trend && hasTrend(r) ? <TrendTags signals={eqaShownSignals(r)} unsuccessful={r.trend.unsuccessful} /> : '—'}</td>}
                       {showTea && <td><TeaTag row={r} /></td>}
                       <td>
                         <div className="eqa-row-actions">
@@ -174,7 +179,7 @@ function ResultDetail({ row, flags, period, onClose }: {
               ['z nhà cung cấp', numText(row.z_provider)], ['z QC Lab tính', numText(row.z)], ['σp', rawNum(row.sigma_p)],
             ]} />
             {row.trend && hasTrend(row) && <div className="eqa-intro-actions">
-              <span>Xu hướng</span><TrendTags signals={row.trend.signals} unsuccessful={row.trend.unsuccessful} />
+              <span>Xu hướng</span><TrendTags signals={eqaShownSignals(row)} unsuccessful={row.trend.unsuccessful} />
             </div>}
             {row.within_tea !== null && <div className="eqa-intro-actions">
               <span>So TEa PXN</span><TeaTag row={row} />
@@ -240,8 +245,8 @@ function CancelRoundModal({ view, onClose }: { view: EqaRoundView; onClose: () =
   }
   return (
     <Modal title="Huỷ đợt ngoại kiểm" size="sm" busy={busy} onClose={onClose}
-      footer={<>
-        <BackButton disabled={busy} onBack={onClose} />
+      footer={(requestClose) => <>
+        <BackButton disabled={busy} onBack={requestClose} />
         <button type="button" className="btn danger" disabled={busy || reason.trim().length < 10} onClick={() => void submit()}>Huỷ đợt</button>
       </>}>
       <p className="eqa-note">Đợt đã huỷ vẫn được lưu để truy xuất nhưng không tính vào thống kê. Dùng khi nhập nhầm đợt hoặc trùng dữ liệu.</p>

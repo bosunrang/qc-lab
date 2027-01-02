@@ -370,7 +370,7 @@ button.entry-tree-expand svg{transform:rotate(180deg);}
 .range-criteria [role="cell"]:nth-child(2){color:var(--text-primary);font-weight:var(--weight-semibold);}
 .range-comparison-head{flex-wrap:wrap;}
 .range-workflow-table-section h3,.range-criteria-title h3{margin:0;color:var(--text-primary);font-size:var(--title-sub);font-weight:var(--title-sub-weight);line-height:var(--leading-heading);overflow-wrap:anywhere;}
-.range-comparison-head .dayseg button{min-height:var(--control-h-sm);font-weight:var(--weight-semibold);}
+.range-comparison-head .dayseg button{font-weight:var(--weight-semibold);}
 .range-comparison-table{width:100%;table-layout:fixed;}
 .range-comparison-table th{position:static;}
 .range-comparison-table :is(th,td){overflow-wrap:anywhere;}

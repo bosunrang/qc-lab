@@ -81,7 +81,7 @@ test('JSX cho phép token, kích thước theo dữ liệu và thuộc tính hì
     '    border: "1px solid var(--surface-border)",',
     '    color: "color-mix(in srgb, var(--accent), transparent)",',
     '    [marginMode]: layoutValue,',
-    '    "--eqa-evidence-width": width + "px", "--sg-color": sigmaZone().c,',
+    '    "--demo-width": width + "px", "--sg-color": sigmaZone().c,',
     '  } as React.CSSProperties) : undefined}>#abc</div>',
     '</svg>',
   ].join('\n');

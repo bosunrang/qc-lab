@@ -31,15 +31,24 @@ function groupRows<T>(rows: readonly EqaScheduleRow[], keyOf: (row: EqaScheduleR
   return [...groups.values()];
 }
 
-/** Giữ thứ tự hạn nộp trong mỗi nhóm. Chỉ dòng đầu của nhóm vẽ ô gộp. */
-export function scheduleList(rows: readonly EqaScheduleRow[]) {
+/** Nhóm cả năm theo thứ tự hạn trước khi chia trang. */
+export function groupScheduleRows(rows: readonly EqaScheduleRow[]) {
   return groupRows(rows, r => r.program_id).flatMap(program =>
-    groupRows(program, r => r.round_no).flatMap((round, roundIndex) =>
-      round.map((row, index) => ({
-        row,
-        programRowSpan: roundIndex === 0 && index === 0 ? program.length : 0,
-        roundRowSpan: index === 0 ? round.length : 0,
-      }))));
+    groupRows(program, r => r.round_no).flat());
+}
+
+/** Mỗi trang bắt đầu lại ô gộp, kể cả khi nhóm đã bắt đầu ở trang trước. */
+export function schedulePageRows(rows: readonly EqaScheduleRow[]) {
+  const visible = rows.map(row => ({ row, programRowSpan: 0, roundRowSpan: 0 }));
+  let programStart = 0, roundStart = 0;
+  for (const [index, { row }] of visible.entries()) {
+    const previous = visible[index - 1]?.row;
+    if (previous?.program_id !== row.program_id) programStart = index;
+    if (programStart === index || previous?.round_no !== row.round_no) roundStart = index;
+    visible[programStart].programRowSpan++;
+    visible[roundStart].roundRowSpan++;
+  }
+  return visible;
 }
 
 /** Lịch tháng lấy mọi ngày thực tế, kể cả mốc nằm ngoài năm chương trình. */

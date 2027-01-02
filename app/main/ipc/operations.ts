@@ -145,7 +145,7 @@ const DATA_API_NAMES = [
   'listTeaRefs', 'queryPoints', 'getEntryWindow', 'getMachineQcDay', 'listEntryHistoryPoints', 'listVoidedEntryPoints', 'listParallelEntryColumns',
   'listPreviousEntryLotSeries', 'listTestSummaries', 'analyzeLevel', 'listRuleSettings', 'listArchivedBlocks', 'getWestgardLotScope',
   'listArchivedGroupTests', 'listPreviousLotBlocks', 'listPreviousLotLevels', 'listSigmaPeriods', 'listSigmaCohorts', 'getSigmaEqaBias', 'listNce', 'listNceSummary', 'listNceQueue', 'getNce', 'listNceUsers', 'getNceConfig',
-  'listInstrumentEvents', 'listReagentComparisons', 'listReagentOperators', 'listEqaRounds', 'listEqaSchedule', 'listEqaPrograms', 'listEqaAssignees', 'getEqaRound', 'getEqaReport', 'getEqaSeries', 'getEqaWorkload', 'getEqaInstrumentGrid', 'listEqaAttention', 'listEqaCorrective', 'getEqaCorrectiveEvidence', 'getLabProfile', 'getLoginBrand', 'getStorageInfo', 'getReportTemplateSettings', 'getWestgardPrintForm', 'getReagentPrintForm',
+  'listInstrumentEvents', 'listReagentComparisons', 'listReagentOperators', 'listEqaRounds', 'listEqaSchedule', 'listEqaPrograms', 'listEqaAssignees', 'getEqaRound', 'getEqaRoundSummary', 'getEqaReport', 'getEqaSeries', 'getEqaWorkload', 'getEqaInstrumentGrid', 'listEqaAttention', 'listEqaCorrective', 'getEqaCorrectiveEvidence', 'getLabProfile', 'getLoginBrand', 'getStorageInfo', 'getReportTemplateSettings', 'getWestgardPrintForm', 'getReagentPrintForm',
   'getFirebaseSettings', 'listPeriodLocks', 'listIqcReportLotGroups', 'listIqcReportLotGroupsBatch', 'queryIqcReport', 'queryReport', 'getQcMonthlyReview', 'backupStatus', 'getLisSettings', 'getSessionLock', 'touchSession',
 ] as const satisfies readonly DataApiName[];
 // Trình biên dịch báo tên còn thiếu nếu `QcApi` có thêm hàm trả thẳng dữ liệu
@@ -294,9 +294,10 @@ export function createBusinessOperations(h: BusinessHandlers): OperationTable<Bu
     // Ngoại kiểm: đọc mở cho mọi vai trò đã đăng nhập; xem trước là bước của luồng nhập nên cần quyền ghi.
     listEqaRounds: { channel: 'eqa:listRounds', lan: true, run: (ctx) => { ctx.actor(); return eqa.listEqaRounds(); } },
     getEqaRound: { channel: 'eqa:getRound', lan: true, run: (ctx, id) => { ctx.actor(); return eqa.getEqaRound(id); } },
+    getEqaRoundSummary: { channel: 'eqa:getRoundSummary', lan: true, run: (ctx, id) => { ctx.actor(); return eqa.getEqaRoundSummary(id); } },
     listEqaCorrective: { channel: 'eqa:listCorrective', lan: true, run: (ctx, scope) => { ctx.actor(); return eqa.listEqaCorrective(scope); } },
     getEqaCorrectiveEvidence: { channel: 'eqa:getCorrectiveEvidence', lan: true, run: (ctx, input) => { ctx.actor(); return eqa.getEqaCorrectiveEvidence(input); } },
-    getEqaReport: { channel: 'eqa:getReport', lan: true, run: (ctx, scope, reviewId) => { ctx.actor(); return eqa.getEqaReport(scope, reviewId); } },
+    getEqaReport: { channel: 'eqa:getReport', lan: true, run: (ctx, scope, reviewId) => eqa.getEqaReport(scope, reviewId, canWriteRole(ctx.actor().role)) },
     getEqaWorkload: { channel: 'eqa:getWorkload', lan: true, run: (ctx, scope) => { ctx.actor(); return eqa.getEqaWorkload(scope); } },
     reviewEqaReport: { channel: 'eqa:reviewReport', lan: true, run: (ctx, input) => eqa.reviewEqaReport(input, ctx.actor()) },
     getEqaSeries: { channel: 'eqa:getSeries', lan: true, run: (ctx, testId) => { ctx.actor(); return eqa.getEqaSeries(testId); } },

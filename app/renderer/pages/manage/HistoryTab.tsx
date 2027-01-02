@@ -357,7 +357,7 @@ export function HistoryTab() {
             <section className="history-detail-block history-points-block">
               <div className="history-points-toolbar">
                 <h4 id="history-points-heading">Điểm QC đã nhập ({filteredPoints.length}{conclusionFilter !== 'all' ? `/${detailPoints.length}` : ''})</h4>
-                <div className="dayseg history-status-filter" role="group" aria-label="Lọc kết luận QC">
+                <div className="dayseg compact history-status-filter" role="group" aria-label="Lọc kết luận QC">
                   {QC_CONCLUSION_FILTERS.map((filter) => <button type="button" key={filter.value} className={conclusionFilter === filter.value ? 'on' : ''} aria-pressed={conclusionFilter === filter.value} onClick={() => { setConclusionFilter(filter.value); setDetailPage(1); }}>{filter.label}</button>)}
                 </div>
               </div>

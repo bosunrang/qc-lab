@@ -22,7 +22,8 @@ export const states = {
   eqaImport: ['.eqa-import-block h3'],
   eqaReview: ['.eqa-history-open'],
   eqaDetails: ['.eqa-details>summary'],
-  eqaFilter: ['.count.warn', '.dayseg>select.on'],
+  eqaRound: ['.eqa-strong', 'td .eqa-sub'],
+  eqaFilter: ['.eqa-test-link', '.table-emphasis', '.dayseg button.on'],
   cusum: ['.wg-cusum-heading'],
   reagent: ['.rc-stat-section h4', '.rc-chart-box h3'],
 };

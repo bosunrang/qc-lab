@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useBlocker } from 'react-router-dom';
+import { guardUnload } from './unload-guard';
 
 /** Hỏi trước khi rời màn hình còn thay đổi chưa lưu, kể cả nút quay lại. */
 export function useLeaveGuard(isDirty: () => boolean, ask: () => boolean | Promise<boolean>) {
@@ -16,16 +17,5 @@ export function useLeaveGuard(isDirty: () => boolean, ask: () => boolean | Promi
       else blocker.reset();
     });
   }, [blocker]);
-  useEffect(() => {
-    // Cửa sổ Electron được ẩn xuống khay khi đóng. Trình duyệt cần
-    // cảnh báo riêng khi tải lại trang hoặc đóng thẻ.
-    if (location.protocol === 'file:') return;
-    const warn = (event: BeforeUnloadEvent) => {
-      if (!latest.current.isDirty()) return;
-      event.preventDefault();
-      event.returnValue = true;
-    };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, []);
+  useEffect(() => guardUnload(() => latest.current.isDirty()), []);
 }

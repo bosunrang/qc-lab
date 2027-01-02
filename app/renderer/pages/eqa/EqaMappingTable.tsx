@@ -55,7 +55,7 @@ export function EqaMappingTable({ review, selections, options, onSelect, loading
   return <section className="eqa-import-block" aria-label="Ánh xạ xét nghiệm">
     <div className="eqa-import-heading">
       <h3>Ánh xạ sang xét nghiệm trong danh mục</h3>
-      <div className="dayseg" role="group" aria-label="Lọc trạng thái ánh xạ">
+      <div className="dayseg compact" role="group" aria-label="Lọc trạng thái ánh xạ">
         {filters.map(([id, label, count]) => <button type="button" key={id} className={filter === id ? 'on' : ''}
           aria-pressed={filter === id} onClick={() => { setFilter(id); setExpanded(null); }}>{label} ({count})</button>)}
       </div>

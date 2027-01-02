@@ -108,6 +108,7 @@ test('tín hiệu theo phạm vi: chương trình có mẫu nặng hơn không c
   assert.ok(series.points.every((p) => series.programs.some((g) => g.program_id === p.program_id)), 'điểm mang chương trình của nó');
   const [current] = eqa.listEqaAttention({ programId, year: 2026, instrumentId });
   assert.equal(current.latest.z, 3.1);
+  assert.equal(current.latest.result_id, series.points.find(p => p.round_id === current.latest.round_id).result_id);
   assert.equal(current.latest.year, 2026);
   assert.equal(current.points, 1);
   assert.deepEqual(eqa.listEqaAttention({ programId, year: 2025 }), [], 'không mang tín hiệu năm sau về năm cũ');
@@ -403,7 +404,7 @@ test('N-16: RIQAS mỗi sample là một đợt — sample sau không ghi đè s
   const { eqa, ids } = fixture();
   const RIQAS = { program: 'MONTHLY CLINICAL CHEMISTRY', provider: 'RIQAS - Randox Laboratories', programCode: 'MC', unitCode: '231210.11', assignedLevel: 'Nhóm thiết bị' };
   const mappings = [{ code: 'AST', instrument: 'AU5800', testId: ids['AST@AU5800'] }];
-  const imports = [['2026', 'CYCLE 23 SAMPLE 11', '2026-11-20', 0.5], ['2027', 'CYCLE 23 SAMPLE 12', '2027-01-15', 1.2], ['2027', 'CYCLE 24 SAMPLE 1', '2027-02-14', -0.4]];
+  const imports = [['2025', 'CYCLE 23 SAMPLE 11', '2025-11-20', 0.5], ['2026', 'CYCLE 23 SAMPLE 12', '2026-01-15', 1.2], ['2026', 'CYCLE 24 SAMPLE 1', '2026-02-14', -0.4]];
   for (const [year, round, reportDate, z] of imports) {
     const result = eqa.importEqaRound({ data: { round: { ...RIQAS, year: Number(year), round, reportDate, reportCode: round },
       rows: [row('AST', 'AU5800', 30 + z * 3, 30, 3, z, { sample: '' })], mappings, source: 'pdf', sourceName: `${round}.pdf` } }, admin);

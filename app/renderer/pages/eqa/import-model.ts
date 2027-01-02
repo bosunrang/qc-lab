@@ -24,6 +24,12 @@ export function suggestedMappings(pairs: EqaImportPreview['pairs']) {
  * không có trong bản nháp dùng lại ánh xạ đã lưu của chương trình. */
 export type MappingDraft = NonNullable<EqaImportInput['mappings']>[number] & { origin: 'auto' | 'manual' };
 
+/** Phần người dùng đã nhập ở bước xem trước của một đợt, giữ ở hộp cha để quay
+ * lại chọn máy hoặc sang đợt khác không mất. */
+export interface ImportDraft { mappings: Record<string, MappingDraft>; replaceReason: string }
+export const EMPTY_IMPORT_DRAFT: ImportDraft = { mappings: {}, replaceReason: '' };
+export type ImportDraftUpdate = (key: string, change: (draft: ImportDraft) => ImportDraft) => void;
+
 /** Một lựa chọn áp dụng cho tất cả mẫu cùng mã và máy. Xếp loại trên PDF
  * độc lập với việc đã chọn xét nghiệm và lỗi kiểm tra dữ liệu nhập. */
 export function groupImportMappings(preview: EqaImportPreview) {

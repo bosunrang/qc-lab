@@ -41,21 +41,60 @@ test('ngoại kiểm: danh sách đợt giữ số liệu từng máy, bỏ đ�
   const b = { instrument_id: 'b', instrument_name: 'Máy 2', total: 3, ok: 1, warn: 1, rej: 1 };
   const round = (id, by_instrument, extra = {}) => ({ id, year: 2026, program_id: 'p', status: 'open', by_instrument, total: 5, ok: 3, warn: 1, rej: 1, ...extra });
   const shared = round('shared', [a, b]), onlyA = round('only-a', [a]), cancelled = round('cancelled', [a, b], { status: 'cancelled' });
-  const data = [shared, onlyA, cancelled, round('old-year', [b], { year: 2025 }), round('other-program', [b], { program_id: 'other' })];
-  const selected = model.overviewRoundRows(data, 2026, 'p', 'b');
+  const data = [shared, onlyA, cancelled];
+  const selected = model.overviewRoundRows(data, 'b');
   assert.deepEqual(selected.map(item => item.round.id), ['shared', 'cancelled']);
-  assert.deepEqual(selected.map(item => item.instrument), [b, b]);
-  assert.equal(selected[0].instrument.total, 3, 'không dùng tổng 5 kết quả của cả báo cáo');
-  assert.equal(selected[0].instrument.rej, 1, 'giữ xếp loại main đã trả về');
-  assert.deepEqual(model.overviewRoundRows(data, 2026, 'p', 'missing'), []);
-  assert.deepEqual(model.overviewRoundRows(data, 2026, 'p', '').map(item => [item.round.id, item.instrument.instrument_id]),
-    [['shared', 'a'], ['shared', 'b'], ['only-a', 'a'], ['cancelled', 'a'], ['cancelled', 'b']], 'tất cả máy vẫn tách từng máy thành dòng riêng');
+  assert.deepEqual(selected.map(item => item.machines), [[b], [b]]);
+  assert.deepEqual(selected[0].totals, { total: 3, ok: 1, warn: 1, rej: 1 });
+  assert.deepEqual(model.overviewRoundRows(data, 'missing'), []);
+  const all = model.overviewRoundRows(data, '');
+  assert.deepEqual(all.map(item => [item.round.id, item.machines]), [['shared', [a, b]], ['only-a', [a]], ['cancelled', [a, b]]]);
+  assert.deepEqual(all[0].totals, { total: 5, ok: 3, warn: 1, rej: 1 });
+  assert.equal(all[1].totals.total, 2, 'chỉ đếm kết quả của máy có dữ liệu');
+});
+
+test('ngoại kiểm: tách ngày báo cáo khác nhau và chỉ liệt kê mỗi mã mẫu một lần trên mỗi máy', async () => {
+  const machine = (instrument_id, report_date) => ({ instrument_id, report_date, total: 1, ok: 1, warn: 0, rej: 0 });
+  const data = [{ by_instrument: [machine('a', '2026-03-01'), machine('b', '2026-03-02')] }];
+  assert.equal(model.overviewRoundRows(data, '')[0].multipleDates, true);
+  assert.equal(model.overviewRoundRows(data, 'a')[0].multipleDates, false);
+  const { roundSamples } = await import('../main/domain/eqa/overview.ts');
+  const samples = roundSamples([['a', 'A'], ['a', 'A'], ['a', 'B'], ['b', 'A'], ['b', '']]
+    .map(([instrument_id, sample]) => ({ instrument_id, sample })));
+  assert.deepEqual([...samples.get('a')], ['A', 'B']);
+  assert.deepEqual([...samples.get('b')], ['A']);
 });
 
 test('ngoại kiểm: tỷ lệ tính theo kết quả đã nhập, dùng xếp loại main và không coi ô thiếu là đạt', () => {
   const totals = model.overviewTotals([row('Na', [cell('a', 'r1', 3.2, 'ok'), cell('b', 'r2', 2.4, 'warn')]), row('K', [cell('c', 'r1', -3.5, 'rej')])]);
   assert.deepEqual(totals, { total: 3, ok: 1, warn: 1, rej: 1, acceptPct: 100 / 3 });
   assert.equal(model.overviewTotals([]).acceptPct, null, 'chưa có dữ liệu không hiển thị tỷ lệ 0% hoặc 100%');
+});
+
+test('Đợt báo cáo: giữ lựa chọn thu gọn, loại đúng bộ lọc đợt huỷ và giữ phạm vi z-score', () => {
+  const machines = [{ id: 'a' }, { id: 'b' }];
+  const counts = { total: 1, ok: 1, warn: 0, rej: 0 };
+  const data = ['new', 'old'].map((id, index) => ({
+    id, status: index ? 'cancelled' : 'open', by_instrument: [{ instrument_id: 'a', ...counts }],
+  }));
+  const base = new URLSearchParams('year=2026&machine=b&program=p&roundMachine=a&reportRound=');
+  const view = params => model.overviewRoundList(data, machines, params);
+  const change = (params, key, value) => model.updateRoundParams(params, data, key, value);
+  assert.equal(view(base).expanded, 'new');
+  const collapsed = change(base, 'roundOpen', '');
+  assert.equal(view(collapsed).expanded, '');
+  assert.equal(base.has('roundOpen'), false, 'không sửa trực tiếp tham số của bộ định tuyến');
+  const withHistory = change(collapsed, 'roundCancelled', '1');
+  assert.equal(view(withHistory).rows.length, 2);
+  const selected = change(withHistory, 'roundFilter', 'old');
+  assert.equal(view(selected).expanded, 'old');
+  const hidden = change(change(selected, 'roundOpen', 'old'), 'roundCancelled', '');
+  assert.equal(hidden.toString(), base.toString());
+  const missing = change(selected, 'roundMachine', 'b');
+  assert.deepEqual(view(missing).rows, [], 'máy chưa có dữ liệu không được thay bằng máy khác');
+  const cleared = change(missing, 'clear');
+  assert.equal(cleared.toString(), 'year=2026&machine=b&program=p&reportRound=&roundCancelled=1');
+  assert.equal(view(cleared).rows.length, 2);
 });
 
 test('ngoại kiểm: lọc xét nghiệm vẫn giữ các mẫu, đợt và kết quả đạt để đối chiếu', () => {
@@ -69,12 +108,17 @@ test('ngoại kiểm: lọc xét nghiệm vẫn giữ các mẫu, đợt và k�
 
 test('ngoại kiểm: không tự chọn ô nặng nhất; loại URL sai điểm hoặc sai đợt', () => {
   const rows = [row('Na', [cell('p1', 'r1', -3.4, 'rej')])];
-  const select = (query) => model.overviewSelection(rows, rounds, new URLSearchParams(query));
+  const other = row('K', [cell('p2', 'r2', 1, 'ok', 'B')]);
+  const { columns } = model.overviewGrid([...rows, other], rounds, 'machine');
+  const select = (query) => model.overviewSelection(rows, columns, new URLSearchParams(query));
   assert.equal(select(''), undefined);
   assert.equal(select('assay=Na&round=r2&point=p1'), undefined);
   assert.equal(select('assay=Na&round=r1&point=unknown'), undefined);
   assert.equal(select('assay=Na&round=outside&point=p1'), undefined);
   assert.deepEqual(select('assay=Na&round=r1&point=p1'), { testId: 'Na', roundId: 'r1', resultId: 'p1', sample: '' });
+  assert.equal(select('assay=Na&round=r1&sample=').resultId, 'p1');
+  assert.equal(select('assay=Na&round=r2&sample=ghost'), undefined);
+  assert.equal(select('assay=K&round=r2&sample=B'), undefined);
   assert.deepEqual(select('assay=Na&round=r2&sample=B'), { testId: 'Na', roundId: 'r2', resultId: undefined, sample: 'B' });
 });
 
@@ -122,6 +166,17 @@ test('Các mẫu z sát nhau giữ tâm và ưu tiên màu loại khi đảo th�
     assert.equal(under.x, top.x);
     assert.ok(under.y > top.y && under.y - top.y < .05);
   }
+});
+
+test('Đường z chỉ vẽ vành khi có điểm phía trên cùng đợt và cách dưới 3 đơn vị', () => {
+  const points = [
+    { ...cell('a', 'r1', 0), y: 10 },
+    { ...cell('b', 'r2', 0), y: 10 },
+    { ...cell('c', 'r1', 1, 'warn'), y: 13 },
+    { ...cell('d', 'r1', 2, 'rej'), y: 15 },
+  ];
+  const markers = model.overviewSparkMarkers([{ points }]);
+  assert.deepEqual(markers.map(m => [m.result_id, m.covered]), [['a', false], ['b', false], ['c', true], ['d', false]]);
 });
 
 test('Hiển thị cặp độ lệch và TEa nhất quán cho cả hai dấu, sát ngưỡng và thiếu dữ liệu', async () => {

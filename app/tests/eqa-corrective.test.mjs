@@ -52,6 +52,43 @@ test('khắc phục EQA: bắt buộc và cảnh báo đơn lẻ, lọc đúng m
   } finally { f.db.close(); }
 });
 
+test('phiếu đợt: tách dữ liệu NCE theo quyền, ngăn ký nháp cũ và giữ đúng căn cứ khi xem lịch sử', () => {
+  const f = setup();
+  try {
+    const scope = { ...f.scope, roundId: f.imported.round.id, instrumentId: f.machine.id };
+    const read = (id, allow = true) => f.eqa.getEqaReport(scope, id, allow);
+    const sign = report => f.eqa.reviewEqaReport({ data: {
+      scope, expectedFingerprint: report.fingerprint, expectedEvidence: report.evidence_key,
+      expectedReviewId: report.reviews[0]?.id || '', kind: 'preliminary_review',
+      conclusion: 'Đã đối chiếu báo cáo ngoại kiểm.', communication: 'Đã thông báo tới tổ chuyên môn.',
+      warningNote: '', receivedDate: '2026-09-01', nextReviewDate: '', alternatives: [],
+    } }, admin);
+    assert.equal(f.eqa.getEqaReport(f.scope).paper_evidence, undefined);
+    const old = must(sign(read()));
+    assert.equal(old.paper_evidence[0].nce, null);
+    const record = must(f.create()).record;
+    const updated = read();
+    assert.equal(updated.live_evidence_changed, true);
+    assert.notEqual(updated.evidence_key, old.evidence_key);
+    assert.equal(sign(old).error.code, 'stale');
+    assert.equal(read(old.reviews[0].id).paper_evidence[0].nce, null);
+    const [row] = updated.paper_evidence;
+    assert.equal(row.result_id, f.result.id);
+    assert.equal(row.run_date, '2026-09-01');
+    assert.equal(row.run_source, 'nce');
+    assert.equal(row.nce.code, record.nce_id);
+    assert.equal(row.nce.detail.correction, record.correction);
+    assert.equal(read(undefined, false).paper_evidence[0].nce.detail, undefined);
+    const current = must(sign(updated));
+    assert.equal(current.live_evidence_changed, false);
+    const id = current.reviews[0].id;
+    assert.deepEqual(read(id).paper_evidence, current.paper_evidence);
+    assert.equal(read(id, false).paper_evidence[0].nce.detail, undefined);
+    const decision = f.eqa.getEqaRound(scope.roundId).decisions.find(d => d.id === id);
+    assert.equal(JSON.parse(decision.payload_json).snapshot.paper_evidence, undefined);
+  } finally { f.db.close(); }
+});
+
 test('lập hồ sơ EQA: quyền trước dữ liệu, chụp đúng nguồn, không tin testId client và chống tạo trùng', () => {
   const f = setup();
   try {
@@ -69,6 +106,28 @@ test('lập hồ sơ EQA: quyền trước dữ liệu, chụp đúng nguồn, k
     assert.equal(Object.hasOwn(row.record, 'cause_text'), false, 'danh sách EQA không lộ hồ sơ NCE chi tiết');
     assert.equal(Object.hasOwn(row.record, 'eqa_snapshot_json'), false);
   } finally { f.db.close(); }
+});
+
+test('khắc phục EQA: trạng thái công việc theo máy khớp hàng chờ, không thay căn cứ hỏng bằng kết quả mới', () => {
+  for (const z of [2.5, 3.5]) {
+    const f = setup(z);
+    try {
+      const scope = { ...f.scope, instrumentId: f.machine.id };
+      const [initial] = f.eqa.listEqaCorrective(scope);
+      const work = f.eqa.getEqaWorkload(scope);
+      assert.equal(work.required, Number(initial.required));
+      assert.equal(work.ongoing, 0);
+      if (!initial.required) continue;
+      const dossier = must(f.create());
+      f.db.prepare("UPDATE nce_records SET eqa_snapshot_json='{}' WHERE id=?").run(dossier.record.id);
+      const [row] = f.eqa.listEqaCorrective(scope);
+      assert.equal(row.record.id, dossier.record.id);
+      assert.equal(row.evidence, null);
+      const after = f.eqa.getEqaWorkload(scope);
+      assert.equal(after.required, 0);
+      assert.equal(after.ongoing, 1);
+    } finally { f.db.close(); }
+  }
 });
 
 test('nhập lại EQA: giữ snapshot và hồ sơ cũ; kết quả đổi được điều tra riêng, kết quả giống không bị tạo trùng', () => {
@@ -122,6 +181,10 @@ test('lập hồ sơ EQA giữ đầy đủ căn cứ, nhóm so sánh, đợt đ
     assert(before.iqc_runs.some(r => r.run_id === 'A' && r.complete && r.points.some(p => p.lot === 'QC-L2' && p.value === 207 && p.verdict === 'rej' && p.rules.length)));
     assert(before.iqc_runs.some(r => r.run_id === 'B' && !r.complete));
     const dossier = must(f.create({ eqaResultId: result.id, expectedEqaFingerprint: before.fingerprint, eqaRunDate: before.run_date, detectedAt: '2026-09-10' }));
+    const paper = f.eqa.getEqaReport({ ...f.scope, roundId: imported.round.id, instrumentId: f.machine.id });
+    assert.equal(paper.paper_evidence.length, 2, 'không lấy căn cứ của máy khác');
+    assert.deepEqual(paper.paper_evidence.find(e => e.result_id === result.id).iqc, { total: 2, rejected: 1, incomplete: 1 });
+    assert.equal(paper.paper_evidence.find(e => e.result_id !== result.id).nce, null, 'không gán NCE của M1 cho M2');
     const saved = JSON.parse(dossier.record.eqa_snapshot_json);
     const withoutCaptureTime = ({ captured_at, ...rest }) => rest;
     assert.deepEqual(withoutCaptureTime(saved), withoutCaptureTime(before), 'đối chiếu toàn bộ căn cứ, không chỉ vài trường kết quả');

@@ -41,7 +41,9 @@ async function readPdf(file: File, pdfjs: PdfJs, worker: PDFWorker, signal: Abor
   } catch (error) {
     signal.throwIfAborted();
     const empty = parseEqaPdfReport({ fileName: file.name, pages: [], creationDate: '' });
-    return { ...empty, warnings: [], errors: [`${file.name}: không đọc được file PDF (${error instanceof Error ? error.message : 'lỗi không rõ'}).`] };
+    console.warn(`Không đọc được ${file.name}`, error);
+    const locked = error instanceof Error && error.name === 'PasswordException';
+    return { ...empty, warnings: [], errors: [`${file.name}: không đọc được tệp PDF. ${locked ? 'Tệp có mật khẩu.' : 'Tệp có thể bị hỏng hoặc không phải PDF.'} Tải lại báo cáo từ trung tâm rồi chọn lại.`] };
   }
 }
 

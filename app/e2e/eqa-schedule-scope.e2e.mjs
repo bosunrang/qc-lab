@@ -4,7 +4,7 @@ import { checkColors } from './ui-roles.mjs';
 import test from 'node:test';
 import path from 'node:path';
 import {mkdirSync} from 'node:fs';
-import {bootstrapAndLogin,launchApp,openPage} from './helpers.mjs';
+import {bootstrapAndLogin,launchApp,openPage,todayIn} from './helpers.mjs';
 
 test('lịch ngoại kiểm: cùng đợt thêm điện giải, hạn theo máy, không đổi lịch sinh hóa', {timeout:150_000}, async()=>{
   const {app,page,errors}=await launchApp();
@@ -20,7 +20,7 @@ test('lịch ngoại kiểm: cùng đợt thêm điện giải, hạn theo máy,
       const au=must(await api.saveInstrument({data:{name:'DxC 700 AU',section:'Sinh hóa'}}));
       const easy=must(await api.saveInstrument({data:{name:'EasyLyte Plus',section:'Điện giải'}}));
       const chemistry=must(await api.saveEqaSchedule({data:{programName:'CHƯƠNG TRÌNH NGOẠI KIỂM TRA SINH HÓA',provider:'Trung tâm',sampleType:'Sinh hóa',instrumentIds:[au.id],year:now.getFullYear(),round:'ĐỢT 11',runDate:at(0),dueDate:at(3)}}));
-      return {chemistry,au,easy,run:at(1),due:at(5),otherDue:at(7)};
+      return {chemistry,au,easy,run:at(-1),due:at(5),otherDue:at(7)};
     });
     await page.setViewportSize({width:1630,height:1000});
     await openPage(page,'Phân tích ngoại kiểm');
@@ -87,6 +87,7 @@ test('lịch ngoại kiểm: cùng đợt thêm điện giải, hạn theo máy,
     assert.ok(await picker.getByLabel('DxC 700 AU',{exact:false}).isVisible());
     assert.equal(await modal.locator('#eqa-s-round').getAttribute('aria-invalid'),null);
     await modal.getByRole('button',{name:'Huỷ',exact:true}).click();
+    await page.getByRole('dialog', { name: 'Bỏ thay đổi chưa lưu?' }).getByRole('button', { name: 'Bỏ thay đổi', exact: true }).click();
     await modal.waitFor({state:'hidden'});
 
     await main.getByRole('button',{name:'Danh sách',exact:true}).click();
@@ -102,8 +103,8 @@ test('lịch ngoại kiểm: cùng đợt thêm điện giải, hạn theo máy,
     assert.equal(after.find(r=>r.id===seed.chemistry.id).due_date,seed.chemistry.due_date);
     assert.equal(after.find(r=>r.id===seed.chemistry.id).sample_type,'Sinh hóa');
     await electrolyteRow.getByRole('button',{name:'Ghi nhận nộp',exact:true}).click();
-    const submission=page.getByRole('dialog',{name:'Đánh dấu đã nộp',exact:true});
-    await submission.getByLabel('EasyLyte Plus',{exact:false}).check();
+    const submission=page.getByRole('dialog',{name:'Ghi nhận nộp',exact:true});
+    await submission.getByRole('checkbox', { name: /^EasyLyte Plus/ }).check();
     await submission.getByRole('button',{name:'Lưu',exact:true}).click();
     await electrolyteRow.getByRole('button',{name:'Sửa đã nộp',exact:true}).waitFor();
     await chemistryRow.getByRole('button',{name:'Ghi nhận nộp',exact:true}).waitFor();
@@ -167,4 +168,67 @@ test('lịch ngoại kiểm: cùng đợt thêm điện giải, hạn theo máy,
     console.error(await page.locator('body').innerText());
     throw error;
   }finally{await app.close();}
+});
+
+test('danh sách lịch ngoại kiểm: phân trang, giữ ô gộp và tự lùi trang sau khi xoá', { timeout: 90_000 }, async () => {
+  const { app, page, errors } = await launchApp();
+  try {
+    await bootstrapAndLogin(page);
+    const year = Number((await todayIn(page)).slice(0, 4)) + 1;
+    await page.evaluate(async y => {
+      const api = window.qcApi;
+      const must = r => { if (!r.ok) throw new Error(r.error.message); return r.data; };
+      const a = must(await api.saveInstrument({ data: { name: 'Máy A' } }));
+      const b = must(await api.saveInstrument({ data: { name: 'Máy B' } }));
+      let programId;
+      for (let i = 1; i <= 9; i++) {
+        const item = must(await api.saveEqaSchedule({ data: {
+          ...(programId ? { programId } : { programName: 'Ngoại kiểm nhiều đợt' }),
+          year: y, round: 'Đợt ' + Math.min(i, 8), dueDate: y + '-01-0' + i,
+          instrumentIds: [i === 9 ? b.id : a.id], sampleType: i === 9 ? 'Điện giải' : 'Sinh hóa',
+        } }));
+        programId = item.program_id;
+      }
+    }, year);
+    await openPage(page, 'Phân tích ngoại kiểm');
+    await page.getByRole('button', { name: 'Lịch', exact: true }).click();
+    const main = page.locator('.eqa-schedule-main');
+    const footer = main.getByRole('navigation', { name: 'Phân trang lịch ngoại kiểm' });
+    const next = footer.getByRole('button', { name: 'Trang sau' });
+    const type = main.getByLabel('Loại mẫu trong lịch');
+    await main.getByRole('button', { name: 'Danh sách', exact: true }).click();
+    await footer.getByText('0–0 / 0 lịch').waitFor();
+    await main.getByLabel('Năm trong lịch').selectOption(String(year));
+    await footer.getByText('1–8 / 9 lịch').waitFor();
+    assert.equal(await main.locator('tbody tr').count(), 8);
+    assert.equal(await main.locator('.eqa-schedule-program').getAttribute('rowspan'), '8');
+    const scroll = main.getByRole('region', { name: 'Danh sách lịch ngoại kiểm' });
+    const edges = await scroll.evaluate(el => {
+      const box = el.getBoundingClientRect(), panel = el.parentElement.getBoundingClientRect();
+      return [box.left - panel.left, panel.right - box.right, box.top - el.previousElementSibling.getBoundingClientRect().bottom,
+        el.nextElementSibling.getBoundingClientRect().top - box.bottom, panel.bottom - el.nextElementSibling.getBoundingClientRect().bottom,
+        parseFloat(getComputedStyle(el).borderLeftWidth), parseFloat(getComputedStyle(el.querySelector('table')).borderLeftWidth)];
+    });
+    assert.ok(edges.every(n => Math.abs(n) <= 1) && edges.slice(-2).every(n => n === 0), 'bảng sát mép, không có viền lồng');
+    await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await next.click();
+    await footer.getByText('9–9 / 9 lịch').waitFor();
+    assert.equal(await scroll.evaluate(el => el.scrollTop), 0);
+    assert.equal(await main.locator('.eqa-schedule-program').getAttribute('rowspan'), '1');
+    assert.equal(await main.locator('.eqa-schedule-round').innerText(), 'Đợt 8');
+    await main.locator('tbody').getByText('Điện giải', { exact: true }).waitFor();
+    await type.selectOption('Sinh hóa');
+    await footer.getByText('1–8 / 8 lịch').waitFor();
+    assert.ok(await next.isDisabled());
+    await type.selectOption('');
+    await footer.getByText('1–8 / 9 lịch').waitFor();
+    await next.click();
+    await main.getByRole('button', { name: /^Xoá / }).click();
+    await page.getByRole('dialog', { name: 'Xoá đợt trong lịch' }).getByRole('button', { name: 'Xoá', exact: true }).click();
+    await footer.getByText('1–8 / 8 lịch').waitFor();
+    assert.ok(await next.isDisabled());
+    await main.getByRole('button', { name: 'Lịch tháng', exact: true }).click();
+    assert.equal(await footer.count(), 0);
+    assert.deepEqual(errors, []);
+  } finally { await app.close(); }
 });

@@ -1056,6 +1056,8 @@ export interface EqaImportPreview {
   mapping_fingerprint: string;
   /** Chương trình đã lập lịch nhưng chưa có đơn vị tổ chức. */
   complete_provider: boolean;
+  /** Lịch năm trước cùng số đợt còn chờ báo cáo ("ĐỢT 12/2026"), khi năm đang chọn chưa có gì. */
+  waiting_last_year: string | null;
   round: EqaRoundDraft; round_errors: string[]; rows: EqaCheckedRowDraft[];
   pairs: { code: string; instrument: string; instrument_id: string | null; test_id: string | null;
     mappingIssue?: 'invalid' | 'duplicate'; suggestions: string[]; rows: number }[];
@@ -1069,7 +1071,9 @@ export interface EqaImportPreview {
     /** Máy đã có dữ liệu tiếp tục nhận mẫu mới hoặc thay mẫu. */
     updated_instruments: string[];
     /** Tệp đã nhập trong đợt nay mang mã mẫu khác: mã mới thay mã cũ. */
-    renamed: { instrument: string; from: string; to: string }[];
+    renamed: { instrument: string; from: string; to: string;
+      /** Máy đang giữ tệp, khi lần nhập này chuyển tệp sang đúng máy. */
+      from_instrument?: string }[];
     /** Mẫu cũ không giữ lại khi mở lại đợt đã huỷ, vì tệp PDF đó đang dùng ở đợt khác. */
     dropped: string[];
     /** Đợt có phiếu "Tất cả máy" đã ký trên phiên bản hiện hành: sau khi bổ sung cần ký lại phiếu đó. */
@@ -1109,7 +1113,9 @@ export interface EqaResultRow {
   /** TEa (%) của xét nghiệm trong danh mục và % lệch có nằm trong đó không — thông tin nội bộ. */
   tea_pct: number | null; tea_note?: string; within_tea: boolean | null;
   /** Tín hiệu của chuỗi xét nghiệm tính tới kết quả này (N-06, N-07). */
-  trend: { signals: EqaSignalView[]; unsuccessful: boolean; j: number; enough: boolean } | null;
+  trend: { signals: EqaSignalView[]; unsuccessful: boolean; j: number; enough: boolean;
+    /** Điểm J đạt ngưỡng chỉ nhờ riêng đợt này; phiếu ký trước 02/01/2027 chưa lưu. */
+    j_single?: boolean } | null;
 }
 export type EqaSignalView = 'reject' | 'two_of_three' | 'six_same_side' | 'j_score';
 export interface EqaSeriesView {
@@ -1135,8 +1141,9 @@ export interface EqaAttentionRow {
   /** Số kết quả có tín hiệu trong đợt mới nhất (mọi mẫu, N-06/N-07). */
   flagged: number;
   /** Kết quả nặng nhất trong đợt mới nhất của MỘT chương trình, kèm hợp mọi
-   * tín hiệu của đợt. Một xét nghiệm ở hai chương trình là hai dòng. */
-  latest: { round_id: string; program_id: string; program_name: string; year: number; round: string; sample: string; z: number; class: EqaClassView; signals: EqaSignalView[]; unsuccessful: boolean };
+   * tín hiệu của đợt. Một xét nghiệm ở hai chương trình là hai dòng.
+   * `chain`: có tín hiệu qua nhiều đợt, không chỉ một kết quả bị loại đơn lẻ. */
+  latest: { chain: boolean; result_id: string; round_id: string; program_id: string; program_name: string; year: number; round: string; sample: string; z: number; class: EqaClassView; signals: EqaSignalView[]; unsuccessful: boolean };
 }
 /** Một đợt trong lịch ngoại kiểm. `status` do main suy ra: đã có báo cáo của
  * trung tâm > đã nộp > quá hạn > chưa nộp. `days_left`: số ngày tới hạn nộp (âm = đã quá). */
@@ -1170,6 +1177,8 @@ export interface EqaProgramOption {
 }
 export interface EqaSubmissionChange {
   instrumentId: string; expectedSubmittedAt: string; submitted: boolean;
+  /** Ngày nộp thực tế (YYYY-MM-DD); bỏ trống là hôm nay. */
+  submittedDate?: string;
 }
 export interface EqaScheduleInput {
   programId?: string; programName?: string; provider?: string; year: number; round: string;
@@ -1181,6 +1190,12 @@ export interface EqaAssigneeOption { id: string; name: string; username: string 
 export interface EqaDecisionRow { id: string; type: string; payload_json: string; actor_name: string; decided_at: string }
 /** Không truyền instrumentId khi xem tất cả máy trong phạm vi. */
 export interface EqaReportScope { programId: string; year: number; roundId?: string; instrumentId?: string }
+export type EqaReviewStage = 'pending' | 'preliminary' | 'signed' | 'stale';
+/** Chỉ trả trạng thái của chính phiếu đó. Đợt đã huỷ không có phiếu để mở. */
+export interface EqaRoundSummary {
+  review: EqaReviewStage | null;
+  machines: { instrument_id: string; samples: string[]; review: EqaReviewStage | null }[];
+}
 export interface EqaWorkload {
   rounds: { round_id: string; state: 'pending' | 'preliminary' | 'analysis' }[];
   required: number; ongoing: number; closed: number;
@@ -1191,11 +1206,15 @@ export interface EqaNceSource {
 }
 export interface EqaCorrectiveRow extends EqaNceSource {
   current: boolean;
+  /** Mẫu khác cùng xét nghiệm đi chung hồ sơ vì tín hiệu qua nhiều đợt (N-09). */
+  covered_samples: string[];
   evidence: EqaNceEvidence | null;
   record: Pick<NceRecordRow, 'id' | 'nce_id' | 'status' | 'owner_name' | 'due_date' | 'overdue_days' | 'open_actions' | 'overdue_actions'> | null;
 }
 export interface EqaNceEvidence extends EqaNceSource {
   run_date: string; captured_at: string;
+  /** Vắng ở hồ sơ lập trước 02/01/2027. */
+  covered_samples?: string[];
   last_accepted: { round_id: string; round: string; year: number; report_date: string } | null;
   related_results: EqaResultRow[];
   iqc_runs: { date: string; run_id: string; complete: boolean; points: { level: number; lot: string; value: number; z: number | null; verdict: string; rules: string[]; voided: boolean }[] }[];
@@ -1205,6 +1224,8 @@ export type EqaReviewAssessment = 'pending' | 'appropriate' | 'not_appropriate';
 export type EqaCarDecision = 'pending' | 'not_required' | 'proposed' | 'recorded';
 export interface EqaCoverageAlternative { testId: string; method: string; reason: string; result: string }
 export interface EqaReviewDraft {
+  /** Đối chiếu lại căn cứ IQC, TEa và NCE ngay trước khi ký phiếu đợt. */
+  expectedEvidence?: string;
   /** Mã lần ký mới nhất đã xem của đúng phạm vi, rỗng nếu chưa ký. */
   expectedReviewId?: string;
   scope: EqaReportScope; expectedFingerprint: string; kind: EqaReviewKind;
@@ -1219,11 +1240,37 @@ export interface EqaReportReview {
   fingerprint: string; current: boolean; alternatives: EqaCoverageAlternative[];
   assessment: EqaReviewAssessment; car_decision: EqaCarDecision; car_reference: string; communication_date: string;
 }
+/** Chỉ lấy căn cứ của đúng mẫu và xét nghiệm trên phiếu, không đưa danh sách người bệnh vào báo cáo. */
+export interface EqaPaperEvidence {
+  result_id: string;
+  run_date: string;
+  run_source: 'nce' | 'schedule' | '';
+  iqc: { total: number; rejected: number; incomplete: number } | null;
+  nce: {
+    code: string; status: NceStatus; owner: string; due_date: string;
+    detail?: {
+      cause: string; correction: string;
+      impact: string; assessment_by: string; assessed_at: string;
+      reviewed: number | null; affected: number | null; notified: boolean;
+      actions: { description: string; owner: string; due_date: string; done_at: string }[];
+      criteria: string; review_due: string; effectiveness: string; reviewed_at: string;
+    };
+  } | null;
+}
 export interface EqaReportView {
+  /** Vắng trên phiếu lưu trước khi bổ sung phụ lục. */
+  paper_evidence?: EqaPaperEvidence[];
+  evidence_key?: string;
+  live_evidence_changed?: boolean;
   scope: EqaReportScope; program_name: string; fingerprint: string;
   rounds: EqaRoundView[]; totals: { total: number; ok: number; warn: number; rej: number; accept_pct: number | null };
   tests: { test_id: string; test_name: string; instrument_name: string; total: number; ok: number; warn: number; rej: number }[];
   requires_investigation: boolean; reviews: EqaReportReview[];
+  /** Vắng trên phiếu lưu trước khi bổ sung. `required`: số hồ sơ NCE cần có;
+   * `unlinked`: kết quả bắt buộc điều tra chưa có hồ sơ; `reference`: mã các hồ sơ đang liên kết, vừa một ô của phiếu. */
+  investigation?: { required: number; unlinked: string[]; reference: string };
+  /** Chỉ có trên phiếu cả năm: các đợt chưa ký đủ hai bước. */
+  unsigned_rounds?: string[];
   coverage: { start_date: string; end_date: string; missing: { test_id: string; test_name: string; instrument_name: string }[] };
 }
 export interface EqaRoundView {
@@ -1512,6 +1559,7 @@ export interface QcApi {
   // Ngoại kiểm
   listEqaRounds(): Promise<EqaRoundRow[]>;
   getEqaRound(id: string): Promise<EqaRoundView | null>;
+  getEqaRoundSummary(id: string): Promise<EqaRoundSummary>;
   /** Có reviewId: đọc số liệu và chữ ký đã chụp tại thời điểm ký phiếu đó. */
   getEqaReport(scope: EqaReportScope, reviewId?: string): Promise<EqaReportView>;
   getEqaWorkload(scope: EqaReportScope): Promise<EqaWorkload>;
@@ -1530,7 +1578,7 @@ export interface QcApi {
   saveEqaSchedule(input: { id?: string; expectedVersion?: string; data: EqaScheduleInput }): Promise<IpcResult<EqaScheduleRow>>;
   /** Đợt có khai máy: `instrumentIds` là các máy đã nộp (máy khác bỏ đánh dấu);
    * không gửi thì `submitted` áp cho mọi máy. */
-  markEqaSubmitted(input: { data: { id: string; submitted?: boolean; expectedSubmittedAt?: string; changes?: EqaSubmissionChange[]; instrumentIds?: string[] } }): Promise<IpcResult<EqaScheduleRow>>;
+  markEqaSubmitted(input: { data: { id: string; submitted?: boolean; submittedDate?: string; expectedSubmittedAt?: string; changes?: EqaSubmissionChange[]; instrumentIds?: string[] } }): Promise<IpcResult<EqaScheduleRow>>;
   removeEqaSchedule(input: { data: { id: string; expectedVersion: string } }): Promise<IpcResult<{ id: string }>>;
   /** Kiểm và tính thử một lần nhập; không ghi gì. */
   previewEqaImport(input: { data: EqaImportInput }): Promise<IpcResult<EqaImportPreview>>;

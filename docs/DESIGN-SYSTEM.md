@@ -35,6 +35,7 @@ Lớp 4 "bí danh tạm" (91 tên đồng nghĩa, 820 chỗ dùng) đã xoá ng�
 | Bo góc | 8 px cho thành phần thông thường, 999 px cho dạng viên thuốc | `--radius-md` dùng chung cho cả `xs`, `sm` và `lg`, `--radius-full` |
 | Viền ô nhập, ô chọn, ô ngày và vùng văn bản | Mặc định `#758993` (3,65:1 trên nền trắng). Khi hệ thống yêu cầu tăng tương phản, dùng `#6F818A` (tối thiểu 3:1 trên các nền sáng của biểu mẫu) | `--input-border`, `--input-border-contrast` |
 | Chiều cao control | 28 / 32 / 36px | `--control-h-sm`, `--control-h-compact`, `--control-h` |
+| Nhóm nút chuyển đổi | `.dayseg` cao 36px tính cả viền, cùng chiều cao với ô chọn. Dùng `.dayseg.compact` cao 32px cho bộ lọc phụ đứng riêng hoặc lựa chọn trên từng dòng. | `--control-h`, `--control-h-compact` |
 | Ô chọn Panel QC ở Mean/SD và xét nghiệm ở Lịch sử dữ liệu | Rộng 380 px, co theo khung | `--config-selector-width` |
 | Hàng dữ liệu trong bảng và lưới trên màn hình | Tối thiểu 58 px | `--table-row-h` |
 | Đệm trong ô dữ liệu | Mặc định 12 px mỗi bên trái và phải, 8 px mỗi bên trên và dưới | `--table-cell-px`, `--table-cell-py` |
@@ -56,7 +57,7 @@ Lớp 4 "bí danh tạm" (91 tên đồng nghĩa, 820 chỗ dùng) đã xoá ng�
 | Nền hàng đang chọn | `#E2F1F0` | `--table-row-selected-bg` |
 | Nhãn → ô nhập | 6px | `--field-label-gap` |
 | Giữa các field | 16px, dọc lẫn ngang | `--field-gap` |
-| Badge | cao tối thiểu 24px | `--badge-h` |
+| Badge | cao tối thiểu 24px, bo góc 12px kể cả khi nhãn xuống dòng | `--badge-h`, `--radius-badge` |
 | Bộ đếm / số thứ tự bước | 20px / 28px | `--count-h`, `--step-number-size` |
 | Modal | 440 / 600 / 800 / 1120px | `--modal-w-sm/md/lg/xl` |
 | Biểu mẫu xét nghiệm và lịch ngoại kiểm | 940px, biến thể của `xl` được đặt trong CSS chung | `--modal-w-assay` |
@@ -106,8 +107,10 @@ Tiêu đề khung trượt dùng nền `--drawer-header-bg` và chữ `--title-p
 
 Nút xác nhận thao tác nguy hiểm dùng chữ `--on-accent` trên nền `--button-danger-bg`, `--button-danger-hover-bg` khi rê chuột và `--button-danger-active-bg` khi nhấn. Màu chữ báo lỗi `--danger-text` được quản lý riêng.
 
-- Nút lọc ở Tổng quan, Khắc phục sự cố và Nhóm lô QC dùng `--filter-hover-bg` và `--filter-selected-bg`. Nút lọc lô và thẻ tổng hợp ngoại kiểm có thêm viền `--filter-selected-mark` khi chọn. Thẻ Chấp nhận của ngoại kiểm dùng nền lọc theo tương tác. Thẻ cảnh báo và loại bỏ giữ nền trạng thái. Ô Z dùng `--cell-hover-mark` (1 px, tương phản tối thiểu 3:1 trên nền trạng thái) và `--cell-selected-mark` (2 px), ngày đã chọn dùng `--calendar-selected-mark` để giữ nền thể hiện hạn xử lý.
-- Thẻ lọc Khắc phục ngoại kiểm dùng nền chọn và viền chọn của bộ lọc, giữ vạch trạng thái ở bên trái. Trên ô z-score, ngày trong lịch ngoại kiểm và thẻ tổng hợp đã chọn, `--focus-ring-offset-selected` chừa khoảng trống giữa vòng lấy nét bàn phím và viền chọn.
+- Nút lọc ở Tổng quan, Khắc phục sự cố và Nhóm lô QC dùng `--filter-hover-bg` và `--filter-selected-bg`. Nút lọc lô và thẻ tổng hợp ở chi tiết đợt ngoại kiểm có thêm viền `--filter-selected-mark` khi chọn. Ô Z dùng `--cell-hover-mark` (1 px, tương phản tối thiểu 3:1 trên nền trạng thái) và `--cell-selected-mark` (2 px), ngày đã chọn dùng `--calendar-selected-mark` để giữ nền thể hiện hạn xử lý.
+- Ở Tổng quan ngoại kiểm, phần Tỷ lệ chấp nhận luôn giữ nền `--surface`. Chỉ ô lọc được chọn ở hàng dưới đổi nền theo trạng thái Chấp nhận, Cảnh báo hoặc Không chấp nhận. Giữ vòng lấy nét khi dùng bàn phím.
+- Khắc phục ngoại kiểm đặt bộ lọc trạng thái cạnh ô tìm kiếm. Bảng dùng viền ngoài của khung, hàng tên cột sát thanh công cụ và chân phân trang dùng `Pagination` ở chế độ `footer` như danh sách hồ sơ NCE.
+- Trên ô z-score, ngày trong lịch ngoại kiểm và thẻ tổng hợp ở chi tiết đợt đã chọn, `--focus-ring-offset-selected` chừa khoảng trống giữa vòng lấy nét bàn phím và viền chọn.
 - Cả bốn thẻ lọc tồn kho dùng `--filter-hover-bg` khi rê chuột và
   `--filter-selected-bg` khi đã chọn. Chỉ đổi nền khi chọn, giữ vòng lấy nét khi dùng bàn phím.
   Màu hạn dùng chỉ áp dụng cho vạch trái và số liệu.
@@ -432,8 +435,8 @@ tràn cột, thiếu dữ liệu hoặc làm phiếu một trang sang trang th�
 | Xuất Excel | Dùng `<SpreadsheetIcon />` từ `components/BtnIcons.tsx` trước nhãn của nút hoặc trong `icon` của mục menu. Mũi tên xuống dùng chung với Xuất CSV nhật ký, cỡ `--icon` (16 px), nét 1.8 và màu chữ của nút. | Dùng hình tệp chữ X, `DownloadIcon` hoặc tự vẽ mũi tên. |
 | `.tag` + `ok|warn|rej|none` | Badge trạng thái | Tạo lớp `*-chip`, `*-pill`, `*-badge`; đổi kích thước/chữ/màu ở CSS trang |
 | `.pill` | Nhãn thông tin trung tính | Như trên |
-| `.count` | Bộ đếm trong tab/nút lọc. Tab `.on` đổi sang nền teal. Dùng `.count.warn` để giữ số cần xem màu hổ phách cả khi đang chọn. | Đổi kích thước, chữ hay màu ở CSS trang |
-| Thanh lọc nhanh `.dayseg` | Nút lọc trực tiếp và `select` cuối nhóm dùng chung một lựa chọn `.on`. Đặt `data-count` trên `option` để hiển thị số kết quả của từng mức khi mở danh sách. | Lặp lựa chọn của nút nhanh trong danh sách hoặc đếm theo những dòng còn lại sau khi lọc |
+| `.count` | Bộ đếm trong tab/nút lọc. Tab `.on` đổi sang nền teal. | Đổi kích thước, chữ hay màu ở CSS trang |
+| Thanh lọc nhanh `.dayseg` | Nút lọc trực tiếp, nút đang chọn mang `.on`. Số đếm theo kết luận đặt `data-count-tone`. | Đếm theo những dòng còn lại sau khi lọc |
 | `.step-number` | Số thứ tự bước, tròn 28px | Đổi kích thước/chữ; chỉ được đổi màu nền theo khối chứa |
 | `BackButton` | Nút quay lại hoặc về danh sách dùng mũi tên trái, cạnh `--control-h` (36 px), bo góc `--control-radius`. Dùng `label` cho tên đích và chú thích, dùng `cancelAsBack: true` trong `confirmDialog`. | Tự vẽ mũi tên, dùng ký tự ← hoặc thay nút Huỷ, Đóng, phân trang bằng nút quay lại |
 | `RowActionButton` | Nút sửa/xoá vuông trong hàng | Nút danger có chữ riêng cho cùng thao tác |

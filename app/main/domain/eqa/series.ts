@@ -38,9 +38,13 @@ export interface EqaSeriesPoint extends EqaSeriesInput {
   /** Điểm J cộng dồn sau đợt chứa điểm này (trước khi đặt lại vì đạt ngưỡng);
    * các mẫu cùng đợt có cùng giá trị. */
   j: number;
+  /** J đạt ngưỡng chỉ nhờ riêng đợt này, không có phần cộng dồn từ đợt trước. */
+  jSingle: boolean;
   signals: EqaSignal[];
   /** Xét nghiệm "không thành công" tính tới đợt này (N-06). */
   unsuccessful: boolean;
+  /** Chương trình đã đủ số đợt để kết luận xu hướng TÍNH TỚI đợt này (N-07). */
+  enough: boolean;
 }
 
 export interface EqaSeriesResult {
@@ -95,7 +99,7 @@ function programSeries(input: readonly EqaSeriesInput[], config: EqaConfig, seri
   const points: EqaSeriesPoint[] = sorted.map((item) => {
     const z = eqaRoundZ(item.z);
     const cls = eqaClass(z, config);
-    return { ...item, z, cls, j: 0, signals: cls === 'rej' ? ['reject'] : [], unsuccessful: false };
+    return { ...item, z, cls, j: 0, jSingle: false, signals: cls === 'rej' ? ['reject'] : [], unsuccessful: false, enough: false };
   });
 
   const rounds: { key: string; points: EqaSeriesPoint[] }[] = [];
@@ -111,8 +115,9 @@ function programSeries(input: readonly EqaSeriesInput[], config: EqaConfig, seri
     const jp = roundJPoint(round.points);
     if (jp !== 0 && cum !== 0 && Math.sign(jp) !== Math.sign(cum)) cum = 0;
     cum += jp;
-    for (const p of round.points) p.j = cum;
-    if (Math.abs(cum) >= series.jLimit) {
+    const reached = Math.abs(cum) >= series.jLimit;
+    for (const p of round.points) { p.j = cum; p.jSingle = reached && cum === jp; }
+    if (reached) {
       for (const p of round.points) if (Math.sign(eqaJPoint(p.z)) === Math.sign(cum)) p.signals.push('j_score');
       cum = 0;
     }
@@ -125,6 +130,7 @@ function programSeries(input: readonly EqaSeriesInput[], config: EqaConfig, seri
   };
   const rej = (round: typeof rounds[number]) => round.points.some((p) => p.cls === 'rej');
   rounds.forEach((round, i) => {
+    if (i + 1 >= series.minPoints) for (const p of round.points) p.enough = true;
     const recent = rounds.slice(Math.max(0, i - 2), i + 1);
     // 2 trong 3 đợt gần nhất có mẫu vượt ±2 cùng phía, đợt này là một trong số đó.
     for (const sign of [1, -1]) {

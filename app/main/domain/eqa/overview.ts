@@ -1,5 +1,25 @@
 // Tổng quan nhiều đợt × nhiều máy của trang Phân tích ngoại kiểm. Hàm thuần;
 // main gọi khi dựng danh sách đợt, renderer chỉ trình bày.
+import type { EqaReportReview, EqaResultRow, EqaReviewStage } from '../../../shared/qc-api';
+
+/** Trạng thái trên danh sách và trên phiếu dùng cùng chuỗi chữ ký còn hiệu lực. */
+export function eqaReviewStage(reviews: readonly EqaReportReview[], annual = false): EqaReviewStage {
+  const final = annual ? 'system_review' : 'analysis_review';
+  if (reviews.some(r => r.current && r.kind === final)) return 'signed';
+  if (reviews.some(r => r.current && r.kind === 'preliminary_review')) return 'preliminary';
+  return reviews.length ? 'stale' : 'pending';
+}
+
+/** Một mã mẫu có thể dùng cho nhiều xét nghiệm trên cùng máy. */
+export function roundSamples(results: readonly EqaResultRow[]) {
+  const samples = new Map<string, Set<string>>();
+  for (const { instrument_id, sample } of results) {
+    if (!sample) continue;
+    if (!samples.has(instrument_id)) samples.set(instrument_id, new Set());
+    samples.get(instrument_id)!.add(sample);
+  }
+  return samples;
+}
 
 export interface EqaRoundPresence {
   id: string; programId: string; year: number; status: string;

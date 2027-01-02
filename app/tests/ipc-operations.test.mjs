@@ -117,7 +117,8 @@ test('mỗi kênh chỉ đăng ký một lần, và handler IPC chạy bằng ph
   addTech(db);
   const handlers = new Map();
   registerIpcOperations({ handle: (channel, fn) => handlers.set(channel, fn) }, tables, sessionContext(() => session.get()));
-  assert.equal(handlers.size, 205);
+  assert.equal(handlers.size, 206);
+  assert.ok(handlers.has('eqa:getRoundSummary'));
   for (const channel of ['dashboard:reminders', 'settings:reminderOptions', 'settings:saveReminderOption']) assert.ok(handlers.has(channel));
   assert.ok(handlers.has('reagent:listOperators'));
   for (const channel of ['clock:businessDay', 'westgard:getLotScope', 'westgard:printForm', 'reagent:printForm', 'report:queryIqcReport', 'config:saveTargetMatrix']) assert.ok(handlers.has(channel), channel);
@@ -146,7 +147,9 @@ test('máy trạm LAN chỉ nhập liệu: danh sách mở là tường minh', (
     'addNceAction', 'addPoint', 'addReagentQuickValue', 'analyzeLevel', 'applyLabRange', 'approveNce',
     'attachNceRun', 'backupStatus', 'cancelEqaRound', 'cancelNce', 'cancelNceAction', 'changeOwnPassword', 'claimEqaReminders', 'clearAvatar',
     // Máy trạm đọc ngày của máy chủ để chuyển ca đồng thời.
-    'closeReagentComparison', 'completeNceAction', 'createNce', 'createReagentComparison', 'getBusinessClock', 'getEntryWindow', 'getEqaCorrectiveEvidence', 'getEqaInstrumentGrid', 'getEqaReport', 'getEqaRound', 'getEqaSeries', 'getEqaWorkload', 'getFirebaseSettings', 'getInventory', 'getLabProfile',
+    'closeReagentComparison', 'completeNceAction', 'createNce', 'createReagentComparison', 'getBusinessClock', 'getEntryWindow', 'getEqaCorrectiveEvidence', 'getEqaInstrumentGrid', 'getEqaReport', 'getEqaRound',
+    // Tổng quan máy trạm chỉ cần mã mẫu và trạng thái ký, cùng quyền đọc đợt.
+    'getEqaRoundSummary', 'getEqaSeries', 'getEqaWorkload', 'getFirebaseSettings', 'getInventory', 'getLabProfile',
     'getLicenseStatus', 'getLisSettings', 'getLoginBrand', 'getMachineQcDay', 'getNce', 'getNceConfig', 'getQcMonthlyReview', 'getQcMonthlyReviewSignedCopy', 'getRangeCandidate',
     // Ngoại kiểm (2026-10-28): nhập kết quả là nhập liệu của KTV, cùng nhóm với NCE.
     // Máy trạm được lấy từng mẫu khi có quyền vào đúng trang nghiệp vụ.

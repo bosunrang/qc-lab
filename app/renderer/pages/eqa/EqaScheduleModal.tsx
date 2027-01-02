@@ -22,7 +22,7 @@ const NEW_PROGRAM = '__new__';
 const FIELD_ERRORS: FieldErrorMap = {
   'missing-program': 'programId', 'invalid-year': 'year', 'invalid-round': 'round', 'duplicate-round': 'round',
   'invalid-due-date': 'dueDate', 'invalid-run-date': 'runDate',
-  'run-after-due': 'runDate', 'invalid-sample-type': 'sampleType',
+  'run-after-due': 'runDate', 'run-after-submitted': 'runDate', 'receive-after-submitted': 'receiveDate', 'invalid-sample-type': 'sampleType',
   'invalid-instrument': 'instrumentIds', 'duplicate-instrument': 'instrumentIds', locked: 'instrumentIds',
   'invalid-assignee': 'assignee',
 };
@@ -105,7 +105,7 @@ export function EqaScheduleModal({ row, initialDueDate = '', initialYear, onClos
 
   return (
     <Modal busy={saving.busy} title={row ? 'Sửa đợt ngoại kiểm' : 'Thêm đợt ngoại kiểm'} onClose={onClose} size="xl" className="eqa-schedule-modal"
-      footer={<><button type="button" className="btn ghost" onClick={onClose}>Huỷ</button><button className="btn teal" type="submit" form="eqa-schedule-form" disabled={saving.busy}>{saving.busy ? 'Đang lưu…' : row ? 'Lưu thay đổi' : 'Thêm vào lịch'}</button></>}>
+      footer={(requestClose) => <><button type="button" className="btn ghost" onClick={requestClose}>Huỷ</button><button className="btn teal" type="submit" form="eqa-schedule-form" disabled={saving.busy}>{saving.busy ? 'Đang lưu…' : row ? 'Lưu thay đổi' : 'Thêm vào lịch'}</button></>}>
       <form id="eqa-schedule-form" ref={formRef} className="eqa-form" onSubmit={(e) => { e.preventDefault(); void saving.run(e.currentTarget); }}>
         <FormErrorMessage rootRef={formRef} error={err} id={errorId} />
         <section className="assay-config-card" aria-labelledby="eqa-s-info-label">

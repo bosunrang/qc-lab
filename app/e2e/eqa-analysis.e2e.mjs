@@ -50,8 +50,7 @@ async function seed(page) {
   });
 }
 
-/** Màn chi tiết chỉ có chọn chương trình và khoảng xem của chuỗi; kiểm thử
- * deep-link bằng cách đổi đúng các tham số mà màn tổng quan truyền sang URL. */
+/** Màn chi tiết nhận năm, chương trình và máy từ Tổng quan qua URL. */
 async function setDetailScope(page, next) {
   await page.evaluate((scope) => {
     const raw = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash;
@@ -104,7 +103,7 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
       };
       CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...rest) {
         const height = this.canvas.height / devicePixelRatio;
-        if (this.canvas.closest('[data-eqa-chart]') && y > height - 48 && y < height - 15) {
+        if (this.canvas.closest('[data-eqa-chart]') && y > height - 32 && y < height - 15) {
           (this.canvas.__eqaAxisLabels ??= []).push({ text, x, width: this.measureText(text).width });
         }
         return fill.call(this, text, x, y, ...rest);
@@ -135,11 +134,16 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
     const canvas = page.locator('[data-eqa-chart] canvas');
     await canvas.waitFor();
     assert.equal(await page.locator('.eqa-test #eqa-scope-year, .eqa-test #eqa-scope-machine').count(), 0, 'màn chi tiết không lặp bộ chọn Năm và Máy của tổng quan');
-    assert.equal(await page.locator('#eqa-series-span').inputValue(), 'all', 'chuỗi mặc định phủ toàn bộ lịch sử của chương trình');
+    assert.equal(await page.locator('.eqa-series-chart-panel select').count(), 0, 'không lặp bộ chọn chương trình và lịch sử ở chi tiết');
+    assert.doesNotMatch(await page.locator('.eqa-series-chart-panel .panel-head').innerText(), /Sinh hóa|Toàn bộ lịch sử/);
     const assayScore = page.locator('.eqa-assay-item[aria-pressed=true] .eqa-assay-z');
-    assert.equal(await assayScore.innerText(), '3.40', 'mẫu cuối đạt không che mẫu A không đạt');
+    assert.equal(await assayScore.innerText(), '+3.40', 'mẫu cuối đạt không che mẫu A không đạt');
     assert.match(await assayScore.getAttribute('class'), /\bis-rej\b/, 'điểm không chấp nhận giữ kiểu hiển thị tương ứng');
-    assert.match(await page.locator('.eqa-round-title h2').innerText(), /Glucose · AU5800/);
+    await page.getByRole('heading', { name: 'Diễn biến Glucose', exact: true }).waitFor();
+    await page.locator('.eqa-series-context').getByText('AU5800', { exact: true }).waitFor();
+    assert.equal(await page.locator('.eqa-test>.eqa-round-bar').count(), 0);
+    await page.locator('.eqa-assay-list .panel-head').getByRole('button', { name: 'Quay lại' }).waitFor();
+    assert.match(await page.locator('.eqa-series-results h2').innerText(), /Kết quả từng đợt · mmol\/L/);
     const assayList = page.getByRole('region', { name: 'Danh sách xét nghiệm', exact: true });
     const assaySearch = assayList.getByRole('searchbox', { name: 'Tìm xét nghiệm', exact: true });
     await assaySearch.waitFor();
@@ -148,49 +152,48 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
     const assayCount = await assayList.locator('.eqa-assay-item').count();
     await assaySearch.fill('glucose');
     assert.equal(await assayList.locator('.eqa-assay-item').count(), 1);
-    assert.equal(await assayScore.innerText(), '3.40');
+    assert.equal(await assayScore.innerText(), '+3.40');
     await assaySearch.clear();
     assert.equal(await assayList.locator('.eqa-assay-item').count(), assayCount);
     await page.screenshot({ path: path.join(shots, 'eqa-analysis.png'), fullPage: true });
-    assert.ok((await page.locator('.eqa-assay-list').boundingBox()).width >= 340, 'tên đầy đủ có danh sách rộng hơn bản 220px');
+    const initialListWidth = (await assayList.boundingBox()).width;
+    assert.ok(initialListWidth >= 220 && initialListWidth <= 294, 'danh sách gọn có chỗ cho điểm và đường z');
+    assert.equal(await assayList.locator('.eqa-assay-spark').count(), assayCount);
+    const currentTrend = assayList.locator('[aria-pressed=true] .eqa-assay-spark');
+    assert.equal(await currentTrend.locator('circle').count(), 9, 'mỗi đợt một mẫu đại diện, chỉ trong năm đang xem');
+    assert.equal(await currentTrend.locator('circle').last().getAttribute('class'), 'eqa-spark-point is-rej');
     const series = await page.evaluate((id) => window.qcApi.getEqaSeries(id), data.tests['AU5800:Glucose']);
-    // Mặc định phủ toàn bộ lịch sử của chương trình, để thấy các đợt gây tín hiệu (N-07).
-    const shown = series.points.filter((p) => p.program_name === 'Sinh hóa');
-    assert.ok(shown.some((p) => p.year === 2025) && shown.some((p) => p.year === 2026), 'chuỗi gồm cả năm trước');
+    const shown = series.points.filter(p => p.program_id === data.programId && p.year === 2026);
+    assert.ok(series.points.some(p => p.year === 2025), 'dữ liệu gốc có năm trước để đánh giá chuỗi');
+    assert.equal(shown.length, 18);
+    assert.equal(await page.locator('.eqa-series-results tbody tr').count(), shown.length);
+    assert.doesNotMatch(await page.locator('.eqa-series-results').innerText(), /2025/);
+    assert.match(await page.locator('.eqa-series-counts').innerText(), /17\/18/);
     const resultsTable = page.getByRole('region', { name: 'Kết quả từng đợt', exact: true });
     const resultsFilter = resultsTable.getByRole('combobox', { name: 'Lọc kết quả từng đợt theo đánh giá' });
-    const allResults = resultsTable.getByRole('button', { name: 'Tất cả', exact: true });
-    const reviewResults = resultsTable.getByRole('button', { name: /^Cần xem / });
-    assert.equal(await allResults.getAttribute('aria-pressed'), 'true');
-    assert.equal(await resultsFilter.locator('option:checked').textContent(), 'Đánh giá');
-    assert.deepEqual(await resultsFilter.locator('option:enabled').allTextContents(),
-      ['Chấp nhận', 'Cảnh báo', 'Không chấp nhận'], 'danh sách không lặp lại hai nút lọc nhanh');
+    const openRound = resultsTable.getByRole('button', { name: 'Mở đợt báo cáo', exact: true });
+    assert.equal(await openRound.count(), 1, 'chỉ có một nút mở đợt ở đầu bảng');
+    assert.equal(await resultsFilter.inputValue(), 'all');
+    assert.deepEqual((await resultsFilter.locator('option').allTextContents()).map(x => x.replace(/ \(\d+\)$/, '')),
+      ['Tất cả kết quả', 'Cần xem', 'Chấp nhận', 'Cảnh báo', 'Không chấp nhận']);
     await resultsFilter.click();
     await resultsFilter.locator('option[value="ok"]').waitFor();
     await page.screenshot({ path: path.join(shots, 'eqa-result-filter.png') });
     await page.keyboard.press('Escape');
-    assert.equal(await allResults.getAttribute('aria-pressed'), 'true', 'đóng danh sách giữ lựa chọn');
+    assert.equal(await resultsFilter.inputValue(), 'all', 'đóng danh sách giữ lựa chọn');
     await resultsFilter.selectOption('rej');
     await checkRoles(page, 'eqaFilter');
-    await page.locator('#eqa-series-span').selectOption('2025');
-    assert.equal(await allResults.getAttribute('aria-pressed'), 'true', 'đổi khoảng xem đặt lại bộ lọc kết quả');
-    assert.equal(await resultsFilter.inputValue(), '');
-    await page.locator('#eqa-series-span').selectOption('2026');
-    await page.locator('#eqa-series-span').selectOption('all');
+    await resultsFilter.selectOption('all');
     const selectedBeforeFilter = await page.evaluate(() => new URLSearchParams(location.hash.split('?')[1]).get('point'));
     for (const value of ['attention', 'ok', 'warn', 'rej', 'all']) {
-      if (value === 'all') await allResults.click();
-      else if (value === 'attention') await reviewResults.click();
-      else await resultsFilter.selectOption(value);
+      await resultsFilter.selectOption(value);
       const expected = shown.filter((p) => value === 'all' || (value === 'attention'
         ? p.class !== 'ok' || p.signals.length > 0 || p.unsuccessful || p.within_tea === false
         : p.class === value));
-      const quick = value === 'all' || value === 'attention';
-      assert.equal(await allResults.getAttribute('aria-pressed'), String(value === 'all'));
-      assert.equal(await reviewResults.getAttribute('aria-pressed'), String(value === 'attention'));
-      assert.equal(await resultsFilter.inputValue(), quick ? '' : value);
-      if (!quick) assert.equal(await resultsFilter.locator(`option[value="${value}"]`).getAttribute('data-count'), String(expected.length));
-      assert.equal(await resultsTable.locator('h2 .count').innerText(), value === 'all' ? String(shown.length) : `${expected.length}/${shown.length}`);
+      assert.equal(await resultsFilter.inputValue(), value);
+      assert.ok((await resultsFilter.locator('option:checked').textContent()).endsWith(`(${expected.length})`));
+      assert.equal(await openRound.isEnabled(), expected.length > 0);
+      assert.equal(await resultsTable.locator('tbody>tr.is-selected').count(), Math.min(1, expected.length));
       assert.equal(await resultsTable.locator('tbody>tr').count(), expected.length, `lọc đúng kết quả ${value}`);
       if (!expected.length) await resultsTable.getByText('Không có kết quả phù hợp bộ lọc', { exact: true }).waitFor();
       await checkResultsLayout(resultsTable);
@@ -200,7 +203,7 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
     const seriesScroll = page.getByRole('region', { name: 'Vùng cuộn kết quả từng đợt' });
     const listBefore = await assayList.boundingBox();
     const chartBefore = await canvas.boundingBox();
-    const filterBefore = await allResults.boundingBox();
+    const filterBefore = await resultsFilter.boundingBox();
     const panelBefore = await resultsTable.boundingBox();
     assert.ok(Math.abs(listBefore.y + listBefore.height - panelBefore.y - panelBefore.height) <= 1, 'hai cột thẳng hàng ở đáy cửa sổ');
     const seriesHeaderBefore = await seriesScroll.locator('thead th').first().boundingBox();
@@ -208,7 +211,7 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
     assert.ok(await seriesScroll.evaluate((node) => node.scrollTop > 0), 'chuỗi dài có vùng cuộn riêng');
     assert.deepEqual(await assayList.boundingBox(), listBefore, 'cuộn bảng không kéo danh sách xét nghiệm');
     assert.deepEqual(await canvas.boundingBox(), chartBefore, 'biểu đồ giữ nguyên vị trí khi cuộn bảng');
-    assert.deepEqual(await allResults.boundingBox(), filterBefore, 'bộ lọc giữ nguyên vị trí khi cuộn bảng');
+    assert.deepEqual(await resultsFilter.boundingBox(), filterBefore, 'bộ lọc giữ nguyên vị trí khi cuộn bảng');
     const seriesHeaderAfter = await seriesScroll.locator('thead th').first().boundingBox();
     const seriesScrollBox = await seriesScroll.boundingBox();
     const oldestRow = await seriesScroll.locator('tbody>tr').last().boundingBox();
@@ -220,7 +223,7 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
     const box = await canvas.boundingBox();
     const peak = Math.max(...shown.map((p) => Math.abs(p.z)));
     const limit = Math.max(3.25, peak * 1.12, peak + 0.5);
-    const firstY = 34 + (limit - shown[0].z) / (2 * limit) * (box.height - 34 - 48);
+    const firstY = 8 + (limit - shown[0].z) / (2 * limit) * (box.height - 8 - 32);
     // Trục X gom theo đợt nên điểm đầu lệch khỏi mép một đoạn tuỳ số đợt; dò
     // dọc theo hàng của điểm đầu tới khi tooltip của nó hiện.
     let firstX = null;
@@ -228,7 +231,7 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
       await page.mouse.move(box.x + dx, box.y + firstY);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
       const tip = page.locator('.qc-chart-tooltip');
-      if (await tip.count() && /CYCLE 22 SAMPLE 1 \/ 2025.*Mẫu A/s.test(await tip.innerText())) firstX = dx;
+      if (await tip.count() && /ĐỢT 01 \/ 2026.*Mẫu A/s.test(await tip.innerText())) firstX = dx;
     }
     assert.ok(firstX !== null, 'tìm thấy điểm đầu của chuỗi');
     assert.doesNotMatch(await page.locator('.qc-chart-tooltip').innerText(), /Lần chạy|Westgard|SD/);
@@ -242,9 +245,10 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
     assert.equal(await page.getByRole('region', { name: 'Chi tiết dòng kết quả' }).count(), 0, 'chọn điểm không mở khối chi tiết trong bảng');
     // Địa chỉ được cập nhật trước khi React tô lại hàng đã chọn bằng phím Home.
     await page.waitForFunction(z => document.querySelector('.eqa-table tr.is-selected>td:nth-child(4)')?.textContent === z,
-      shown[0].z.toFixed(2));
+      (shown[0].z > 0 ? '+' : '') + shown[0].z.toFixed(2));
+    assert.ok(await seriesScroll.evaluate(box => box.scrollTop > 0), 'chọn mẫu cũ trên biểu đồ tự cuộn đúng hàng');
     await checkRowColors(page, '.eqa-table tr.is-selected', '--table-row-selected-bg');
-    await page.locator('.eqa-table tr.is-selected').getByRole('button', { name: 'Mở đợt báo cáo', exact: true }).click();
+    await openRound.click();
     await page.locator(`.eqa-results-table tr[data-eqa-result="${shown[0].result_id}"].is-selected`).waitFor();
     const drawer = page.getByRole('dialog', { name: 'Chi tiết kết quả ngoại kiểm' });
     await drawer.getByText('Báo cáo không có số liệu nhóm.', { exact: true }).waitFor();
@@ -273,10 +277,12 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
       await roundInfo.getByRole('button', { name: 'Thu gọn lịch sử', exact: true }).click();
       assert.equal((await resultsScroll.boundingBox()).height, fullHeight, 'thu gọn trả lại chiều cao bảng');
     }
-    await page.getByRole('combobox', { name: 'Lọc xét nghiệm theo đánh giá' }).selectOption('rej');
+    const roundFilters = roundPanel.getByRole('group', { name: 'Lọc kết quả', exact: true });
+    const rejectedResults = roundFilters.getByRole('button', { name: /^Không chấp nhận/ });
+    await rejectedResults.click();
     await checkResultsLayout(roundPanel);
     await roundSummary.getByText(`${initialMachineSummary.ok}/${initialMachineSummary.total} kết quả`, { exact: true }).waitFor();
-    const allRoundResults = roundPanel.getByRole('button', { name: 'Tất cả', exact: true });
+    const allRoundResults = roundFilters.getByRole('button', { name: /^Tất cả/ });
     await allRoundResults.click();
     assert.equal(await page.locator('.eqa-results-table>tbody>tr').count(), initialMachineSummary.total);
     const filterBeforeScroll = await allRoundResults.boundingBox();
@@ -301,29 +307,38 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
     const separator = page.getByRole('separator', { name: 'Độ rộng danh sách xét nghiệm' });
     await separator.focus();
     await page.keyboard.press('ArrowRight');
-    await page.waitForFunction(() => document.querySelector('.eqa-assay-list').getBoundingClientRect().width >= 359);
+    await page.waitForFunction(width => document.querySelector('.eqa-assay-list').getBoundingClientRect().width >= width, initialListWidth + 19);
     const handle = await separator.boundingBox();
     const dragY = Math.max(120, Math.min(page.viewportSize().height - 20, handle.y + 20));
     await page.mouse.move(handle.x + handle.width / 2, dragY);
     await page.mouse.down();
     await page.mouse.move(handle.x + handle.width / 2 + 20, dragY, { steps: 4 });
     await page.mouse.up();
-    await page.waitForFunction(() => document.querySelector('.eqa-assay-list').getBoundingClientRect().width >= 379);
+    await page.waitForFunction(width => document.querySelector('.eqa-assay-list').getBoundingClientRect().width >= width, initialListWidth + 38);
     await page.getByRole('button', { name: '% lệch / TEa', exact: true }).click();
     await page.getByRole('group', { name: '% lệch qua các đợt ngoại kiểm' }).waitFor();
+    await resultsTable.getByRole('columnheader', { name: 'Lệch (%)' }).waitFor();
     const assayItems = page.locator('.eqa-assay-items');
     const ureAssay = page.locator('.eqa-assay-item', { hasText: 'Ure' });
     await ureAssay.evaluate((node) => node.scrollIntoView({ block: 'center' }));
     const assayScrollBefore = await assayItems.evaluate((node) => node.scrollTop);
     assert.ok(assayScrollBefore > 0, 'danh sách thử nghiệm đã cuộn khỏi đầu');
     await ureAssay.click();
-    await page.getByRole('heading', { name: 'Ure · AU5800', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Diễn biến Ure', exact: true }).waitFor();
     await canvas.waitFor();
     await page.waitForFunction((top) => document.querySelector('.eqa-assay-items')?.scrollTop === top, assayScrollBefore);
     assert.equal(await assayItems.evaluate((node) => node.scrollTop), assayScrollBefore, 'đổi xét nghiệm không dựng lại và kéo danh sách về đầu');
-    assert.ok((await page.locator('.eqa-assay-list').boundingBox()).width >= 359, 'đổi xét nghiệm giữ độ rộng đã chỉnh');
+    assert.ok((await page.locator('.eqa-assay-list').boundingBox()).width >= initialListWidth + 38, 'đổi xét nghiệm giữ độ rộng đã chỉnh');
+    await assaySearch.fill('Ure');
+    assert.equal(await assayItems.evaluate(node => node.scrollTop), 0);
+    await assaySearch.clear();
+    await page.waitForFunction(top => document.querySelector('.eqa-assay-items')?.scrollTop === top, assayScrollBefore);
+    assert.ok(await ureAssay.evaluate(node => {
+      const list = node.parentElement.getBoundingClientRect(), item = node.getBoundingClientRect();
+      return item.top >= list.top - 1 && item.bottom <= list.bottom + 1;
+    }), 'xóa tìm kiếm vẫn nhìn thấy xét nghiệm đang chọn');
     assert.equal(await page.getByRole('region', { name: 'Kết quả đang chọn' }).count(), 0, 'màn phân tích không lặp lại bảng kết quả đang chọn');
-    await page.locator('.eqa-table tr.is-selected').getByRole('button', { name: 'Mở đợt báo cáo', exact: true }).click();
+    await openRound.click();
     const highlighted = page.locator('.eqa-results-table tr.is-selected');
     await highlighted.waitFor();
     assert.match(await highlighted.innerText(), /Ure/);
@@ -335,9 +350,13 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
     await roundSummary.getByText(denominator, { exact: true }).waitFor();
     assert.deepEqual(await roundSummary.locator('.eqa-summary-label').allTextContents(),
       ['Tỷ lệ chấp nhận', 'Cảnh báo', 'Không chấp nhận'], 'thứ tự các ô khớp với thanh tỷ lệ');
-    const roundFilters = page.getByRole('combobox', { name: 'Lọc xét nghiệm theo đánh giá' });
     assert.equal(await allRoundResults.getAttribute('aria-pressed'), 'true', 'mặc định hiển thị tất cả xét nghiệm');
-    assert.equal(await roundFilters.locator('option:checked').textContent(), 'Đánh giá');
+    assert.equal((await roundFilters.boundingBox()).height, 32, 'bộ lọc phụ cùng cỡ với Westgard');
+    const labels = await roundFilters.getByRole('button').allInnerTexts();
+    assert.deepEqual(labels, [
+      `Chấp nhận (${roundView.round.ok})`, `Cảnh báo (${roundView.round.warn})`,
+      `Không chấp nhận (${roundView.round.rej})`, `Tất cả (${roundView.round.total})`,
+    ]);
     const primaryRows = page.locator('.eqa-results-table>tbody>tr');
     for (const [selector, count, label, value] of [
       ['.eqa-summary-count.is-rej', roundView.round.rej, 'Không chấp nhận', 'rej'],
@@ -346,20 +365,23 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
     ]) {
       await roundSummary.locator(selector).click();
       assert.equal(await primaryRows.count(), count, `bấm tổng hợp lọc đúng ${label}`);
-      assert.equal(await roundFilters.inputValue(), value);
+      const selected = roundFilters.locator('button[aria-pressed=true]');
+      assert.equal(await selected.innerText(), `${label} (${count})`);
+      assert.equal(await selected.locator('[data-count-tone]').getAttribute('data-count-tone'), value);
       assert.equal(await allRoundResults.getAttribute('aria-pressed'), 'false');
-      assert.equal(await roundFilters.locator('option:checked').getAttribute('data-count'), String(count));
+      assert.deepEqual(await roundFilters.getByRole('button').allInnerTexts(), labels, 'lọc không làm đổi số đếm của các nhóm');
       await roundSummary.getByText(denominator, { exact: true }).waitFor();
     }
-    await roundFilters.selectOption('rej');
-    assert.equal(await primaryRows.count(), roundView.round.rej, 'dropdown lọc đúng không chấp nhận');
+    await rejectedResults.click();
+    assert.equal(await primaryRows.count(), roundView.round.rej, 'nút Không chấp nhận lọc đúng kết quả');
+    assert.equal(await roundSummary.locator('.eqa-summary-count.is-rej').getAttribute('aria-pressed'), 'true');
     await allRoundResults.click();
     assert.equal(await primaryRows.count(), roundView.round.total);
     await page.evaluate(() => { document.querySelector('main').scrollTop = 0; });
     await page.screenshot({ path: path.join(shots, 'eqa-round-summary.png') });
     await roundSummary.screenshot({ path: path.join(shots, 'eqa-round-summary-strip.png') });
     await page.getByRole('button', { name: 'Quay lại', exact: true }).click();
-    await page.getByRole('heading', { name: 'Ure · AU5800', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Diễn biến Ure', exact: true }).waitFor();
     await page.waitForFunction((top) => document.querySelector('.eqa-assay-items')?.scrollTop === top, assayScrollBefore);
     await page.getByRole('button', { name: 'Quay lại', exact: true }).click();
     await page.locator('.eqa-zmap').waitFor();
@@ -392,7 +414,7 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
     assert.ok((await canvas.boundingBox()).height <= 221, 'một đợt dùng biểu đồ thấp, không tạo diện tích trống lớn');
     await page.screenshot({ path: path.join(shots, 'eqa-analysis-single-round.png'), fullPage: true });
     await setDetailScope(page, { programId: data.programId });
-    await page.waitForFunction(() => document.querySelector('.eqa-assay-item[aria-pressed=true] .eqa-assay-z')?.textContent === '3.40');
+    await page.waitForFunction(() => document.querySelector('.eqa-assay-item[aria-pressed=true] .eqa-assay-z')?.textContent === '+3.40');
     for (const [width, height] of [[1366, 768], [1280, 720], [1024, 660], [1000, 900], [800, 900]]) {
       await page.setViewportSize({ width, height });
       // Chuyển động của bố cục có thể còn đổi chiều rộng sau hai frame dù
@@ -419,12 +441,10 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
       }), 'biểu đồ nằm trọn trong khung khi đổi kích thước cửa sổ');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `không cuộn ngang toàn trang ở ${width}px`);
       if (width === 800) {
-        await assayList.getByRole('combobox', { name: 'Chọn xét nghiệm', exact: true }).waitFor();
-        assert.equal(await assayList.locator('label').count(), 0, 'ô chọn ở cửa sổ hẹp cũng giữ bố cục gọn');
-        const title = await assayList.locator('.panel-head').boundingBox();
-        const picker = await assayList.locator('.eqa-assay-search').boundingBox();
-        assert.ok(picker.x >= title.x + title.width && Math.abs(picker.y + picker.height / 2 - title.y - title.height / 2) <= 0.5,
-          'ở cửa sổ hẹp, tiêu đề và ô chọn xét nghiệm cùng hàng và căn giữa theo chiều dọc');
+        await page.getByRole('combobox', { name: 'Chọn xét nghiệm', exact: true }).waitFor();
+        assert.equal(await assayList.locator('.eqa-assay-spark').count(), assayCount);
+        assert.ok(await assayItems.evaluate(el => el.scrollWidth > el.clientWidth && el.scrollHeight === el.clientHeight),
+          'cửa sổ hẹp dùng dải xét nghiệm cuộn ngang');
       } else {
         await checkPanelSpacing(page, ['.eqa-assay-search']);
       }
@@ -438,20 +458,25 @@ test('ngoại kiểm: chọn mẫu, đổi xét nghiệm, giữ phạm vi, đố
       await page.screenshot({ path: path.join(shots, `eqa-analysis-${width}.png`), fullPage: true });
     }
     await page.getByRole('img', { name: new RegExp(`${shown.length} kết quả`) }).waitFor();
-    await page.locator('#eqa-series-span').selectOption('2025');
+    await resultsFilter.selectOption('rej');
+    await setDetailScope(page, { year: 2025 });
+    await page.waitForFunction(() => document.querySelectorAll('.eqa-assay-item[aria-pressed=true] circle').length === 2);
+    assert.equal(await resultsFilter.inputValue(), 'all', 'đổi năm theo phạm vi mới đặt lại bộ lọc');
+    assert.equal(await resultsTable.locator('tbody>tr').count(), 4, 'chỉ hiển thị 2 đợt của năm 2025');
+    assert.doesNotMatch(await resultsTable.innerText(), /2026/);
     await page.getByRole('img', { name: /4 kết quả/ }).waitFor();
-    const basis = page.locator('summary', { hasText: 'Căn cứ đánh giá chuỗi' });
-    const left = await page.locator('.eqa-series-caption').evaluate(node => node.getBoundingClientRect().left);
-    assert.ok(Math.abs((await basis.boundingBox()).x - left) <= 1, 'Căn cứ đánh giá chuỗi căn trái dưới chú giải khi thu gọn');
+    const basis = page.locator('summary', { hasText: 'Căn cứ đánh giá' });
+    const right = await page.locator('.eqa-series-caption').evaluate(node => node.getBoundingClientRect().right);
+    const basisRight = () => basis.evaluate(node => node.getBoundingClientRect().right);
+    assert.ok(Math.abs(await basisRight() - right) <= 1, 'căn cứ ở mép phải của chú giải');
     await basis.click();
-    await page.getByText(/Đang xem năm 2025; tín hiệu chuỗi vẫn tính trên toàn bộ 11 đợt/).waitFor();
-    assert.ok(Math.abs((await basis.boundingBox()).x - left) <= 1, 'Căn cứ đánh giá chuỗi giữ nguyên lề trái khi mở');
+    await page.getByText(/Đang xem năm 2025\. Tín hiệu chuỗi tính trên toàn bộ 11 đợt/).waitFor();
+    assert.ok(Math.abs(await basisRight() - right) <= 1, 'căn cứ giữ lề phải khi mở');
     await checkResultsLayout(resultsTable);
-    // Ô khoảng xem đổi URL bằng replace; các bước deep-link ở trên lại thêm mục
-    // lịch sử. Mở lại bằng đường dẫn để "Quay lại" về tổng quan như khi mở thẳng.
+    // Kiểm tra lại năm hiện tại mà không thay đổi chương trình và máy.
     await setDetailScope(page, { year: 2026 });
     await page.getByText(/Đang xem năm 2026/).waitFor();
-    await page.getByRole('button', { name: 'Quay lại', exact: true }).click();
+    await page.evaluate(() => { location.hash = '#/eqa?year=2026'; });
     await page.getByRole('button', { name: 'Lịch', exact: true }).click();
     await page.locator('.eqa-schedule-view').waitFor();
     const yearToolbarHeights = await page.evaluate(() => ({

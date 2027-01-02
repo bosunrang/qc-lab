@@ -1,50 +1,101 @@
 import { useRef, useState } from 'react';
-import type { EqaCarDecision, EqaReportView, EqaReviewAssessment, EqaReviewDraft, EqaReviewKind } from '../../../shared/qc-api';
+import type { EqaCarDecision, EqaCoverageAlternative, EqaReportReview, EqaReportView, EqaReviewAssessment, EqaReviewDraft, EqaReviewKind } from '../../../shared/qc-api';
 import { EQA_ASSESSMENT_LABELS, EQA_CAR_LABELS, EQA_PAPER_LIMITS, usesCarReference } from '../../../main/domain/eqa/report-form';
 import { useFormError } from '../../lib/useFormError';
-import { eqaReviewDateError, eqaReviewDateNotice } from '../../../main/domain/eqa/report-source';
+import { eqaReviewDateNotice } from '../../../main/domain/eqa/report-source';
+import { ALTERNATIVE_FIELDS, ALTERNATIVE_KEYS, ALTERNATIVE_LIMIT, parseEqaReview, validAlternative } from '../../../main/domain/eqa/review-input';
+import { usePageDay } from '../../lib/useBusinessDay';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
 import { DateField } from '../../components/DateField';
+import { RowActionIcon } from '../../components/RowActionButton';
 import { confirmDialog, errorDialog } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
+import { numText } from './shared';
 
-export function EqaReviewEditor({ label, report, draft, dirty, stale, canSign, busy, pendingPreliminary, readOnly = false, onChange, onKind, onBusy, onSaved, onReset, onRefresh }: {
+const CAR_OPTIONS: Record<EqaCarDecision, string> = {
+  pending: 'Chưa ghi nhận', not_required: 'Không đề xuất', proposed: 'Đề xuất CAR', recorded: 'Đã lập hồ sơ',
+};
+
+const PHASES = [
+  { kind: 'preliminary_review', label: 'Sơ khởi' },
+  { kind: 'analysis_review', label: 'Phân tích' },
+] as const;
+
+function CoverageFields({ missing, byTest, onChange }: {
+  missing: EqaReportView['coverage']['missing'];
+  byTest: ReadonlyMap<string, EqaCoverageAlternative>;
+  onChange: (alternatives: EqaCoverageAlternative[]) => void;
+}) {
+  function update(testId: string, field: keyof typeof ALTERNATIVE_FIELDS, value: string) {
+    const current = byTest.get(testId) ?? { testId, method: '', reason: '', result: '' };
+    const next = { ...current, [field]: value };
+    const entries = new Map(byTest);
+    if (ALTERNATIVE_KEYS.some(key => next[key])) entries.set(testId, next);
+    else entries.delete(testId);
+    onChange([...entries.values()]);
+  }
+  return missing.map(({ test_id, test_name, instrument_name }) => (
+    <fieldset key={test_id} className="eqa-coverage-fields">
+      <legend>{test_name} · {instrument_name}</legend>
+      {ALTERNATIVE_KEYS.map(field => {
+        const name = `${field}-${test_id}`;
+        return <div className="field" key={name}>
+          <label htmlFor={name}>{ALTERNATIVE_FIELDS[field]}</label>
+          <input id={name} name={name} maxLength={ALTERNATIVE_LIMIT} value={byTest.get(test_id)?.[field] ?? ''}
+            onChange={e => update(test_id, field, e.target.value)} />
+        </div>;
+      })}
+    </fieldset>
+  ));
+}
+
+function warningSummary(report: EqaReportView) {
+  const count = report.totals.warn;
+  const row = count === 1 && report.scope.roundId
+    ? report.rounds[0]?.results.find(r => r.class === 'warn') : undefined;
+  if (!row) return count + ' cảnh báo';
+  return row.test_name + ' · z = ' + (row.z_official > 0 ? '+' : '') + numText(row.z_official);
+}
+
+export function EqaReviewEditor({ label, report, draft, signed, dirty, stale, canSign, busy, pendingPreliminary, readOnly = false, onChange, onKind, onBusy, onSaved, onReset, onRefresh }: {
   label: string; report: EqaReportView; draft: EqaReviewDraft; dirty: boolean; stale: boolean; canSign: boolean; busy: boolean;
-  readOnly?: boolean; pendingPreliminary: boolean;
+  readOnly?: boolean; pendingPreliminary: boolean; signed?: EqaReportReview;
   onChange: (patch: Partial<EqaReviewDraft>) => void; onKind: (kind: EqaReviewKind) => void;
   onBusy: (busy: boolean) => void; onSaved: () => void; onReset: () => Promise<boolean>; onRefresh: () => void;
 }) {
+  const today = usePageDay();
   const signing = useRef(false);
-  const extra = useRef<HTMLDetailsElement>(null);
   const [editingId, setEditingId] = useState('');
-  const signed = report.reviews.find(r => r.current && r.kind === draft.kind);
+  const [showAppointment, setShowAppointment] = useState(false);
+  const annual = draft.kind === 'system_review';
+  const signedKinds = new Set(report.reviews.filter(r => r.current).map(r => r.kind));
+  const preliminary = draft.kind === 'preliminary_review';
+  const appointmentVisible = annual || showAppointment || !!draft.nextReviewDate;
   const summary = !readOnly && !dirty && signed && signed.id !== editingId;
-  const signLabel = report.scope.instrumentId ? 'Ký phiếu ' + label.replace(/^Máy /u, 'máy ') : 'Ký phiếu tổng hợp';
-  const map: Record<string, string | string[]> = { conclusion: 'conclusion', communication: 'communication', warningNote: 'warningNote', receivedDate: 'receivedDate', nextReviewDate: 'nextReviewDate', assessment: 'assessment', carDecision: 'carDecision', carReference: 'carReference', communicationDate: 'communicationDate' };
-  for (const r of report.coverage.missing) map[`alternative-${r.test_id}`] = ['method', 'reason', 'result'].map((field) => `${field}-${r.test_id}`);
+  const signLabel = annual ? 'Ký phiếu hệ thống' : preliminary ? 'Ký sơ khởi' : 'Ký phân tích';
+  const byTest = new Map(draft.alternatives.map(entry => [entry.testId, entry]));
+  const map: Record<string, string> = {
+    conclusion: 'conclusion', communication: 'communication', warningNote: 'warningNote', assessment: 'assessment',
+    receivedDate: 'receivedDate', nextReviewDate: 'nextReviewDate', communicationDate: 'communicationDate',
+    carDecision: 'carDecision', carReference: 'carReference',
+  };
+  if (annual) {
+    for (const { test_id } of report.coverage.missing) {
+      const entry = byTest.get(test_id);
+      const field = ALTERNATIVE_KEYS.find(key => !validAlternative(entry?.[key]));
+      if (field) map[`alternative-${test_id}`] = `${field}-${test_id}`;
+    }
+  }
   const { rootRef, error, errorId, handle, clear } = useFormError(map);
-  const needsPreliminary = draft.kind === 'analysis_review' && (pendingPreliminary || !report.reviews.some(r => r.kind === 'preliminary_review' && r.current));
+  const needsPreliminary = draft.kind === 'analysis_review' && (pendingPreliminary || !signedKinds.has('preliminary_review'));
   const fieldsDisabled = readOnly || busy || !canSign;
   const update = (patch: Partial<EqaReviewDraft>) => { if (!readOnly) { onChange(patch); clear(); } };
 
-  function showIssue(issue: { code?: string; message: string }) {
-    if (extra.current && ['communication', 'communicationDate', 'carDecision', 'carReference', 'nextReviewDate'].includes(issue.code ?? '')) {
-      extra.current.open = true;
-    }
-    return handle(issue);
-  }
-
   async function sign() {
     if (readOnly || busy || signing.current || stale || !canSign || needsPreliminary) return;
-    // Báo ngay tại ô ngày trước khi khoá biểu mẫu. Main vẫn kiểm lại trên số liệu hiện hành.
-    if (report.scope.roundId && report.rounds.length === 1) {
-      const issue = eqaReviewDateError(report.rounds[0], draft.receivedDate, draft.communicationDate);
-      if (issue && showIssue(issue)) return;
-    }
-    for (const key of ['conclusion', 'communication'] as const) {
-      if (draft[key].trim().length >= 10) continue;
-      showIssue({ code: key, message: 'Ghi ' + (key === 'conclusion' ? 'kết luận' : 'nội dung truyền đạt cho nhân viên')
-        + ' từ 10 đến ' + EQA_PAPER_LIMITS[key] + ' ký tự để phiếu gọn một trang.' });
+    const checked = parseEqaReview(report, draft, today);
+    if (!checked.ok) {
+      if (!handle(checked.error)) await errorDialog(checked.error.message);
       return;
     }
     signing.current = true; onBusy(true); clear();
@@ -59,7 +110,7 @@ export function EqaReviewEditor({ label, report, draft, dirty, stale, canSign, b
       const result = await window.qcApi.reviewEqaReport({ data: draft });
       if (!result.ok) {
         if (result.error.code === 'stale') onRefresh();
-        if (!showIssue(result.error)) await errorDialog(result.error.message);
+        if (!handle(result.error)) await errorDialog(result.error.message);
         return;
       }
       showToast('Đã ghi xem xét báo cáo ngoại kiểm.'); onSaved();
@@ -67,15 +118,15 @@ export function EqaReviewEditor({ label, report, draft, dirty, stale, canSign, b
     finally { signing.current = false; onBusy(false); }
   }
 
-  return <section className="panel eqa-report-editor" role="complementary" aria-label={readOnly ? 'Thông tin phiếu xem xét đã lưu' : 'Chỉnh sửa nội dung xem xét'}>
-    <div className="panel-head"><h2>{label}</h2>
-      {readOnly ? <span className="tag none">Chỉ xem</span> : dirty ? <span className="tag warn">Bản nháp</span>
-        : signed ? <span className="tag ok">Đã ký</span> : <span className="tag none">Chưa ký</span>}
-    </div>
+  return <>
     <div className="eqa-report-editor-body">
       {report.scope.roundId ? <div className="dayseg eqa-review-phases" role="group" aria-label="Phần xem xét">
-        <button type="button" className={draft.kind === 'preliminary_review' ? 'on' : ''} aria-pressed={draft.kind === 'preliminary_review'} disabled={busy || readOnly} onClick={() => onKind('preliminary_review')}>Sơ khởi{report.reviews.some(r => r.current && r.kind === 'preliminary_review') && <span aria-hidden="true"> ✓</span>}</button>
-        <button type="button" className={draft.kind === 'analysis_review' ? 'on' : ''} aria-pressed={draft.kind === 'analysis_review'} disabled={busy || readOnly} onClick={() => onKind('analysis_review')}>Phân tích{report.reviews.some(r => r.current && r.kind === 'analysis_review') && <span aria-hidden="true"> ✓</span>}</button>
+        {PHASES.map(({ kind, label }) => (
+          <button key={kind} type="button" className={draft.kind === kind ? 'on' : ''} aria-pressed={draft.kind === kind} aria-description={signedKinds.has(kind) ? 'Đã ký' : undefined}
+            disabled={busy || readOnly} onClick={() => onKind(kind)}>
+            {label}{signedKinds.has(kind) && <span aria-hidden="true"> ✓</span>}
+          </button>
+        ))}
       </div> : <p className="eqa-note">Xem xét hệ thống cả năm</p>}
       {readOnly && <p className="eqa-note">Đang xem thông tin phiếu đã lưu. Trở về bản đang sửa để tiếp tục nhập.</p>}
       {!readOnly && !canSign && <p className="eqa-note">Bạn có thể xem phiếu. Cần quyền duyệt hồ sơ để sửa và ký xem xét.</p>}
@@ -87,25 +138,70 @@ export function EqaReviewEditor({ label, report, draft, dirty, stale, canSign, b
           <p>{signed.conclusion}</p></div>
       </div> : <div ref={rootRef} className="eqa-review-form">
         <fieldset className="eqa-review-fields" disabled={fieldsDisabled}>
-          {report.scope.roundId && <DateField name="receivedDate" label="Ngày nhận báo cáo" disabled={fieldsDisabled} value={draft.receivedDate} onChange={(receivedDate) => update({ receivedDate })} />}
-          <div className="field"><label htmlFor="eqa-review-assessment">Đánh giá sau xem xét</label><select id="eqa-review-assessment" name="assessment" value={draft.assessment} onChange={(e) => update({ assessment: e.target.value as EqaReviewAssessment })}>{Object.entries(EQA_ASSESSMENT_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div>
-          <div className="field"><label htmlFor="eqa-review-conclusion">{draft.kind === 'preliminary_review' ? 'Nhận xét sơ khởi' : 'Nhận định và hướng xử lý'}</label><textarea id="eqa-review-conclusion" name="conclusion" rows={3} maxLength={EQA_PAPER_LIMITS.conclusion} value={draft.conclusion} onChange={(e) => update({ conclusion: e.target.value })} /><span className="eqa-note">{draft.conclusion.length}/{EQA_PAPER_LIMITS.conclusion} ký tự</span></div>
-          {report.totals.warn > 0 && <div className="field"><label htmlFor="eqa-review-warning">Xử lý cảnh báo / lý do không điều tra</label><textarea id="eqa-review-warning" name="warningNote" rows={3} maxLength={EQA_PAPER_LIMITS.warningNote} value={draft.warningNote} onChange={(e) => update({ warningNote: e.target.value })} /></div>}
-          <details className="eqa-review-extra" ref={extra} open={readOnly || draft.kind === 'system_review' || undefined}>
-            <summary>Truyền đạt &amp; đề xuất CAR</summary>
-            <div className="eqa-review-form">
-              <div className="field"><label htmlFor="eqa-review-communication">Truyền đạt cho nhân viên</label><textarea id="eqa-review-communication" name="communication" rows={3} maxLength={EQA_PAPER_LIMITS.communication} value={draft.communication} onChange={(e) => update({ communication: e.target.value })} /></div>
-              <DateField name="communicationDate" label="Ngày truyền đạt (nếu đã thực hiện)" disabled={fieldsDisabled} value={draft.communicationDate || ''} onChange={(communicationDate) => update({ communicationDate })} />
-              <div className="field"><label htmlFor="eqa-review-car">Đề xuất CAR</label><select id="eqa-review-car" name="carDecision" value={draft.carDecision} onChange={(e) => update({ carDecision: e.target.value as EqaCarDecision,
-                ...(!usesCarReference(e.target.value) && { carReference: '' }) })}>{Object.entries(EQA_CAR_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div>
-              {(draft.carDecision === 'recorded' || draft.carDecision === 'proposed') && <div className="field"><label htmlFor="eqa-review-car-reference">Mã hồ sơ CAR / NCE{draft.carDecision === 'proposed' ? ' (nếu có)' : ''}</label><input id="eqa-review-car-reference" name="carReference" maxLength={EQA_PAPER_LIMITS.carReference} value={draft.carReference || ''} onChange={(e) => update({ carReference: e.target.value })} /></div>}
-              <DateField name="nextReviewDate" label={draft.kind === 'system_review' ? 'Ngày hẹn xem xét tiếp theo' : 'Ngày hẹn xem xét tiếp theo (nếu có)'} disabled={fieldsDisabled} value={draft.nextReviewDate} onChange={(nextReviewDate) => update({ nextReviewDate })} />
+          <div className={annual ? undefined : 'eqa-review-pair'}>
+            {!annual && <DateField name="receivedDate" label="Ngày nhận báo cáo" disabled={fieldsDisabled}
+              value={draft.receivedDate} onChange={(receivedDate) => update({ receivedDate })} />}
+            <div className="field">
+              <label htmlFor="eqa-review-assessment">Đánh giá</label>
+              <select id="eqa-review-assessment" name="assessment" value={draft.assessment}
+                onChange={(e) => update({ assessment: e.target.value as EqaReviewAssessment })}>
+                {Object.entries(EQA_ASSESSMENT_LABELS).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+              </select>
             </div>
-          </details>
-          {draft.kind === 'system_review' && report.coverage.missing.map((r) => <fieldset key={r.test_id} className="eqa-coverage-fields"><legend>{r.test_name} · {r.instrument_name}</legend>{(['method', 'reason', 'result'] as const).map((field, index) => <div className="field" key={field}><label htmlFor={`${field}-${r.test_id}`}>{['Phương pháp thay thế', 'Lý do', 'Kết quả'][index]}</label><input id={`${field}-${r.test_id}`} name={`${field}-${r.test_id}`} maxLength={2000} value={draft.alternatives.find((a) => a.testId === r.test_id)?.[field] || ''} onChange={(e) => {
-            const entry = draft.alternatives.find((a) => a.testId === r.test_id) || { testId: r.test_id, method: '', reason: '', result: '' };
-            update({ alternatives: [...draft.alternatives.filter((a) => a.testId !== r.test_id), { ...entry, [field]: e.target.value }] });
-          }} /></div>)}</fieldset>)}
+          </div>
+          <div className="field">
+            <label className="eqa-review-label" htmlFor="eqa-review-conclusion">
+              {preliminary ? 'Nhận xét sơ khởi' : 'Nhận định và hướng xử lý'}
+              <span className="eqa-note" aria-hidden="true">{draft.conclusion.length}/{EQA_PAPER_LIMITS.conclusion}</span>
+            </label>
+            <textarea id="eqa-review-conclusion" name="conclusion" rows={3} maxLength={EQA_PAPER_LIMITS.conclusion}
+              placeholder={fieldsDisabled ? undefined : preliminary ? 'Ghi nhận xét sau khi đối chiếu báo cáo…' : 'Ghi nhận xu hướng, kết luận và hướng xử lý…'}
+              value={draft.conclusion} onChange={(e) => update({ conclusion: e.target.value })} />
+          </div>
+          {report.totals.warn > 0 && <div className="field eqa-review-section">
+            <label className="eqa-review-label" htmlFor="eqa-review-warning">
+              Xử lý cảnh báo
+              <span className="eqa-review-warning">{warningSummary(report)}</span>
+            </label>
+            <textarea id="eqa-review-warning" name="warningNote" rows={2} maxLength={EQA_PAPER_LIMITS.warningNote}
+              placeholder={fieldsDisabled ? undefined : 'Cách xử lý hoặc lý do không điều tra…'}
+              value={draft.warningNote} onChange={(e) => update({ warningNote: e.target.value })} />
+          </div>}
+          <div className="field eqa-review-section">
+            {!annual && !readOnly && canSign && <button type="button" className="eqa-review-link eqa-appointment-toggle"
+              aria-controls="eqa-appointment" aria-expanded={appointmentVisible} disabled={busy || !!draft.nextReviewDate}
+              hidden={!!draft.nextReviewDate} onClick={() => setShowAppointment(v => !v)}>
+              {appointmentVisible ? 'Ẩn ngày hẹn' : 'Hẹn xem xét'}
+            </button>}
+            <label htmlFor="eqa-review-communication">Truyền đạt cho nhân viên</label>
+            <textarea id="eqa-review-communication" name="communication" rows={2} maxLength={EQA_PAPER_LIMITS.communication}
+              placeholder={fieldsDisabled ? undefined : 'Nội dung trao đổi và người nhận…'}
+              value={draft.communication} onChange={(e) => update({ communication: e.target.value })} />
+          </div>
+          <div className="eqa-review-pair">
+            <DateField name="communicationDate" label="Ngày truyền đạt" disabled={fieldsDisabled}
+              value={draft.communicationDate || ''} onChange={(communicationDate) => update({ communicationDate })} />
+            <div className="field">
+              <label htmlFor="eqa-review-car">Đề xuất CAR</label>
+              <select id="eqa-review-car" name="carDecision" value={draft.carDecision}
+                title={EQA_CAR_LABELS[draft.carDecision || 'pending']}
+                onChange={(e) => update({ carDecision: e.target.value as EqaCarDecision,
+                  ...(!usesCarReference(e.target.value) && { carReference: '' }) })}>
+                {Object.entries(CAR_OPTIONS).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+              </select>
+            </div>
+          </div>
+          {usesCarReference(draft.carDecision) && <div className="field">
+            <label htmlFor="eqa-review-car-reference">Mã hồ sơ CAR / NCE{draft.carDecision === 'proposed' ? ' (nếu có)' : ''}</label>
+            <input id="eqa-review-car-reference" name="carReference" maxLength={EQA_PAPER_LIMITS.carReference}
+              value={draft.carReference || ''} onChange={(e) => update({ carReference: e.target.value })} />
+          </div>}
+          <div id="eqa-appointment" hidden={!appointmentVisible}>
+            <DateField name="nextReviewDate" label={annual ? 'Ngày hẹn xem xét tiếp theo' : 'Ngày hẹn xem xét tiếp theo (nếu có)'}
+              disabled={fieldsDisabled} value={draft.nextReviewDate} onChange={(nextReviewDate) => update({ nextReviewDate })} />
+          </div>
+          {annual && <CoverageFields missing={report.coverage.missing} byTest={byTest}
+            onChange={alternatives => update({ alternatives })} />}
         </fieldset>
         <FormErrorMessage rootRef={rootRef} error={error} id={errorId} />
       </div>}
@@ -113,11 +209,17 @@ export function EqaReviewEditor({ label, report, draft, dirty, stale, canSign, b
     {!readOnly && canSign && <div className="eqa-editor-footer">
       {summary ? <button type="button" className="btn ghost" disabled={busy} onClick={() => setEditingId(signed.id)}>Chỉnh sửa</button> : <>
         <button type="button" className="btn ghost" disabled={busy || (!dirty && !signed)}
-          onClick={async () => { if (!dirty || await onReset()) setEditingId(''); }}>Bỏ thay đổi</button>
+          onClick={async () => {
+            if (dirty && !await onReset()) return;
+            setEditingId('');
+            setShowAppointment(false);
+            clear();
+          }}>Bỏ thay đổi</button>
         <button type="button" className="btn teal" disabled={busy || stale || needsPreliminary} onClick={() => void sign()}>
+          <RowActionIcon kind="edit" />
           {signing.current ? 'Đang ký…' : signLabel}
         </button>
       </>}
     </div>}
-  </section>;
+  </>;
 }

@@ -122,7 +122,8 @@ test('EQA giữ z chấp nhận khi vượt TEa và dùng cùng nhãn cảnh bá
       await row.locator('.tag.ok').filter({ hasText: 'Chấp nhận' }).waitFor();
       if (view === 'series') {
         assert.equal(await page.locator('tr').filter({ hasText: 'ĐỢT 01' }).locator('.tag.warn').count(), 0);
-        await row.getByText('Mở đợt báo cáo', { exact: true }).click();
+        await row.locator('.eqa-test-link').click();
+        await page.getByRole('button', { name: 'Mở đợt báo cáo', exact: true }).click();
         await page.getByText('Chi tiết kết quả ngoại kiểm', { exact: true }).waitFor();
       }
     }

@@ -142,6 +142,7 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
     await creation.locator('#eqa-s-year').fill(pickedDate.slice(0, 4));
     assert.equal(await creation.locator('input[name="runDate"]').inputValue(), '', 'không tự gán ngày chạy mẫu');
     await creation.getByRole('button', { name: 'Huỷ', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Bỏ thay đổi chưa lưu?' }).getByRole('button', { name: 'Bỏ thay đổi', exact: true }).click();
     await emptyMain.getByRole('button', { name: 'Thêm đợt', exact: true }).click();
     assert.equal(await creation.locator('input[name="dueDate"]').inputValue(), '', 'tạo từ thanh công cụ không giữ ngày gợi ý lần trước');
     await creation.getByRole('button', { name: 'Huỷ', exact: true }).click();
@@ -245,17 +246,17 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
     await main.getByRole('button', { name: 'Xem mọi loại mẫu' }).click();
     const soonRow = main.locator(`tbody tr[data-schedule-id="${seed.soonId}"]`);
     await soonRow.getByRole('button', { name: 'Ghi nhận nộp', exact: true }).click();
-    const submission = page.getByRole('dialog', { name: 'Đánh dấu đã nộp', exact: true });
-    await submission.getByLabel('AU5800', { exact: false }).check();
+    const submission = page.getByRole('dialog', { name: 'Ghi nhận nộp', exact: true });
+    await submission.getByRole('checkbox', { name: /^AU5800/ }).check();
     await submission.getByRole('button', { name: 'Lưu', exact: true }).click();
     await soonRow.getByText('Đã nộp 1/2 máy', { exact: true }).waitFor();
     assert.equal(await soonRow.getByRole('button', { name: /Xoá/ }).count(), 0, 'không xoá đợt nộp một phần');
     await soonRow.getByRole('button', { name: 'Ghi nhận nộp', exact: true }).click();
-    await submission.getByLabel('DxC700', { exact: false }).check();
+    await submission.getByRole('checkbox', { name: /^DxC700/ }).check();
     await submission.getByRole('button', { name: 'Lưu', exact: true }).click();
     await soonRow.getByRole('button', { name: 'Sửa đã nộp', exact: true }).waitFor();
     await soonRow.getByRole('button', { name: 'Sửa đã nộp', exact: true }).click();
-    await submission.getByLabel('DxC700', { exact: false }).uncheck();
+    await submission.getByRole('checkbox', { name: /^DxC700/ }).uncheck();
     await submission.getByRole('button', { name: 'Lưu', exact: true }).click();
     await soonRow.getByText('Đã nộp 1/2 máy', { exact: true }).waitFor();
     await soonRow.getByRole('button', { name: 'Sửa EQA Sinh hóa ĐỢT 01', exact: true }).click();
@@ -327,9 +328,15 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
     await page.getByRole('alert').filter({ hasText: 'Dữ liệu đang hiển thị là lần tải trước' }).waitFor({ state: 'hidden' });
     await main.getByRole('button', { name: 'Danh sách', exact: true }).click();
     const waitingTask = main.locator('tbody tr').filter({ hasText: 'EQA Huyết học' });
-    await waitingTask.getByRole('button', { name: 'Bỏ đã nộp', exact: true }).click();
+    // Lịch không khai máy có một dấu cho cả đợt: bỏ dấu rồi ghi lại kèm ngày nộp.
+    await waitingTask.getByRole('button', { name: 'Sửa đã nộp', exact: true }).click();
+    await submission.getByRole('checkbox', { name: /^Cả đợt/ }).uncheck();
+    await submission.getByRole('button', { name: 'Lưu', exact: true }).click();
     await waitingTask.getByRole('button', { name: 'Ghi nhận nộp', exact: true }).click();
-    await waitingTask.getByRole('button', { name: 'Bỏ đã nộp', exact: true }).waitFor();
+    await submission.getByLabel('Ngày nộp của Cả đợt', { exact: true }).waitFor();
+    await page.screenshot({ path: path.join(shots, 'submit-date.png'), fullPage: true });
+    await submission.getByRole('button', { name: 'Lưu', exact: true }).click();
+    await waitingTask.getByRole('button', { name: 'Sửa đã nộp', exact: true }).waitFor();
     await overdueAlert.locator('summary').click();
     await overdueAlert.getByRole('button', { name: 'Xem trong lịch', exact: true }).click();
     await selected.getByText('EQA Năm trước', { exact: false }).waitFor();
@@ -347,7 +354,7 @@ test('lịch ngoại kiểm: hai cách xem, lọc năm, cảnh báo quá hạn, 
     await main.getByRole('grid').waitFor();
     await main.locator(`button[data-date="${seed.today}"]`).click();
     await selected.locator('.eqa-schedule-task').first().waitFor();
-    assert.equal(await page.locator('.eqa-schedule').getByRole('button', { name: /Thêm đợt|Ghi nhận nộp|Sửa đã nộp|Bỏ đã nộp|^Sửa |^Xoá / }).count(), 0, 'vai trò chỉ xem không có thao tác ghi');
+    assert.equal(await page.locator('.eqa-schedule').getByRole('button', { name: /Thêm đợt|Ghi nhận nộp|Sửa đã nộp|^Sửa |^Xoá / }).count(), 0, 'vai trò chỉ xem không có thao tác ghi');
     await main.locator('.eqa-cal-day').filter({ hasNot: page.locator('.eqa-cal-event') }).nth(10).click();
     await emptyDay.waitFor();
     assert.equal(await selected.getByRole('button').count(), 0, 'người chỉ xem không thêm được đợt từ ngày trống');

@@ -200,7 +200,7 @@ export function QuickCheckSection(props: SectionProps & { onChecks: (counts: Ret
                       {hints[key] && <span className="nce-checklist-hint">{hints[key]}</span>}
                     </div>
                     {d
-                      ? <div className="dayseg nce-checklist-choice" role="group" aria-label={`Kết quả: ${label}`}>
+                      ? <div className="dayseg compact nce-checklist-choice" role="group" aria-label={`Kết quả: ${label}`}>
                         {Object.entries(labels).map(([value, text]) => (
                           <button type="button" key={value} id={value === 'ok' ? `nce-choice-${key}` : undefined} className={item.status === value ? 'on' : ''} aria-pressed={item.status === value}
                             onClick={() => {

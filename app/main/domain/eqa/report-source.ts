@@ -12,6 +12,8 @@ interface SourcePayload {
   sourceName?: string;
   assignedLevel?: string;
   reportDateFromFile?: boolean;
+  /** Mã băm của tệp duy nhất khi lượt nhập chưa ghi `sampleSources`. */
+  onlySha256?: string;
 }
 
 export function readEqaSource(json: string): SourcePayload {
@@ -33,6 +35,8 @@ export function readEqaSource(json: string): SourcePayload {
       reportDate: typeof data.reportDate === 'string' ? data.reportDate : undefined,
       sourceName: typeof data.sourceName === 'string' ? data.sourceName : undefined,
       reportDateFromFile: fromFile(data.reportDate),
+      onlySha256: !Array.isArray(data.sampleSources) && files.length === 1
+        ? eqaPdfKey((files[0] ?? {}) as Partial<EqaSourceFileDraft>) || undefined : undefined,
     };
   } catch { return {}; }
 }
@@ -83,6 +87,8 @@ export function importSources(files: EqaSourceFileDraft[] | undefined, slots: Ma
 export function sourceIndex(decisions: readonly { payload_json: string }[]) {
   const slots = new Map<string, SampleSource>();
   const machines = new Map<string, SourcePayload>();
+  /** Lượt nhập trước 23/12/2026: có mã băm của đúng một tệp và một máy, chưa ghi tệp theo mẫu. */
+  const unsorted = new Map<string, SourcePayload & { sha256: string }>();
   for (const d of decisions) {
     const source = readEqaSource(d.payload_json);
     for (const row of source.sampleSources ?? []) {
@@ -91,23 +97,28 @@ export function sourceIndex(decisions: readonly { payload_json: string }[]) {
       if (!machines.has(row.instrumentId)) machines.set(row.instrumentId, row);
     }
     for (const id of source.instrumentIds ?? []) if (!machines.has(id)) machines.set(id, source);
+    const only = source.instrumentIds?.length === 1 ? source.instrumentIds[0] : undefined;
+    if (only && source.onlySha256 && !unsorted.has(only)) unsorted.set(only, { ...source, sha256: source.onlySha256 });
   }
-  return { slots, machines };
+  return { slots, machines, unsorted };
 }
 
-/** Dấu nhận ra cùng một tệp PDF trên cùng một máy. Rỗng khi lượt nhập cũ thiếu mã băm. */
-export const eqaPdfKey = (row: { instrumentId: string; sha256?: string }) =>
-  typeof row.sha256 === 'string' && row.sha256 ? JSON.stringify([row.instrumentId, row.sha256.toLowerCase()]) : '';
+/** Dấu nhận ra cùng một tệp PDF. Mỗi báo cáo là kết quả của một máy nên không
+ * xét theo máy: cùng tệp ở máy khác là chọn nhầm máy, không phải kết quả thứ
+ * hai. Rỗng khi lượt nhập cũ thiếu mã băm. */
+export const eqaPdfKey = (row: { sha256?: string }) => typeof row.sha256 === 'string' ? row.sha256.toLowerCase() : '';
 
 /** Một PDF có thể chứa nhiều mẫu do trung tâm ghi sẵn, nhưng mỗi lượt nhập
- * chỉ chọn một bản của tệp đó cho một máy. */
+ * chỉ chọn một bản của tệp đó, cho đúng một máy. */
 export function repeatedEqaPdfFile(files: EqaSourceFileDraft[] | undefined): string | null {
-  const seen = new Set<string>();
+  const seen = new Map<string, string>();
   for (const file of files ?? []) {
     if (!file.report) continue;
-    const key = eqaPdfKey({ instrumentId: file.report.instrumentId, sha256: file.sha256 });
-    if (seen.has(key)) return `Tệp PDF ${file.fileName} bị chọn lặp cho cùng một máy. Chỉ chọn một bản của mỗi báo cáo.`;
-    seen.add(key);
+    const key = eqaPdfKey(file), machine = seen.get(key);
+    if (machine !== undefined) return machine === file.report.instrumentId
+      ? `Tệp PDF ${file.fileName} bị chọn lặp cho cùng một máy. Chỉ chọn một bản của mỗi báo cáo.`
+      : `Tệp PDF ${file.fileName} đang chọn cho hai máy. Mỗi báo cáo là kết quả của một máy, hãy chọn đúng tệp cho từng máy.`;
+    seen.set(key, file.report.instrumentId);
   }
   return null;
 }
@@ -115,11 +126,13 @@ export function repeatedEqaPdfFile(files: EqaSourceFileDraft[] | undefined): str
 /** Khoá `slotKey` và mã của các mẫu được thay, theo từng tệp. */
 export interface EqaSampleRename {
   instrumentId: string;
+  /** Máy đang giữ tệp khi lần nhập này chuyển tệp sang máy khác. */
+  fromInstrumentIds: string[];
   from: { slot: string; sample: string }[]; to: { slot: string; sample: string }[];
 }
 
-/** Tệp đã nhập trong đợt mà nay mang mã mẫu khác là sửa mã mẫu: mã mới thay
- * mã cũ, không cộng thêm mẫu. `current` chỉ gồm các mẫu còn kết quả hiện hành.
+/** Tệp đã nhập trong đợt mà nay mang mã mẫu hoặc máy khác là sửa lựa chọn cũ:
+ * mẫu mới thay mẫu cũ, không cộng thêm mẫu. `current` chỉ gồm các mẫu còn kết quả hiện hành.
  * Số mã cũ và mới phải bằng nhau, nếu không sẽ mất hoặc tính trùng một mẫu. */
 export function eqaSampleRenames(incoming: ReadonlyMap<string, SampleSource>, current: ReadonlyMap<string, SampleSource>):
   { renames: EqaSampleRename[]; conflict: string | null } {
@@ -140,11 +153,14 @@ export function eqaSampleRenames(incoming: ReadonlyMap<string, SampleSource>, cu
   for (const [key, rows] of byFile(incoming)) {
     const before = stored.get(key);
     if (!before) continue;
-    const to = without(rows, before), from = without(before, rows);
-    if (!to.length) continue;
     const [file] = rows.values();
-    if (from.length !== to.length) return { renames: [], conflict: `Tệp PDF ${file.sourceName} đã được nhập cho máy này trong cùng đợt với mã mẫu ${[...before.values()].map(r => r.sample || '(trống)').join(', ')}. Số mã mẫu mới phải bằng số mã được thay để tránh mất mẫu hoặc tính trùng.` };
-    renames.push({ instrumentId: file.instrumentId, from, to });
+    const machines = new Set([...rows.values()].map(r => r.instrumentId)), from = without(before, rows);
+    const fromInstrumentIds = [...new Set([...before.values()].map(r => r.instrumentId))].filter(id => !machines.has(id));
+    // Dữ liệu cũ có thể còn đủ cả hai máy cho một tệp: nhập lại máy đúng thì bỏ máy kia.
+    const fresh = without(rows, before), to = fresh.length || !fromInstrumentIds.length ? fresh : [...rows].map(([slot, row]) => ({ slot, sample: row.sample }));
+    if (!to.length) continue;
+    if (from.length !== to.length) return { renames: [], conflict: `Tệp PDF ${file.sourceName} đã được nhập trong cùng đợt với mã mẫu ${[...before.values()].map(r => r.sample || '(trống)').join(', ')}. Số mã mẫu mới phải bằng số mã được thay để tránh mất mẫu hoặc tính trùng.` };
+    renames.push({ instrumentId: file.instrumentId, fromInstrumentIds, from, to });
   }
   return { renames, conflict: null };
 }
@@ -229,6 +245,8 @@ function sourceFor(index: ReturnType<typeof sourceIndex>, round: EqaRoundView['r
   return {
     report_code: source?.reportCode ?? round.report_code,
     report_date: source?.reportDate ?? round.report_date,
+    /** Báo cáo không ghi ngày phát hành: `report_date` là ngày tạo tệp PDF. */
+    date_from_file: !!source?.reportDateFromFile,
     source_name: source?.sourceName ?? round.source_name,
     assigned_level: source?.assignedLevel ?? round.assigned_level,
   };
@@ -238,12 +256,13 @@ function sourceFor(index: ReturnType<typeof sourceIndex>, round: EqaRoundView['r
 export function eqaSourceSummary(view: EqaRoundView, instrumentId?: string, lookup = createEqaSourceLookup(view)) {
   const items = view.results.filter(r => !instrumentId || r.instrument_id === instrumentId)
     .map(r => lookup(r.instrument_id, r.sample));
-  const unique = (field: keyof typeof items[number]) => [...new Set(items.map(s => s[field]))];
+  const unique = (field: Exclude<keyof typeof items[number], 'date_from_file'>) => [...new Set(items.map(s => s[field]))];
   const codes = unique('report_code'), dates = unique('report_date'), names = unique('source_name'), levels = unique('assigned_level');
   const list = codes.length === 1 ? codes[0] : codes.map(c => c || '—').join(', ');
   return {
     report_code: codes.length > 1 && list.length > 40 ? 'Nhiều mã báo cáo' : list,
     report_date: dates.length === 1 ? dates[0] : '', multipleDates: dates.length > 1,
+    date_from_file: items.length > 0 && items.every(s => s.date_from_file),
     source_name: names.length > 1 ? 'Nhiều tệp nguồn' : names[0] || '',
     assigned_level: levels.length > 1 ? 'Theo từng mẫu' : levels[0] || '',
   };

@@ -59,11 +59,14 @@ export function prepareFiles(files: readonly ImportFile[], instruments: readonly
     errors: withoutYearNotice(report.errors), warnings: withoutYearNotice(report.warnings), files: report.files,
     reportDateFromFile: report.reportDateFromFile,
   }));
-  const groups = groupEqaSources(sources);
+  // Tệp không đọc được dòng nào chỉ hiện lỗi của nó, không giữ chân các tệp khác.
+  const readable = files.flatMap((file, index) => file.report.rows.length ? [index] : []);
+  const usable = readable.map(i => files[i]);
+  const groups = groupEqaSources(readable.map(i => sources[i])).map(group => ({ ...group, indices: group.indices.map(i => readable[i]) }));
   const duplicateInstrument = groups.some(group => hasDuplicateSample(group.indices, sources));
-  const sampleValid = files.every(({ report, sample }) => !report.samplePerFile || (sample.trim().length > 0 && sample.trim().length <= 20));
-  const yearValid = files.every(({ year }) => Number.isInteger(Number(year)) && Number(year) >= 2000 && Number(year) <= 2100);
-  const ready = files.length > 0 && yearValid && sampleValid && files.every(file => file.instrumentId) && !duplicateInstrument;
+  const sampleValid = usable.every(({ report, sample }) => !report.samplePerFile || (sample.trim().length > 0 && sample.trim().length <= 20));
+  const yearValid = usable.every(({ year }) => Number.isInteger(Number(year)) && Number(year) >= 2000 && Number(year) <= 2100);
+  const ready = usable.length > 0 && yearValid && sampleValid && usable.every(file => file.instrumentId) && !duplicateInstrument;
 
   function merge() {
     return groups.map(({ key, indices }) => {
@@ -72,5 +75,5 @@ export function prepareFiles(files: readonly ImportFile[], instruments: readonly
     });
   }
 
-  return { groups, duplicateInstrument, sampleValid, ready, fileErrors: sources.map(source => source.errors), merge };
+  return { groups, readable: usable.length, duplicateInstrument, sampleValid, ready, fileErrors: sources.map(source => source.errors), merge };
 }

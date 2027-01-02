@@ -115,7 +115,6 @@
 .event-qc-points{flex:1 0 244px;min-height:0;}
 .event-qc-points .event-chart-summary{flex:none;}
 .event-qc-points select{width:148px;margin-left:auto;}
-.event-qc-points .dayseg{height:var(--control-h);}
 .event-qc-frame{min-height:0;overflow:hidden;}
 .event-qc-frame:has(.table-pagination){flex:1;}
 .event-qc-frame>.event-qc-table{flex:1 1 auto;min-height:0;}
