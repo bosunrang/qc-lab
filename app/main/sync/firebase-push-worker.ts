@@ -18,7 +18,7 @@ async function handle(request: PushRequest): Promise<PushResponse> {
     const db = openExistingDatabase(request.dbPath, { readOnly: true, key: request.protectionKey });
     try {
       db.exec('BEGIN');
-      const payload = buildFirebasePayload(db);
+      const payload = buildFirebasePayload(db, new Date(request.ts));
       db.exec('COMMIT');
       json = encodeFirebasePayload(payload, request.protectionKey);
       ts = payload._ts;

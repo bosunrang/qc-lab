@@ -31,6 +31,7 @@ Các hồ sơ dưới đây ghi nhận kết quả tại thời điểm kiểm t
 
 | Thời điểm | Hồ sơ |
 | --- | --- |
+| 02/01/2027 | [Rà soát toàn bộ 14 thẻ · 56 lỗi và đề xuất tính năng](<Lịch sử/2027-01-02 - Rà soát toàn bộ 14 thẻ.md>) |
 | 30/12/2026 | QC Lab 1.2.2 · [Kế hoạch khắc phục nghiệp vụ và giao diện](<Lịch sử/2026-12-30-ra-soat-14-the/ke-hoach-khac-phuc.md>) · [Rà soát nghiệp vụ 14 thẻ](<Lịch sử/2026-12-30-ra-soat-14-the/nghiep-vu.md>) · [Giao diện và trải nghiệm 14 thẻ](<Lịch sử/2026-12-30-ra-soat-14-the/giao-dien.md>) · [Kết quả kiểm thử](<Lịch sử/2026-12-30-ra-soat-14-the/bang-chung.md>) |
 | 29/12/2026 | [Nhập QC & Biểu đồ · 12 phát hiện](<Lịch sử/2026-12-29 - Rà soát Nhập QC và Biểu đồ.md>) · [Kiểm tra chéo sau sửa](<Lịch sử/2026-12-29 - Kiểm tra chéo Nhập QC sau sửa.md>) |
 | 27/12/2026 | [Khắc phục sự cố · Xử lý 12 nhóm và rà soát lại bảy bước](<Lịch sử/2026-12-26-ra-soat-nce/doi-chieu-12-nhom.md>) |

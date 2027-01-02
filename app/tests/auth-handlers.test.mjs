@@ -32,6 +32,11 @@ assert.equal(badLogin.error.code, 'invalid-credentials');
 
 const login = await auth.login({ data: { username: 'admin', password: 'admin12345' } });
 assert.equal(login.ok, true);
+// Tạo tài khoản đã chống trùng không phân biệt hoa thường nên đăng nhập cũng vậy.
+const mixedCase = await auth.login({ data: { username: 'ADMIN', password: 'admin12345' } });
+assert.equal(mixedCase.data?.id, login.data.id, JSON.stringify(mixedCase));
+assert.equal((await auth.login({ data: { username: 'Admin', password: 'sai-mat-khau' } })).error.code, 'invalid-credentials');
+assert.match(listActivity(db).find(row => row.type === 'Đăng nhập thất bại' && row.target === 'Admin').detail, /^Sai mật khẩu/, 'không báo nhầm là tài khoản không tồn tại');
 const adminActor = { userId: login.data.id, username: login.data.username, name: login.data.name, role: login.data.role, clientId: 'test-client' };
 
 const technicianActor = { userId: 'kts1', username: 'kts1', name: 'KTV', role: 'technician', clientId: 'test-client' };

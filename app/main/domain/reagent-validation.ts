@@ -3,6 +3,7 @@ import { cleanText } from './text-utils';
 import type { ReagentComparisonResult, ReagentComparisonView, ReagentScope } from '../../shared/qc-api';
 import { validLocalDate } from './local-date';
 import { reagentFiniteCell, RC_SCREENING_PAIRS } from './reagent-stats';
+import { TEA_CATALOG } from './tea-catalog';
 
 export interface ReagentMetadataInput {
   reagent?: unknown; lotOld?: unknown; lotNew?: unknown; date?: unknown; operator?: unknown;
@@ -90,12 +91,22 @@ export function reagentLotIssue(oldLot: string, newLot: string): string {
   return a === b ? 'Số lô cũ và số lô mới phải khác nhau.' : '';
 }
 
+// Danh mục ghi đơn vị trống cho đại lượng không có đơn vị, như pH.
+const unitless = new Set(TEA_CATALOG.filter(item => !item.unit).map(item => item.name.toLowerCase()));
+
 /** Chốt hồ sơ là giữ lại cả kết quả không đạt. Không đồng nghĩa duyệt dùng lô. */
 export function reagentCloseIssue(row: ReagentComparisonView, today: string): string {
   const issue = reagentLotIssue(row.lot_old, row.lot_new);
   if (issue) return issue;
-  if (![row.reagent, row.unit, row.operator, row.sample_type].every(value => value.trim()) ||
-      !validLocalDate(row.date) || row.date > today) return 'Kiểm tra thông tin và ngày thực hiện trước khi chốt.';
+  const missing = [
+    !row.reagent.trim() && 'tên hoá chất',
+    !row.unit.trim() && !unitless.has(row.reagent.trim().toLowerCase()) && 'đơn vị',
+    !validLocalDate(row.date) && 'ngày thực hiện',
+    !row.operator.trim() && 'người thực hiện',
+    !row.sample_type.trim() && 'loại mẫu',
+  ].filter(Boolean);
+  if (missing.length) return `Nhập ${missing.join(', ')} trước khi chốt.`;
+  if (row.date > today) return 'Ngày thực hiện không được sau hôm nay.';
   if (row.rows.some(pair => pair.some(value => value.trim()) && pair.some(value => reagentFiniteCell(value) === null))) {
     return 'Còn mẫu nhập thiếu hoặc sai số liệu.';
   }

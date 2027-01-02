@@ -187,6 +187,8 @@ export interface NceRelease {
 export interface NceEffectivenessReview {
   observationReason?: string;
   observationKey?: string;
+  /** Ký sau khi QC theo dõi được đọc theo lô tại thời điểm chạy. */
+  qcByLot?: boolean;
   /** Quyết định ảnh hưởng bệnh nhân hiện hành khi ký đánh giá. */
   impactDecisionId?: string;
   /** Xét nghiệm chưa có lần QC đủ mức tại thời điểm ký đánh giá. */
@@ -208,6 +210,10 @@ export interface NceDossier {
   suspendedAfter?: NceRunKey;
   acceptedBeforeTrigger?: readonly NceRunKey[];
   observation?: import('../../../shared/qc-api').NceObservation;
+  /** QC theo dõi đọc theo lô đang gán, chỉ có khi đánh giá ký trước `qcByLot`. */
+  signedObservation?: import('../../../shared/qc-api').NceObservation;
+  /** Ngày muộn nhất của QC xác minh và giờ sửa xong đã ghi nhận. */
+  verifiedOn?: string;
   capaFindings?: import('../../../shared/qc-api').NceCapaFinding[];
   linkedRepeat?: boolean;
   lateEvidenceCount?: number;

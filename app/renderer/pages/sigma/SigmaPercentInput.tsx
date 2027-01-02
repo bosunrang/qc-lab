@@ -3,6 +3,7 @@ import type { SigmaPeriodView } from '../../../shared/qc-api';
 import { editablePercent, type CommitPercent } from './sigma-period-changes';
 import { errorDialog } from '../../state/dialog-store';
 import type { createSigmaEditQueue } from './sigma-edit-queue';
+import { DecimalInput } from '../../components/DecimalInput';
 
 export function SigmaPercentInput({ period, level, value, kind, disabled, beginEdit, onCommit, children }: {
   period: SigmaPeriodView;
@@ -16,8 +17,7 @@ export function SigmaPercentInput({ period, level, value, kind, disabled, beginE
 }) {
   const [draft, setDraft] = useState<{ commit: ReturnType<typeof beginEdit>; value: string; initial: string } | null>(null);
   const [unsaved, setUnsaved] = useState<string | null>(null);
-  // Trình duyệt không cho đọc ký tự gõ dở của ô số (dấu âm, số mũ), nên giữ
-  // nguyên ô đang gõ để sửa tiếp thay vì trả về số cũ. Khi quay lại ô thì lấy
+  // Gõ dở ("-", ".") thì giữ nguyên ô để sửa tiếp thay vì trả về số cũ. Khi quay lại ô thì lấy
   // kỳ mới nhất, vì ô khác của cùng kỳ có thể vừa được lưu.
   const [invalid, setInvalid] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -27,16 +27,15 @@ export function SigmaPercentInput({ period, level, value, kind, disabled, beginE
 
   // Giữ đúng kỳ lúc bắt đầu nhập. Bản cập nhật từ máy khác có thể đến trong
   // lúc ô đang được sửa, kể cả khi giá trị của chính ô này không thay đổi.
-  const field = <input ref={input} className="sg-number" type="number" step="any" value={draft?.value ?? current}
+  const field = <DecimalInput ref={input} className="sg-number" value={draft?.value ?? current}
     placeholder={cv ? 'CV%' : 'Bias%'} disabled={disabled} aria-label={`${cv ? 'CV IQC' : 'Bias EQA'} mức ${level}`}
     aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
     onFocus={() => setDraft({ commit: beginEdit(period), value: draft?.value ?? current, initial: current })}
     onChange={(event) => setDraft({ commit: draft?.commit ?? beginEdit(period), initial: draft?.initial ?? current, value: event.currentTarget.value })}
     onBlur={(event) => {
-      // Số gõ dở cũng cho chuỗi rỗng, không được hiểu là xoá giá trị.
       const { value, validity } = event.currentTarget;
-      setInvalid(validity.badInput);
-      if (validity.badInput) return;
+      setInvalid(!validity.valid);
+      if (!validity.valid) return;
       setDraft(null);
       if (draft && value !== draft.initial) {
         void draft.commit(base => onCommit(kind, base, level, value)).then(result => {

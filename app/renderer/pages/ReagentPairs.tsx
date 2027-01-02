@@ -5,6 +5,8 @@ import { Pagination, pageBounds } from '../components/Pagination';
 import { RowActionButton } from '../components/RowActionButton';
 import { formatPair } from '../lib/reagent-format';
 import { confirmDialog } from '../state/dialog-store';
+import { DecimalInput } from '../components/DecimalInput';
+import { finishDecimalText } from '../lib/decimal-text';
 
 const pageSize = 5;
 type Rows = ReagentComparisonView['rows'];
@@ -80,13 +82,14 @@ export function ReagentPairs({ current, rows, writable, stale, updateCell, commi
         return <div className="rc-pair-row" data-rc-row={i} key={i}>
           <div className="rc-idx">{i + 1}</div>
           {([0, 1] as const).map(col =>
-            <input key={col} disabled={!writable || stale} type="number" step="any" placeholder="–"
+            <DecimalInput key={col} disabled={!writable || stale} placeholder="–"
               aria-label={`Mẫu ${i + 1} – lô ${col === 0 ? 'cũ' : 'mới'}`} value={row[col]}
               onChange={e => { edited.current = true; updateCell(i, col, e.target.value); }} onKeyDown={e => advance(e, i, col)}
               onBlur={() => {
                 if (!edited.current) return;
                 edited.current = false;
-                void commitRows(rows);
+                void commitRows(rows.map((pair, index) => index === i
+                  ? [finishDecimalText(pair[0]), finishDecimalText(pair[1])] : pair));
               }} />)}
           <div className={pair ? 'rc-calc' : 'rc-calc is-empty'}>{pair?.mean ?? '–'}</div>
           <div className={pair ? 'rc-calc dif' : 'rc-calc is-empty'}>{pair?.difference ?? '–'}</div>

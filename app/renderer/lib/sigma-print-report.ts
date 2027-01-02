@@ -199,12 +199,13 @@ function chartsSection(periods: SigmaPeriodView[]): string {
 
 const DESIGN_NOTE = '<p class="note">Gợi ý theo Westgard Sigma Rules là điểm khởi đầu; người phụ trách vẫn cần rà soát nguy cơ, độ ổn định hệ thống, khối lượng mẫu và hậu quả lâm sàng trước khi cấu hình luật QC.</p>';
 const DPMO_NOTE = '<p class="note">DPMO là quy đổi tham khảo với dịch 1,5σ.</p>';
-const MU_HEADERS = ['u(Rw)', 'u(Cref)', 'u(bias)', 'u(cal)', 'u_c', 'U (k=2)', 'U / TEa', 'Trạng thái', 'Thành phần thiếu'];
+const MU_HEADERS = ['u(Rw) (%)', 'u(Cref) (%)', 'u(bias) (%)', 'u(cal) (%)', 'u_c (%)', 'U (k=2) (%)', 'U tại Mean', 'U / TEa', 'Trạng thái', 'Thành phần thiếu'];
 
-function muCells(level: SigmaLevelResult): string[] {
+function muCells(level: SigmaLevelResult, unit: string): string[] {
   const mu = level.mu;
   const state = !mu ? 'Chưa có CV IQC' : !mu.complete ? 'Chưa đủ thành phần' : mu.withinTea === false ? 'U vượt TEa' : 'Đủ thành phần';
-  return [number(mu?.uRw, 4), number(mu?.uCref, 4), number(mu?.uBias, 4), number(mu?.uCal, 4), number(mu?.uc, 4), mu?.complete ? number(mu.U, 4) : '—', mu?.complete ? formatMuRatio(mu.teaRatio, true) : '—', state, mu?.missing?.join(', ') || '—'];
+  return [number(mu?.uRw, 4), number(mu?.uCref, 4), number(mu?.uBias, 4), number(mu?.uCal, 4), number(mu?.uc, 4), mu?.complete ? number(mu.U, 4) : '—',
+    mu?.complete && mu.absoluteU != null ? `${number(mu.absoluteU, 4)} ${unit}`.trim() : '—', mu?.complete ? formatMuRatio(mu.teaRatio, true) : '—', state, mu?.missing?.join(', ') || '—'];
 }
 
 /** Báo cáo một kỳ: thiết lập, bảng tổng hợp kiểu Excel, biểu đồ; các bảng
@@ -216,7 +217,7 @@ export function buildSigmaPeriodPrintHtml(input: SigmaPeriodPrintInput): string 
     percentLabel(level.cv), cvSource(level), percentLabel(level.biasEqa), biasSource(level), level.eqaRounds.length > 1 && level.biasRms != null ? `${number(level.biasRms)}%` : '—', level.teaCriterion || '—',
   ]);
   const designRows = levels.map(({ level }) => [`Mức ${level.level}`, formatSigma(level.sigma?.sigma, true), ...designCells(level)]);
-  const muRows = levels.map(({ level }) => [`Mức ${level.level}`, ...muCells(level)]);
+  const muRows = levels.map(({ level }) => [`Mức ${level.level}`, ...muCells(level, input.unit)]);
   return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${escapeHtml(input.title)}</title><style>${REPORT_CSS}</style></head><body>${reportHeader(input, `${input.testName}${input.unit ? ` (${input.unit})` : ''} · ${periodLabel(input.period.period)}`)}
   <h2>Thiết lập phân tích</h2>${setupTable(input)}
   <h2>Kết quả theo mức QC</h2>${summaryTables(input.testName, [input.period])}${DPMO_NOTE}${gradeLegend()}
@@ -238,7 +239,7 @@ export function buildSigmaComparisonPrintHtml(input: SigmaComparisonPrintInput):
   }));
   const sourceGroups = groups((level, savedLabel) => [percentLabel(level.tea), savedLabel, conversionMean(level, input.unit), level.teaCriterion || '—', cvSource(level), biasSource(level), level.eqaRounds.length > 1 && level.biasRms != null ? `${number(level.biasRms)}%` : '—']);
   const designGroups = groups((level) => [formatSigma(level.sigma?.sigma, true), ...designCells(level)]);
-  const muGroups = groups((level) => muCells(level));
+  const muGroups = groups((level) => muCells(level, input.unit));
   const today = new Intl.DateTimeFormat('vi-VN').format(new Date());
   return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${escapeHtml(input.title)}</title><style>${REPORT_CSS}</style></head><body>${reportHeader(input, `${input.testName}${input.unit ? ` (${input.unit})` : ''} · Báo cáo so sánh các kỳ`)}
   <h2>Thiết lập báo cáo tổng hợp</h2>${comparisonSetupTable(input, periods, today)}

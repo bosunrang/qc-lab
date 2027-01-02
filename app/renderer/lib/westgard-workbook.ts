@@ -1,4 +1,5 @@
 import type { PrintIdentity } from './print-document';
+import { qcLegendText } from './qc-legend';
 import { createReportSheet } from './report-sheet';
 import { qcZText, WESTGARD_EXPORT_HEADERS, westgardExportRows } from './westgard-view';
 
@@ -8,7 +9,6 @@ interface WestgardReport {
   label: string;
   note: string;
   chartPng: string | null;
-  chartNote: string;
   /** Nội dung các vạch sự kiện máy, rỗng khi biểu đồ không có vạch nào. */
   eventNotes: string[];
   blocks: Parameters<typeof westgardExportRows>[0];
@@ -33,7 +33,7 @@ export async function buildWestgardWorkbook(report: WestgardReport) {
   });
   sheet.header(report.identity, report.title, report.label);
   sheet.note(report.note);
-  if (report.chartPng) await sheet.chart(report.chartPng, report.chartNote, 'center');
+  if (report.chartPng) await sheet.chart(report.chartPng, qcLegendText(report.eventNotes.length > 0), 'center');
   for (const line of report.eventNotes) sheet.note(line);
   const rows = westgardExportRows(report.blocks).map(values => {
     const z = values[7];

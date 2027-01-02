@@ -13,6 +13,7 @@ import { useMissingEditor, useDecisionError, type SectionProps } from './useDoss
 import { Facts, Field, InlineFieldErrorContext, OptionSelect, runPoints, Section, timeText } from './shared';
 import { NewLotEvidence } from './NewLotEvidence';
 import { decisionPayload as payload, type TechnicalPayload } from './decision-data';
+import { DecimalInput } from '../../components/DecimalInput';
 
 function TechnicalGuide({ source }: { source: NceTechnicalPrefillView | null }) {
   const notes = source?.notes ?? [];
@@ -70,7 +71,7 @@ const EMPTY_TECHNICAL: NceTechnicalAssessmentInput = {
 };
 
 const numberText = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) ? String(Number(value.toPrecision(10))) : '—';
-const metricNumber = (value: string): number | null => value === '' ? null : Number(value);
+const metricNumber = (value: string): number | null => value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
 // Ô điền sẵn hiển thị gọn. Chỉ thay giá trị gốc khi người dùng thực sự sửa ô đó.
 function metricDisplay(value: number | null | undefined, original: number | null | undefined) {
   if (value == null || value !== original) return value ?? '';
@@ -290,11 +291,11 @@ export function TechnicalAssessmentSection(props: SectionProps) {
           <TechnicalGuide source={prefilled} />
           <div className="nce-form-grid nce-technical-input-grid">
             <Field label="Đơn vị chung" htmlFor="techUnit" required><input id="techUnit" aria-required="true" value={form.unit} onChange={(event) => set('unit', event.target.value)} /></Field>
-            <Field label="TEa / APS" htmlFor="techTea" required><input id="techTea" aria-required="true" type="number" step="any" value={metricDisplay(form.tea, prefilled?.tea)} onChange={(event) => set('tea', metricNumber(event.target.value))} /></Field>
-            <Field label="SD nội bộ" htmlFor="techSd" required><input id="techSd" aria-required="true" type="number" min="0" step="any" value={metricDisplay(form.sd, prefilled?.sd)} onChange={(event) => set('sd', metricNumber(event.target.value))} /></Field>
+            <Field label="TEa / APS" htmlFor="techTea" required><DecimalInput id="techTea" aria-required="true" value={metricDisplay(form.tea, prefilled?.tea)} onChange={(event) => set('tea', metricNumber(event.target.value))} /></Field>
+            <Field label="SD nội bộ" htmlFor="techSd" required><DecimalInput id="techSd" aria-required="true" min="0" value={metricDisplay(form.sd, prefilled?.sd)} onChange={(event) => set('sd', metricNumber(event.target.value))} /></Field>
             <Field label="Cỡ dữ liệu xác minh" htmlFor="techN" required={external}><input id="techN" aria-required={external} type="number" min="2" step="1" readOnly={!external} placeholder={insufficient ? 'Chưa đủ dữ liệu' : undefined} value={(external ? form.sampleCount : dispersion?.sampleCount) ?? ''} onChange={(event) => set('sampleCount', metricNumber(event.target.value))} /></Field>
             <Field label="Bias ổn định trước sự cố" htmlFor="techStableBias" required={!offerNewLot}>
-              <input id="techStableBias" aria-required={!offerNewLot} type="number" step="any"
+              <DecimalInput id="techStableBias" aria-required={!offerNewLot}
                 placeholder={prefilled?.provisionalBias != null
                   ? `Tạm tính ${metricDisplay(prefilled.provisionalBias, prefilled.provisionalBias)}% · ${prefilled.stableCount}/${STABLE_POINTS}`
                   : prefilled?.stableBias == null ? 'Chưa có điểm nền' : undefined}
@@ -305,9 +306,9 @@ export function TechnicalAssessmentSection(props: SectionProps) {
                   requestAnimationFrame(() => formRoot.current?.querySelector<HTMLInputElement>('#techMetricReason')?.focus());
                 }}><span>Theo </span>SOP</button>}
             </Field>
-            <Field label="Bias lúc sự cố" htmlFor="techIncidentBias" required><input id="techIncidentBias" aria-required="true" type="number" step="any" value={metricDisplay(form.incidentBias, prefilled?.incidentBias)} onChange={(event) => set('incidentBias', metricNumber(event.target.value))} /></Field>
-            <Field label="Bias sau khắc phục (khi xét Mean/SD)" htmlFor="techPostBias" required={requiresMeanReview && form.meanResetDecision === 'eligible'}><input id="techPostBias" aria-required={requiresMeanReview && form.meanResetDecision === 'eligible'} type="number" step="any" value={form.postCorrectionBias ?? ''} onChange={(event) => set('postCorrectionBias', metricNumber(event.target.value))} /></Field>
-            <Field label="Độ phân tán quan sát" htmlFor="techDispersion" required={external}><input id="techDispersion" aria-required={external} type="number" min="0" step="any" readOnly={!external} placeholder={insufficient ? 'Chưa đủ dữ liệu' : undefined} value={external ? (form.observedDispersion ?? '') : metricDisplay(dispersion?.observedDispersion, dispersion?.observedDispersion)} onChange={(event) => set('observedDispersion', metricNumber(event.target.value))} /></Field>
+            <Field label="Bias lúc sự cố" htmlFor="techIncidentBias" required><DecimalInput id="techIncidentBias" aria-required="true" value={metricDisplay(form.incidentBias, prefilled?.incidentBias)} onChange={(event) => set('incidentBias', metricNumber(event.target.value))} /></Field>
+            <Field label="Bias sau khắc phục (khi xét Mean/SD)" htmlFor="techPostBias" required={requiresMeanReview && form.meanResetDecision === 'eligible'}><DecimalInput id="techPostBias" aria-required={requiresMeanReview && form.meanResetDecision === 'eligible'} value={form.postCorrectionBias ?? ''} onChange={(event) => set('postCorrectionBias', metricNumber(event.target.value))} /></Field>
+            <Field label="Độ phân tán quan sát" htmlFor="techDispersion" required={external}><DecimalInput id="techDispersion" aria-required={external} min="0" readOnly={!external} placeholder={insufficient ? 'Chưa đủ dữ liệu' : undefined} value={external ? (form.observedDispersion ?? '') : metricDisplay(dispersion?.observedDispersion, dispersion?.observedDispersion)} onChange={(event) => set('observedDispersion', metricNumber(event.target.value))} /></Field>
             <Field label="Nguồn TEa / APS và phiên bản" htmlFor="techTeaSource" required><input id="techTeaSource" aria-required="true" value={form.teaSource} onChange={(event) => set('teaSource', event.target.value)} /></Field>
             <Field label="Nguồn / khoảng dữ liệu SD" htmlFor="techSdSource" required><input id="techSdSource" aria-required="true" value={form.sdSource} onChange={(event) => set('sdSource', event.target.value)} /></Field>
           </div>

@@ -10,7 +10,7 @@ import { hasUserCapability } from '../../../main/domain/capabilities';
 import { viDate } from '../../../main/domain/local-date';
 import { reviewSnapshotKey, validateReviewSignature, REVIEW_CONCLUSIONS, REVIEW_CONCLUSION_LABELS } from '../../../main/domain/monthly-review';
 import { buildMonthlyReviewPrintHtml } from '../../lib/monthly-review-print';
-import { dateTimeText, machineLabel, monthLabel, nceStatusText, reviewForMachine, type MonthlyReviewDocument } from '../../lib/monthly-review-document';
+import { dateTimeText, machineLabel, monthLabel, nceStatusText, reviewForMachine, unevaluatedCount, type MonthlyReviewDocument } from '../../lib/monthly-review-document';
 import { groupReviewRows } from '../../lib/monthly-review-groups';
 import { loadPrintIdentity } from '../../lib/print-document';
 import { downloadWorkbook, printHtmlToPdf } from '../../lib/export';
@@ -149,10 +149,12 @@ export function MonthlyReviewPanel({ initialOpen, thisMonth, ym, onChange, busy,
       return;
     }
     setBusy(true);
+    const unevaluated = unevaluatedCount(shown.rows);
     try {
       const confirmed = await confirmDialog([
         machine !== null ? 'Ký cho tất cả máy trong tháng.' : '',
-        `${shown.totals.points} điểm QC · ${shown.totals.rejected} bị loại · ${shown.totals.voided} huỷ`,
+        [`${shown.totals.points} điểm QC`, unevaluated > 0 && `${unevaluated} chưa đánh giá`,
+          `${shown.totals.rejected} bị loại`, `${shown.totals.voided} huỷ`].filter(Boolean).join(' · '),
         shown.open_items,
         `Kết luận: ${REVIEW_CONCLUSION_LABELS[conclusion]}`,
         note.trim(),

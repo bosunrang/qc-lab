@@ -104,6 +104,7 @@ test('báo cáo nội kiểm: biểu đồ đúng khoảng ngày và bảng riê
     await preview.waitForLoadState('load');
     await preview.locator('figure.lj img').waitFor();
     assert.equal(await preview.locator('figure.lj img').count(), 1);
+    assert.deepEqual(await preview.locator('figure.lj figcaption span').allTextContents(), ['Đạt', 'Cảnh báo', 'Loại bỏ', 'Không tính thống kê']);
     assert.equal(await preview.locator('figure.lj img').evaluate((image) => image.naturalWidth), 3300);
     const m1 = preview.locator('[data-qc-level="1"]'), m2 = preview.locator('[data-qc-level="2"]');
     assert.equal(await m1.locator('tbody tr').count(), 33);
@@ -170,6 +171,8 @@ test('báo cáo nội kiểm: biểu đồ đúng khoảng ngày và bảng riê
     assert.equal(book.worksheets.length, 1);
     const [form] = book.worksheets;
     assert.match(form.getSheetValues().flat().join(' '), /Nhóm lô QC: .*Đã dừng/);
+    assert.match(form.getSheetValues().flat().join(' '), /● Đạt\s+▲ Cảnh báo\s+■ Loại bỏ\s+○ Không tính thống kê/);
+    assert.match(form.getSheetValues().flat().join(' '), /Điểm đã huỷ chỉ hiển thị trong bảng chi tiết/);
     assert.doesNotMatch(form.getSheetValues().flat().join(' '), /NEW-1/);
     const firstColumn = form.getColumn(1).values;
     assert.deepEqual(firstColumn.filter(value => /^Mức \d+\s/.test(value)).map(value => value.split(/\s+/)[1]), ['1', '2']);
@@ -247,7 +250,10 @@ test('Sáu mức Z trùng nhau mở đủ thông tin và chú giải lô dài xu
       const sheet = await pdf.getPage(1);
       const ops = await sheet.getOperatorList();
       const image = ops.argsArray[ops.fnArray.indexOf(OPS.paintImageXObject)];
-      assert.ok(image && image[1] === 3300 && image[2] >= 360 * 3, 'ảnh đủ chỗ cho ghi chú và ít nhất hai hàng tên lô');
+      assert.ok(image && image[1] === 3300 && image[2] >= (304 + 2 * 20) * 3, 'ảnh đủ chỗ cho tiêu đề và ít nhất hai hàng tên lô');
+      const words = (await sheet.getTextContent()).items.map(item => item.str).join(' ');
+      assert.match(words, /Đạt\s+Cảnh báo\s+Loại bỏ\s+Không tính thống kê/);
+      assert.doesNotMatch(words, /Tròn: đạt|Vòng nhiều màu|Điểm đã huỷ/);
     } finally { await task.destroy(); }
     assert.deepEqual(errors, []);
   } finally { await app.close(); }

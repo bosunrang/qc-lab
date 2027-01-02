@@ -10,7 +10,7 @@ import {
 import { calculateReagentComparison, reagentFiniteCell, RC_MIN_PAIRS, type ReagentComparisonResult } from '../domain/reagent-stats';
 import { nowIso, type IpcResult } from './shared';
 import { sha256Hex } from '../domain/sha256';
-import { checkEditVersion, writeCommand, type WriteSteps } from './write-command';
+import { checkEditVersion, writeCommand, type WriteSteps, type WriteTx } from './write-command';
 import { checkInventoryLot } from './reagent-lot-access';
 
 export interface ReagentComparisonRow {
@@ -112,6 +112,20 @@ export function latestLotComparison(db: Db, lotId: string) {
   const rows = db.prepare('SELECT * FROM reagent_tests WHERE inventory_lot_id=? ORDER BY rowid DESC').all(lotId) as unknown as ReagentComparisonRow[];
   const current = rows.find(row => reviewOf(row)?.state !== 'cancelled');
   return current && toView(current);
+}
+
+/** Chuyển hồ sơ đang nhập theo lô kho vừa sửa số lô. Hồ sơ đã chốt hoặc đã
+ * huỷ giữ nguyên nội dung đã ký. */
+export function moveOpenComparisons(db: Db, tx: WriteTx, fromLotId: string, toLotId: string, code: string, ids?: readonly string[]) {
+  const read = (sql: string, id: string) => db.prepare('SELECT * FROM reagent_tests WHERE ' + sql).all(id) as unknown as ReagentComparisonRow[];
+  const rows = read('inventory_lot_id=?', fromLotId)
+    .filter(row => !reviewOf(row) && (ids ? ids.includes(row.id) : row.lot_new !== code));
+  for (const row of rows) {
+    const coverage = lotKey(row.lot_new) === lotKey(code) ? row.coverage_confirmed : 0;
+    db.prepare('UPDATE reagent_tests SET inventory_lot_id=?,lot_new=?,coverage_confirmed=? WHERE id=?').run(toLotId, code, coverage, row.id);
+    tx.audit('Sửa thông tin so sánh hoá chất', `Cập nhật "${row.reagent}" theo số lô sửa trong kho · ${revisionDetail(row, read('id=?', row.id)[0])}`, row.reagent);
+  }
+  if (rows.length) tx.changed(['reagent_tests']);
 }
 
 export function createReagentHandlers(db: Db) {

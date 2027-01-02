@@ -292,7 +292,7 @@ test('tiêu đề bảng thường và bảng gọn dùng đúng kích thước 
   }
   assert.match(sigma, /\.sg-eqa-table th\{[^}]*height:var\(--table-header-h\)[^}]*font-size:var\(--table-head-size\)[^}]*letter-spacing:var\(--table-head-tracking\)/);
   assert.match(sigma, /\.sg-eqa-del\{min-width:0;margin:0 auto;\}/);
-  assert.match(sigma, /\.sg-eqa-table td input\[type=number\]\{[^}]*width:min\(100%,120px\)[^}]*height:var\(--control-h\)[^}]*margin:0 auto;/);
+  assert.match(sigma, /\.sg-eqa-table td input\[inputmode=decimal\]\{[^}]*width:min\(100%,120px\)[^}]*height:var\(--control-h\)[^}]*margin:0 auto;/);
   assert.match(reagent, /\.rc-pair-head \{[^}]*min-height:\s*var\(--table-header-h\)[^}]*font-size:\s*var\(--table-head-size-sm\)[^}]*letter-spacing:\s*var\(--table-head-tracking-sm\)/);
   const westgard = source('westgard.css');
   assert.match(
@@ -647,7 +647,7 @@ test('Six Sigma dùng trực tiếp danh mục QC, không giữ bộ chọn theo
 
 test('xoá kỳ trong menu chỉ dành cho quản trị viên và ghi rõ tháng', () => {
   const sigmaPage = readSigmaPageSources();
-  assert.match(sigmaPage, /onRemove=\{admin \? \(\) => afterEdit\(removePeriodRow\) : undefined\}/);
+  assert.match(sigmaPage, /onRemove=\{canManage \? \(\) => afterEdit\(removePeriodRow\) : undefined\}/);
   assert.match(sigmaPage, /const label = selected && vnPeriod\(selected\.period\)/);
   assert.match(sigmaPage, /onRemove && selected && <MoreActions/);
   assert.match(sigmaPage, /label: `Xoá kỳ \$\{label\}`, icon: <TrashIcon \/>, danger: true, run: onRemove/);
@@ -2269,11 +2269,17 @@ test('Viền di chuột ô z có tương phản tối thiểu 3 trên cả nền
   }
 });
 
-test('Ghi chú và chú thích hình trong PDF Westgard và Sigma lấy màu chữ phụ của bảng màu in', () => {
-  const westgard = readFileSync(join(ROOT, 'renderer/pages/WestgardPage.tsx'), 'utf8');
+test('Ghi chú và chú thích hình trong PDF Westgard, nội kiểm và Sigma lấy màu chữ phụ của bảng màu in', () => {
+  const page = readFileSync(join(ROOT, 'renderer/pages/WestgardPage.tsx'), 'utf8');
+  const iqc = readFileSync(join(ROOT, 'renderer/lib/iqc-report.ts'), 'utf8');
+  const chart = readFileSync(join(ROOT, 'renderer/print/qc-chart.css'), 'utf8');
   const sigma = readFileSync(join(ROOT, 'renderer/lib/sigma-print-report.ts'), 'utf8');
-  assert.match(westgard, /p\.note\{[^}]*color:var\(--report-muted-text\)/);
-  assert.match(westgard, /figure\.lj figcaption\{[^}]*color:var\(--report-muted-text\)/);
+  for (const source of [page, iqc]) {
+    assert.match(source, /import QC_CHART_CSS from '\.\.\/print\/qc-chart\.css\?raw'/);
+    assert.match(source, /<style>[^<]*\$\{QC_CHART_CSS\}/);
+  }
+  assert.match(chart, /p\.note\{[^}]*color:var\(--report-muted-text\)/);
+  assert.match(chart, /\.lj figcaption\{[^}]*color:var\(--report-muted-text\)/);
   assert.match(sigma, /\.note\{[^}]*color:var\(--report-muted-text\)/);
 });
 
@@ -2306,7 +2312,7 @@ test('kho dùng cùng vai trò cho nhóm hạn và từng lô, tách thiếu h�
 test('mẫu PDF chỉ dùng màu từ bảng màu in, tiêu đề và chữ phụ đạt tương phản', async () => {
   const { REPORT_LAYOUT_COLOR: layout, REPORT_MUTED_TEXT: muted } = await import('../main/domain/report-palette.ts');
   for (const file of ['lib/print-document.ts', 'lib/iqc-report.ts', 'lib/monthly-review-print.ts', 'lib/sigma-print-report.ts',
-    'pages/inventory/print.ts', 'print/reagent.css', 'print/eqa.css']) {
+    'pages/inventory/print.ts', 'print/reagent.css', 'print/eqa.css', 'print/qc-chart.css']) {
     const source = readFileSync(join(ROOT, 'renderer', file), 'utf8');
     assert.doesNotMatch(source, /(?:background|color|solid)[: ]+#[0-9a-f]{3,8}\b/i, file);
     for (const [, variable] of source.matchAll(/var\((--report-[\w-]+)\)/g)) {
@@ -2321,4 +2327,13 @@ test('mẫu PDF chỉ dùng màu từ bảng màu in, tiêu đề và chữ ph�
   }
   assert.equal(layout['eqa-section'], flat('--surface-section-header'));
   assert.equal(layout['eqa-text'], flat('--text-primary'));
+});
+
+test('Cấu hình chung: giữ chỗ số đếm chưa nạp xong và ngày trong hồ sơ chuyển lô theo dd/mm/yyyy', () => {
+  const page = readFileSync(join(ROOT, 'renderer/pages/ManagePage.tsx'), 'utf8');
+  assert.match(page, /counts\[t\.id\] === undefined \? <small className="count is-pending" aria-hidden="true">/);
+  assert.match(readFileSync(join(STYLE_DIR, 'pages/manage.css'), 'utf8'), /\.count\.is-pending\s*\{\s*visibility:\s*hidden/);
+  const transitions = readFileSync(join(ROOT, 'renderer/pages/manage/TransitionsTab.tsx'), 'utf8');
+  assert.match(transitions, /toLocaleTimeString\('vi-VN'.*vnDate\(isoLocalDate\(date\)\)/);
+  assert.doesNotMatch(transitions, /toLocaleDateString/);
 });

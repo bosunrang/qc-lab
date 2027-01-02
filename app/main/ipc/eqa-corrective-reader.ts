@@ -2,13 +2,14 @@
 import type { Db } from '../db/sqlite-like';
 import type { EqaCorrectiveRow, EqaNceEvidence, EqaNceSource, EqaReportScope, EqaResultRow, EqaRoundRow, EqaRoundView } from '../../shared/qc-api';
 import { listNceRows } from '../db/nce-repository';
-import { nceRunOutcomes, nceRunSnapshot } from '../db/nce-evaluation';
+import { readEqaRecordLinks } from '../db/eqa-record-links';
+import { eqaDayRuns } from '../db/nce-evaluation';
 import { cleanId } from '../domain/text-utils';
 import { sha256Hex } from '../domain/sha256';
 import { isoLocalDate } from '../domain/local-date';
 import { eqaNceSourceKey } from '../domain/eqa/source-key';
 import { eqaReportSource } from '../domain/eqa/report-source';
-import { eqaCaseGroups, eqaInvestigationReasons } from '../domain/eqa/investigation';
+import { byDeviation, eqaCaseGroups, eqaInvestigationReasons } from '../domain/eqa/investigation';
 import type { EqaReadCache } from './eqa-handlers';
 
 export { eqaNceSourceKey } from '../domain/eqa/source-key';
@@ -30,14 +31,6 @@ function evidenceOf(json: string): EqaNceEvidence | null {
 
 const samplesOf = (results: readonly EqaResultRow[]) => results.map(r => r.sample);
 
-/** Mã hồ sơ chung đang bao gồm kết quả này, khi kết quả không có hồ sơ riêng. */
-export function eqaCoveringRecord(db: Db, round: EqaRoundRow, results: readonly EqaResultRow[], resultId: string): string | undefined {
-  const find = db.prepare("SELECT nce_id FROM nce_records WHERE eqa_source_key=? AND status<>'cancelled'");
-  const recordOf = (result: EqaResultRow) => (find.get(eqaNceSourceKey({ round, result })) as { nce_id: string } | undefined)?.nce_id;
-  const group = eqaCaseGroups(results, r => !!recordOf(r)).find(g => g.covers.some(r => r.id === resultId));
-  return group && recordOf(group.lead);
-}
-
 export function createEqaCorrectiveReader(db: Db, list: () => EqaRoundRow[], get: (id: unknown, cache?: EqaReadCache) => EqaRoundView | null) {
   function listEqaCorrective(raw: unknown): EqaCorrectiveRow[] {
     const scope = raw as EqaReportScope;
@@ -45,9 +38,9 @@ export function createEqaCorrectiveReader(db: Db, list: () => EqaRoundRow[], get
       || (scope.roundId !== undefined && (typeof scope.roundId !== 'string' || !cleanId(scope.roundId)))
       || (scope.instrumentId !== undefined && (typeof scope.instrumentId !== 'string' || !cleanId(scope.instrumentId)))) throw new Error('Phạm vi khắc phục ngoại kiểm không hợp lệ.');
     const rounds = list().filter(r => r.program_id === scope.programId && r.year === scope.year && r.status === 'open' && (!scope.roundId || r.id === scope.roundId));
+    const { linkOf } = readEqaRecordLinks(db);
     const records = listNceRows(db, isoLocalDate()).filter(r => r.source === 'eqa' && r.eqa_source_key && r.status !== 'cancelled');
-    // Khoá nguồn là duy nhất cho hồ sơ chưa huỷ. Tra một lần cho mỗi kết quả, kể cả khi nhập lại.
-    const bySource = new Map(records.map(record => [record.eqa_source_key, record]));
+    const byId = new Map(records.map(record => [record.id, record]));
     const used = new Set<string>();
     const rows: EqaCorrectiveRow[] = [];
     const summary = (r: typeof records[number]): NonNullable<EqaCorrectiveRow['record']> => ({ id: r.id, nce_id: r.nce_id, status: r.status,
@@ -55,18 +48,20 @@ export function createEqaCorrectiveReader(db: Db, list: () => EqaRoundRow[], get
     const cache: EqaReadCache = {};
     for (const round of rounds) {
       const { results } = get(round.id, cache)!;
-      const keys = new Map(results.map(result => [result.id, eqaNceSourceKey({ round, result })]));
-      const groups = eqaCaseGroups(results, r => bySource.has(keys.get(r.id)!));
+      const linked = new Map(results.map(result => [result.id, linkOf(round, result)]));
+      const groups = eqaCaseGroups(results, r => linked.get(r.id)).filter(g => !g.record);
       const covers = new Map(groups.map(g => [g.lead.id, samplesOf(g.covers)]));
       const covered = new Set(groups.flatMap(g => g.covers.map(r => r.id)));
       for (const result of results) {
-        if (scope.instrumentId && result.instrument_id !== scope.instrumentId || covered.has(result.id)) continue;
-        const key = keys.get(result.id)!;
-        const source = sourceOf(round, result, key);
-        const record = bySource.get(key);
+        const link = linked.get(result.id);
+        // Mẫu đi cùng hiện ở dòng của hồ sơ, kể cả khi mẫu đứng tên đã được đính chính.
+        if (scope.instrumentId && result.instrument_id !== scope.instrumentId || covered.has(result.id) || link && !link.own) continue;
+        const source = sourceOf(round, result);
+        const record = link && byId.get(link.id);
         if (!source.reasons.length && !record) continue;
         if (record) used.add(record.id);
-        rows.push({ ...source, current: true, covered_samples: covers.get(result.id) ?? [], record: record ? summary(record) : null, evidence: record ? evidenceOf(record.eqa_snapshot_json) : null });
+        rows.push({ ...source, current: true, record: record ? summary(record) : null, evidence: record ? evidenceOf(record.eqa_snapshot_json) : null,
+          covered_samples: link ? samplesOf(results.filter(r => r.id !== result.id && linked.get(r.id)?.id === link.id).sort(byDeviation)) : covers.get(result.id) ?? [] });
       }
     }
     for (const record of records) {
@@ -94,16 +89,15 @@ export function createEqaCorrectiveReader(db: Db, list: () => EqaRoundRow[], get
       && (r.year < view.round.year || r.year === view.round.year && r.round_no < view.round.round_no)).sort((a, b) => b.year - a.year || b.round_no - a.round_no);
     const cache: EqaReadCache = {};
     const last = prior.find(r => { const samples = get(r.id, cache)!.results.filter(p => p.test_id === result.test_id); return samples.length > 0 && samples.every(p => p.class === 'ok' && !eqaInvestigationReasons(p).required); });
-    const runs = runDate ? nceRunOutcomes(db, result.test_id).filter(r => r.date === runDate) : [];
     const round = { ...view.round, ...eqaReportSource(view, result.instrument_id, result.sample) };
-    const find = db.prepare("SELECT 1 FROM nce_records WHERE eqa_source_key=? AND status<>'cancelled'");
-    const own = eqaCaseGroups(view.results, r => r.id === id || !!find.get(eqaNceSourceKey({ round: view.round, result: r }))).find(g => g.lead.id === id);
-    return { ...sourceOf(round, result), covered_samples: samplesOf(own?.covers ?? []), run_date: runDate, captured_at: new Date().toISOString(),
+    const { linkOf } = readEqaRecordLinks(db);
+    const covers = eqaCaseGroups(view.results, r => linkOf(view.round, r), id).find(g => g.lead.id === id)?.covers ?? [];
+    return { ...sourceOf(round, result), covered_samples: samplesOf(covers),
+      covered_keys: covers.map(r => eqaNceSourceKey({ round: view.round, result: r })), run_date: runDate, captured_at: new Date().toISOString(),
       last_accepted: last ? { round_id: last.id, round: last.round, year: last.year,
         report_date: last.by_instrument.find(i => i.instrument_id === result.instrument_id)?.report_date ?? last.report_date } : null,
       related_results: view.results.filter(r => r.id !== result.id && (r.instrument_id === result.instrument_id || r.sample === result.sample)),
-      iqc_runs: runs.map(r => ({ date: r.date, run_id: r.runId, complete: r.complete,
-        points: nceRunSnapshot(db, result.test_id, r).points.map(p => ({ level: p.level, lot: p.lot, value: p.val, z: p.z, verdict: p.verdict, rules: [...p.rules], voided: p.voided })) })) };
+      iqc_runs: runDate ? eqaDayRuns(db, result.test_id, runDate) : [] };
   }
   return { listEqaCorrective, getEqaCorrectiveEvidence };
 }

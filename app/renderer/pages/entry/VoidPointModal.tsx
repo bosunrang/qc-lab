@@ -57,7 +57,7 @@ export function VoidPointModal({ point, decimals, onClose, onVoided }: {
       return;
     }
     const followup = result.data.nceId
-      ? (result.data.reusedAction ? ' Đã giữ liên kết với hồ sơ NCE đang mở.' : ` Đã mở hồ sơ ${result.data.nceId} để tiếp tục điều tra.`)
+      ? (result.data.closedNce ? ` Lần chạy đã có hồ sơ ${result.data.nceId} (đã đóng), không mở hồ sơ mới.` : result.data.reusedAction ? ' Đã giữ liên kết với hồ sơ NCE đang mở.' : ` Đã mở hồ sơ ${result.data.nceId} để tiếp tục điều tra.`)
       : ' Không yêu cầu NCE/QC chạy lại.';
     const retro = result.data.retroChanges.length ? ` Đổi kết luận lần chạy khác: ${describeRunChanges(result.data.retroChanges)}.` : '';
     onVoided(`Đã huỷ điểm QC ngày ${vnDate(point.date)}. Điểm không còn tham gia tính toán.${followup}${retro}`);

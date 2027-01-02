@@ -1,16 +1,17 @@
 import { usePageDay } from '../../lib/useBusinessDay';
-import { normalizeTeaKey, teaReferenceRows } from '../../lib/tea-reference-rows';
+import { normalizeTeaKey, teaTableRows } from '../../lib/tea-reference-rows';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Modal } from '../../components/Modal';
 import { DateField } from '../../components/DateField';
+import { HostOnly, useCanManage } from '../../components/HostOnly';
 import { RowActionButton } from '../../components/RowActionButton';
 import { RestoreIcon } from '../../components/BtnIcons';
 import { TEA_CATALOG, TEA_SOURCE_CARDS } from '../../../main/domain/tea-catalog';
 import { useManageStore } from '../../store/manage-store';
+import { catalogLabRef, testsUsingTeaRef } from '../../lib/sigma-tea';
 import { reportFormError, confirmDialog, errorDialog } from '../../state/dialog-store';
-import { useAuthStore } from '../../store/auth-store';
 import type { PublicUser, TeaRef, TeaRefVersion } from '../../../shared/qc-api';
 import { useUsersStore } from '../../store/users-store';
 import { useStoreInvalidation } from '../../lib/useStoreInvalidation';
@@ -20,6 +21,7 @@ import { EmptyState, RequiredMark, useConfigList } from './shared';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { formError, formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
+import { DecimalInput } from '../../components/DecimalInput';
 
 
 const TEA_STATUS: Record<string, { cls: string; label: string }> = {
@@ -39,7 +41,8 @@ const TEA_LAB_SOURCE_OPTIONS: { value: string; label: string }[] = [
 ];
 
 /** Mã lỗi `addTeaAnalyte` → ô cần sửa. */
-const TEA_ADD_FIELD_ERRORS: FieldErrorMap = { 'missing-name': 'name', duplicate: 'name', 'missing-clia-absolute': 'cliaAbsolute' };
+const TEA_ADD_FIELD_ERRORS: FieldErrorMap = { 'missing-name': 'name', duplicate: 'name', 'missing-clia-absolute': 'cliaAbsolute',
+  'invalid-clia': 'clia', 'invalid-ricos': 'ricos', 'invalid-clia-absolute': 'cliaAbsolute' };
 /** Mã lỗi `saveTeaRef` (`validateTeaRef`) → ô cần sửa. Hai mã có danh sách
  * ô: chỉ vào ô còn trống trong cặp. Lỗi TEa theo mức chọn ô ngay lúc lưu
  * (xem `submit`) vì phải biết mức nào sai. */
@@ -128,9 +131,8 @@ function ProfilePersonSelect({ id, field, label, users, value, onChange }: {
 }
 
 export function TeaRefsTab() {
-  const { teaRefs, saveTeaRef, removeTeaRef, removeTeaLabProfile, setTeaRefValue, restoreTeaRefDefaults, addTeaAnalyte } = useManageStore(useShallow((s) => ({ teaRefs: s.teaRefs, saveTeaRef: s.saveTeaRef, removeTeaRef: s.removeTeaRef, removeTeaLabProfile: s.removeTeaLabProfile, setTeaRefValue: s.setTeaRefValue, restoreTeaRefDefaults: s.restoreTeaRefDefaults, addTeaAnalyte: s.addTeaAnalyte })));
-  const role = useAuthStore((s) => s.user?.role);
-  const canManage = role === 'admin';
+  const { tests, teaRefs, saveTeaRef, removeTeaRef, removeTeaLabProfile, setTeaRefValue, restoreTeaRefDefaults, addTeaAnalyte } = useManageStore(useShallow((s) => ({ tests: s.tests, teaRefs: s.teaRefs, saveTeaRef: s.saveTeaRef, removeTeaRef: s.removeTeaRef, removeTeaLabProfile: s.removeTeaLabProfile, setTeaRefValue: s.setTeaRefValue, restoreTeaRefDefaults: s.restoreTeaRefDefaults, addTeaAnalyte: s.addTeaAnalyte })));
+  const canManage = useCanManage();
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const { users, load: loadUsers } = useUsersStore(useShallow((state) => ({ users: state.users, load: state.load })));
   const [prefill, setPrefill] = useState<{ analyteId: string; name: string; unit: string; section: string } | null>(null);
@@ -156,9 +158,8 @@ export function TeaRefsTab() {
   const today = usePageDay();
   const current = editing && editing !== 'new' ? teaRefs.find((ref) => ref.id === editing) : null;
   const currentSources = useMemo(() => parseSources(current?.sources_json), [current]);
-  const labRefsByName = useMemo(() => new Map(teaRefs.filter(hasLabProfile).map((ref) => [normalizeTeaKey(ref.name), ref])), [teaRefs]);
   const overrideByAnalyte = useMemo(() => new Map(teaRefs.filter((ref) => ref.analyte_id).map((ref) => [ref.analyte_id, ref])), [teaRefs]);
-  const references = useMemo(() => teaReferenceRows(teaRefs), [teaRefs]);
+  const references = useMemo(() => teaTableRows(teaRefs), [teaRefs]);
   const list = useConfigList(references, 'xét nghiệm', 'Phân trang bảng TEa tham chiếu', ref =>
     'abbr' in ref ? `${ref.name} ${ref.abbr} ${ref.unit} ${ref.section}`
       : `${ref.name} ${ref.abbreviation || ''} ${ref.unit} ${ref.section} ${ref.lab_source}`);
@@ -187,8 +188,9 @@ export function TeaRefsTab() {
     const raw = input.value.trim();
     const previous = input.defaultValue.trim();
     const fallback = String(ref[field] ?? '');
-    if (input.validity.badInput) {
+    if (!input.validity.valid) {
       input.value = previous;
+      input.setCustomValidity('');
       await errorDialog('TEa phải là số lớn hơn 0.', { title: 'Chưa lưu được TEa' });
       return;
     }
@@ -241,7 +243,9 @@ export function TeaRefsTab() {
   const saving = useAsyncAction(submit);
   const addingAnalyte = useAsyncAction(submitAnalyte);
   async function remove(id: string, name: string) {
-    if (!(await confirmDialog('Bạn không thể hoàn tác sau khi xoá.', { title: `Xoá hồ sơ TEa “${name}”?`, intent: 'delete', confirmLabel: 'Xoá hồ sơ', danger: true }))) return;
+    const affected = testsUsingTeaRef(tests, teaRefs, id);
+    const warning = affected.length ? `TEa của ${affected.join(', ')} đang lấy từ hồ sơ này và sẽ thay đổi. ` : '';
+    if (!(await confirmDialog(`${warning}Bạn không thể hoàn tác sau khi xoá.`, { title: `Xoá hồ sơ TEa “${name}”?`, intent: 'delete', confirmLabel: 'Xoá hồ sơ', danger: true }))) return;
     const result = await removeTeaRef(id);
     if (!result.ok) await errorDialog(result.error.message, { title: 'Chưa xoá được hồ sơ TEa' });
   }
@@ -280,7 +284,7 @@ export function TeaRefsTab() {
       <div className="rcfg-toolbar">
         <TableTitle>Bảng TEa tham chiếu</TableTitle>
         <input className="search-input" {...list.search} placeholder="Tìm theo tên xét nghiệm, nhóm, đơn vị..." aria-label="Tìm trong bảng TEa tham chiếu" />
-        <button className="btn teal" onClick={() => { setAddErr(null); setCliaRule('greater-of'); setAdding(true); }}>+ Thêm xét nghiệm</button>
+        <HostOnly><button className="btn teal" onClick={() => { setAddErr(null); setCliaRule('greater-of'); setAdding(true); }}>+ Thêm xét nghiệm</button></HostOnly>
       </div>
       <button type="button" className="tea-source-toggle" aria-expanded={sourcesExpanded} aria-controls="tea-sources"
         onClick={() => setSourcesExpanded(open => !open)}>
@@ -317,18 +321,17 @@ export function TeaRefsTab() {
                 <td className="table-emphasis">{formatTeaValue(ref.ricos)}</td>
                 <td className="tea-lab-value"><b>{ref.lab_level_defaults?.length ? 'Theo mức QC' : formatTeaValue(ref.lab)}</b></td>
                 <td><div className="tea-profile-cell">
-                  <button type="button" className="btn ghost sm" onClick={() => openProfile(ref)}>{hasLabProfile(ref) ? 'Xem hồ sơ' : 'Thêm hồ sơ'}</button>
+                  {hasLabProfile(ref) || canManage ? <button type="button" className="btn ghost sm" onClick={() => openProfile(ref)}>{hasLabProfile(ref) ? 'Xem hồ sơ' : 'Thêm hồ sơ'}</button> : '—'}
                 </div></td>
                 <td><div className="tea-ref-status">
                   <span className={`tag ${hasLabProfile(ref) ? 'ok' : 'none'}`}>{hasLabProfile(ref) ? 'TEa PXN' : 'Tự thêm'}</span>
                   <OverdueTag teaRef={ref} today={today} />
-                  <RowActionButton kind="delete" label={`Xoá TEa ${ref.name}`} onClick={() => remove(ref.id, ref.name)} />
+                  <HostOnly><RowActionButton kind="delete" label={`Xoá TEa ${ref.name}`} onClick={() => remove(ref.id, ref.name)} /></HostOnly>
                 </div></td>
               </tr>;
             }
             const override = overrideByAnalyte.get(ref.id);
-            const namedRef = labRefsByName.get(normalizeTeaKey(ref.name));
-            const labRef = hasLabProfile(override) ? override : hasLabProfile(namedRef) ? namedRef : undefined;
+            const labRef = catalogLabRef(ref, teaRefs);
             const hasOverride = !!override && ((override.clia != null && override.clia !== ref.clia)
               || (override.ricos != null && override.ricos !== ref.ricos));
             const kind = hasOverride ? 'override' : hasLabProfile(labRef) ? 'lab' : 'default';
@@ -343,11 +346,11 @@ export function TeaRefsTab() {
                 <td><b>{displayName}</b><span className="tea-inline-unit">{ref.unit || '—'}</span></td>
                 <td>{ref.unit || '—'}</td>
                 <td>{ref.section}</td>
-                <td><input key={override?.clia ?? 'default'} className="tea-ref-value" disabled={!canManage} type="number" step="any"
+                <td><DecimalInput key={override?.clia ?? 'default'} className="tea-ref-value" disabled={!canManage}
                   aria-label={`TEa CLIA % cho ${displayName}`}
                   defaultValue={override?.clia ?? ref.clia ?? ''}
                   onBlur={(event) => commitTeaValue(ref, 'clia', event.currentTarget)} /></td>
-                <td><input key={override?.ricos ?? 'default'} className="tea-ref-value" disabled={!canManage} type="number" step="any"
+                <td><DecimalInput key={override?.ricos ?? 'default'} className="tea-ref-value" disabled={!canManage}
                   aria-label={`TEa Ricos % cho ${displayName}`}
                   defaultValue={override?.ricos ?? ref.ricos ?? ''}
                   onBlur={(event) => commitTeaValue(ref, 'ricos', event.currentTarget)} /></td>
@@ -355,11 +358,11 @@ export function TeaRefsTab() {
                   {labRef?.lab_level_defaults?.length ? <b>Theo mức QC</b> : labRef?.lab != null ? <b>{Number(labRef.lab).toFixed(2)}%</b> : '—'}
                 </td>
                 <td><div className="tea-profile-cell">
-                  {canManage ? (
-                    labRef && hasLabProfile(labRef)
-                      ? <button type="button" className="btn ghost sm" onClick={() => openProfile(labRef)}>Xem hồ sơ</button>
-                      : <button type="button" className="btn ghost sm" onClick={() => openProfile(null, { analyteId: ref.id, name: ref.name, unit: ref.unit, section: ref.section })}>Thêm hồ sơ</button>
-                  ) : '—'}
+                  {labRef && hasLabProfile(labRef)
+                    ? <button type="button" className="btn ghost sm" onClick={() => openProfile(labRef)}>Xem hồ sơ</button>
+                    : canManage
+                      ? <button type="button" className="btn ghost sm" onClick={() => openProfile(null, { analyteId: ref.id, name: ref.name, unit: ref.unit, section: ref.section })}>Thêm hồ sơ</button>
+                      : '—'}
                 </div></td>
                 <td><div className="tea-ref-status">
                   <span className={`tag ${status.cls}`}>{status.label}</span>
@@ -386,22 +389,22 @@ export function TeaRefsTab() {
             <div className="field"><label htmlFor="tea-add-section">Nhóm</label><input id="tea-add-section" name="section" placeholder="Hoá sinh" /></div>
           </div>
           <div className="grid2">
-            <div className="field"><label htmlFor="tea-add-clia">TEa CLIA %</label><input id="tea-add-clia" name="clia" type="number" step="any" /></div>
-            <div className="field"><label htmlFor="tea-add-ricos">TEa Ricos %</label><input id="tea-add-ricos" name="ricos" type="number" step="any" /></div>
+            <div className="field"><label htmlFor="tea-add-clia">TEa CLIA %</label><DecimalInput id="tea-add-clia" name="clia" /></div>
+            <div className="field"><label htmlFor="tea-add-ricos">TEa Ricos %</label><DecimalInput id="tea-add-ricos" name="ricos" /></div>
           </div>
           <div className="grid2">
             <div className="field"><label htmlFor="tea-add-clia-rule">Quy tắc CLIA</label><select id="tea-add-clia-rule" name="cliaRule" value={cliaRule} onChange={event => setCliaRule(event.target.value)}><option value="greater-of">Lấy giá trị lớn hơn (% hoặc tuyệt đối)</option><option value="percent">Chỉ dùng %</option><option value="absolute">Chỉ dùng giới hạn tuyệt đối</option></select></div>
-            <div className="field"><label htmlFor="tea-add-clia-absolute">Giới hạn CLIA tuyệt đối{cliaRule === 'absolute' && <RequiredMark />}</label><input id="tea-add-clia-absolute" aria-required={cliaRule === 'absolute'} name="cliaAbsolute" type="number" step="any" placeholder="Ví dụ: 0.05" /></div>
+            <div className="field"><label htmlFor="tea-add-clia-absolute">Giới hạn CLIA tuyệt đối{cliaRule === 'absolute' && <RequiredMark />}</label><DecimalInput id="tea-add-clia-absolute" aria-required={cliaRule === 'absolute'} name="cliaAbsolute" placeholder="Ví dụ: 0.05" /></div>
           </div>
           <div className="field"><label htmlFor="tea-add-clia-absolute-unit">Đơn vị giới hạn tuyệt đối</label><input id="tea-add-clia-absolute-unit" name="cliaAbsoluteUnit" placeholder="Mặc định dùng đơn vị xét nghiệm" /></div>
         </form>
       </Modal>}
       {editing && <Modal busy={saving.busy} title={editing === 'new' ? 'Thêm hồ sơ TEa chuẩn hoá' : 'Sửa hồ sơ TEa chuẩn hoá'} onClose={() => { setEditing(null); setPrefill(null); }} size="xl" className="tea-lab-profile-modal" footer={<>
-          {current && hasLabProfile(current) ? <button type="button" className="btn danger" onClick={() => removeLabProfile(current.id, current.name)}>Xoá TEa chuẩn hoá</button> : null}
+          {current && hasLabProfile(current) ? <HostOnly><button type="button" className="btn danger" onClick={() => removeLabProfile(current.id, current.name)}>Xoá TEa chuẩn hoá</button></HostOnly> : null}
           <button className="btn ghost" onClick={() => setEditing(null)}>Huỷ</button>
-          <button className="btn teal" type="submit" form="tearef-form" disabled={saving.busy}>{saving.busy ? 'Đang lưu…' : editing === 'new' ? 'Thêm hồ sơ TEa' : 'Lưu thay đổi'}</button>
+          <HostOnly><button className="btn teal" type="submit" form="tearef-form" disabled={saving.busy}>{saving.busy ? 'Đang lưu…' : editing === 'new' ? 'Thêm hồ sơ TEa' : 'Lưu thay đổi'}</button></HostOnly>
         </>}>
-        <form id="tearef-form" ref={profileFormRef} onSubmit={(event) => { event.preventDefault(); void saving.run(event.currentTarget); }}>
+        <HostOnly><form id="tearef-form" ref={profileFormRef} onSubmit={(event) => { event.preventDefault(); void saving.run(event.currentTarget); }}>
           <FormErrorMessage rootRef={profileFormRef} error={err} id={errorId} />
           <input type="hidden" name="analyteId" value={profileAnalyteId} />
           <input type="hidden" name="section" value={current?.section || prefill?.section || ''} />
@@ -432,7 +435,7 @@ export function TeaRefsTab() {
                 {teaMode === 'common' && <div className="field">
                   <label htmlFor="tea-profile-value">TEa chung<RequiredMark /></label>
                   <div className="tea-percent-input">
-                    <input id="tea-profile-value" aria-required="true" aria-describedby="tea-percent-unit" name="labValue" type="number" min="0.01" step="0.01"
+                    <DecimalInput id="tea-profile-value" aria-required="true" aria-describedby="tea-percent-unit" name="labValue" min="0.01"
                       value={labDraft} onChange={event => setLabDraft(event.target.value)} placeholder="Ví dụ: 15" />
                     <span id="tea-percent-unit">%</span>
                   </div>
@@ -448,8 +451,8 @@ export function TeaRefsTab() {
                       <span>Mức {level}{selected && <RequiredMark />}</span>
                     </label>
                     <div className="tea-percent-input">
-                      <input aria-label={`TEa mức ${level}`} aria-describedby={`tea-unit-${level}`} data-field={`levelTea:${level}`}
-                        type="number" min="0.01" step="0.01" disabled={!selected} aria-required={selected} value={levelDrafts[level] ?? ''}
+                      <DecimalInput aria-label={`TEa mức ${level}`} aria-describedby={`tea-unit-${level}`} data-field={`levelTea:${level}`}
+                        min="0.01" disabled={!selected} aria-required={selected} value={levelDrafts[level] ?? ''}
                         onChange={event => {
                           const value = event.target.value;
                           setLevelDrafts(drafts => ({ ...drafts, [level]: value }));
@@ -500,7 +503,7 @@ export function TeaRefsTab() {
               <DateField id="tea-next-review-date" label="Ngày xem lại kế tiếp" name="nextReviewDate" defaultValue={current?.lab_next_review_date || ''} />
             </div>
           </section>
-        </form>
+        </form></HostOnly>
         <TeaVersionHistory versions={current?.lab_versions || []} />
       </Modal>}
     </>

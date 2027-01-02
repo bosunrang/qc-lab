@@ -7,6 +7,8 @@ const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handlers.js');
 const { createEntryHandlers } = require('../../app-dist/main/ipc/entry-handlers.js');
+const { iqcLotScopes } = require('../../app-dist/main/ipc/iqc-report-lots.js');
+const { isoLocalDate, isoLocalDateAfter: day } = require('../../app-dist/main/domain/local-date.js');
 const actor = { role: 'admin', username: 'admin', userId: 'u1', name: 'Quản trị', clientId: 'test' };
 
 function must(result) {
@@ -68,7 +70,7 @@ test('Đổi lô sau khi áp dải PXN giữ mốc NSX riêng và lịch sử đ
   assert.deepEqual([live().mean, live().sd], [10, 1]);
 });
 
-test('Duyệt chuyển tiếp từ chối xét nghiệm đã rời Panel và lô còn dùng ngoài Panel', t => {
+test('Duyệt chuyển tiếp từ chối xét nghiệm đã rời Panel, duyệt từng Panel khi lô cũ còn dùng nơi khác', t => {
   const { api, assay, bind, panelId, testId, instrumentId, approve, live, a } = setup(t);
   const other = assay('Natri');
   bind(other, a);
@@ -81,11 +83,9 @@ test('Duyệt chuyển tiếp từ chối xét nghiệm đã rời Panel và lô
   const res = api.createLotTransition({ id: saved.id, data: {
     panelId, fromLotId: a, toLotId: saved.to_lot_id, status: 'accepted', criteria: [JSON.parse(saved.criteria_json)[0]],
   } }, actor);
-  assert.equal(res.error.code, 'shared-lot');
-  assert.match(res.error.message, /Natri/);
-  assert.equal(api.listLotTransitions()[0].status, 'active');
+  must(res);
   assert.equal(api.listLots().find(row => row.id === a).depleted, 0);
-  assert.equal(live().qc_lot_id, a);
+  assert.equal(live().qc_lot_id, saved.to_lot_id);
   assert.equal(live(other).qc_lot_id, a);
 });
 
@@ -181,4 +181,98 @@ test('Áp dụng ngay cho mức chưa gán chuyển nhóm dự kiến sang vận
   must(save(draft(b2, 2), 2));
   assert.equal(live(testId, 2).operational, 1);
   assert.equal(api.listPlannedTargets().length, 0);
+});
+
+for (const order of [[0, 1], [1, 0]]) test(`Hai máy dùng chung lô: duyệt từng Panel, ${order[0] ? 'máy B' : 'máy A'} trước`, t => {
+  const { db, api, entry, create, lot, group, bind, live } = setup(t);
+  const old = lot('CŨ'), kept = lot('GIỮ', 2);
+  const shared = group('CŨ/GIỮ', [old, kept]);
+  const next = create('saveLot', { lotNo: 'MỚI', level: 1, opened: day(-30) });
+  const sides = ['Máy 1', 'Máy 2'].map(name => {
+    const instrumentId = create('saveInstrument', { name });
+    const testId = create('saveTest', { name: 'Kali', instrumentId, unit: 'mmol/L' });
+    const panelId = create('savePanel', { instrumentId, name: 'Panel', testIds: [testId] });
+    bind(testId, old); bind(testId, kept, 2);
+    must(entry.addPoint({ data: { testId, level: 1, date: day(-20), val: 10, retroReason: 'Nhập bù từ sổ tay của ca trực' } }, actor));
+    const data = { panelId, fromLotId: old, toLotId: next, startDate: day(-15), status: 'active', criteria: [{ testId, level: 1, mean: 21, sd: 2 }] };
+    const id = create('createLotTransition', data);
+    seedParallelRun(db, { transitionId: id, testId, level: 1, lotNo: 'MỚI', mean: 21, sd: 2, start: day(-15) });
+    return { testId, accept: () => must(api.createLotTransition({ id, data: { ...data, status: 'accepted' } }, actor)) };
+  });
+  const [first, second] = order.map(i => sides[i]);
+  const lotRow = id => api.listLots().find(row => row.id === id);
+  const groupRow = () => api.listLotGroups().find(row => row.id === shared);
+
+  first.accept();
+  assert.deepEqual([live(first.testId).qc_lot_id, live(second.testId).qc_lot_id], [next, old]);
+  assert.equal(lotRow(old).depleted, 0, 'máy còn lại vẫn dùng lô cũ');
+  assert.deepEqual([...groupRow().lotIds].sort(), [old, kept, next].sort());
+  assert.equal(api.listLotGroups().some(row => row.active === 0), false);
+  for (const side of sides) for (const level of [1, 2]) assert.equal(live(side.testId, level).operational, 1);
+  must(entry.addPoint({ data: { testId: second.testId, level: 1, date: day(0), val: 10 } }, actor));
+  assert.deepEqual(iqcLotScopes(db, first.testId).map(scope => [scope.option.kind, scope.members.map(m => m.lot_no)]),
+    [['current', ['MỚI', 'GIỮ']], ['history', ['CŨ']]], 'lô cũ vẫn tra được ở báo cáo');
+
+  second.accept();
+  assert.equal(live(second.testId).qc_lot_id, next);
+  assert.equal(lotRow(old).depleted, 1);
+  assert.deepEqual([...groupRow().lotIds].sort(), [kept, next].sort());
+  assert.equal(groupRow().name, 'MỚI/GIỮ');
+  const archived = api.listLotGroups().find(row => row.active === 0);
+  assert.deepEqual([...archived.lotIds].sort(), [old, kept].sort());
+  assert.equal(archived.name, 'CŨ/GIỮ');
+  for (const side of sides) for (const level of [1, 2]) assert.equal(live(side.testId, level).operational, 1);
+});
+
+test('Lô cũ kết thúc ở ngày thay lô ở cả ba cách đổi lô, lô mới vẫn bắt đầu từ ngày mở', t => {
+  const ways = {
+    'gán ở Mean/SD': f => must(f.save(f.draft())),
+    'kích hoạt nhóm lô': f => { f.plan(); must(f.api.activateLotGroup({ id: f.gb }, actor)); },
+    'duyệt chuyển lô': f => must(f.approve()()),
+  };
+  for (const [name, change] of Object.entries(ways)) {
+    const f = setup(t);
+    change(f);
+    const ended = JSON.parse(f.live().mean_sd_history_json).at(-1);
+    assert.deepEqual([ended.qcLotId, ended.effectiveTo, f.live().mean_sd_effective_from], [f.a, isoLocalDate(), '2026-01-01'], name);
+  }
+});
+
+test('Không đưa lô chưa mở hoặc hết hạn vào vận hành, lô đang dùng giữ nguyên', t => {
+  for (const [field, value, code] of [['opened', day(3), 'lot-not-open'], ['exp', day(-1), 'lot-expired']]) {
+    const f = setup(t);
+    const block = () => f.db.prepare(`UPDATE qc_lots SET ${field}=? WHERE id=?`).run(value, f.b);
+    const accept = f.approve();
+    block();
+    assert.equal(accept().error.code, code);
+    assert.equal(f.save(f.draft()).error.code, code, 'gán Mean/SD áp dụng ngay');
+    assert.equal(f.api.saveTestLevel({ testId: f.testId, data: { qcLotId: f.b, level: 1, mean: 20, sd: 2 } }, actor).error.code, code);
+    f.plan();
+    assert.equal(f.api.listPlannedTargets().length, 1, 'vẫn khai trước được Mean/SD dự kiến');
+    assert.equal(f.api.activateLotGroup({ id: f.gb }, actor).error.code, code);
+    assert.equal(f.live().qc_lot_id, f.a);
+    assert.equal(f.api.listLotGroups().find(row => row.id === f.ga).status, '');
+  }
+  // Đúng ngày mở và đúng ngày hết hạn vẫn dùng được.
+  const f = setup(t);
+  f.db.prepare('UPDATE qc_lots SET opened=?,exp=? WHERE id=?').run(day(0), day(0), f.b);
+  must(f.save(f.draft()));
+  // Lô đang chạy hết hạn vẫn sửa được số, không phải đưa lô mới vào.
+  f.db.prepare('UPDATE qc_lots SET exp=? WHERE id=?').run(day(-1), f.b);
+  must(f.save({ ...f.draft(), mean: 22 }));
+});
+
+test('Hồ sơ chuyển lô đã kết luận không xoá được, kể cả không chấp nhận và sau khi mở lại', t => {
+  const { api, create, panelId, testId, a, b } = setup(t);
+  const data = { panelId, fromLotId: a, toLotId: b, startDate: '2026-01-01', criteria: [{ testId, level: 1, mean: 21, sd: 2 }] };
+  const id = create('createLotTransition', data);
+  must(api.createLotTransition({ id, data: { ...data, status: 'rejected' } }, actor));
+  for (const status of ['rejected', 'planned']) {
+    must(api.createLotTransition({ id, data: { ...data, status } }, actor));
+    assert.equal(api.removeLotTransition({ id }, actor).error.code, 'concluded');
+    assert.equal(api.removeLot({ id: b }, actor).error.code, 'used-by-accepted-transition');
+  }
+  assert.ok(api.listLotTransitions()[0].approved_by);
+  const draft = create('createLotTransition', { ...data, toLotId: create('saveLot', { lotNo: 'C', level: 1 }) });
+  must(api.removeLotTransition({ id: draft }, actor));
 });

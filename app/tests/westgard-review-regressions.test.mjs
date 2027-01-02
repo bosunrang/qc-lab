@@ -338,3 +338,16 @@ test('Luật đang bật nhưng không có kênh chạy được với số mứ
   db.prepare('UPDATE test_levels SET qc_lot_id=NULL WHERE test_id=? AND level=2').run(item.id);
   assert.deepEqual(['R4s', '2-2s', '4-1s', '1-3s'].map(runnable), [false, false, true, true]);
 });
+
+test('mức vắng mặt đúng lần đổi đích rồi nhập sau không cắt chuỗi liên mức lần hai', () => {
+  const at = (level, day, old = false) => ({ level, date: '2026-09-' + String(day).padStart(2, '0'), runId: '1',
+    qcMean: old ? 100 : 110, qcSd: 2, val: (old ? 100 : 110) + 2.4 });
+  const flagsOf = (one, two) => combinedWestgardByPoint(
+    [{ level: 1, pts: one, mean: 110, sd: 2 }, { level: 2, pts: two, mean: 110, sd: 2 }], () => false, rule => rule === '4-1s');
+  // Đổi đích từ ngày 2, mức 2 chỉ nhập lại từ ngày 4: bốn điểm mới liên tiếp là 1, 1, 1, 2.
+  const one = [at(1, 1, true), at(1, 2), at(1, 3), at(1, 4)], two = [at(2, 1, true), at(2, 4)];
+  assert.deepEqual(flagsOf(one, two).get(two[1]).rules, ['4-1s']);
+  // Mức 2 còn một điểm đích cũ trong đợt mới thì vẫn phải cắt.
+  const mixed = [at(2, 1, true), at(2, 3, true), at(2, 4)];
+  assert.deepEqual(flagsOf(one, mixed).get(mixed[2]).rules, []);
+});

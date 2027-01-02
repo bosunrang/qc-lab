@@ -9,9 +9,9 @@ export function stockReport(lots: LotBalance[], period: Period, scope: string) {
     adjusted, disposed,
     title: 'Báo cáo tồn kho / HSD',
     subtitle: periodLabel(period) + ' · ' + scope,
-    headers: ['Tên sản phẩm','Nhóm','LOT','HSD','Tồn đầu','Nhập','Xuất',...(disposed ? ['Huỷ'] : []),...(adjusted ? ['Điều chỉnh'] : []),'Tồn cuối','Trạng thái','Số ngày'],
+    headers: ['Tên sản phẩm','ĐVT','Mã hàng','Nhóm','LOT','HSD','Tồn đầu','Nhập','Xuất',...(disposed ? ['Huỷ'] : []),...(adjusted ? ['Điều chỉnh'] : []),'Tồn cuối','Trạng thái','Số ngày'],
     rows: lots.map(l => [
-      l.item.name, l.item.category, l.lot, l.expiry,
+      l.item.name, l.item.unit, l.item.source_code || l.item.code, l.item.category + (l.item.active ? '' : ' · Ngừng dùng'), l.lot, l.expiry,
       l.start / 1000, l.incoming / 1000, l.outgoing / 1000, ...(disposed ? [l.disposed / 1000] : []), ...(adjusted ? [l.adjustment / 1000] : []), l.end / 1000,
       expiryStatus(l,period.to).label, daysLeft(l.expiry,period.to) ?? '',
     ] as const),

@@ -10,8 +10,8 @@ const server = await createServer({
   configFile: false, root: fileURLToPath(new URL('../renderer', import.meta.url)), logLevel: 'error', appType: 'custom',
   server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true, include: [] },
 });
-let queuePage, queueTestOptions, selectQueue;
-try { ({ queuePage, queueTestOptions, selectQueue } = await server.ssrLoadModule('/pages/actions/queue-groups.ts')); }
+let queuePage, queueTestOptions, selectQueue, withMachineNames;
+try { ({ queuePage, queueTestOptions, selectQueue, withMachineNames } = await server.ssrLoadModule('/pages/actions/queue-groups.ts')); }
 finally { await server.close(); }
 
 const row = (testId, testName, date, n = 1) => ({ test_id: testId, test_name: testName, date, run_id: `${date}-${n}`, rejected_levels: [], record: null, attach_to: null });
@@ -71,4 +71,14 @@ test('hai xét nghiệm trùng tên và lần chạy gần nhất vẫn giữ c�
   const view = queuePage(queue, 1);
   assert.deepEqual(view.groups.map(group => [group.testId, group.rows.length]), [['x', 2], ['y', 2]]);
   assert.deepEqual(queue.map(r => r.test_id), ['x', 'y', 'x', 'y']);
+});
+
+test('hai máy cùng chạy một xét nghiệm: dòng và ô lọc kèm tên máy, xét nghiệm khác giữ nguyên tên', () => {
+  const tests = [{ id: 'x', name: 'Glucose', instrument_id: 'm1' }, { id: 'y', name: 'glucose ', instrument_id: 'm2' }, { id: 'a', name: 'ALT', instrument_id: 'm1' }];
+  const machines = [{ id: 'm1', name: 'AU480' }, { id: 'm2', name: 'AU680' }];
+  const named = withMachineNames([row('x', 'Glucose', '2026-11-09'), row('a', 'ALT', '2026-11-08')], tests, machines);
+  assert.deepEqual(named.map(r => r.test_name), ['Glucose · AU480', 'ALT'], 'kèm máy cả khi chỉ một máy đang có việc');
+  const both = withMachineNames([row('x', 'Glucose', '2026-11-09'), row('y', 'glucose ', '2026-11-09')], tests, machines);
+  assert.deepEqual(queueTestOptions(both).map(o => o.testName), ['Glucose · AU480', 'glucose · AU680']);
+  assert.deepEqual(queuePage(both, 1).groups.map(g => g.testId), ['x', 'y']);
 });

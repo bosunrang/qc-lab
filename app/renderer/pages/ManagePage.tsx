@@ -9,11 +9,12 @@ import { useManageStore } from '../store/manage-store';
 import { BusinessDayContext, useBusinessDay } from '../lib/useBusinessDay';
 import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
 import { PageHeader } from '../components/PageHeader';
+import { useCanManage } from '../components/HostOnly';
 import { useWestgardStore } from '../store/westgard-store';
 import { TABS, testCatalogKey, type TabId } from './manage/shared';
 import { HistoryTab, historyRowCount } from './manage/HistoryTab';
 import { TeaRefsTab } from './manage/TeaRefsTab';
-import { teaReferenceRows } from '../lib/tea-reference-rows';
+import { teaTableRows } from '../lib/tea-reference-rows';
 import { InstrumentsTab } from './manage/InstrumentsTab';
 import { TestsTab } from './manage/TestsTab';
 import { PanelsTab } from './manage/PanelsTab';
@@ -27,6 +28,7 @@ export function ManagePage() {
   // nghiệm VÀ modal sửa đúng xét nghiệm đó.
   const navState = useLocation().state as { tab?: TabId; editTestId?: string; lotId?: string } | null;
   const [tab, setTab] = useState<TabId>(TABS.find(t => t.id === navState?.tab)?.id ?? 'instruments');
+  const canManage = useCanManage();
   const [instrumentCreateRequest, setInstrumentCreateRequest] = useState(0);
   const store = useManageStore(useShallow((s) => ({ instruments: s.instruments, levelsByTestId: s.levelsByTestId, lotGroups: s.lotGroups, lotTransitions: s.lotTransitions, lots: s.lots, panels: s.panels, teaRefs: s.teaRefs, tests: s.tests })));
   const summaries = useWestgardStore((s) => s.summaries);
@@ -45,7 +47,7 @@ export function ManagePage() {
     tests: new Set(store.tests.map(testCatalogKey)).size,
     lots: `${store.lots.length} / ${store.lotGroups.length}`, targets: levelsWithLot,
     transitions: store.lotTransitions.length,
-    tearefs: teaReferenceRows(store.teaRefs).length,
+    tearefs: teaTableRows(store.teaRefs).length,
     // Thẻ đếm toàn bộ mốc, chân bảng chỉ đếm theo xét nghiệm và mức đang chọn.
     history: store.tests.every(test => store.levelsByTestId[test.id])
       ? store.tests.reduce((sum, test) => sum + store.levelsByTestId[test.id]
@@ -65,14 +67,16 @@ export function ManagePage() {
           <div className="config-shell-tabs-scroll">
             {TABS.map((t) => (
               <button key={t.id} type="button" className={tab === t.id ? 'on' : ''} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
-                <b id={`config-label-${t.id}`}>{t.label}</b>{counts[t.id] ? <small className="count" aria-label={`Có ${counts[t.id]} mục`}>{counts[t.id]}</small> : null}
+                <b id={`config-label-${t.id}`}>{t.label}</b>{counts[t.id] ? <small className="count" aria-label={`Có ${counts[t.id]} mục`}>{counts[t.id]}</small>
+                  // Giữ sẵn chỗ khi chưa đếm xong để hàng thẻ không nhảy dòng.
+                  : counts[t.id] === undefined ? <small className="count is-pending" aria-hidden="true">000</small> : null}
               </button>
             ))}
           </div>
         </nav>
         <section className="config-shell-main" aria-labelledby={`config-label-${tab}`}>
           {tab === 'instruments' && <InstrumentsTab createRequest={instrumentCreateRequest} onCreateRequestHandled={() => setInstrumentCreateRequest(0)} />}
-          {tab === 'tests' && <TestsTab openTestId={navState?.editTestId} onGoTeaRefs={() => setTab('tearefs')} onNeedInstrument={() => {
+          {tab === 'tests' && <TestsTab openTestId={canManage ? navState?.editTestId : undefined} onGoTeaRefs={() => setTab('tearefs')} onNeedInstrument={() => {
             setInstrumentCreateRequest((value) => value + 1); setTab('instruments');
           }} />}
           {tab === 'panels' && <PanelsTab onGoTests={() => setTab('tests')} onGoInstruments={() => setTab('instruments')} />}

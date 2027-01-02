@@ -21,7 +21,9 @@ export class SessionLock {
   private lastActiveAt: number;
   private locked = false;
 
-  constructor(private readonly minutes: () => number, private readonly now: () => number = () => Date.now()) {
+  /** Đồng hồ đơn điệu: vặn lùi giờ máy không được kéo dài phiên. Trên Windows
+   * đồng hồ này vẫn chạy khi máy ngủ. */
+  constructor(private readonly minutes: () => number, private readonly now: () => number = () => performance.now()) {
     this.lastActiveAt = this.now();
   }
 

@@ -86,9 +86,9 @@ test('Sigma: lọc rỗng không thao tác nhầm kỳ và thêm kỳ mở đún
     await cv.blur();
     const draftError = page.locator('.sg-level-input-row .field-error');
     assert.equal(await draftError.innerText(), 'Số chưa hợp lệ, chưa lưu. Giá trị đã lưu: 1.00');
-    assert.ok(await cv.evaluate(input => input.validity.badInput), 'Ký tự gõ dở còn nguyên trong ô');
+    assert.ok(await cv.evaluate(input => input.validity.customError && input.value === '-'), 'Ký tự gõ dở còn nguyên trong ô');
     await cv.focus();
-    assert.ok(await cv.evaluate(input => input.validity.badInput), 'Quay lại ô không bị thay bằng số cũ');
+    assert.ok(await cv.evaluate(input => input.validity.customError && input.value === '-'), 'Quay lại ô không bị thay bằng số cũ');
     // Lưu ô khác của cùng kỳ rồi mới sửa ô đang gõ dở: không được báo nhầm xung đột.
     const bias = page.getByLabel('Bias EQA mức 1', { exact: true });
     const savedLevel = () => page.evaluate(async ({ id, period }) => {
@@ -105,7 +105,7 @@ test('Sigma: lọc rỗng không thao tác nhầm kỳ và thêm kỳ mở đún
     };
     const [, biasBefore] = await savedLevel();
     await enter(bias, '0.75', [1, 0.75]);
-    assert.ok(await cv.evaluate(input => input.validity.badInput), 'Lưu ô khác không xoá ký tự gõ dở');
+    assert.ok(await cv.evaluate(input => input.validity.customError && input.value === '-'), 'Lưu ô khác không xoá ký tự gõ dở');
     await enter(cv, '1.25', [1.25, 0.75]);
     assert.equal(await draftError.count(), 0);
     assert.equal(await page.locator('.sg-retry-draft').count(), 0);
@@ -120,7 +120,7 @@ test('Sigma: lọc rỗng không thao tác nhầm kỳ và thêm kỳ mở đún
     const apply = page.getByRole('button', { name: 'Áp dụng ngân sách MU' });
     await ref.press('-');
     await apply.click();
-    assert.ok(await ref.evaluate(input => input.validity.badInput));
+    assert.ok(await ref.evaluate(input => input.validity.customError && input.value === '-'));
     assert.deepEqual(await results.allTextContents(), ['—', '—']);
     await page.getByRole('button', { name: 'Huỷ', exact: true }).click();
     await editMu.click();

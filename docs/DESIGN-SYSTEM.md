@@ -360,10 +360,15 @@ tràn cột, thiếu dữ liệu hoặc làm phiếu một trang sang trang th�
   và phân biệt ghi chú “Điểm gần nhau” với “Điểm trùng” khi xuất.
 - Xu hướng Sigma chia màu theo mức tại mỗi điểm trùng trong cùng kỳ.
   Nhãn ngưỡng 3σ và 6σ có đường dẫn riêng khi thang dọc rộng.
-- Levey–Jennings và CUSUM tổng hợp dùng vòng màu khi các mức trùng vị trí.
-  Tâm điểm giữ ký hiệu kết luận. Tooltip Levey–Jennings liệt kê từng mức và
-  lô của lần chạy. Đo chú giải bằng phông thực tế và tăng chiều cao ảnh
-  theo số dòng, cả trên màn hình và khi in PDF.
+- Trên màn hình, Levey–Jennings và CUSUM tổng hợp dùng vòng màu khi các
+  mức trùng vị trí. Tâm điểm giữ ký hiệu kết luận. Tooltip Levey–Jennings
+  liệt kê từng mức và lô của lần chạy.
+- PDF và Excel của Westgard và Báo cáo nội kiểm dùng chung biểu đồ
+  Levey–Jennings tổng hợp. Căn giữa tiêu đề, đặt nhãn mức và lô ở góc
+  trên bên trái. Đo nhãn bằng phông thực tế và tăng chiều cao ảnh theo
+  số dòng. Bản xuất bỏ vòng màu ở điểm trùng. Mỗi biểu đồ có chú giải
+  Đạt, Cảnh báo, Loại bỏ và Không tính thống kê ngay bên dưới. Chỉ thêm
+  Sự kiện máy khi biểu đồ có vạch sự kiện.
 - Trên biểu đồ so sánh hoá chất và bản in, đường y=x và các giới hạn
   Bland–Altman cùng chú giải đều dùng nét đứt 5/4. Đường hồi quy và
   độ lệch trung bình dùng nét liền.

@@ -455,7 +455,8 @@ export function createReportHandlers(db: Db) {
     }
     const rows = queryReport(input).sort(compareQcPointOrder);
     const points = lotGroupId === 'all' ? rows : filterIqcLots(rows, iqcLotScopes(db, testId), lotGroupId);
-    if (!withNce) return { points, nce: null };
+    const other = (nce: number) => lotGroupId === 'all' ? {} : { other_lots: { points: rows.length - points.length, nce } };
+    if (!withNce) return { points, nce: null, ...other(0) };
     const matches = lotGroupId === 'all' ? null : iqcRunMatcher(points, rows);
     const records = db.prepare(`SELECT n.id,n.test_id,n.instrument_scope_json,n.nce_id,n.detected_at,n.source,n.description,n.error_class,n.tier,n.due_date,n.status,
         r.date,r.run_id,${matches ? 'r.snapshot_json' : "'' AS snapshot_json"}
@@ -463,13 +464,15 @@ export function createReportHandlers(db: Db) {
       WHERE n.test_id=? OR n.instrument_scope_json<>'' ORDER BY n.detected_at,n.nce_id`).all(testId) as
       (ReportNceRow & { id: string; test_id: string; instrument_scope_json: string; date: string | null; run_id: string; snapshot_json: string })[];
     const nce = new Map<string, ReportNceRow>();
+    const inRange = new Set<string>();
     for (const { id, test_id, instrument_scope_json, date, run_id, snapshot_json, ...record } of records) {
       if (test_id !== testId && !storedInstrumentScope(instrument_scope_json)?.tests.some(t => t.id === testId)) continue;
       if (nce.has(id) || !inReportRange({ run_dates: date, detected_at: record.detected_at }, from, to)) continue;
+      inRange.add(id);
       if (matches && (!date || !matches({ date, run_id, snapshot_json }))) continue;
       nce.set(id, record);
     }
-    return { points, nce: [...nce.values()] };
+    return { points, nce: [...nce.values()], ...other(inRange.size - nce.size) };
   }
 
   return { listIqcReportLotGroups, listIqcReportLotGroupsBatch, queryIqcReport, getReportTemplateSettings, saveReportTemplateSettings, listPeriodLocks, isPeriodLocked, lockPeriod, unlockPeriod, queryReport, getQcMonthlyReview, getQcMonthlyReviewSignedCopy, signQcMonthlyReview };

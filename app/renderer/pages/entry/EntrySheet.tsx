@@ -194,7 +194,7 @@ export const EntrySheet = memo(function EntrySheet({
   return (
     <div className="panel qc-sheet-panel" data-entry-section="worksheet">
       <div className="qc-sheet-heading">
-        <div className="qc-sheet-title"><span>Bảng nhập QC</span><strong>{testName}</strong><small>Lô {entryColumns.map((column) => `${column.lot}${column.parallel ? ' (song song)' : ''}`).join(' / ') || '—'}</small></div>
+        <div className="qc-sheet-title"><span>Bảng nhập QC</span><strong>{testName}</strong><small>{instrument ? `${instrument.name} · ` : ''}Lô {entryColumns.map((column) => `${column.lot}${column.parallel ? ' (song song)' : ''}`).join(' / ') || '—'}</small></div>
         <div className="qc-month-area">
           <div className="qc-month-picker">
             <select value={viewMonth} onChange={(e) => changePeriod(viewYear, Number(e.target.value))} aria-label="Tháng của bảng nhập">{MONTHS.map((m) => <option key={m} value={m}>Tháng {m}</option>)}</select>

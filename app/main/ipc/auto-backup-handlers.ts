@@ -125,14 +125,17 @@ export function createAutoBackupHandlers(db: Db, deps: AutoBackupDeps) {
       return failed;
     }
     retryAfter = 0;
+    // Bản sao đã có trên đĩa nên vẫn ghi mốc mới, kèm lời báo để người dùng sửa giờ máy.
+    const clock = result.aheadName
+      ? `Đã tạo bản sao nhưng giờ máy đang sớm hơn bản gần nhất (${result.aheadName}). Hãy kiểm tra ngày giờ của máy. Nếu giờ đã đúng, chuyển tệp này sang thư mục khác.` : '';
     w.commit((tx) => {
-      setMeta('autoBackupState', JSON.stringify({ lastAt: at.toISOString(), lastPath: result.path, lastBytes: result.bytes, failedAt: null, failure: '' }));
+      setMeta('autoBackupState', JSON.stringify({ lastAt: at.toISOString(), lastPath: result.path, lastBytes: result.bytes, failedAt: clock ? at.toISOString() : null, failure: clock }));
       setMeta('lastBackupAt', at.toISOString());
       setMeta('lastBackupBytes', String(result.bytes));
-      tx.audit('Sao lưu tự động', `Bản sao ${(result.bytes / 1024 / 1024).toFixed(1)} MB tại ${result.path}${deps.machineCode ? '' : '. Chưa đọc được mã máy nên không dọn bản của lần mở trước.'}`, '');
+      tx.audit('Sao lưu tự động', `Bản sao ${(result.bytes / 1024 / 1024).toFixed(1)} MB tại ${result.path}${deps.machineCode ? '' : '. Chưa đọc được mã máy nên không dọn bản của lần mở trước.'}${clock ? `. ${clock}` : ''}`, '');
       tx.changed(['app_meta']);
     });
-    return { ok: true, data: status() };
+    return clock ? { ok: false, error: { code: 'clock-behind', message: clock } } : { ok: true, data: status() };
   });
 
   /** Gọi định kỳ từ main. Trả `null` khi chưa đến hạn. Máy chưa có tài khoản

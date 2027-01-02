@@ -14,7 +14,7 @@ test('các mẫu báo cáo lấy phông và cỡ chữ từ nguồn chung', () =
   const paths = ['../renderer/lib/print-document.ts', '../renderer/lib/iqc-report.ts', '../renderer/lib/monthly-review-print.ts',
     '../renderer/lib/sigma-print-report.ts', '../renderer/lib/eqa-report-document.ts', '../renderer/lib/reagent-report.tsx',
     '../renderer/pages/WestgardPage.tsx', '../renderer/pages/inventory/print.ts',
-    '../renderer/print/eqa.css', '../renderer/print/reagent.css'];
+    '../renderer/print/eqa.css', '../renderer/print/reagent.css', '../renderer/print/qc-chart.css'];
   for (const path of paths) {
     const source = readFileSync(new URL(path, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /font(?:-size)?\s*:\s*\d+(?:\.\d+)?(?:px|pt)\b/, path + ' tự đặt cỡ chữ riêng');

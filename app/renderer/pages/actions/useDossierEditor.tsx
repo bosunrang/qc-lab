@@ -85,7 +85,7 @@ export function useEditor<T extends Patch>(props: SectionProps, stage: NceStage,
         }
         const reason = await reasonDialog({
           title: 'Đánh giá lại tác động của bất thường',
-          message: `Mục thay đổi: ${findings.map(key => checklistLabel(key, record.source)).join(', ')}. Chỉ xác nhận khi đã rà soát ảnh hưởng đến kết quả bệnh nhân và quyết định cho hoạt động trở lại vẫn phù hợp.`,
+          message: `Mục thay đổi: ${findings.map(key => checklistLabel(key, record.source, !!record.eqa_result_id)).join(', ')}. Chỉ xác nhận khi đã rà soát ảnh hưởng đến kết quả bệnh nhân và quyết định cho hoạt động trở lại vẫn phù hợp.`,
           label: 'Căn cứ tiếp tục hoạt động', minLength: 10, confirmLabel: 'Xác nhận và lưu',
         });
         if (!reason) return;

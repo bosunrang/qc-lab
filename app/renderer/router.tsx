@@ -10,7 +10,7 @@ import { PageHeader } from './components/PageHeader';
 import { SessionLock } from './components/SessionLock';
 import { useAuthStore } from './store/auth-store';
 import type { PublicUser } from '../shared/qc-api';
-import { PAGE_DEFS, canUserAccessPage, firstAccessPath } from './lib/permissions';
+import { PAGE_DEFS, firstAccessPath, openPageIds } from './lib/permissions';
 
 // Đăng nhập và Tổng quan sẵn sàng ngay. Mỗi phân hệ còn lại chỉ nạp khi mở lần đầu.
 const ManagePage = lazy(() => import('./pages/ManagePage').then(module => ({ default: module.ManagePage })));
@@ -80,7 +80,8 @@ function SessionRoutes() {
 function SignedInRoutes({ user, signedInHere }: { user: PublicUser | null; signedInHere: boolean }) {
   // Main chặn mọi thao tác khác tới khi đổi mật khẩu xong (GV5).
   if (user?.mustChangePassword) return <ChangePasswordPage />;
-  const firstPath = firstAccessPath(user);
+  const pageIds = openPageIds(user);
+  const firstPath = firstAccessPath(user, pageIds);
   if (!firstPath) return <PageHeader title="Tài khoản chưa có thẻ được phép dùng" subtitle="Vui lòng liên hệ quản trị viên để cấp quyền." />;
 
   return (
@@ -91,13 +92,13 @@ function SignedInRoutes({ user, signedInHere }: { user: PublicUser | null; signe
             <Route
               key={def.id}
               path={def.path}
-              element={canUserAccessPage(def.id, user) ? <Suspense fallback={<PageHeader title={def.label} subtitle="Đang mở trang…" />}>{PAGE_ELEMENTS[def.id]}</Suspense> : <Navigate to={firstPath} replace />}
+              element={pageIds.includes(def.id) ? <Suspense fallback={<PageHeader title={def.label} subtitle="Đang mở trang…" />}>{PAGE_ELEMENTS[def.id]}</Suspense> : <Navigate to={firstPath} replace />}
             />
           ))}
           <Route path="*" element={<Navigate to={firstPath} replace />} />
         </Route>
       </Routes>
-      {signedInHere && user && canUserAccessPage('eqa', user) && <EqaLoginReminder key={user.id} user={user} />}
+      {signedInHere && user && pageIds.includes('eqa') && <EqaLoginReminder key={user.id} user={user} />}
     </>
   );
 }

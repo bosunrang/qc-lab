@@ -2,7 +2,7 @@ import { observationAt } from './observation';
 // Cổng của từng bước hồ sơ NCE (kế hoạch mục 5). Mỗi hàm trả danh sách còn
 // thiếu bằng tiếng Việt; rỗng là qua cổng. Quyền và tính độc lập của người
 // thao tác nằm ở `permissions.ts`, không lặp lại ở đây.
-import type { NceDossier, NceMissing, NcePhase, NceRunKey, NceSource, NceValidation } from './types';
+import type { NceDossier, NceEffectivenessReview, NceMissing, NcePhase, NceRunKey, NceSource, NceValidation } from './types';
 import { isOneOf, NCE_PHASES, NCE_SOURCES } from './types';
 import { cleanDate, compareRun, runLabel, textLength } from './format';
 import { checklistMissing } from './checklist';
@@ -192,6 +192,18 @@ export function nceContentMissing(dossier: NceDossier, suspect?: NceSuspectWindo
   return missing;
 }
 
+function observationMissing(dossier: NceDossier, last: NceEffectivenessReview, data: NonNullable<NceDossier['observation']>): NceMissing[] {
+  const observed = observationAt(data, last.reviewedAt, dossier.effectivenessReviewDue);
+  const signedGaps = last.observationGaps;
+  const lostData = !!signedGaps && observed.gaps.some(id => !signedGaps.includes(id));
+  const missing: NceMissing[] = [];
+  if ((last.observationKey && last.observationKey !== observed.key) || lostData || (observed.needsReason && textLength(last.observationReason) < 10)) {
+    missing.push({ code: 'effectiveness-observation', message: 'Đánh giá lại hiệu lực theo số liệu QC và lịch theo dõi hiện tại. Bổ sung căn cứ nếu đánh giá sớm hoặc thiếu dữ liệu.' });
+  }
+  if (observed.later && dossier.source !== 'iqc') missing.push({ code: 'effectiveness-qc-later', message: 'Có QC bị loại sau ngày đánh giá hiệu lực. Đánh giá lại trước khi đóng.' });
+  return missing;
+}
+
 /** Đã ghi đánh giá thì phải xử lý dứt điểm, kể cả hồ sơ từng hạ tầng. */
 export function nceEffectivenessMissing(dossier: NceDossier): NceMissing[] {
   const last = dossier.effectivenessReviews.at(-1);
@@ -206,17 +218,15 @@ export function nceEffectivenessMissing(dossier: NceDossier): NceMissing[] {
       ? 'Lần đánh giá gần nhất kết luận không hiệu quả: bổ sung hành động và đánh giá lại.'
       : 'Lần đánh giá gần nhất cần theo dõi thêm: đánh giá lại khi đủ dữ liệu.');
   } else {
-    if (dossier.source === 'iqc' && dossier.release?.rerun && last.reviewedAt < dossier.release.rerun.date) {
+    // Đánh giá ký trước khi có mốc sửa xong chỉ giữ cổng cũ của nội kiểm.
+    const verifiedOn = last.qcByLot ? dossier.verifiedOn : dossier.source === 'iqc' ? dossier.release?.rerun?.date : undefined;
+    if (verifiedOn && last.reviewedAt < verifiedOn) {
       add('effectiveness-before-verification', 'Cần đánh giá hiệu lực từ ngày QC xác minh cho hoạt động trở lại.');
     }
     if (dossier.observation) {
-      const observed = observationAt(dossier.observation, last.reviewedAt, dossier.effectivenessReviewDue);
-      const signedGaps = last.observationGaps;
-      const lostData = !!signedGaps && observed.gaps.some(id => !signedGaps.includes(id));
-      if ((last.observationKey && last.observationKey !== observed.key) || lostData || (observed.needsReason && textLength(last.observationReason) < 10)) {
-        add('effectiveness-observation', 'Đánh giá lại hiệu lực theo số liệu QC và lịch theo dõi hiện tại. Bổ sung căn cứ nếu đánh giá sớm hoặc thiếu dữ liệu.');
-      }
-      if (observed.later && dossier.source !== 'iqc') add('effectiveness-qc-later', 'Có QC bị loại sau ngày đánh giá hiệu lực. Đánh giá lại trước khi đóng.');
+      let problems = observationMissing(dossier, last, dossier.observation);
+      if (problems.length && dossier.signedObservation && !observationMissing(dossier, last, dossier.signedObservation).length) problems = [];
+      missing.push(...problems);
     }
     const followup = effectivenessFollowupProblem(dossier.actions, dossier.effectivenessReviews.slice(0, -1), last.reviewedAt);
     if (dossier.source === 'iqc' && dossier.capaFindings) {

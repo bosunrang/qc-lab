@@ -61,6 +61,7 @@ Quản trị viên có thể thu hẹp thẻ của từng tài khoản, nhưng k
 - **Máy chính** cài QC Lab và giữ toàn bộ dữ liệu. Máy này phải mở thì máy trạm mới dùng được.
 - **Máy trạm** mở app bằng Edge hoặc Chrome qua mạng nội bộ. Máy trạm nhập QC, xử lý NCE, Sigma, ngoại kiểm, so sánh hoá chất và ghi kho.
 - **Chỉ làm được trên máy chính**, kể cả khi đăng nhập bằng tài khoản quản trị: tài khoản, danh mục, lô, Mean/SD ở Cấu hình chung, bảng TEa, cấu hình luật Westgard, ký biên bản tháng, khoá kỳ, nhật ký, sao lưu và cài đặt.
+- Trên máy trạm không có thẻ Người dùng và Nhật ký. Cấu hình chung và Cài đặt chỉ xem, riêng hàng chờ LIS vẫn nhận hoặc bỏ được.
 
 ### 1.4. Thuật ngữ
 
@@ -115,6 +116,8 @@ Cổng mặc định là 3200. Chỉ dùng trong mạng nội bộ, không mở 
 - Tài khoản mới hoặc vừa được đặt lại mật khẩu phải đổi mật khẩu ở lần đăng nhập đầu.
 - Nhập sai mật khẩu 5 lần khi đăng nhập từ máy trạm, hoặc khi app hỏi lại mật khẩu, thì phải chờ 15 phút.
 - Phiên không thao tác 15 phút (mặc định) sẽ tự khoá. Nhập lại mật khẩu để tiếp tục, nội dung đang gõ vẫn còn.
+- Phiên trên máy trạm kết thúc sau 8 giờ không thao tác hoặc 24 giờ từ lần nhập mật khẩu. Lưu phần đang nhập trước khi rời máy lâu.
+- Tên đăng nhập không phân biệt chữ hoa, chữ thường.
 - Một số thao tác quan trọng yêu cầu nhập lại mật khẩu dù đang đăng nhập.
 
 ---
@@ -200,6 +203,10 @@ Tỷ lệ đạt (%) = Số điểm đạt / Số điểm đã đánh giá × 10
 App hỏi lại khi giá trị vượt ±5SD, thường do gõ sai dấu thập phân. App từ chối khi ngày ở tương lai, kỳ đã khoá, máy ngừng hoạt động, lô chưa mở hoặc đã hết hạn tại ngày chạy.
 
 Nếu nhập bù một ngày cũ làm đổi kết luận của lần chạy khác, app liệt kê thay đổi và yêu cầu lý do từ 10 ký tự.
+
+Nếu nhập bù cho ngày lô cũ còn dùng, app mở hộp **Chọn lô của kết quả này**. Chọn lô cũ thì điểm được chấm theo Mean/SD của lô đó vào ngày ấy. Điểm nhập bù bị loại cũng vào hàng chờ lập hồ sơ NCE.
+
+Khi một mức đã nhận từ LIS, mức nhập tay sau đó mặc định ghép vào cùng lần chạy. Nếu thật sự là lần khác, bấm **Thêm**.
 
 ### 5.2. Cách app tính Z
 
@@ -468,6 +475,8 @@ Số ngày    = Hạn dùng − Ngày chốt
 - Lô sắp hết hạn là lô còn tồn và còn 0–30 ngày. Số ngày âm nghĩa là đã quá hạn.
 - Ô **Thực đếm** để trống nghĩa là chưa đếm. Nhập 0 khi xác nhận đã hết.
 - Chốt kiểm kê khoá giao dịch của các lô trong phiếu tới hết ngày kiểm kê.
+- Số lượng như `1.000` có thể hiểu là 1 hoặc 1000, nên app hỏi **Kiểm tra lại số lượng** trước khi ghi.
+- Gõ sai hoa thường ở số lô thì sửa trên phiếu nhập. Nếu đổi sang số lô khác mà lô đã có hồ sơ so sánh, app hỏi **Đổi lô đã có hồ sơ?**. Hồ sơ đã chốt ở lại với lô cũ.
 
 ---
 
@@ -683,6 +692,7 @@ Trình tự CAPA: kết luận nguyên nhân → đặt **tiêu chí đánh giá
 
 - Nguy cơ còn lại không được cao hơn ban đầu.
 - Kết luận không hiệu quả thì phải có hành động khắc phục mới rồi đánh giá lại.
+- Ngày kết luận **Hiệu quả** không được trước ngày QC xác minh và lúc sửa xong.
 - Phải đánh giá lại hiệu lực khi có QC bị loại sau ngày đánh giá, khi hành động hoặc nguyên nhân thay đổi, hoặc khi ảnh hưởng bệnh nhân nặng hơn.
 
 ### 11.7. Bước 7: duyệt đóng
@@ -692,7 +702,7 @@ Trình tự CAPA: kết luận nguyên nhân → đặt **tiêu chí đánh giá
 
 Người duyệt không được là người báo cáo, phụ trách, xác minh, đánh giá, cho hoạt động trở lại, nộp duyệt, hoặc người được giao hay từng được giao hành động. PXN ít người có thể bật ngoại lệ ở Cài đặt, bắt buộc có mã SOP.
 
-Hồ sơ lập nhầm có thể **Huỷ hồ sơ** khi chưa cho hoạt động trở lại và chưa phát sinh nghĩa vụ CAPA. Hồ sơ đã huỷ vẫn được lưu.
+Hồ sơ lập nhầm có thể **Huỷ hồ sơ** khi chưa cho hoạt động trở lại và chưa phát sinh nghĩa vụ CAPA. Hồ sơ đã huỷ vẫn được lưu. Huỷ hồ sơ không xoá việc phải xử lý: lần bị loại trở lại hàng chờ để lập hồ sơ khác.
 
 ---
 
@@ -702,6 +712,8 @@ Hồ sơ lập nhầm có thể **Huỷ hồ sơ** khi chưa cho hoạt động 
 
 Chọn Panel, xét nghiệm, nhóm lô và khoảng ngày. Chọn kèm phụ lục NCE nếu cần. **In PDF** dùng cho một xét nghiệm, **Xuất Excel** được cả tất cả xét nghiệm.
 
+Khi chỉ chọn một nhóm lô, báo cáo ghi rõ số điểm QC và hồ sơ NCE thuộc nhóm lô khác trong cùng khoảng ngày.
+
 ### 12.2. Biên bản xem xét QC tháng
 
 Cần quyền cấu hình tiêu chí QC và làm trên máy chính.
@@ -709,6 +721,8 @@ Cần quyền cấu hình tiêu chí QC và làm trên máy chính.
 1. Chọn tháng, xem số liệu từng máy, xét nghiệm, mức và danh sách lần bị loại chưa có hồ sơ.
 2. Mở **Nhận xét & ký biên bản**, chọn kết luận **Đạt**, **Cần theo dõi** hoặc **Cần hành động**. Hai kết luận sau phải ghi nhận xét từ 10 ký tự.
 3. Bấm **Xem lại trước khi ký** rồi **Ký xem xét**. Số liệu đổi sau khi ký thì phải ký lại.
+
+Biên bản nêu số điểm **chưa đánh giá** nếu có. Tìm nguyên nhân, thường là thiếu Mean/SD, trước khi ký.
 
 ```text
 Dịch (SD) = (Mean quan sát − Mean mục tiêu) / SD mục tiêu
@@ -753,7 +767,7 @@ Phần nâng cao cho phép đặt riêng từng luật Westgard (không dùng, c
 
 ### 13.4. Panel QC
 
-Panel gom các xét nghiệm của **một máy** chạy chung bộ QC. Xét nghiệm phải thuộc Panel đang dùng thì mới nhập được QC.
+Panel gom các xét nghiệm của **một máy** chạy chung bộ QC. Xét nghiệm phải thuộc Panel đang dùng thì mới nhập được QC. Tắt Panel không làm đổi báo cáo và biên bản của các tháng cũ.
 
 ### 13.5. Lô & Nhóm QC
 
@@ -779,6 +793,11 @@ Mặc định k = 2
 
 Nếu nhóm lô chưa chạy, chọn **Dự kiến** để lưu trước hoặc **Chuyển qua nhóm lô này** để áp dụng ngay. Dải PXN chỉ sửa ở thẻ Nhập QC & Biểu đồ.
 
+**Sửa Mean/SD đã lưu.** Lô chưa có điểm QC thì số mới thay thẳng số cũ. Lô đã có điểm thì app hỏi **Đổi dải hay đính chính?**:
+
+- **Đổi dải từ hôm nay**: các ngày trước vẫn dùng dải cũ. Chọn khi dải thật sự thay đổi.
+- **Đính chính**: dùng khi số cũ gõ sai. Phải ghi lý do từ 10 ký tự. Số mới áp từ ngày dải sai bắt đầu, nhưng điểm đã nhập giữ Mean/SD đã chốt. Không đính chính được khi chạm kỳ đã khoá.
+
 ### 13.7. Chuyển tiếp lô
 
 Dùng khi sắp hết lô QC cũ:
@@ -788,6 +807,8 @@ Dùng khi sắp hết lô QC cũ:
 3. Chạy đồng thời hai lô tới khi có từ **10 kết quả** trên **10 ngày**, không tính lần bị loại.
 4. Chọn **Chấp nhận lô mới** hoặc **Không chấp nhận**, nhập mật khẩu.
 5. Khi lô mới đủ 20 kết quả trên 20 ngày, lập dải PXN ([mục 5.6](#56-lập-dải-meansd-của-pxn)).
+
+Hai Panel dùng chung một lô thì duyệt riêng từng Panel. Lô cũ chỉ được đánh dấu hết dùng khi không còn xét nghiệm nào dùng. App không cho đưa vào vận hành lô đã hết hạn, hết dùng hoặc chưa tới ngày mở.
 
 ### 13.8. Lịch sử dữ liệu
 
@@ -834,9 +855,13 @@ Mở **Chi tiết** trên dòng lô cần xem để tra Mean/SD, thống kê tí
 
 **Sao lưu.** Thư mục mặc định nằm cùng ổ với dữ liệu, nên hỏng ổ cứng là mất cả hai. Hãy chọn thư mục ở ổ khác hoặc máy khác. Nhiều máy có thể dùng chung một thư mục. Tên tệp có mã riêng của từng máy và app chỉ dọn bản của chính máy đó. Các bản tự động có tên kiểu cũ (chưa có mã) hoặc mang tên máy cũ không được tự dọn, hãy xoá tay khi không còn cần.
 
-**Phục hồi.** Thao tác này thay toàn bộ dữ liệu hiện có. App kiểm tra tệp, tạo bản an toàn rồi mới ghi đè. Bạn chọn giữ tài khoản hiện tại hoặc lấy theo bản sao lưu.
+**Giờ máy.** Nếu app báo giờ máy sớm hơn bản sao lưu gần nhất, chỉnh lại đồng hồ Windows rồi sao lưu lại. Nếu giờ đang đúng, chuyển tệp được nêu sang thư mục khác.
 
-**LIS.** Kết quả từ LIS vào hàng chờ, người dùng đối chiếu rồi bấm **Nhận** hoặc **Bỏ**. App không tự ghi thành điểm QC. Xem [Hướng dẫn LIS Gateway](<LIS Gateway - Hướng dẫn vận hành.md>).
+**Firebase.** Mỗi mã phòng chỉ nên có một máy đẩy dữ liệu. Nếu máy khác đã đưa bản mới lên, app dừng tự đẩy và yêu cầu bạn chọn hướng đồng bộ.
+
+**Phục hồi.** Thao tác này thay toàn bộ dữ liệu hiện có. App kiểm tra tệp, tạo bản an toàn rồi mới ghi đè. Bạn chọn giữ tài khoản hiện tại hoặc lấy theo bản sao lưu. Khi đã bật chế độ vận hành, app từ chối bản sao lưu làm mất hồ sơ đã có, gồm cả kỳ Sigma, phép so sánh hoá chất và hồ sơ chuyển lô.
+
+**LIS.** Kết quả từ LIS vào hàng chờ, người dùng đối chiếu rồi bấm **Nhận** hoặc **Bỏ**. App không tự ghi thành điểm QC. Nhận xong app báo kết luận. Giá trị vượt ±5SD phải xác nhận, và kết quả làm đổi kết luận lần chạy khác phải ghi lý do. Xem [Hướng dẫn LIS Gateway](<LIS Gateway - Hướng dẫn vận hành.md>).
 
 **Cập nhật và giấy phép.** App tự tải bản mới rồi hỏi trước khi cài. Báo máy trạm lưu việc đang làm trước khi cập nhật. Xem [Cấp phép và phát hành](<Cấp phép và phát hành.md>).
 

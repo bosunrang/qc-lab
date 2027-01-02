@@ -6,8 +6,9 @@ import { appendMeanSdHistory, rangeStartForLot } from '../domain/manage-validati
 import { isoLocalDate } from '../domain/local-date';
 import { lotTargetSnapshot, type LotTarget } from '../domain/lot-target';
 import { isLotGroupInUse } from './lot-groups';
+import { usedLotHistory } from './lot-correction';
 
-export interface GroupLot { id: string; lot_no: string; level: number; opened: string }
+export interface GroupLot { id: string; lot_no: string; level: number; opened: string; exp: string; depleted: number }
 
 export interface ActivationCandidate {
   levelId: string; testId: string; lotId: string; lotNo: string; level: number;
@@ -79,15 +80,16 @@ export function applyLotGroupActivation(db: Db, input: {
       { lot_no: string; opened: string } | undefined : undefined;
     const today = isoLocalDate(new Date(at));
     const opened = lots.find((lot) => lot.id === candidate.lotId)?.opened || today;
-    const { from: nextFrom, returning } = rangeStartForLot(candidate.historyJson, { id: candidate.lotId }, candidate, opened, today);
+    const history = usedLotHistory(db, candidate.testId, candidate.level, { id: candidate.lotId, lot_no: candidate.lotNo }, candidate, candidate.historyJson);
+    const nextFrom = rangeStartForLot(history, { id: candidate.lotId }, candidate, opened, today);
     db.prepare(`INSERT INTO test_levels(id,test_id,level) VALUES (?,?,?) ON CONFLICT(id) DO NOTHING`)
       .run(candidate.levelId, candidate.testId, candidate.level);
     db.prepare('UPDATE test_levels SET qc_lot_id=?, mean=?, sd=?, low=?, high=?, applied=?, mfg_mean=?, mfg_sd=?, mean_sd_history_json=?, mean_sd_effective_from=? WHERE id=?')
       .run(candidate.lotId, candidate.mean, candidate.sd, candidate.low, candidate.high, candidate.source, candidate.mfgMean, candidate.mfgSd,
-        appendMeanSdHistory(candidate.historyJson,
+        appendMeanSdHistory(history,
           { mean: candidate.prevMean, sd: candidate.prevSd, low: candidate.prevLow, high: candidate.prevHigh,
             qcLotId: candidate.prevLotId || '', lot: oldLot?.lot_no || '',
-            effectiveFrom: candidate.prevEffectiveFrom || oldLot?.opened || '', effectiveTo: returning ? today : nextFrom,
+            effectiveFrom: candidate.prevEffectiveFrom || oldLot?.opened || '', effectiveTo: today,
             source: candidate.prevApplied }, at),
         nextFrom, candidate.levelId);
     // Đã áp rồi thì hàng dự kiến hết vai trò; giữ lại sẽ áp lại đúng số

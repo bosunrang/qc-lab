@@ -27,6 +27,8 @@
 .stock-overview .stock-link{text-align:left;}
 .stock-overview .config-shell-main .rcfg-list>table th,
 .stock-overview section:first-child .rcfg-list>table td:nth-child(3){white-space:nowrap;}
+/* Số lô và số phiếu chỉ xuống dòng khi dài hơn khung, không ngắt ở dấu gạch nối. */
+.stock-overview .stock-code{display:inline-block;width:max-content;max-width:13ch;}
 .stock-overview .hint{margin:0;}
 .stock-overview td:first-child .hint{white-space:nowrap;}
 .stock-overview .stock-empty{justify-content:center;min-height:160px;}

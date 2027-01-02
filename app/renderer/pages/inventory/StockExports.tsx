@@ -11,9 +11,9 @@ import { stockReport } from './reports';
 
 // Độ rộng cột theo số cột số lượng thêm vào: không có, có Huỷ hoặc Điều chỉnh, có cả hai.
 const pdfWidths = [
-  [4, 21, 12, 10, 9, 7, 7, 7, 7, 10, 6],
-  [4, 18, 10, 9, 9, 7, 7, 7, 7, 7, 9, 6],
-  [4, 15, 9, 8, 9, 7, 7, 7, 7, 7, 7, 8, 5],
+  [4, 18, 6, 9, 10, 9, 8, 6, 6, 6, 6, 8, 4],
+  [4, 16, 5, 8, 9, 9, 8, 6, 6, 6, 6, 6, 7, 4],
+  [4, 14, 5, 8, 8, 8, 7, 6, 6, 6, 6, 6, 6, 6, 4],
 ];
 
 export function StockExports({ lots, period, valid, group, query, filter }: {
@@ -28,7 +28,7 @@ export function StockExports({ lots, period, valid, group, query, filter }: {
       if (format === 'pdf') {
         const html = await inventoryPrint({
           ...report,
-          rows: report.rows.map(([name, category, lot, expiry, ...rest]) => [name, category, lot, date(expiry), ...rest]),
+          rows: report.rows.map(([name, unit, itemCode, category, lot, expiry, ...rest]) => [name, unit, itemCode, category, lot, date(expiry), ...rest]),
         }, pdfWidths[(report.disposed ? 1 : 0) + (report.adjusted ? 1 : 0)]);
         const message = await printHtmlToPdf(html, files.pdf, { pageNumbers: true });
         if (message) throw new Error(message);

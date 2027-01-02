@@ -1,6 +1,7 @@
 import './helpers/renderer-imports.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 const { compareEventQc, eventPeriod, eventQcRows } = await import('../renderer/view-models/event-qc.ts');
 const { eventPrint, eventReport } = await import('../renderer/pages/events/event-report.ts');
 const { eventScope, filterEvents } = await import('../renderer/pages/events/event-list.ts');
@@ -115,4 +116,12 @@ test('Sổ in giữ thông tin lô, người ghi, lý do huỷ và mã hoá ký 
   assert.match(html,/&lt;lọc&gt;/);
   assert.doesNotMatch(html,/<script>/);
   assert.match(report.files.xlsx,/Máy A - 15-05-2026.xlsx$/);
+});
+
+test('Cửa sổ hẹp: cột Thao tác của sổ sự kiện ghim bên phải nên đủ nút, cửa sổ rộng không đổi', () => {
+  const css = readFileSync(new URL('../renderer/styles/pages/events.css', import.meta.url), 'utf8');
+  const width = Number(/\.events-table\{[^}]*min-width:(\d+)px/.exec(css)[1]);
+  const narrow = /@container qc-wide-table \(max-width:(\d+)px\)\{([^@]*?position:sticky;right:0[^@]*)\}/.exec(css);
+  assert.equal(Number(narrow?.[1]), width, 'chỉ ghim khi khung hẹp hơn bảng');
+  assert.match(narrow[2], /td:nth-child\(9\)\{[^}]*background:inherit/, 'nội dung cuộn không lộ dưới nút');
 });

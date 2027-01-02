@@ -47,9 +47,9 @@ test('F09 · chỉ dọn bản tự động của đúng nguồn, kể cả khi 
     const other = [1, 2, 3].map((day) => autoBackupFileName(otherId, at(day, 17)));
     const old = 'qclab-tu-dong-' + a + '-20261101-170000.sqlite';
     const names = [...mine, ...other, old, 'QCLab-backup.sqlite', `${mineId}ghi-chu.sqlite`, `${mine[0]}.0123abcd.partial`];
-    assert.deepEqual(autoBackupsToRemove(names, mineId, 2), mine.slice(0, 2), a + ' / ' + b);
-    assert.deepEqual(autoBackupsToRemove(names, mineId, 7), []);
-    assert.deepEqual(autoBackupsToRemove(names, otherId, 2), other.slice(0, 1));
+    assert.deepEqual(autoBackupsToRemove(names, mineId, 2, mine.at(-1)), mine.slice(0, 2), a + ' / ' + b);
+    assert.deepEqual(autoBackupsToRemove(names, mineId, 7, mine.at(-1)), []);
+    assert.deepEqual(autoBackupsToRemove(names, otherId, 2, other.at(-1)), other.slice(0, 1));
   }
   assert.match(prefix('Máy phòng 1', 'ma-A'), /^qclab-tu-dong-[A-Za-z0-9-]+-[0-9a-f]{12}-$/);
 });
@@ -167,6 +167,29 @@ test('giữ đúng số bản đã đặt và không chạm tệp khác trong th
   assert.equal(kept.length, 7);
   assert.ok(kept[0].includes('20261203'), 'bản cũ nhất còn lại là ngày 03');
   assert.ok(existsSync(join(folder, 'tai-lieu.sqlite')));
+});
+
+test('giờ máy lùi về trước các bản đang có: giữ bản vừa tạo, không dọn bản mang ngày sau, báo rõ', async (t) => {
+  const x = setup(t);
+  assert.equal(x.handlers.saveAutoBackup({ data: { enabled: true, hour: 6, keep: 7 } }, admin).ok, true);
+  for (let day = 10; day <= 17; day++) { x.clock.now = at(day, 6); await x.handlers.runIfDue(); }
+  const folder = join(x.dir, 'auto-backup');
+  const before = readdirSync(folder);
+  assert.equal(before.length, 7);
+
+  x.clock.now = at(1, 6);
+  const result = await x.handlers.runAutoBackup(admin);
+  assert.equal(result.error?.code, 'clock-behind', JSON.stringify(result));
+  assert.match(result.error.message, /giờ máy đang sớm hơn/);
+  assert.ok(existsSync(x.status().lastPath), 'bản vừa báo phải còn trên đĩa');
+  assert.ok(x.status().lastPath.includes('20261201'));
+  assert.equal(x.status().failure, result.error.message, 'Cài đặt và Tổng quan đều thấy');
+  for (const name of before) assert.ok(existsSync(join(folder, name)), name);
+  assert.equal(await x.handlers.runIfDue(), null, 'đã có bản của hôm nay thì không tạo lại mỗi 30 phút');
+  // Sai giờ kéo dài thì số bản mới vẫn theo mức đã đặt.
+  for (let day = 2; day <= 9; day++) { x.clock.now = at(day, 6); await x.handlers.runIfDue(); }
+  assert.equal(readdirSync(folder).length, 14);
+  assert.ok(existsSync(x.status().lastPath));
 });
 
 test('lỗi thì giữ nguyên bản cũ, báo trạng thái, chờ 30 phút rồi thử lại', async (t) => {

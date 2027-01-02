@@ -72,3 +72,19 @@ test('hồ sơ mở khi huỷ điểm: có dòng thời gian, bản nháp; cổn
   view = must(nce.updateNce({ data: { id, expectedVersion: view.record.row_version, patch: { containmentNote: filled } } }, admin), 'bổ sung');
   assert.ok(!view.missing.some((m) => m.code.startsWith('containment')), 'đã bổ sung đủ');
 });
+
+test('ngày hoàn thành hành động không bị gán giờ và xếp sau mốc lập hồ sơ cùng ngày', () => {
+  const { nceReviewTimeline } = require('../../app-dist/main/domain/nce/presentation.js');
+  const at = (d, h) => new Date(2026, 10, d, h).toISOString();
+  const entries = nceTimeline({
+    detectedAt: '2026-11-10', createdAt: at(10, 15), reportedBy: 'An', onset: null, onsetRules: [], trigger: { date: '2026-11-10', runId: '1' },
+    voids: [], rerun: null, decisions: [{ id: 'd1', type: 'release', at: at(10, 16), actor: 'Bình' }, { id: 'd2', type: 'submit', at: at(12, 9), actor: 'An' }],
+    actionsDone: [{ description: 'Vệ sinh kim hút', at: '2026-11-10', by: 'An' }, { description: 'Bổ sung SOP', at: '2026-11-12', by: 'An' }],
+  });
+  assert.deepEqual(entries.map(e => [e.label, e.dateOnly]), [
+    ['Lần chạy QC bị loại', true], ['Phát hiện sự cố', true], ['Lập hồ sơ', false], ['Hoàn thành hành động', true], ['Cho phép hoạt động trở lại', false],
+    ['Hoàn thành hành động', true], ['Nộp duyệt', false],
+  ]);
+  const shown = nceReviewTimeline({ timeline: entries, runs: [] }).map(r => r.entry.label);
+  assert.ok(shown.indexOf('Hoàn thành hành động', 2) < shown.indexOf('Lập hồ sơ'), 'danh sách mới trước: ' + shown);
+});

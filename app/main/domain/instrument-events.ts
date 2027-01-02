@@ -6,6 +6,7 @@
 // Phần này thuần tính toán, dùng chung cho main và renderer.
 import { isoLocalDateAfter, validLocalDate, viDate } from './local-date';
 import { lotKey } from './lot-code';
+import { compareRunId } from './sort-order';
 import { cleanId, cleanText } from './text-utils';
 
 export const INSTRUMENT_EVENT_KINDS = ['calibration', 'reagent_lot', 'maintenance', 'repair'] as const;
@@ -22,6 +23,7 @@ export const INSTRUMENT_EVENT_LABEL: Readonly<Record<InstrumentEventKind, string
  * khai theo lần chạy: 0 là trước lần chạy đầu tiên trong ngày, n là sau lần
  * chạy thứ n. Ca hay gặp: QC lần 1 bị loại, hiệu chuẩn, rồi chạy lần 2. */
 export const MAX_AFTER_RUN = 9;
+export const EVENT_NOTE_LIMIT = 2000;
 
 export interface InstrumentEventValues {
   instrumentId: string; kind: InstrumentEventKind; date: string; afterRun: number;
@@ -53,7 +55,9 @@ export function validateInstrumentEvent(input: unknown, today: string): Checked 
     if (!lotNew) return fail('missing-lot', 'Nhập số lô hoá chất mới.');
     if (lotKey(lotNew) === lotKey(lotOld)) return fail('same-lot', 'Lô mới phải khác lô cũ.');
   }
-  const note = text(raw.note, 2000);
+  // Cắt bớt sẽ mất phần cuối, thường là kết luận, mà người ghi không biết.
+  if (String(raw.note ?? '').trim().length > EVENT_NOTE_LIMIT) return fail('note-too-long', 'Nội dung tối đa 2.000 ký tự. Hãy rút gọn rồi lưu lại.');
+  const note = text(raw.note, EVENT_NOTE_LIMIT);
   if (!note && (kind === 'maintenance' || kind === 'repair')) return fail('missing-note', 'Ghi nội dung đã thực hiện.');
   const performedBy = text(raw.performedBy, 200);
   if (!performedBy) return fail('missing-performer', 'Nhập người thực hiện.');
@@ -89,7 +93,25 @@ export function runNumber({ date, runId }: { date: string; runId: string }): num
   return Number.isInteger(value) ? value : null;
 }
 
-export interface EventMarkSource { event_date: string; after_run: number }
+/** Thứ tự của từng lần chạy trong một ngày. Mã nhập tay mang sẵn số. Mã LIS
+ * không có số nên đếm theo vị trí; `dayRuns` phải gồm cả lần đã huỷ và mọi mức,
+ * nếu không huỷ lần 1 sẽ biến lần 2 thành lần 1. */
+export function runOrdinals(date: string, dayRuns: Iterable<string>): Map<string, number> {
+  const out = new Map<string, number>();
+  let last = 0;
+  for (const runId of [...new Set(dayRuns)].sort(compareRunId)) {
+    const ordinal = runNumber({ date, runId }) ?? Math.max(out.size, last) + 1;
+    out.set(runId, ordinal);
+    last = Math.max(last, ordinal);
+  }
+  return out;
+}
+
+export interface EventMarkSource {
+  event_date: string; after_run: number;
+  /** Mọi lần chạy trong ngày sự kiện của xét nghiệm đang xem, kể cả đã huỷ. */
+  day_runs?: readonly string[];
+}
 
 /** Sự kiện nằm trong khoảng ngày của các lần chạy đang hiện. */
 export function eventsWithin<T extends EventMarkSource>(runs: readonly { date: string }[], events: readonly T[]): T[] {
@@ -100,16 +122,16 @@ export function eventsWithin<T extends EventMarkSource>(runs: readonly { date: s
 }
 
 /** Tách chuỗi đã xếp thứ tự tại sự kiện, kể cả khi chỉ có điểm ở một phía.
- * Mã nhập tay cho biết thứ tự kể cả khi thiếu lần 1. Mã LIS đếm theo lần
- * chạy khác nhau trong ngày, không đếm lặp giữa các mức hoặc lô song song. */
+ * Chuỗi vẽ chỉ có điểm còn hiệu lực của một mức, nên thứ tự lần chạy phải lấy
+ * theo toàn bộ danh sách trong `day_runs`. */
 export function eventSplitIndex(runs: readonly { date: string; runId: string }[], event: EventMarkSource): number {
-  const seen = new Set<string>();
+  const ordinals = runOrdinals(event.event_date, [...(event.day_runs ?? []),
+    ...runs.filter((run) => run.date === event.event_date).map((run) => run.runId)]);
   for (let index = 0; index < runs.length; index++) {
     const run = runs[index];
     if (run.date < event.event_date) continue;
     if (run.date > event.event_date) return index;
-    seen.add(run.runId);
-    if ((runNumber(run) ?? seen.size) > event.after_run) return index;
+    if (ordinals.get(run.runId)! > event.after_run) return index;
   }
   return runs.length;
 }

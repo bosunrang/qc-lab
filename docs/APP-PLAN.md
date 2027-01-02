@@ -225,6 +225,9 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   cửa sổ vẫn khoá. Màn khoá phủ lên trang đang mở nên phần đang nhập còn nguyên.
   Chính người đang đăng nhập mở bằng mật khẩu, người khác phải đăng xuất. Mỗi
   phiên máy trạm khoá riêng qua `/api/session/lock|touch|unlock`.
+- Phiên máy trạm kết thúc sau 8 giờ không thao tác, tối đa 24 giờ từ lần nhập
+  mật khẩu. Đăng xuất có ghi nhật ký. Tên đăng nhập không phân biệt hoa thường.
+  Máy chính lên phiên bản mới thì máy trạm tự tải lại ở màn đăng nhập.
 
 ## 3. Nguyên tắc dữ liệu và nghiệp vụ
 
@@ -300,7 +303,8 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   Chỉ cho một hồ sơ chạy song song trên cùng xét nghiệm và mức. Thẩm định
   lại đúng lô đích theo Mean/SD xin duyệt. Bảng, biểu đồ và lịch sử vẫn dùng
   Mean/SD đã chốt trên từng điểm.
-  Nếu ngoài Panel còn xét nghiệm dùng lô cũ thì chưa được lưu trữ lô.
+  Mỗi hồ sơ duyệt cho một Panel. Lô cũ chỉ hết dùng và nhóm lô chỉ lưu trữ
+  khi không còn xét nghiệm nào dùng. Lô cũ kết thúc ở ngày thay thật.
   Chuyển lô giữ mốc NSX riêng theo lô, dọn đúng bản dự kiến đã áp và giữ
   các mốc lịch sử kể cả khi Mean/SD quay về giá trị từng dùng.
 - Nhóm lưu trữ chỉ cho đổi tên. Số lô và mức có điểm QC được bảo vệ khỏi
@@ -386,6 +390,74 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
 - Thay đổi danh mục theo nhiều máy và chuyển lô giữa các nhóm cũng phải giữ
   lần chạy bị loại chưa lập hồ sơ trong hàng chờ NCE. Tạo nhóm mới bằng lô
   đang dùng không được bỏ qua cổng này; bị chặn thì hoàn nguyên cả lần ghi.
+
+### Quy tắc bổ sung sau rà soát 14 thẻ ngày 02/01/2027
+
+Căn cứ và kết quả nằm trong [báo cáo rà soát](<Lịch sử/2027-01-02 - Rà soát toàn bộ 14 thẻ.md>).
+
+**Nhập QC và Westgard**
+
+- Ô số dùng chung `DecimalInput`, nhận cả dấu phẩy và dấu chấm. Chuỗi không
+  đọc được thì báo lỗi, không tự bỏ ký tự.
+- Thứ tự lần chạy trong ngày tính bằng `runOrdinals()`, đếm cả lần đã huỷ và
+  mọi mức. Mức nhập tay sau mặc định ghép vào lần LIS mới nhất còn thiếu mức.
+- Nhập tay được bù vào lô cũ cho ngày lô đó còn vận hành, gồm cả ngày đổi lô,
+  với Mean/SD của ngày ấy. Ngày vận hành lấy theo lúc đổi thật trên ứng dụng
+  (`replacedLotOnDate()`). Lần nhập bù bị loại vào hàng chờ NCE.
+- LIS chỉ nhận lô đang dùng hoặc song song. Nhận giá trị vượt ±5 SD phải xác
+  nhận đúng độ lệch. Điểm làm đổi kết luận lần khác phải có lý do.
+- Panel chỉ áp cho màn hình vận hành: Nhập QC, Westgard, Tổng quan và hàng chờ
+  NCE. Báo cáo, biên bản tháng, chữ ký, khoá kỳ và Sigma đánh giá theo lô.
+- Chuỗi liên mức bị cắt khi một mức đổi đích mà đợt hiện tại đã có điểm theo
+  đích cũ của mức đó. Mức nhập muộn không tạo thêm mốc cắt.
+
+**Cấu hình chung**
+
+- Sửa Mean/SD của lô chưa có điểm QC là đính chính: thay số, giữ ngày hiệu lực,
+  không thêm lịch sử. Lô đã có điểm thì mặc định đổi dải từ hôm nay. Chọn đính
+  chính phải có lý do, áp từ đầu dải sai và bị chặn nếu chạm kỳ đã khoá.
+  Mean/SD đã chốt trên điểm không đổi.
+- Chỉ đưa vào vận hành lô đã tới ngày mở, còn hạn và chưa hết dùng. Không xoá
+  hồ sơ chuyển lô đã có kết luận.
+- Chất TEa tự thêm không được trùng tên, viết tắt hoặc tên khác của danh mục.
+
+**Khắc phục sự cố và ngoại kiểm**
+
+- QC theo dõi CAPA và nội kiểm cùng ngày ngoại kiểm đọc theo lô lúc chạy. Lô đã
+  thay vẫn tính, lô song song đang chờ thì không. Đánh giá ký trước 02/01/2027
+  được đối chiếu thêm theo cách đọc cũ.
+- Ngày kết luận Hiệu quả không được trước QC xác minh muộn nhất và giờ sửa xong.
+- Huỷ hồ sơ NCE không xoá yêu cầu xử lý của lần bị loại. Huỷ điểm của lần chạy
+  đã có hồ sơ đóng bao đủ điểm thì liên kết hồ sơ đó, không mở hồ sơ mới.
+- Hàng chờ NCE kèm tên máy khi trùng tên xét nghiệm. Mốc chỉ biết ngày không
+  hiện giờ.
+- Hồ sơ ngoại kiểm chỉ bao các mẫu đi cùng đã ghi lúc lập (`covered_keys`). Mẫu
+  thêm sau phải xem xét riêng. Đính chính mẫu đứng tên không làm mẫu đi cùng mất
+  hồ sơ. Huỷ hồ sơ thì phiếu phân tích và phiếu năm phải xem xét lại.
+- Phiếu năm của một máy tính cả đợt đã ký theo phạm vi Tất cả máy.
+
+**Báo cáo, kho và so sánh hoá chất**
+
+- Biên bản tháng nêu số điểm chưa đánh giá khi lớn hơn 0. Báo cáo của một nhóm
+  lô nêu số điểm và hồ sơ thuộc nhóm lô khác. Bản in Six Sigma có U tại Mean kèm
+  đơn vị, thành phần tương đối ghi %.
+- Sửa hoa thường của số lô là đổi cách viết chính lô đó. Hồ sơ đang nhập và sự
+  kiện của kỳ còn mở đổi theo, hồ sơ đã chốt giữ nguyên. Đổi hẳn số lô ở phiếu
+  nhập cuối phải xác nhận: hồ sơ đang nhập đi theo, hồ sơ đã chốt và sự kiện ở
+  lại lô cũ.
+- Tên mặt hàng so không phân biệt hoa thường và khoảng trắng. Số lượng có đúng ba
+  chữ số sau một dấu phải xác nhận.
+- Passing–Bablok giữ các cặp cùng x khác y với độ dốc ±vô cực.
+
+**Quản trị**
+
+- Máy trạm không có thẻ Người dùng và Nhật ký. Cấu hình chung và Cài đặt chỉ xem
+  (`useCanManage()`), riêng hàng chờ LIS vẫn nhận hoặc bỏ được.
+- Firebase dừng tự đẩy khi máy khác đã đưa bản mới. Sau nâng cấp, lần đẩy đầu
+  nhận bản đang có làm mốc.
+- Sao lưu tự động báo lỗi khi giờ máy sớm hơn bản gần nhất và giữ bản vừa tạo.
+- Chế độ vận hành chặn phục hồi làm mất hoặc đưa về bản cũ kỳ Sigma, phép so sánh
+  hoá chất và hồ sơ chuyển lô.
 
 ## 4. Giao diện và báo cáo
 
@@ -649,8 +721,10 @@ Xem [bảng đối chiếu các sửa đổi và kiểm thử](<Lịch sử/2026
   khi đánh giá đủ chuỗi. Khi chọn một nhóm cụ thể, phụ lục NCE chỉ lấy hồ
   sơ liên kết với lần chạy của nhóm trong khoảng ngày, ưu tiên điểm trong
   ảnh chụp. Chọn tất cả để xem thêm hồ sơ chỉ có ngày phát hiện.
-- PDF nội kiểm theo khoảng ngày có Levey–Jennings tổng hợp bằng chính hàm vẽ
-  Westgard; mỗi mức/lô là một đường riêng, điểm đã huỷ chỉ giữ ở bảng chi tiết.
+- PDF và Excel nội kiểm theo khoảng ngày dùng chung biểu đồ Levey–Jennings
+  với Westgard. Mỗi mức/lô là một đường riêng, tối đa bốn đường mỗi biểu đồ.
+  Tên mức và lô nằm ở góc trên bên trái và tự xuống dòng khi dài. Mỗi biểu đồ
+  có chú giải ngay bên dưới. Điểm đã huỷ chỉ giữ ở bảng chi tiết.
   Main cung cấp Z/kết luận từ các chuỗi đang chạy, song song, lô cũ và nhóm
   lưu trữ trước khi cắt ngày hiển thị. Bảng chi tiết chia theo mức, tiêu đề
   mức/cột lặp lại khi sang trang. Excel dùng
@@ -840,8 +914,13 @@ Sổ sự kiện máy (bảng `instrument_events`, từ lược đồ 29) theo c
   Hồ sơ ngoại kiểm đếm theo ngày chạy mẫu, không có thứ tự lần chạy.
 - Khi duyệt đóng hoặc huỷ hồ sơ, danh sách được lưu trong quyết định
   (`instrumentEvents`). Hồ sơ đã kết thúc chỉ hiện danh sách đã lưu.
-- Bản PDF và Excel của Westgard vẽ cùng vạch với màn hình, kèm nội dung từng
-  sự kiện dưới biểu đồ.
+- Nhập QC, Phân tích Westgard và Báo cáo nội kiểm dùng chung chú giải Đạt,
+  Cảnh báo, Loại bỏ, Không tính thống kê. Trên màn hình, rê chuột lên từng
+  nhãn để đọc giải thích. Chỉ hiện Sự kiện máy khi có vạch trong khoảng xem.
+- PDF và Excel Westgard đặt các mức ở góc trên bên trái, tiêu đề ở giữa.
+  Khi điểm trùng nhau, bản xuất ưu tiên ký hiệu loại bỏ rồi đến cảnh báo,
+  bỏ vòng nhiều màu và giữ đủ từng kết quả trong bảng. Vạch sự kiện máy
+  giữ nguyên vị trí như trên màn hình, kèm nội dung từng sự kiện dưới biểu đồ.
 
 Hai khung Thiết lập phân tích và Tình trạng của Sigma đặt cạnh nhau và cao
 bằng nhau khi có tối đa hai mức QC và cửa sổ đủ rộng. Từ ba mức, Tình trạng

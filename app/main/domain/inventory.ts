@@ -1,12 +1,18 @@
 import type { InventoryAdminDraft, InventoryData, InventoryItem, InventoryLineDraft, InventoryRequest, InventoryVoucher, StockKind } from '../../shared/qc-api';
+import { lotKey } from './lot-code';
 
-/** So tên hiện hành và bí danh bằng NFC. Giữ đủ các mã trùng trong dữ liệu
- * cũ để người nhập đối soát, không tự hợp nhất tồn hoặc đổi mã hàng. */
-export function catalogNames(data: Pick<InventoryData, 'items' | 'aliases'>) {
+/** Hai tên chỉ khác hoa thường hoặc khoảng trắng thừa là cùng một mặt hàng,
+ * cùng quy ước với số lô. Chỉ dùng để so, tên lưu giữ nguyên cách viết. */
+export const itemNameKey = lotKey;
+export const exactItemName = (name: string) => name.trim().normalize('NFC');
+
+/** Gom tên hiện hành và bí danh theo khoá so tên. Giữ đủ các mã trùng trong dữ
+ * liệu cũ để người nhập đối soát, không tự hợp nhất tồn hoặc đổi mã hàng. */
+export function catalogNames(data: Pick<InventoryData, 'items' | 'aliases'>, keyOf: (name: string) => string = itemNameKey) {
   const names = new Map<string, InventoryItem[]>();
   const items = new Map(data.items.map(i => [i.id, i]));
   function add(name: string, item: InventoryItem) {
-    const key = name.trim().normalize('NFC');
+    const key = keyOf(name);
     const matches = names.get(key) ?? [];
     if (!matches.includes(item)) matches.push(item);
     names.set(key, matches);
@@ -82,6 +88,12 @@ export function stockAmount(text: string, decimals: number, allowZero = false) {
   const amount = Number(parts[0]) * 1000 + Number((parts[1] || '').padEnd(3, '0'));
   checkStock(amount > 0 || allowZero, 'Số lượng phải lớn hơn 0.', 'quantity');
   return amount;
+}
+
+/** "1.000" hoặc "1,250" có thể là số lẻ hoặc là hàng nghìn. Chỉ xảy ra với mặt
+ * hàng cho ba số lẻ. "0,125" và "1234,567" không thể là cách viết hàng nghìn. */
+export function ambiguousAmount(text: string, decimals: number) {
+  return decimals === 3 && /^[1-9]\d{0,2}[.,]\d{3}$/.test(text.trim());
 }
 
 export function checkRequest(r: InventoryRequest) {

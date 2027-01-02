@@ -5,6 +5,7 @@ import { uid } from '../../../main/domain/text-utils';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { DateField } from '../../components/DateField';
 import { Modal } from '../../components/Modal';
+import { confirmAmounts } from '../../lib/confirm-amount';
 import { normalizeSearchText } from '../../lib/search-options';
 import { confirmDialog, errorDialog } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
@@ -103,6 +104,9 @@ export function CountEditor({data,initial,close,saved}: {
     if (!valid || !selected.length || changed || stale) return;
     const invalid = selected.find(r => r.error);
     if (invalid) return errorDialog(invalid.lot.item.name + ' · Lô ' + (invalid.lot.lot || '—') + ' · ' + invalid.error,{title:'Kiểm tra số thực đếm'});
+    if (!await confirmAmounts(selected.filter(({lot,input}) => input.quantity !== initialInputs.get(lot.id)?.quantity).map(({lot,input}) => ({
+      text:input.quantity, decimals:lot.item.decimals, unit:lot.item.unit, label:lot.item.name + ' · Lô ' + (lot.lot || '—'),
+    })))) return;
     const revised = selected.filter(({lot}) => previous?.has(lot.id) && previous.get(lot.id) !== lot.end).length;
     if ((removed.size || revised) && !(await confirmDialog([
       removed.size && removed.size + ' lô đã chọn hoặc đã nhập dữ liệu sẽ bị bỏ khỏi phiếu.',

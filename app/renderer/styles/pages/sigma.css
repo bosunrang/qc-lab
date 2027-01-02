@@ -31,9 +31,6 @@
 .sg-setup-fields .sg-tea-source{grid-column:1 / span 2;}
 .sg-setup-fields .sg-tea-input{grid-column:3;}
 .sg-tea-input input[readonly]{text-overflow:ellipsis;}
-.sg-setup-fields .sg-tea-input input[type="number"]{-moz-appearance:textfield;}
-.sg-setup-fields .sg-tea-input input[type="number"]::-webkit-inner-spin-button,
-.sg-setup-fields .sg-tea-input input[type="number"]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0;}
 @container sigma-setup (max-width:500px){
   .sg-control-row,.sg-setup-fields{grid-template-columns:minmax(148px,2fr) minmax(0,3fr);}
   .sg-control-row>.sg-unit-field,.sg-setup-fields .sg-tea-source,.sg-setup-fields .sg-tea-input{grid-column:1 / -1;}
@@ -97,8 +94,7 @@
 .sg-period-table .sg-level-sigma{min-width:134px;}
 .sg-level-sigma b{font-size:var(--text-md);font-weight:var(--table-emphasis-weight);line-height:var(--leading-heading);}
 .sg-level-input-row .sg-retry-draft{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere;}
-.sg-level-input-row input.sg-number{box-sizing:border-box;flex:1;min-width:0;height:100%;min-height:0;padding:0 var(--space-2);border:0;border-radius:0;box-shadow:none;font-size:var(--text-base);font-weight:var(--weight-normal);text-align:center;appearance:textfield;}
-.sg-level-input-row input.sg-number::-webkit-inner-spin-button,.sg-level-input-row input.sg-number::-webkit-outer-spin-button{margin:0;-webkit-appearance:none;}
+.sg-level-input-row input.sg-number{box-sizing:border-box;flex:1;min-width:0;height:100%;min-height:0;padding:0 var(--space-2);border:0;border-radius:0;box-shadow:none;font-size:var(--text-base);font-weight:var(--weight-normal);text-align:center;}
 @container (max-width:1240px){
   .sg-period-table[data-levels="2"] .sg-level-input-row{min-width:112px;}
 }
@@ -189,8 +185,7 @@
 .sg-eqa-table td{padding-inline:var(--table-cell-px);border-bottom:1px solid var(--surface-divider);color:var(--text-primary);text-align:center;vertical-align:middle;}
 /* Ô nhập dùng chiều cao control chung; hàng bảng dùng token dành cho ô nhập.
    Padding dọc bằng 0 như control hệ thống để số không bị ép trong ô. */
-.sg-eqa-table td input[type=number]{box-sizing:border-box;width:min(100%,120px);max-width:none;height:var(--control-h);min-height:var(--control-h);margin:0 auto;padding:0 var(--control-padding-x);border-radius:var(--radius-md);background:var(--surface);color:var(--text-primary);font-size:var(--text-base);font-weight:var(--weight-normal);text-align:center;appearance:textfield;-moz-appearance:textfield;}
-.sg-eqa-table td input[type=number]::-webkit-inner-spin-button,.sg-eqa-table td input[type=number]::-webkit-outer-spin-button{margin:0;-webkit-appearance:none;}
+.sg-eqa-table td input[inputmode=decimal]{box-sizing:border-box;width:min(100%,120px);max-width:none;height:var(--control-h);min-height:var(--control-h);margin:0 auto;padding:0 var(--control-padding-x);border-radius:var(--radius-md);background:var(--surface);color:var(--text-primary);font-size:var(--text-base);font-weight:var(--weight-normal);text-align:center;}
 .sg-eqa-index{color:var(--text-tertiary);font-size:var(--table-body-size);font-weight:var(--table-emphasis-weight);}
 /* Nguồn của từng vòng: nhãn đợt/mẫu ngoại kiểm hoặc "Nhập tay" (SIGMA-REVIEW-2026-11-17). */
 .sg-eqa-table td.sg-eqa-label{text-align:center;color:var(--text-secondary);font-size:var(--table-body-size);overflow-wrap:anywhere;}
@@ -252,8 +247,7 @@
 .sg-mu-detail-table label{margin:0;color:inherit;font:inherit;}
 .sg-mu-detail-table small{display:none;}
 .sg-mu-detail-table :is(th,td):last-child,.sg-mu-detail-table input{text-align:center;}
-.sg-mu-detail-table input{min-width:0;font-variant-numeric:tabular-nums;appearance:textfield;}
-.sg-mu-detail-table input::-webkit-inner-spin-button,.sg-mu-detail-table input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0;}
+.sg-mu-detail-table input{min-width:0;font-variant-numeric:tabular-nums;}
 .sg-mu-tools{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);flex-wrap:wrap;}
 .sg-mu-bias-toggle{display:flex;gap:var(--space-2);align-items:center;margin:0;cursor:pointer;}
 .sg-mu-bias-toggle input{margin:0;accent-color:var(--accent);}

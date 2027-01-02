@@ -26,7 +26,7 @@ test('hồ sơ TEa: lựa chọn trực quan, giữ nháp, lỗi theo mức và 
     const section = modal.locator('.tea-setup');
     const common = modal.getByRole('radio', { name: 'TEa chung', exact: true });
     const perLevel = modal.getByRole('radio', { name: 'Theo từng mức QC', exact: true });
-    const levelInput = level => modal.getByRole('spinbutton', { name: `TEa mức ${level}`, exact: true });
+    const levelInput = level => modal.getByRole('textbox', { name: `TEa mức ${level}`, exact: true });
     const levelChoice = level => modal.getByRole('checkbox', { name: `Áp dụng TEa mức ${level}`, exact: true });
     const levelCard = level => modal.locator(`.tea-level-editor:has([data-field="levelTea:${level}"])`);
     assert.equal(await common.isChecked(), true);

@@ -99,6 +99,11 @@ test('quyền theo trang được chặn ở main, không chỉ ẩn menu', () =
   assert.doesNotThrow(() => gate.guard('report:getMonthlyReviewSignedCopy', ktv), 'được đọc bản đã ký nếu có quyền xem Báo cáo');
   // Người chỉ xem không vào Cấu hình chung, Nhật ký hay Người dùng.
   const viewer = ctxOf(actorOf('viewer', 'viewer'));
+  // Cấu hình Firebase, LIS và đường dẫn dữ liệu chỉ trang Cài đặt đọc.
+  for (const channel of ['firebase:getSettings', 'lis:getSettings', 'settings:getStorageInfo', 'backup:status']) {
+    assert.throws(() => gate.guard(channel, viewer), AccessError, channel);
+    assert.doesNotThrow(() => gate.guard(channel, ctxOf(actorOf('admin', 'admin'))), channel);
+  }
   for (const channel of ['config:saveTest', 'audit:query', 'auth:listUsers', 'backup:export']) {
     assert.throws(() => gate.guard(channel, viewer), AccessError, channel);
   }

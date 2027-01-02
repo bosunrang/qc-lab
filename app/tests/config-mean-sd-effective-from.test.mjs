@@ -35,8 +35,9 @@ assert.equal(saved2.data.mean_sd_effective_from, today, 'luu lai cung so cu van 
 // mean_sd_effective_from — 2 cột có 2 điều kiện khác nhau).
 assert.equal(JSON.parse(saved2.data.mean_sd_history_json).length, 0, 'gia tri khong doi thi khong chot lich su');
 
-// 4) Đổi sang giá trị khác — vẫn đóng dấu hôm nay, VÀ chốt giá trị cũ vào
+// 4) Lô đã có điểm QC: đổi sang giá trị khác — vẫn đóng dấu hôm nay, VÀ chốt giá trị cũ vào
 // lịch sử (2 hành vi độc lập, không cái nào thay cái kia).
+db.prepare("INSERT INTO qc_points(id,test_id,level,date,run_id,lot,val,voided) VALUES ('p',?,1,?,'1','L1',100,0)").run(test.id, today);
 const saved3 = config.saveTestLevel({ testId: test.id, data: { level: 1, mean: 105, sd: 3, qcLotId: lot1.id } }, actor);
 assert.equal(saved3.ok, true);
 assert.equal(saved3.data.mean_sd_effective_from, today);

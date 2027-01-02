@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { InventoryData, InventoryLineDraft } from '../../../shared/qc-api';
 import { countLocks, expiryDependencies, movementBalances, outgoingLots, selectedLotOnDay, stockAmount, stockKinds, stockLedger, validDay } from '../../../main/domain/inventory';
+import { lotKey } from '../../../main/domain/lot-code';
 import { reagentZonePending } from '../../../main/domain/reagent-validation';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
 import type { useReagentLots } from '../../lib/useReagentLots';
@@ -12,6 +13,7 @@ import { useAsyncAction } from '../../components/AsyncButton';
 import { DateField } from '../../components/DateField';
 import { Modal } from '../../components/Modal';
 import { SearchSelect, SuggestionField } from '../../components/SearchSelect';
+import { confirmAmounts } from '../../lib/confirm-amount';
 import { confirmDialog, reasonDialog } from '../../state/dialog-store';
 import { date, qty } from './Shared';
 
@@ -62,7 +64,9 @@ export function MovementEditor({ initial, data, products, comparisons, issuedLot
     : [],[outgoing,disposal,balances,ledger,itemId,day]);
   // null là chưa chọn lô. Chuỗi rỗng là lô thực của mặt hàng không quản lý theo lô.
   const code = item?.track_lot ? (lot?.trim() ?? (outgoing ? available[0]?.lot : '')) || '' : '';
-  const existing = data.lots.find(l => l.item_id === itemId && l.lot === code);
+  // Sửa phiếu nhập chỉ đổi hoa thường của số lô thì vẫn là lô đang sửa.
+  const existing = data.lots.find(l => l.item_id === itemId && l.lot === code)
+    ?? (edit && !outgoing ? data.lots.find(l => l.id === edit.lotId && l.item_id === itemId && lotKey(l.lot) === lotKey(code)) : undefined);
   const allowed = available.some(l => l.lot === code);
   const showComparison = kind === 'out' && comparisons.enabled && allowed && existing && code;
   const status = showComparison && comparisons.data ? stockLotStatus(existing, comparisons.data) : undefined;
@@ -126,6 +130,8 @@ export function MovementEditor({ initial, data, products, comparisons, issuedLot
   const { busy, run } = useAsyncAction(async (again: boolean) => {
     if (!item) return;
     try {
+      // Số điền sẵn từ phiếu cũ là số lẻ đã ghi, không cần hỏi lại.
+      if (quantity !== initial.line?.quantity && !await confirmAmounts([{ text:quantity, decimals:item.decimals, unit:item.unit }])) return;
       const expectedToday = edit ? data.today : await refreshDay();
       if (!expectedToday) return form.set(formError('Không xác nhận được ngày máy chủ. Hãy thử lại.', 'day'));
       if (kind === 'out' && due && due < expectedToday) {
@@ -149,11 +155,18 @@ export function MovementEditor({ initial, data, products, comparisons, issuedLot
         if (!reason) return;
         line.expiryReason = reason;
       }
-      const result = edit ? await window.qcApi.saveInventoryAdmin({requestId,revision,
-        draft:{kind:'editMovement',voucherId:edit.voucherId,lineId:edit.lineId,day,note,line},
-      }) : await (disposal ? window.qcApi.saveInventoryAdmin : window.qcApi.saveInventory)({requestId,revision,expectedToday,
+      const revise = (target: NonNullable<typeof edit>, leaveLinks?: true) => window.qcApi.saveInventoryAdmin({requestId,revision,
+        draft:{kind:'editMovement',voucherId:target.voucherId,lineId:target.lineId,day,note,line,...(leaveLinks && { leaveLinks })},
+      });
+      let result = edit ? await revise(edit) : await (disposal ? window.qcApi.saveInventoryAdmin : window.qcApi.saveInventory)({requestId,revision,expectedToday,
         draft:{kind,day,number:'',recipient:'',note,lines:[line]},
       });
+      if (edit && !result.ok && result.error.code === 'inventory.linkedLot') {
+        if (!await confirmDialog(result.error.message, {
+          title:'Đổi lô đã có hồ sơ?', confirmLabel:'Vẫn đổi lô', cancelLabel:'Kiểm tra lại',
+        })) return;
+        result = await revise(edit, true);
+      }
       if (!result.ok) return report(result.error);
       if (edit) return saved(result.data,day,false,'Đã sửa giao dịch trên phiếu ' + edit.number + '.',expectedToday);
       const message = 'Đã ' + verb + ' ' + qty(amount) + ' ' + item.unit + ' ' + item.name;

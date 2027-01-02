@@ -12,6 +12,7 @@ import { eqaRoundBias, eqaRoundsStats } from '../../../main/domain/sigma-metrics
 import { SIGMA_EQA_BIAS_RULES, SIGMA_EQA_EXCLUSION_LABEL } from '../../../main/domain/sigma-eqa-bias';
 import type { SigmaEqaBiasView, SigmaEqaRound } from '../../../shared/qc-api';
 import { AsyncButton } from '../../components/AsyncButton';
+import { DecimalInput } from '../../components/DecimalInput';
 
 const EMPTY: EqaDraftRow[] = [{ lab: '', target: '' }, { lab: '', target: '' }, { lab: '', target: '' }];
 
@@ -122,8 +123,8 @@ export function BiasModal({ initialRounds, initialWindowMonths, source, onClose,
                   <td className="sg-eqa-label">{v.eqaResultId ? v.label : 'Nhập tay'}
                     {v.eqaResultId && reviewSampleIds.has(v.eqaResultId) && <div className="sg-eqa-warning">Cần rà soát: u/σp ước tính &gt; 0,3</div>}
                   </td>
-                  <td><input type="number" step="any" aria-label={`KQ PXN vòng ${i + 1}`} value={v.lab} readOnly={!!v.eqaResultId} onChange={(e) => change(i, 'lab', e.target.value)} /></td>
-                  <td><input type="number" step="any" aria-label={`Target EQA vòng ${i + 1}`} value={v.target} readOnly={!!v.eqaResultId} onChange={(e) => change(i, 'target', e.target.value)} /></td>
+                  <td><DecimalInput aria-label={`KQ PXN vòng ${i + 1}`} value={v.lab} readOnly={!!v.eqaResultId} onChange={(e) => change(i, 'lab', e.target.value)} /></td>
+                  <td><DecimalInput aria-label={`Target EQA vòng ${i + 1}`} value={v.target} readOnly={!!v.eqaResultId} onChange={(e) => change(i, 'target', e.target.value)} /></td>
                   <td className="sg-eqa-bias">{bias != null ? `${groupedNumber(bias, 2, 4)}%` : '—'}</td>
                   <td>{v.eqaResultId ? '—' : <RowActionButton kind="delete" label={`Xoá vòng EQA ${i + 1}`} className="sg-eqa-del" onClick={() => setRounds((r) => r.filter((_, j) => j !== i))} disabled={rounds.length <= 1} />}</td>
                 </tr>

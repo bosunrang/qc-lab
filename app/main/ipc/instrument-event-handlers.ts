@@ -1,12 +1,13 @@
 // Sổ sự kiện máy: ghi, sửa và huỷ sự kiện. Sự kiện ghi nhầm được huỷ kèm lý
 // do, không xoá, để hồ sơ còn dấu vết (ISO 15189:2022 8.4).
 import type { Db } from '../db/sqlite-like';
-import { eventsForTest, readInstrumentEvent, readInstrumentEvents } from '../db/instrument-events';
+import { dayRunIds, eventsForTest, readInstrumentEvent, readInstrumentEvents } from '../db/instrument-events';
 import { isDateInLockedPeriod } from '../db/period-locks';
 import { eventSummaryText, validateInstrumentEvent } from '../domain/instrument-events';
 import { isoLocalDate, validLocalDate } from '../domain/local-date';
 import { ymOfDate } from '../domain/period-lock-validation';
 import { reagentScopeText, reagentZonePending } from '../domain/reagent-validation';
+import { lotKey } from '../domain/lot-code';
 import { cleanId, cleanText, uid } from '../domain/text-utils';
 import type { InstrumentEventRow } from '../../shared/qc-api';
 import { nowIso, type IpcResult } from './shared';
@@ -29,12 +30,13 @@ export function createInstrumentEventHandlers(db: Db) {
   }
 
   /** Có `testId`: chỉ sự kiện còn hiệu lực ảnh hưởng xét nghiệm đó, cho biểu
-   * đồ. Không có: cả sổ, kể cả sự kiện đã huỷ. */
+   * đồ, kèm các lần chạy trong ngày để đặt vạch. Không có: cả sổ, kể cả sự
+   * kiện đã huỷ. */
   function listEvents(input?: unknown): InstrumentEventRow[] {
     const query = objectInput(input);
     const range = { from: validLocalDate(query.from), to: validLocalDate(query.to) };
     const testId = cleanId(query.testId);
-    return testId ? eventsForTest(db, testId, range) : readInstrumentEvents(db, { ...range, instrumentId: cleanId(query.instrumentId), includeVoided: true });
+    return testId ? eventsForTest(db, testId, range).map((event) => ({ ...event, day_runs: dayRunIds(db, testId, event.event_date) })) : readInstrumentEvents(db, { ...range, instrumentId: cleanId(query.instrumentId), includeVoided: true });
   }
 
   const saveEvent = writeCommand(db, 'saveInstrumentEvent', 'write', (w, input: unknown): IpcResult<InstrumentEventRow> => {
@@ -78,7 +80,8 @@ export function createInstrumentEventHandlers(db: Db) {
       const source = latestLotComparison(db, lotId);
       if (source) {
         if (source.id !== comparisonId || source.review?.state !== 'closed' || !source.result?.passScreen
-          || source.lot_old !== data.lotOld || source.lot_new !== data.lotNew || reason) {
+          // Hồ sơ đã chốt giữ cách viết cũ khi kho sửa hoa thường của số lô.
+          || source.lot_old !== data.lotOld || lotKey(source.lot_new) !== lotKey(data.lotNew) || reason) {
           return invalid('Cần hồ sơ mới nhất đã chốt, đạt sàng lọc và khớp cả hai lô. Hãy kiểm tra lại.');
         }
         if (reagentZonePending(source)) return invalid('Có vùng nồng độ chạm hoặc vượt ngưỡng Bias. Quản trị viên cần xem xét hồ sơ trước khi ghi đổi lô.');
@@ -148,6 +151,7 @@ export function createInstrumentEventHandlers(db: Db) {
     const locked = lockedPeriod([existing.event_date], 'huỷ');
     if (locked) return locked;
     const reason = cleanText(payload.reason, 500).trim();
+    if (String(payload.reason ?? '').trim().length > 500) return { ok: false, error: { code: 'reason-too-long', message: 'Lý do huỷ tối đa 500 ký tự. Hãy rút gọn rồi lưu lại.' } };
     if (reason.length < 5) return { ok: false, error: { code: 'missing-reason', message: 'Ghi lý do huỷ, ít nhất 5 ký tự.' } };
     const row = w.commit((tx) => {
       checkEditVersion(String(payload.expectedVersion), String(existing.row_version));

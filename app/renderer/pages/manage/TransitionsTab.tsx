@@ -11,12 +11,14 @@ import { useShallow } from 'zustand/react/shallow';
 import { useManageStore } from '../../store/manage-store';
 import { Modal } from '../../components/Modal';
 import { DateField } from '../../components/DateField';
+import { HostOnly } from '../../components/HostOnly';
 import { RowActionButton } from '../../components/RowActionButton';
 import { SearchSelect } from '../../components/SearchSelect';
 import { filterLotOptions } from '../../lib/search-options';
 import { reportFormError, confirmDialog, infoDialog, errorDialog, reauthDialog } from '../../state/dialog-store';
 import { readTarget, syncTargetRange, targetInputText } from '../../lib/target-range';
 import { vnDate } from '../../lib/format';
+import { isoLocalDate } from '../../../main/domain/local-date';
 import { usePageDay } from '../../lib/useBusinessDay';
 import { TableTitle } from '../../components/TableTitle';
 import { EmptyState, panelLabels, useConfigList, RequiredMark } from './shared';
@@ -25,6 +27,7 @@ import type { LotTransition } from '../../../shared/qc-api';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { formError, formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
+import { DecimalInput } from '../../components/DecimalInput';
 
 /** Mã lỗi `createLotTransition` (`validateLotTransition` + handler) → ô cần
  * sửa. Thiếu lô thì chỉ vào ô lô còn trống. `duplicate-transition` và
@@ -48,7 +51,7 @@ const TARGET_FIELDS = [
 /** Giờ:phút + ngày dạng Việt Nam; giá trị không hợp lệ thì trả rỗng. */
 function formatDateTimeVN(value: string): string {
   const date = new Date(value);
-  return isNaN(+date) ? '' : date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) + ' ' + date.toLocaleDateString('vi-VN');
+  return isNaN(+date) ? '' : date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) + ' ' + vnDate(isoLocalDate(date));
 }
 
 
@@ -218,7 +221,7 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
       <div className="rcfg-toolbar">
         <TableTitle>Chuyển tiếp lô QC</TableTitle>
         <input className="search-input" {...list.search} placeholder="Tìm panel, số lô hoặc trạng thái…" aria-label="Tìm hồ sơ chuyển lô" />
-        <button className="btn teal" onClick={openNew}>+ Thêm hồ sơ chuyển lô</button>
+        <HostOnly><button className="btn teal" onClick={openNew}>+ Thêm hồ sơ chuyển lô</button></HostOnly>
       </div>
       <div ref={list.scrollRef} className="panel rcfg-list transition-list">
         {list.rows.length ? <table className="transition-table">
@@ -240,13 +243,13 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
                   {tr.parallel_conflict && <div className="hint" role="alert">{tr.parallel_conflict}</div>}
                   {tr.approved_by ? <div className="hint">Duyệt: {tr.approved_by}{tr.approved_at ? ` · ${formatDateTimeVN(tr.approved_at)}` : ''}</div> : null}
                 </td>
-                <td><div className="manage-actions">
+                <td><HostOnly><div className="manage-actions">
                   <RowActionButton kind="edit" label={`Sửa hồ sơ chuyển lô ${fromLotLabel} sang ${toLotLabel}`} onClick={() => {
                     resetTargets(); setDraftPanelId(tr.panel_id); setDraftFromLotId(tr.from_lot_id);
                     setDraftToLotId(tr.to_lot_id); setDraftStatus(tr.status); setCreating(tr);
                   }} />
                   <RowActionButton kind="delete" label={`Xoá hồ sơ chuyển lô ${fromLotLabel} sang ${toLotLabel}`} onClick={() => removeTransition(tr)} />
-                </div></td>
+                </div></HostOnly></td>
               </tr>;
             })}
           </tbody>
@@ -339,8 +342,8 @@ export function TransitionsTab({ onGoPanels, onGoLots }: { onGoPanels?: () => vo
                       {TARGET_FIELDS.map(({ field, label, placeholder }) => {
                         const limit = field === 'low' || field === 'high';
                         const value = saved?.[field] ?? (saved && limit ? saved.mean + (field === 'low' ? -k : k) * saved.sd : null);
-                        return <input key={field} data-field={`${field}:${test.id}:${levelNo}`} data-target-field={field}
-                          type="number" step="any" hidden={limit && !showLimits} defaultValue={targetInputText(value, decimals)}
+                        return <DecimalInput key={field} data-field={`${field}:${test.id}:${levelNo}`} data-target-field={field}
+                          hidden={limit && !showLimits} defaultValue={targetInputText(value, decimals)}
                           aria-label={`${label} – ${test.name}`} aria-required={!limit && needsTargets} placeholder={placeholder}
                           onChange={e => changeTarget(e.currentTarget, test.id, limit ? 'limits' : 'target')} />;
                       })}

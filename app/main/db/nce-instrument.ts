@@ -51,6 +51,15 @@ function previousEvidence(loaded: NceLoaded): SignedEvidence | undefined {
   if (data?.instrumentEvidence) return { snapshots: data.instrumentEvidence, repairLog: data.repairLog, reason: data.reason, actor: release.actor_name, at: release.decided_at };
 }
 
+/** Ngày muộn nhất trong các lần QC xác minh và giờ sửa xong đã ký. */
+export function verifiedOn(loaded: NceLoaded): string | undefined {
+  let signed: SignedEvidence | undefined;
+  try { signed = previousEvidence(loaded); } catch { /* `checkInstrument` đã báo bằng chứng hỏng. */ }
+  const rerun = loaded.dossier.release?.rerun?.date;
+  const snapshots = Array.isArray(signed?.snapshots) ? signed.snapshots : [];
+  return [rerun, signed?.repairLog?.completed_at?.slice(0, 10), ...snapshots.map(s => s.date)].filter(d => !!d).sort().at(-1);
+}
+
 function pointBasis(snapshot: NceRunSnapshot) {
   return nceRunMembers(snapshot).filter(p => !p.voided).map(p => [p.pointId, p.level, p.lot, p.runContext, p.val, p.mean, p.sd, p.verdict, p.rules]);
 }

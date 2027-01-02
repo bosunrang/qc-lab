@@ -1,4 +1,6 @@
-import { qcMeasurement, qcZText } from '../lib/westgard-view';
+import { qcMeasurement } from '../lib/westgard-view';
+import { askRetroReason, confirmExtremeValue, showPointSaved } from '../lib/entry-dialogs';
+import { oldLotRunId, oldLotToAsk } from '../lib/entry-lot-choice';
 // Giữ tham chiếu cột và thao tác ổn định để mở hộp thoại không vẽ lại bảng và biểu đồ.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
@@ -15,12 +17,11 @@ import { useStoreInvalidation } from '../lib/useStoreInvalidation';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
 import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
-import { confirmDialog, errorDialog, reasonDialog } from '../state/dialog-store';
+import { choiceDialog, confirmDialog, errorDialog } from '../state/dialog-store';
 import { showToast } from '../state/toast-store';
 import { meanSdOnDate } from '../../main/domain/manage-validation';
 import { extremeQcPointDeviation } from '../../main/domain/entry-validation';
 import { isoLocalDate, isoLocalDateAfter, validLocalDate } from '../../main/domain/local-date';
-import { describeRunChanges, flipsRejection, RETRO_REASON_MIN } from '../../main/domain/run-conclusion-change';
 import type { EntryWindow, EntryWindowRequest, QcPointView, TestLevel, TestSummary } from '../../shared/qc-api';
 import { createOperationalCatalog } from './entry/operational';
 import { EntryTree, TreeToggleIcon } from './entry/EntryTree';
@@ -285,45 +286,41 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
     if (Number.isNaN(val)) {
       return { saved: false, fieldError: `"${raw.trim()}" không phải một giá trị số. Dùng dấu chấm hoặc dấu phẩy cho phần thập phân, ví dụ 5.25 hoặc 5,25.` };
     }
-    // Ngày đã chạy QC bằng lô trước khi đổi: hỏi lại để kết quả không ghi nhầm lô.
+    // Điểm nhập lùi ngày phải được hỏi theo đúng dải sẽ ghi vào điểm QC.
+    const level = column.parallel ? undefined : levels.find(item => item.level === column.level);
+    let { mean, sd } = level ? meanSdOnDate(level.mean_sd_history_json, level.qc_lot_id || '', date,
+      { mean: level.mean, sd: level.sd, effectiveFrom: level.mean_sd_effective_from }) : column;
+    let lotNo = column.lot, run = runId;
+    // Ngày lô cũ còn vận hành: hỏi rõ kết quả thuộc lô nào để không ghi nhầm lô.
+    const lotContext = { levels, lots, columns: entryColumns, previousLotSeries, voids: data.worksheetVoids ?? [] };
+    const old = oldLotToAsk(lotContext, column, date);
     const oldLots = column.parallel || column.points.some(point => !point.voided && point.date === date) ? []
       : previousLotSeries.filter(series => series.level === column.level && series.points.some(point => !point.voided && point.date === date));
-    if (oldLots.length && !await confirmDialog(
+    if (old) {
+      const choice = await choiceDialog({
+        title: 'Chọn lô của kết quả này', message: old.message, cancelLabel: 'Kiểm tra lại',
+        options: [
+          { key: 'old', label: `Lô cũ ${old.lotNo}`, variant: 'teal' },
+          ...(old.onlyOld ? [] : [{ key: 'current', label: `Lô mới ${column.lot}`, variant: 'ghost' as const }]),
+        ],
+      });
+      if (!choice) return { saved: false };
+      if (choice === 'old') {
+        ({ lotNo, mean, sd } = old);
+        run = oldLotRunId(lotContext, column.level, date, runId);
+      }
+    } else if (oldLots.length && !await confirmDialog(
       `Mức ${column.level} ngày ${vnDate(date)} đã có kết quả của lô ${oldLots.map(series => series.lot).join(', ')}. Kết quả này sẽ ghi cho lô ${column.lot} đang dùng.`,
       { title: 'Ngày này đã có QC của lô cũ', confirmLabel: 'Vẫn lưu', cancelLabel: 'Kiểm tra lại', danger: false },
     )) return { saved: false };
-    // Điểm nhập lùi ngày phải được hỏi theo đúng dải sẽ ghi vào điểm QC.
-    const level = column.parallel ? undefined : levels.find(item => item.level === column.level);
-    const { mean, sd } = level ? meanSdOnDate(level.mean_sd_history_json, level.qc_lot_id || '', date,
-      { mean: level.mean, sd: level.sd, effectiveFrom: level.mean_sd_effective_from }) : column;
     const deviation = extremeQcPointDeviation(val, mean, sd);
-    if (deviation != null) {
-      const confirmed = await confirmDialog(
-        `Kiểm tra lại đơn vị, dấu thập phân và mức QC trước khi lưu kết quả ${testName}.`,
-        {
-          title: 'Giá trị QC vượt ngưỡng ±5 SD', confirmLabel: 'Vẫn lưu', cancelLabel: 'Kiểm tra lại', danger: false,
-          qcWarning: {
-            level: column.level,
-            value: [qcMeasurement(val, decimals), unit].filter(Boolean).join(' '),
-            deviation: qcZText(deviation, 'SD').replace(/SD$/, ' SD'),
-          },
-        },
-      );
-      if (!confirmed) return { saved: false };
-    }
-    const input = { testId, level: column.level, date, val, runId, lotNo: column.lot, expectedTarget: { mean, sd } };
+    if (deviation != null && !await confirmExtremeValue(testName, column.level, [qcMeasurement(val, decimals), unit].filter(Boolean).join(' '), deviation)) return { saved: false };
+    const input = { testId, level: column.level, date, val, runId: run, lotNo, expectedTarget: { mean, sd } };
     let result = await addPoint(input);
     // N27: điểm nhập lùi ngày làm đổi trạng thái loại bỏ của lần chạy đã có —
     // main đã huỷ phần ghi và nói rõ lần chạy nào; hỏi lý do rồi gửi lại.
     if (!result.ok && result.error.code === 'retro-reason-required') {
-      const retroReason = await reasonDialog({
-        title: 'Điểm này đổi kết luận lần chạy đã có',
-        message: result.error.message,
-        label: 'Lý do nhập điểm',
-        minLength: RETRO_REASON_MIN,
-        confirmLabel: 'Lưu điểm',
-        placeholder: 'VD: Bổ sung kết quả chạy ngày 05/10 bị sót, đối chiếu sổ máy…',
-      });
+      const retroReason = await askRetroReason(result.error.message);
       if (retroReason == null) return { saved: false };
       result = await addPoint({ ...input, retroReason });
     }
@@ -331,17 +328,9 @@ function EntryContent({ today, clockError, refreshDay }: ReturnType<typeof useBu
       await errorDialog(result.error.message, { title: 'Chưa lưu được kết quả QC' });
       return { saved: false };
     }
-    const rules = result.data.rules.join(', ');
-    const lotSuffix = column.parallel ? ` · lô song song ${column.lot}` : '';
-    // Lần chạy khác đổi kết luận (kể cả chỉ Đạt ↔ Cảnh báo) phải hiện ra, không
-    // chỉ nằm trong nhật ký.
-    const retro = result.data.retroChanges.length ? ` Đổi kết luận lần chạy khác: ${describeRunChanges(result.data.retroChanges)}.` : '';
-    const retroRejects = result.data.retroChanges.some(flipsRejection);
-    if (result.data.verdict === 'rej') showToast(`Mức ${column.level}${lotSuffix} vi phạm${rules ? ` — ${rules}` : ''}${retro}`, 'rej');
-    else if (result.data.verdict === 'warn' || retroRejects) showToast(`${result.data.verdict === 'warn' ? `Mức ${column.level}${lotSuffix} cảnh báo${rules ? ` — ${rules}` : ''}.` : `Đã lưu Mức ${column.level}${lotSuffix} ngày ${vnDate(date)}.`}${retro}`, 'warn');
-    else showToast(`Đã lưu Mức ${column.level}${lotSuffix} ngày ${vnDate(date)}.${retro}`);
+    showPointSaved(result.data, column.parallel ? ` · lô song song ${lotNo}` : lotNo !== column.lot ? ` · lô cũ ${lotNo}` : '');
     return { saved: true };
-  }, [testId, testName, decimals, unit, addPoint, clockError, levels, previousLotSeries]);
+  }, [testId, testName, decimals, unit, addPoint, clockError, levels, lots, entryColumns, data.worksheetVoids, previousLotSeries]);
 
   const saveDayNote = useCallback(async (date: string, note: string, expectedNote: string, expectedNotes?: string[]) => {
     try {

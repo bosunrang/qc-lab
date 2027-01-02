@@ -7,7 +7,7 @@ import { PageErrorBoundary } from './ErrorBoundary';
 import { useAuthStore } from '../store/auth-store';
 import { useSettingsStore } from '../store/settings-store';
 import { clearToasts } from '../state/toast-store';
-import { pageById, userPageIds } from '../lib/permissions';
+import { openPageIds, pageById } from '../lib/permissions';
 import { WORK_GROUPS } from '../lib/navigation';
 import { DatePickerPopup } from './DatePickerPopup';
 import { NavIcon } from './NavIcon';
@@ -39,7 +39,7 @@ function navIconOnlyByViewport(): boolean {
 
 function PrimaryNavigation({ iconOnly }: { iconOnly: boolean }) {
   const user = useAuthStore(s => s.user);
-  const allowed = new Set(userPageIds(user));
+  const allowed = new Set(openPageIds(user));
   return (
     <nav id="primary-navigation" aria-label="Điều hướng chính">
       {NAV_GROUPS.map(({ label, pages }) => {

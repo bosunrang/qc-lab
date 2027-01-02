@@ -129,13 +129,16 @@ export function nceReviewTimeline({ timeline, runs }: Pick<NceDossierView, 'time
     const key = qcRunKey({ date: run.date, runId: run.run_id });
     if (!byKey.has(key)) byKey.set(key, run);
   }
+  let last = { day: '', time: 0 };
   const rows = timeline.map((entry, index) => {
     const key = entry.run;
     const run = key && byKey.get(qcRunKey(key));
     if (run) remaining.delete(run);
     const time = entry.dateOnly ? NaN : Date.parse(entry.at);
     const day = Number.isFinite(time) ? isoLocalDate(new Date(time)) : entry.at.slice(0, 10);
-    return { entry, run, day, index, time: Number.isFinite(time) ? time : Number.MIN_SAFE_INTEGER };
+    if (Number.isFinite(time)) last = { day, time };
+    // Dòng thời gian đã xếp mốc chỉ biết ngày sau một mốc có giờ thì giữ thứ tự đó.
+    return { entry, run, day, index, time: last.day === day ? last.time : Number.MIN_SAFE_INTEGER };
   });
   for (const run of remaining) {
     rows.push({ entry: { at: run.date, dateOnly: true, label: '', detail: '', run: { date: run.date, runId: run.run_id } },

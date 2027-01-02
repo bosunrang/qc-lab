@@ -319,7 +319,7 @@ function Inventory({ today, clockError, refreshDay }: { today:string; clockError
         </>}
       </div>
       {!!duplicateNames.length && <div role="alert">Tên hoặc tên cũ trùng nhau. Kiểm tra các mã hàng trước khi giao dịch.
-        {duplicateNames.map(([name,items]) => <div key={name}>{name} · {items.map(i => i.code).join(', ')}</div>)}
+        {duplicateNames.map(([key,items]) => <div key={key}>{items[0].name} · {items.map(i => i.code).join(', ')}</div>)}
       </div>}
       <StockTable key={JSON.stringify([tab,period,group,query,alert,lotFilter,itemFilter])} variant={tab === 'stock' ? 'stock-lots' : 'stock-catalog'}
         headers={headers} rows={valid ? rows : undefined} unit={tab === 'stock' ? 'lô' : 'mặt hàng'} active={tab === 'stock' && card ? filtered.findIndex(l => l.id === card.lotId) : -1}

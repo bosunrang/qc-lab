@@ -64,6 +64,12 @@
   .events-table th:nth-child(2){width:92px;}
   .events-table th:nth-child(5){width:100px;}
 }
+/* Cửa sổ hẹp hơn bề rộng tối thiểu của bảng: ghim cột Thao tác để đủ bốn nút, không phải cuộn ngang. */
+@container qc-wide-table (max-width:920px){
+  .events-table :is(th,td):nth-child(9){position:sticky;right:0;border-left:1px solid var(--surface-divider);}
+  .config-shell-main .rcfg-list>table.events-table thead th:nth-child(9){z-index:var(--z-sticky-head);}
+  .events-table td:nth-child(9){z-index:1;background:inherit;}
+}
 .event-drawer>.modal-b{flex:1;min-height:0;}
 .event-drawer>.modal-f{flex:none;flex-wrap:wrap;}
 /* Khoảng cách giữa các hàng do biểu mẫu quản lý, không cộng thêm lề của từng trường. */

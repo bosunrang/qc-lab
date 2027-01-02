@@ -3,6 +3,7 @@
 // Ca nghiệm thu 2, 5, 8, 11, 15.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dossier, goodRerun, point, run, triggerRun } from './helpers/nce-fixture.mjs';
 const require = createRequire(import.meta.url);
@@ -148,6 +149,11 @@ test('N-10: rà soát nguyên nhân ngoại kiểm theo trình tự Eurachem, gi
   assert.match(checklistLabel('reagent', 'eqa', true), /calibrator/);
   assert.doesNotMatch(checklistLabel('method', 'eqa', true), /nhóm so sánh/, 'nhóm so sánh thuộc lỗi hành chính và chương trình');
   assert.equal(checklistLabel('reagent', 'iqc'), 'Hoá chất (lô, hạn dùng, bảo quản)', 'checklist nội kiểm giữ nhãn cũ');
+  // Nơi gọi ở giao diện phải báo hồ sơ có gắn kết quả ngoại kiểm, nếu không sẽ hiện nhãn cũ.
+  for (const file of ['DossierContent.tsx', 'useDossierEditor.tsx']) {
+    const calls = readFileSync(new URL('../renderer/pages/actions/' + file, import.meta.url), 'utf8').match(/checklistLabel\(key,[^)]*\)/g);
+    assert.ok(calls?.length && calls.every(call => call.split(',').length === 3), file + ': ' + calls);
+  }
   // Hồ sơ lập trước khi đổi danh mục: mục đã đánh giá giữ nguyên, mục mới chờ đánh giá.
   const old = { operator: { status: 'ok', note: 'Đã kiểm sổ thao tác.' }, method: { status: 'abnormal', note: 'Nghi nhiễu do huyết thanh đục.' } };
   const prepared = prepareChecklist('eqa', old, true);

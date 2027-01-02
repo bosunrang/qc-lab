@@ -54,12 +54,9 @@ const MAX_AGE_MS = 2000;
 const MAX_ENTRIES = 8;
 const MAX_CACHED_POINTS = 100_000;
 
-function computeActiveEvaluation(db: Db, testId: string, cutoff?: string): ActiveEvaluation {
-  // Panel tắt: vẫn liệt kê mức nhưng không mức nào có điểm (lý do ở
-  // đầu tệp `db/operational-levels.ts`).
-  const inActivePanel = isTestInActivePanel(db, testId);
+function computeActiveEvaluation(db: Db, testId: string, withPoints: boolean, cutoff?: string): ActiveEvaluation {
   const levels: ActiveLevel[] = listOperationalLevels(db, testId).map((config) => {
-    if (!inActivePanel) return { ...config, pts: [] };
+    if (!withPoints) return { ...config, pts: [] };
     const stmt = db.prepare(`SELECT * FROM qc_points WHERE test_id=? AND level=? AND voided=0 AND lot=?${cutoff ? ' AND date<=?' : ''}`);
     const args = [testId, config.level, config.lot_no, ...(cutoff ? [cutoff] : [])];
     const rows = stmt.iterate ? stmt.iterate(...args) : stmt.all(...args);
@@ -108,9 +105,15 @@ export function finishSummary(db: Db, testId: string, value: ActiveEvaluation) {
   }
 }
 
-/** Kết quả dùng chung, KHÔNG được sửa: nơi gọi chỉ đọc hoặc chép ra đối tượng mới. */
-export function activeEvaluationOf(db: Db, testId: string, cutoff?: string): ActiveEvaluation {
-  if (cutoff) return computeActiveEvaluation(db, testId, cutoff);
+/** Kết quả dùng chung, KHÔNG được sửa: nơi gọi chỉ đọc hoặc chép ra đối tượng mới.
+ * Panel tắt thì màn hình vận hành vẫn liệt kê mức nhưng không mức nào có điểm
+ * (lý do ở `db/operational-levels.ts`). Báo cáo, biên bản tháng và Sigma truyền
+ * `ignorePanel`: điểm đã chạy phải giữ kết luận dù Panel bị tắt hay xoá về sau. */
+export function activeEvaluationOf(db: Db, testId: string, cutoff?: string, ignorePanel = false): ActiveEvaluation {
+  const inActivePanel = isTestInActivePanel(db, testId), withPoints = inActivePanel || ignorePanel;
+  if (cutoff) return computeActiveEvaluation(db, testId, withPoints, cutoff);
+  // Panel đang chạy thì hai cách đọc cho cùng kết quả nên dùng chung một ô nhớ.
+  const cacheKey = withPoints && !inActivePanel ? `${testId}\u0000lot` : testId;
   let cache = caches.get(db);
   if (!cache || cache.revision !== revision) {
     cache = { entries: new Map(), revision };
@@ -118,15 +121,15 @@ export function activeEvaluationOf(db: Db, testId: string, cutoff?: string): Act
   }
   const changes = totalChanges(db), now = Date.now();
   const version = dataVersion(db);
-  const hit = cache.entries.get(testId);
+  const hit = cache.entries.get(cacheKey);
   if (hit && hit.changes === changes && hit.version === version && now >= hit.at && now - hit.at <= MAX_AGE_MS) return hit.value;
   for (const [key, entry] of cache.entries) if (entry.changes !== changes || entry.version !== version || now < entry.at || now - entry.at > MAX_AGE_MS) cache.entries.delete(key);
   for (const [key, entry] of cache.entries) if (entry.value.byPoint.size > MAX_CACHED_POINTS) cache.entries.delete(key);
-  const value = computeActiveEvaluation(db, testId);
+  const value = computeActiveEvaluation(db, testId, withPoints);
   // Chỉ tính tuổi sau khi hoàn tất. Không giữ kết quả nếu kết nối khác vừa ghi trong khi tính.
   if (inTransaction(db) || dataVersion(db) !== version) return value;
-  cache.entries.delete(testId);
-  cache.entries.set(testId, { value, changes, version, at: Date.now() });
+  cache.entries.delete(cacheKey);
+  cache.entries.set(cacheKey, { value, changes, version, at: Date.now() });
   // Vẫn cho Nhập QC dùng lại một xét nghiệm rất lớn ngay sau Tổng quan.
   let count = 0;
   for (const entry of cache.entries.values()) count += entry.value.byPoint.size;

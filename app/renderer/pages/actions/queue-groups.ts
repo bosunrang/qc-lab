@@ -5,6 +5,19 @@ import { compareQcPointOrder } from '../../../main/domain/sort-order';
 export const QUEUE_PAGE_SIZE = 6;
 export type QueueStatus = 'untracked' | 'tracked' | 'all';
 
+/** Hai máy cùng chạy một xét nghiệm thì tên phải kèm máy mới phân biệt được. */
+export function withMachineNames(rows: readonly NceQueueRowView[], tests: readonly { id: string; name: string; instrument_id: string }[], instruments: readonly { id: string; name: string }[]) {
+  const keyOf = (name: string) => name.trim().normalize('NFC').toLowerCase();
+  const machinesOf = new Map<string, Set<string>>();
+  for (const test of tests) machinesOf.set(keyOf(test.name), (machinesOf.get(keyOf(test.name)) ?? new Set()).add(test.instrument_id));
+  const machines = new Map(instruments.map(item => [item.id, item.name]));
+  const machineByTest = new Map(tests.map(test => [test.id, machines.get(test.instrument_id)]));
+  return rows.map(row => {
+    const machine = (machinesOf.get(keyOf(row.test_name))?.size ?? 0) > 1 && machineByTest.get(row.test_id);
+    return machine ? { ...row, test_name: `${row.test_name.trim()} · ${machine}` } : row;
+  });
+}
+
 /** Số đếm trạng thái tính theo xét nghiệm, trước khi lọc trạng thái và chia trang. */
 export function selectQueue(rows: readonly NceQueueRowView[], requestedTest: string, status: QueueStatus) {
   const options = queueTestOptions(rows);

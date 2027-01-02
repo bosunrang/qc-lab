@@ -8,7 +8,7 @@ registerHooks({ resolve(specifier, context, next) {
   }
   return next(specifier, context);
 } });
-const { REVIEW_HEADERS, reviewForMachine } = await import('../renderer/lib/monthly-review-document.ts');
+const { REVIEW_HEADERS, dateTimeText, reviewForMachine } = await import('../renderer/lib/monthly-review-document.ts');
 const { buildMonthlyReviewPrintHtml, reviewRowCells } = await import('../renderer/lib/monthly-review-print.ts');
 const { groupReviewRows } = await import('../renderer/lib/monthly-review-groups.ts');
 const { buildMonthlyReviewWorkbook } = await import('../renderer/lib/monthly-review-workbook.ts');
@@ -169,4 +169,31 @@ test('Excel biên bản tháng ghi rõ khi chưa có kết quả QC và hồ sơ
   assert.match(text, /Không có kết quả QC trong tháng/);
   assert.match(text, /Không có hồ sơ NCE nào có lần chạy trong tháng/);
   assert.match(text, /Bản chưa ký/);
+});
+
+test('bản in và Excel nêu số điểm chưa đánh giá, loại sai số đầy đủ và ngày dd/mm/yyyy', async () => {
+  const totals = { points: 22, accepted: 15, rejected: 0, rejected_runs: 0, voided: 0, voided_rejected: 0, nce: 1, nce_open: 1 };
+  const data = { ym: '2026-11', rows: [row({ n: 12, accepted: 5, unevaluated: 7 }), row({ level: 2 })], totals, open_items: '',
+    nce: [{ nce_id: 'NCE-1', test_name: 'Cl', instrument_name: 'Máy A', status: 'open', error_class: 'SE', detected_at: '2026-11-03' },
+      { nce_id: 'NCE-2', test_name: 'Cl', instrument_name: 'Máy A', status: 'open', error_class: '', detected_at: '2026-11-03' }] };
+  const signature = { id: 's', ym: data.ym, conclusion: 'ok', note: '', reviewer_name: 'A', reviewer_username: 'a', reviewed_at: '2027-01-02T08:51:00Z' };
+  assert.match(dateTimeText(signature.reviewed_at), /15:51.*02\/01\/2027/);
+  const html = buildMonthlyReviewPrintHtml({ identity, data, signature });
+  const sheet = (await buildMonthlyReviewWorkbook({ identity, data, signature })).worksheets[0];
+  const text = sheet.getSheetValues().flat().join(' ');
+  for (const out of [html, text]) {
+    assert.match(out, /22 kết quả · 15 dùng thống kê · 7 chưa đánh giá/);
+    assert.match(out, /SE — Sai số hệ thống/);
+    assert.match(out, /02\/01\/2027/);
+  }
+  assert.match(html, /<td>12 \(7 chưa đánh giá\)<\/td>/);
+  assert.match(text, /số trong ngoặc là số điểm chưa đánh giá/);
+  const first = sheet.getSheetValues().findIndex(values => values?.[3] === 'M1');
+  assert.deepEqual([sheet.getRow(first).getCell(5).value, sheet.getRow(first).getCell(5).numFmt], [12, '0" (7)"']);
+  // Trích từng máy khi bản cũ chưa lưu hồ sơ theo máy.
+  const extract = reviewForMachine({ ...data, rows: [...data.rows, row({ instrument_name: 'Máy B' })], machine_summaries: undefined, nce: [{ nce_id: 'NCE-1' }] }, 'Máy A');
+  assert.match(buildMonthlyReviewPrintHtml({ identity, data: extract }), /22 kết quả · 15 dùng thống kê · 7 chưa đánh giá · 0 điểm/);
+  // Không có điểm chưa đánh giá, hoặc bản ký cũ thiếu trường này, thì giữ nguyên câu cũ.
+  const legacy = { ...data, rows: [row({ unevaluated: undefined })] };
+  for (const rows of [legacy.rows, [row()]]) assert.doesNotMatch(buildMonthlyReviewPrintHtml({ identity: null, data: { ...data, rows } }), /chưa đánh giá|NaN|undefined/);
 });

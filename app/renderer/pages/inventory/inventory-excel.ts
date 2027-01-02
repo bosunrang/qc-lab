@@ -229,20 +229,20 @@ export async function buildStockExcel(report: ReturnType<typeof stockReport>, la
   const book = createBook();
   const sheet = book.addWorksheet(inventorySheets.stock);
   const amountColumns = 4 + (report.disposed ? 1 : 0) + (report.adjusted ? 1 : 0);
-  // Bảy cột cố định gồm STT, tên, nhóm, lô, hạn, trạng thái và số ngày.
-  const last = String.fromCharCode(64 + 7 + amountColumns);
-  setup(sheet, [7, 38, 20, 18, 15, ...Array(amountColumns).fill(14), 21, 11], 4);
+  // Chín cột cố định gồm STT, tên, ĐVT, mã hàng, nhóm, lô, hạn, trạng thái và số ngày.
+  const last = String.fromCharCode(64 + 9 + amountColumns);
+  setup(sheet, [7, 38, 10, 17, 20, 18, 15, ...Array(amountColumns).fill(14), 21, 11], 4);
   heading(sheet, 'A1:' + last + '1', report.title.toLocaleUpperCase('vi-VN'), 14);
   heading(sheet, 'A2:' + last + '2', report.subtitle);
   sheet.getRow(2).height = Math.max(19, Math.ceil(report.subtitle.length / 135) * 16 + 3);
   heading(sheet, 'A3:G3', [lab.name, lab.dept].filter(Boolean).join(' · '), 9, 'left');
   heading(sheet, 'H3:' + last + '3', 'Ngày xuất ' + book.created.toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }), 9, 'right');
   formatRow(sheet.addRow(['STT', ...report.headers]), true);
-  for (const [index, [name, category, lot, expiry, ...values]] of report.rows.entries()) {
-    const row = sheet.addRow([index + 1, name, category, lot, excelDate(expiry), ...values]);
+  for (const [index, [name, unit, itemCode, category, lot, expiry, ...values]] of report.rows.entries()) {
+    const row = sheet.addRow([index + 1, name, unit, itemCode, category, lot, excelDate(expiry), ...values]);
     formatRow(row);
     values.slice(0,amountColumns).forEach((n, i) => {
-      if (typeof n === 'number') row.getCell(6 + i).numFmt = numberFormat(n);
+      if (typeof n === 'number') row.getCell(8 + i).numFmt = numberFormat(n);
     });
   }
   sheet.autoFilter = 'A4:' + last + sheet.rowCount;

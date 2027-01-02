@@ -1,5 +1,5 @@
 import type { InventoryAdminDraft, InventoryData, InventoryDraft, InventoryItem, InventoryLine, InventoryLineDraft, InventoryLot, InventoryUsage, InventoryVoucher } from '../../shared/qc-api';
-import { catalogNames, checkCountLock, checkStock, countLocks, expiryDependencies, InventoryError, itemCodeGenerator, stockAmount, stockDay, stockLedger } from '../domain/inventory';
+import { catalogNames, checkCountLock, checkStock, countLocks, exactItemName, expiryDependencies, InventoryError, itemCodeGenerator, itemNameKey, stockAmount, stockDay, stockLedger } from '../domain/inventory';
 import { checkedCountLines, checkUndoCount } from '../domain/inventory-count';
 import { readCounts, recordDirectCount, saveCountDraft } from './inventory-counts';
 import { lotKey } from '../domain/lot-code';
@@ -64,13 +64,17 @@ function saveItem(db: Db, data: InventoryData, d: Extract<InventoryDraft, { kind
   const old = data.items.find(i => i.id === d.id);
   checkStock(!d.id || old, 'Mặt hàng không tồn tại.');
   const code = old?.code || d.code?.trim() || itemCodeGenerator(data.items)();
-  const i: InventoryItem = { id: old?.id || uid(), code, name: d.name.trim().normalize('NFC'), source_code: d.sourceCode.trim(),
+  const name = exactItemName(d.name);
+  const i: InventoryItem = { id: old?.id || uid(), code, name: old && exactItemName(old.name) === name ? old.name : name, source_code: d.sourceCode.trim(),
     category: d.category.trim(), unit: d.unit.trim().normalize('NFC'), supplier: d.supplier?.trim() ?? old?.supplier ?? '',
     track_lot: +d.trackLot, track_expiry: +d.trackExpiry,
     decimals: d.decimals, active: +d.active, row_version: 1 };
   checkStock(!data.items.some(a => a.id !== i.id && a.code.toUpperCase() === i.code.toUpperCase()), 'Mã nội bộ đã có trong danh mục.');
   const names = catalogNames(data);
-  const conflicts = (names.get(i.name) ?? []).filter(a => a.id !== i.id);
+  // Hai mặt hàng đã trùng tên từ trước vẫn sửa được mục khác và cách viết của mình.
+  const renamed = !old || itemNameKey(old.name) !== itemNameKey(name);
+  const conflicts = (names.get(itemNameKey(name)) ?? []).filter(a => a.id !== i.id
+    && (renamed || (i.name !== old.name && exactItemName(a.name) === name)));
   checkStock(!conflicts.length, 'Tên mặt hàng đã có trong danh mục. Kiểm tra mã ' + conflicts.map(a => a.code).join(', ') + '.', 'name');
   if (!old) insertItem(db, i);
   else {
@@ -78,9 +82,9 @@ function saveItem(db: Db, data: InventoryData, d: Extract<InventoryDraft, { kind
       checkStock(i.unit === old.unit.normalize('NFC') && i.track_lot === old.track_lot && i.track_expiry === old.track_expiry && i.decimals === old.decimals,
         'Đã phát sinh phiếu, cần giữ đơn vị, độ chính xác và cách theo dõi lô, hạn.');
     }
-    const previous = old.name.normalize('NFC');
-    if (previous !== i.name && !data.aliases.some(a => a.name.normalize('NFC') === previous)
-      && names.get(previous)?.length === 1) insertAlias(db, i.id, previous);
+    const previous = itemNameKey(old.name);
+    if (renamed && !data.aliases.some(a => itemNameKey(a.name) === previous)
+      && names.get(previous)?.length === 1) insertAlias(db, i.id, exactItemName(old.name));
     db.prepare(`UPDATE inventory_items SET code=?,name=?,source_code=?,category=?,unit=?,supplier=?,track_lot=?,track_expiry=?,
       decimals=?,active=?,row_version=row_version+1 WHERE id=?`).run(i.code,i.name,i.source_code,i.category,i.unit,i.supplier,i.track_lot,i.track_expiry,i.decimals,i.active,i.id);
   }
@@ -125,6 +129,18 @@ function correctExpiry(db: Db, data: InventoryData, line: InventoryLineDraft, no
   for (const old of data.lines) if (old.lot_id === lot.id) old.expiry_snapshot ??= lot.expiry;
   db.prepare('UPDATE inventory_lots SET expiry=? WHERE id=?').run(line.expiry, lot.id);
   lot.expiry = line.expiry;
+  return true;
+}
+
+/** Sửa cách viết số lô trên phiếu nhập là sửa chính lô đó, không sinh lô thứ
+ * hai. Nếu kho đã có sẵn lô mang đúng cách viết mới thì giữ riêng hai lô. */
+function respellLot(db: Db, data: InventoryData, line: InventoryLineDraft, lotId: string) {
+  const code = line.lot.trim();
+  const lot = data.lots.find(l => l.id === lotId)!;
+  if (lot.item_id !== line.itemId || lot.lot === code || lotKey(lot.lot) !== lotKey(code)
+    || data.lots.some(l => l.item_id === lot.item_id && l.lot === code)) return false;
+  db.prepare('UPDATE inventory_lots SET lot=? WHERE id=?').run(code, lot.id);
+  lot.lot = code;
   return true;
 }
 
@@ -209,7 +225,9 @@ function reviseMovement(db: Db, data: InventoryData, original: InventoryVoucher,
   const locks = countLocks(data);
   checkCountLock(locks,target.lot_id,original.day);
   checkStock(!lines.some(l => data.usages.some(u => u.line_id === l.id)), 'Phiếu xuất đã ghi sổ sử dụng, không thể sửa hoặc xoá.');
-  const expiryChanged = d.kind === 'editMovement' && original.kind === 'in' && correctExpiry(db, data, d.line, d.note, target.id);
+  const revising = d.kind === 'editMovement' && original.kind === 'in';
+  const respelled = revising && respellLot(db, data, d.line, target.lot_id);
+  const expiryChanged = revising && correctExpiry(db, data, d.line, d.note, target.id);
   const cancel = newVoucher(data.vouchers.length + 1,actor,data.today,'void');
   cancel.reverse_of = original.id;
   appendVoucher(db,data,cancel,lines.map(l => ({ ...l,id:uid(),voucher_id:cancel.id,delta:-l.delta })));
@@ -230,7 +248,7 @@ function reviseMovement(db: Db, data: InventoryData, original: InventoryVoucher,
       if (l.id !== target.id || d.kind !== 'editMovement') return { ...l,id:uid(),voucher_id:next.id,position:i+1 };
       const changed = prepareLine(db,data,next,d.line,i+1);
       checkCountLock(locks,changed.lot_id,next.day);
-      checkStock(expiryChanged || changed.lot_id !== l.lot_id || changed.delta !== l.delta || next.day !== original.day || next.note !== original.note,
+      checkStock(respelled || expiryChanged || changed.lot_id !== l.lot_id || changed.delta !== l.delta || next.day !== original.day || next.note !== original.note,
         'Chưa có thay đổi nào để lưu.');
       return changed;
     });

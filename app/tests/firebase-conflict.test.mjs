@@ -51,6 +51,7 @@ function scenario(t) {
       cloud.beforeWrite?.();
       cloud.remote = JSON.parse(json);
       writes.push(cloud.remote);
+      if (cloud.lostReply) { cloud.lostReply = false; throw new Error('Mất phản hồi thử nghiệm'); }
     },
     uploadUrl: () => 'https://test-default-rtdb.firebaseio.com/qclab-shared/x.json',
   };
@@ -72,6 +73,7 @@ function scenario(t) {
       db.prepare("DELETE FROM app_meta WHERE key='firebaseConflictPending'").run();
       db.prepare("UPDATE app_meta SET value='Cần chọn hướng đồng bộ' WHERE key='firebaseLastStatus'").run();
     },
+    forgetKnownVersions() { db.prepare("DELETE FROM app_meta WHERE key='firebaseKnownVersions'").run(); },
     async advanceBackupCycle() {
       t.mock.timers.tick(periodMs + 1);
       await settle();
@@ -227,4 +229,58 @@ test('mở dữ liệu từ bản cũ còn chờ chọn hướng vẫn chặn t�
   await machine.advanceBackupCycle();
   await machine.firebase.flushPending();
   assert.equal(cloud.attempts, 0);
+});
+
+test('máy khác đã đẩy bản mới thì không đè lên: dừng và chờ chọn hướng, kể cả khi mở lại', async (t) => {
+  const { machine, cloud } = scenario(t);
+  cloud.remote = null;
+  assert.equal(must(await machine.firebase.connect(connectInput, actor), 'kết nối lần đầu').state, 'pushed');
+  machine.addInstrument('Máy thêm lần 1');
+  await machine.advanceBackupCycle();
+  const mine = cloud.remote;
+  assert.ok(instrumentNames(mine).includes('Máy thêm lần 1'), 'bản của chính máy này thì đẩy tiếp bình thường');
+
+  // Máy chủ đã nhận nhưng máy này không nhận được phản hồi: bản đó vẫn là của mình.
+  cloud.beforeWrite = () => { cloud.beforeWrite = null; cloud.lostReply = true; };
+  machine.addInstrument('Máy thêm lần 2');
+  await machine.advanceBackupCycle();
+  assert.equal(machine.firebase.settings().conflictPending, false);
+  machine.addInstrument('Máy thêm lần 3');
+  await machine.advanceBackupCycle();
+  await machine.advanceBackupCycle();
+  assert.equal(machine.firebase.settings().conflictPending, false, machine.firebase.settings().status);
+  assert.ok(instrumentNames(cloud.remote).includes('Máy thêm lần 3'));
+
+  const other = { ...mine, _ts: Date.now() + 1 };
+  cloud.remote = other;
+  machine.addInstrument('Máy thêm lần 4');
+  await machine.advanceBackupCycle();
+  assert.equal(cloud.remote, other, 'không đè bản của máy khác');
+  assert.equal(machine.firebase.settings().conflictPending, true);
+  assert.match(machine.firebase.settings().status, /Cần chọn hướng đồng bộ/);
+  machine.reopen();
+  await machine.advanceBackupCycle();
+  await machine.firebase.flushPending();
+  assert.equal(cloud.remote, other);
+
+  must(await machine.firebase.sync({ data: { direction: 'push' } }, actor), 'chọn đẩy dữ liệu máy');
+  assert.notEqual(cloud.remote, other);
+  machine.addInstrument('Máy thêm lần 5');
+  await machine.advanceBackupCycle();
+  assert.ok(instrumentNames(cloud.remote).includes('Máy thêm lần 5'), 'chọn xong thì tự đẩy tiếp');
+});
+
+test('nâng cấp từ bản chưa nhớ mốc đẩy: nhận bản đang có một lần, sau đó vẫn phát hiện máy khác', async (t) => {
+  const { machine, cloud } = scenario(t);
+  cloud.remote = null;
+  must(await machine.firebase.connect(connectInput, actor), 'kết nối lần đầu');
+  machine.forgetKnownVersions();
+  machine.addInstrument('Sau khi nâng cấp');
+  await machine.advanceBackupCycle();
+  assert.equal(machine.firebase.settings().conflictPending, false);
+  assert.ok(instrumentNames(cloud.remote).includes('Sau khi nâng cấp'));
+  cloud.remote = { ...cloud.remote, _ts: Date.now() + 1 };
+  machine.addInstrument('Ghi tiếp');
+  await machine.advanceBackupCycle();
+  assert.equal(machine.firebase.settings().conflictPending, true);
 });

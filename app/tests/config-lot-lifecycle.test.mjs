@@ -18,6 +18,7 @@ import { seedParallelRun } from './helpers/parallel-run.mjs';
 const require = createRequire(import.meta.url);
 
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
+const { isoLocalDate } = require('../../app-dist/main/domain/local-date.js');
 const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handlers.js');
 const { createEntryHandlers } = require('../../app-dist/main/ipc/entry-handlers.js');
 const { createReportHandlers } = require('../../app-dist/main/ipc/report-handlers.js');
@@ -145,13 +146,13 @@ if (emptyGroup.ok) {
 // (1)/(2) phía trên (level 1 của `test` giờ đang gắn `lotNewL1` sau khi kích
 // hoạt nhóm lô).
 const panel = config.savePanel({ data: { name: 'Panel A', instrumentId: instrument.id, testIds: [test.id] } }, actor).data;
-const runningLot = config.saveLot({ data: { lotNo: 'RUN-1', level: 1, opened: '2026-02-10', exp: '2026-08-31' } }, actor).data;
+const runningLot = config.saveLot({ data: { lotNo: 'RUN-1', level: 1, opened: '2026-02-10', exp: '2099-08-31' } }, actor).data;
 config.saveTestLevel({ testId: test.id, data: { level: 1, mean: 200, sd: 5, qcLotId: runningLot.id } }, actor);
 assert.equal(config.listTestLevels(test.id).find((l) => l.level === 1).mean_sd_effective_from, '2026-02-10',
   'gan lo lan dau phai lay Ngay mo cua lo lam moc hieu luc');
 db.prepare(`INSERT INTO qc_points(id,test_id,level,date,run_id,lot,val,qc_mean,qc_sd,operator_username)
   VALUES ('old-lot-point',?,1,'2026-03-15','1','RUN-1',201,200,5,'admin')`).run(test.id);
-const candidateLot = config.saveLot({ data: { lotNo: 'CAND-1', level: 1, opened: '2026-04-02', exp: '2027-01-31' } }, actor).data;
+const candidateLot = config.saveLot({ data: { lotNo: 'CAND-1', level: 1, opened: '2026-04-02', exp: '2099-12-31' } }, actor).data;
 
 const created = config.createLotTransition({
   data: {
@@ -198,7 +199,7 @@ const oldHistory = JSON.parse(lvl1.mean_sd_history_json).find((h) => h.qcLotId =
 assert.ok(oldHistory, 'phai chot Mean/SD cu vao lich su');
 assert.equal(oldHistory.lot, 'RUN-1', 'lich su phai giu nhan lo cu doc lap voi lo dang chay');
 assert.equal(oldHistory.effectiveFrom, '2026-02-10', 'moc cu phai bat dau tu Ngay mo lo cu');
-assert.equal(oldHistory.effectiveTo, '2026-04-05', 'moc cu ket thuc tai ngay chuyen tiep');
+assert.equal(oldHistory.effectiveTo, isoLocalDate(), 'moc cu ket thuc tai ngay duyet, khong phai ngay bat dau chay song song');
 assert.equal(oldHistory.source, 'mfg');
 const retainedPoints = entry.listHistoryPoints(test.id);
 assert.equal(retainedPoints.some((p) => p.id === 'old-lot-point' && p.lot === 'RUN-1'), true,

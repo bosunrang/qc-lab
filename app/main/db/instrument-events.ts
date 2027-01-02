@@ -1,8 +1,7 @@
 // Đọc sổ sự kiện máy. Handler của sổ và hồ sơ NCE dùng chung câu đọc này.
 import type { Db } from './sqlite-like';
 import type { InstrumentEventRow, NceInstrumentScope } from '../../shared/qc-api';
-import { DOSSIER_EVENT_DAYS, runNumber, type IncidentAnchor } from '../domain/instrument-events';
-import { compareQcRunKey, qcRunKey } from '../domain/sort-order';
+import { DOSSIER_EVENT_DAYS, runOrdinals, type IncidentAnchor } from '../domain/instrument-events';
 
 type StoredEvent = Omit<InstrumentEventRow, 'tests'> & { tests_json: string };
 
@@ -47,14 +46,14 @@ export function eventsForTest(db: Db, testId: string, range: { from?: string; to
     ? event.tests.some((item) => item.id === testId) : event.instrument_id === test.instrument_id);
 }
 
-/** Thứ tự trong ngày của một lần chạy, đếm như `eventMarks()`: đọc số trong mã
- * nhập tay, mã LIS thì xếp cùng các lần chạy khác trong ngày. */
+/** Mã mọi lần chạy trong ngày của xét nghiệm, kể cả lần đã huỷ. */
+export function dayRunIds(db: Db, testId: string, date: string): string[] {
+  return (db.prepare('SELECT DISTINCT run_id FROM qc_points WHERE test_id=? AND date=?').all(testId, date) as { run_id: string }[]).map((row) => row.run_id);
+}
+
+/** Thứ tự trong ngày của một lần chạy, cùng quy ước với vạch trên biểu đồ. */
 export function runOrdinalInDay(db: Db, testId: string, run: { date: string; runId: string }): number {
-  const number = runNumber(run);
-  if (number !== null) return number;
-  const rows = db.prepare('SELECT DISTINCT run_id FROM qc_points WHERE test_id=? AND date=? AND voided=0').all(testId, run.date) as { run_id: string }[];
-  const key = qcRunKey(run);
-  return 1 + rows.filter((row) => compareQcRunKey(qcRunKey({ date: run.date, runId: row.run_id }), key) < 0).length;
+  return runOrdinals(run.date, [...dayRunIds(db, testId, run.date), run.runId]).get(run.runId)!;
 }
 
 /** Sự kiện để đối chiếu trong hồ sơ NCE: của các xét nghiệm trong phạm vi, hoặc

@@ -14,6 +14,7 @@ import { hasUserCapability, QC_CONFIG_DENIED_MESSAGE } from '../../../main/domai
 import { editableRange, rangeDeviations, needsStabilityReview, MANUAL_MEAN_SHIFT_LIMIT_SD, MANUAL_SD_RATIO_LIMIT } from '../../../main/domain/range-workflow';
 import type { RangeCandidateView } from '../../../shared/qc-api';
 import { RangeComparison, RangeConditions, RangeSummary, stabilitySummary } from './RangeComparison';
+import { DecimalInput } from '../../components/DecimalInput';
 
 export type RangeMode = 'apply' | 'revert';
 
@@ -169,8 +170,8 @@ function RangeForm({ mode, testId, testName, unit, rangeCandidate, decimals, onC
                 manual={manual ? { mean: meanValid ? manualMean : null, sd: sdValid ? manualSd : null, cv: Number.isFinite(cv) ? cv : null } : null} />
             </div>
             {manual && <div className="range-manual-fields">
-              <label className="field"><span>Mean áp dụng <b>*</b></span><input id="rangeManualMean" aria-label="Mean áp dụng" type="number" inputMode="decimal" step="any" value={rangeManualMean} onChange={(e) => { formIssue.clear(); setJustification(''); setRangeManualMean(e.target.value); }} /></label>
-              <label className="field"><span>SD áp dụng <b>*</b></span><input id="rangeManualSd" aria-label="SD áp dụng" type="number" inputMode="decimal" min="0" step="any" value={rangeManualSd} onChange={(e) => { formIssue.clear(); setJustification(''); setRangeManualSd(e.target.value); }} /></label>
+              <label className="field"><span>Mean áp dụng <b>*</b></span><DecimalInput id="rangeManualMean" aria-label="Mean áp dụng" value={rangeManualMean} onChange={(e) => { formIssue.clear(); setJustification(''); setRangeManualMean(e.target.value); }} /></label>
+              <label className="field"><span>SD áp dụng <b>*</b></span><DecimalInput id="rangeManualSd" aria-label="SD áp dụng" min="0" value={rangeManualSd} onChange={(e) => { formIssue.clear(); setJustification(''); setRangeManualSd(e.target.value); }} /></label>
             </div>}
             {changes.exceeds && <div className="alert warn range-safety-gate">
               <b>Vượt ngưỡng nội bộ · Mean lệch hơn {MANUAL_MEAN_SHIFT_LIMIT_SD} SD hoặc SD lớn hơn {MANUAL_SD_RATIO_LIMIT} lần</b>
@@ -188,7 +189,7 @@ function RangeForm({ mode, testId, testName, unit, rangeCandidate, decimals, onC
                 <p>TEa/4 là ngưỡng mặc định của phần mềm, không phải yêu cầu bắt buộc của ISO; áp dụng theo SOP của phòng xét nghiệm. Không đổi Mean/SD chỉ để che sai số.</p>
                 <div data-field-container><label><input id="rangeCauseConfirmed" type="checkbox" checked={rangeCauseConfirmed} onChange={(e) => { formIssue.clear(); setRangeCauseConfirmed(e.target.checked); }} /> Đã xác nhận và xử lý nguyên nhân hệ thống</label></div>
                 {safety.biasThreshold == null ? <p>Cần khai báo TEa của PXN trong Cấu hình chung → Bảng TEa tham chiếu trước khi đổi dải.</p> :
-                  <label className="field"><span>Bias đo được (%) · yêu cầu trong ±{safety.biasThreshold.toFixed(2)}% (TEa/4)</span><input id="rangeBias" type="number" step="any" value={rangeBias} onChange={(e) => { formIssue.clear(); setRangeBias(e.target.value); }} /></label>}
+                  <label className="field"><span>Bias đo được (%) · yêu cầu trong ±{safety.biasThreshold.toFixed(2)}% (TEa/4)</span><DecimalInput id="rangeBias" value={rangeBias} onChange={(e) => { formIssue.clear(); setRangeBias(e.target.value); }} /></label>}
               </div>
             )}
           </>

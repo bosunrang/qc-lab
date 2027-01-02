@@ -35,10 +35,11 @@ function scenario({ exp = '' } = {}) {
   const inst = must(config.saveInstrument({ data: { name: 'Máy A' } }, actor), 'máy');
   const t = must(config.saveTest({ data: { name: 'Natri', instrumentId: inst.id, unit: 'mmol/L' } }, actor), 'xét nghiệm');
   must(config.savePanel({ data: { name: 'Panel', instrumentId: inst.id, testIds: [t.id] } }, actor), 'panel');
-  const lot = must(config.saveLot({ data: { lotNo: 'LOT-1', level: 1, exp } }, actor), 'lô');
+  const lot = must(config.saveLot({ data: { lotNo: 'LOT-1', level: 1 } }, actor), 'lô');
   db.prepare("INSERT INTO lot_groups(id,name,active,status) VALUES ('g1','Nhóm',1,'')").run();
   db.prepare("UPDATE qc_lots SET group_id='g1' WHERE id=?").run(lot.id);
   must(config.saveTestLevel({ testId: t.id, data: { level: 1, mean: 140, sd: 2, qcLotId: lot.id } }, actor), 'mức');
+  db.prepare('UPDATE qc_lots SET exp=? WHERE id=?').run(exp, lot.id);
   return { db, config, inst, entry, testId: t.id, lotId: lot.id };
 }
 const add = (entry, testId, date, val = 140) => entry.addPoint({ data: { testId, level: 1, date, runId: `${date}-1`, val } }, actor);

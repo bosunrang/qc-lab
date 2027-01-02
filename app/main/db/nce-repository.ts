@@ -47,7 +47,7 @@ function testNames(db: Db): Map<string, string> {
 
 /** Danh sách hồ sơ kèm trường tính; mới nhất lên trước. */
 export function listNceRows(db: Db, today: string, readFindings?: (dossier: NceDossier) => NceDossier['capaFindings'],
-  readObservation?: (db: Db, dossier: NceDossier, row: NceRecordRow) => NceDossier['observation']): NceRecordRow[] {
+  readObservation?: (dossier: NceDossier, row: NceRecordRow) => Pick<NceDossier, 'observation' | 'signedObservation'>): NceRecordRow[] {
   const users = nceUserNames(db), tests = testNames(db);
   const actions = db.prepare("SELECT nce_record_id, owner_user_id, status, due_date FROM nce_actions WHERE status='open'").all() as { nce_record_id: string; owner_user_id: string; status: 'open'; due_date: string }[];
   const openByRecord = new Map<string, { open: number; overdue: number; days: number; owners: string[] }>();
@@ -92,7 +92,7 @@ export function listNceRows(db: Db, today: string, readFindings?: (dossier: NceD
       dossier.lateEvidenceCount = dossier.runs.filter(r => r.snapshot.lateEvidence).length;
       for (const rev of revisions.get(row.id) ?? []) countReviewChanges(dossier, parseJson(rev.changes_json, {}));
       dossier.capaFindings = readFindings(dossier);
-      dossier.observation = readObservation?.(db, dossier, row);
+      Object.assign(dossier, readObservation?.(dossier, row));
       remindStaleReview(row, dossier, today);
     }
   }

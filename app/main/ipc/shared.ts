@@ -12,7 +12,7 @@ export { rowToAuditEntry };
 
 export interface Actor { userId: string; username: string; name: string; role: string; clientId: string }
 
-export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string; reviewKey?: string } };
+export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string; reviewKey?: string; deviation?: number } };
 
 export function nowIso(): string { return new Date().toISOString(); }
 

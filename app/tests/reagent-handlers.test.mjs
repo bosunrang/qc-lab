@@ -188,6 +188,23 @@ assert.deepEqual(reagent.listQuickValues({ type: 'operator' }).data, ['Trần Th
   assert.deepEqual(read().rows, pairs);
 }
 
+// Câu báo khi chốt nêu đúng ô còn thiếu. pH không có đơn vị trong danh mục nên vẫn chốt được.
+{
+  const pairs = Array.from({ length: 20 }, (_, i) => [String(7 + i / 100), String(7 + i / 100)]);
+  const close = data => {
+    let row = reagent.createComparison({ data: { reagent: 'Glucose', lotOld: 'P1', lotNew: 'P2', unit: 'mmol/L', sampleType: 'Huyết thanh',
+      date: '2025-05-10', operator: 'KTV A', biasTarget: 3, alpha: 0.05, ...data } }, actor).data;
+    row = reagent.saveRows({ id: row.id, expectedVersion: row.edit_version, rows: pairs }, actor).data;
+    row = reagent.saveMetadata({ id: row.id, expectedVersion: row.edit_version, data: { coverageConfirmed: true } }, actor).data;
+    return reagent.closeComparison({ id: row.id, expectedVersion: row.edit_version }, actor);
+  };
+  assert.equal(close({ operator: '' }).error.message, 'Nhập người thực hiện trước khi chốt.');
+  assert.equal(close({ unit: '', date: '' }).error.message, 'Nhập đơn vị, ngày thực hiện trước khi chốt.');
+  assert.equal(close({ date: '2999-01-01' }).error.message, 'Ngày thực hiện không được sau hôm nay.');
+  const ph = close({ reagent: 'pH', unit: '' });
+  assert.equal(ph.ok, true, ph.error?.message);
+}
+
 console.log('app reagent-handlers end-to-end tests passed');
 
 

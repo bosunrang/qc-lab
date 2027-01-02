@@ -42,14 +42,19 @@ const DECISION_LABEL: Record<string, string> = {
   effectiveness: 'Đánh giá hiệu lực',
 };
 
+const ACTION_DONE = 'Hoàn thành hành động';
 const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
 const sameRun = (a: NceRunKey, b: NceRunKey) => a.date === b.date && a.runId === b.runId;
 /** Cột thời gian đã có ngày, chi tiết chỉ ghi mã lần chạy. */
 const runText = (run: NceRunKey) => run.runId ? `lần ${run.runId}` : '';
 
-/** Khoá sắp xếp theo giờ địa phương; mốc chỉ có ngày đứng đầu ngày đó. */
-function sortKey(entry: NceTimelineEntry): string {
-  if (entry.dateOnly) return `${entry.at}T00:00:00`;
+/** Khoá sắp xếp theo giờ địa phương; mốc chỉ có ngày đứng đầu ngày đó.
+ * Hành động không thể xong trước khi lập hồ sơ, nên cùng ngày thì xếp ngay sau. */
+function sortKey(entry: NceTimelineEntry, createdAt = ''): string {
+  if (entry.dateOnly) {
+    const created = entry.label === ACTION_DONE ? sortKey({ ...entry, at: createdAt, dateOnly: false }) : '';
+    return created.slice(0, 10) === entry.at ? created : `${entry.at}T00:00:00`;
+  }
   const at = new Date(entry.at);
   if (Number.isNaN(at.getTime())) return entry.at;
   const pad = (value: number) => String(value).padStart(2, '0');
@@ -75,9 +80,11 @@ export function nceTimeline(input: NceTimelineInput): NceTimelineEntry[] {
     const label = DECISION_LABEL[decision.type];
     if (label && decision.at) entries.push({ at: decision.at, dateOnly: false, label, detail: decision.actor, decisionId: decision.id, run: null });
   }
-  for (const action of input.actionsDone) time(action.at, 'Hoàn thành hành động', [action.description, action.by].filter(Boolean).join(' · '));
+  for (const action of input.actionsDone) {
+    (isDate(action.at) ? day : time)(action.at, ACTION_DONE, [action.description, action.by].filter(Boolean).join(' · '));
+  }
   return entries
-    .map((entry, index) => ({ entry, index, key: sortKey(entry) }))
+    .map((entry, index) => ({ entry, index, key: sortKey(entry, input.createdAt) }))
     .sort((a, b) => a.key.localeCompare(b.key) || a.index - b.index)
     .map(({ entry }) => entry);
 }

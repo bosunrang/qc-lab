@@ -2,17 +2,21 @@
 import type { QcMonthlyReviewData, QcMonthlyReviewRow, QcMonthlyReviewSignedCopy } from '../../shared/qc-api';
 import { isReviewNceOpen, reviewPointTotals } from '../../main/domain/monthly-review';
 import { NCE_STATUS_LABEL } from '../../main/domain/nce/labels';
+import { ERROR_CLASS_LABEL } from '../../main/domain/westgard-rules';
 import type { PrintIdentity } from './print-document';
 
 export const fixed = (value: number | null | undefined, digits: number) => (value == null || !Number.isFinite(value) ? '—' : value.toFixed(digits));
 export const monthLabel = (ym: string) => `${ym.slice(5, 7)}/${ym.slice(0, 4)}`;
-const reviewDateTime = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
+const reviewDateTime = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
 export function dateTimeText(iso: string): string {
   const time = Date.parse(iso);
   return Number.isFinite(time) ? reviewDateTime.format(time) : '';
 }
 
 export const nceStatusText = (status: string) => (NCE_STATUS_LABEL as Record<string, string>)[status] || status;
+export const errorClassText = (value: string) => ERROR_CLASS_LABEL[value as keyof typeof ERROR_CLASS_LABEL] ?? '—';
+/** Bản ký cũ có thể chưa lưu số điểm chưa đánh giá, khi đó coi như không có. */
+export const unevaluatedCount = (rows: readonly Pick<QcMonthlyReviewRow, 'unevaluated'>[]) => rows.reduce((sum, row) => sum + (row.unevaluated || 0), 0);
 
 export const REVIEW_METRICS = [
   ['mean', 'Mean'], ['target_mean', 'Mean đích'], ['sd', 'SD'], ['cv', 'CV %'],
@@ -30,6 +34,7 @@ export function reviewMetrics(row: QcMonthlyReviewRow) {
 
 const leadingHeaders = ['Máy', 'Xét nghiệm', 'Mức', 'Lô', 'Điểm QC', 'Điểm TK'];
 export const REVIEW_HEADERS = [...leadingHeaders, ...REVIEW_METRICS.map(([, label]) => label), 'Bị loại', 'Huỷ'];
+export const REVIEW_POINTS_INDEX = leadingHeaders.indexOf('Điểm QC');
 export const REVIEW_REJECTED_INDEX = leadingHeaders.length + REVIEW_METRICS.length;
 export const REVIEW_VOIDED_INDEX = REVIEW_REJECTED_INDEX + 1;
 
@@ -95,7 +100,8 @@ export function reviewSubtitle(data: ReviewExportData, signed: boolean) {
 export const conclusionTitle = (data: ReviewExportData) => data.machineLabel ? 'Kết luận xem xét toàn tháng (tất cả máy)' : 'Kết luận xem xét';
 
 export function totalsText(review: ReviewExportData): string {
-  const t = review.totals;
-  if (review.missingMachineDetails) return `${t.points} kết quả · ${t.accepted} dùng thống kê · ${t.rejected} điểm bị loại · ${t.voided} điểm huỷ`;
-  return `${t.points} kết quả · ${t.accepted} dùng thống kê · ${t.rejected_runs} lần chạy bị loại · ${t.voided} điểm huỷ${t.voided_rejected ? ` (${t.voided_rejected} thuộc lần chạy bị loại)` : ''} · ${t.nce} hồ sơ NCE, ${t.nce_open} chưa đóng`;
+  const t = review.totals, unevaluated = unevaluatedCount(review.rows);
+  const evaluation = `${t.accepted} dùng thống kê${unevaluated ? ` · ${unevaluated} chưa đánh giá` : ''}`;
+  if (review.missingMachineDetails) return `${t.points} kết quả · ${evaluation} · ${t.rejected} điểm bị loại · ${t.voided} điểm huỷ`;
+  return `${t.points} kết quả · ${evaluation} · ${t.rejected_runs} lần chạy bị loại · ${t.voided} điểm huỷ${t.voided_rejected ? ` (${t.voided_rejected} thuộc lần chạy bị loại)` : ''} · ${t.nce} hồ sơ NCE, ${t.nce_open} chưa đóng`;
 }

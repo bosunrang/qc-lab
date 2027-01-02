@@ -6,6 +6,7 @@ import { create } from 'zustand';
 import type { PublicUser, IpcResult } from '../../shared/qc-api';
 import { onSessionEnded, onSessionLocked, SESSION_ENDED_MESSAGE } from '../lib/session-events';
 import { pauseStoreEvents, resumeStoreEvents } from '../lib/store-events';
+import { reloadIfOutdated } from '../lan/reload-outdated';
 
 type Status = 'checking' | 'needs-bootstrap' | 'logged-out' | 'logged-in';
 export interface AuthFormError { code: string; message: string }
@@ -64,6 +65,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const result = await window.qcApi.login({ data: { username, password } });
     if (!result.ok) { set({ error: result.error }); return; }
     set({ error: null, status: 'logged-in', signedInHere: true, user: result.data });
+    // Màn đăng nhập có thể đã mở từ trước khi máy chính cập nhật; cookie giữ phiên qua lần tải lại.
+    void reloadIfOutdated();
   },
 
   /** Ảnh đại diện LUÔN tự phục vụ (chỉ đổi của chính mình — xem

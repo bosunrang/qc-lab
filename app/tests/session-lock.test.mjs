@@ -40,6 +40,17 @@ test('khoá sau đúng thời gian không thao tác; đã khoá thì thao tác k
   assert.equal(lock.check().locked, false, '0 phút là không tự khoá');
 });
 
+test('vặn lùi giờ máy không kéo dài phiên', (t) => {
+  let clock = 0;
+  let wall = Date.parse('2027-01-02T08:00:00Z');
+  t.mock.method(performance, 'now', () => clock);
+  t.mock.method(Date, 'now', () => wall);
+  const lock = new SessionLock(() => 15);
+  clock = 16 * MINUTE;
+  wall -= 3 * 60 * MINUTE;
+  assert.equal(lock.check().locked, true);
+});
+
 async function setup(t) {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
@@ -157,4 +168,47 @@ test('máy trạm: mỗi phiên khoá riêng, chặn ở máy chủ, mở khoá 
   assert.equal((await call(a, '/api/session/unlock', { data: { password: PASSWORD } })).body.ok, true);
   assert.deepEqual((await rpc(a, 'listTests')).body, ['du-lieu']);
   assert.equal((await call('', '/api/session/unlock', { data: { password: PASSWORD } })).status, 401, 'không có phiên thì không mở được');
+});
+
+test('máy trạm: còn thao tác thì phiên được gia hạn, quá mốc an toàn phải nhập lại mật khẩu; đăng xuất có nhật ký', async (t) => {
+  const { db, auth } = await setup(t);
+  const server = new LanHttpServer({
+    login: (input, clientId) => auth.login(input, clientId),
+    onLogout: auth.recordLogout,
+    appVersion: '9.9.9',
+    actorOf: (row, clientId) => ({ userId: row.id, username: row.username, name: row.name, role: row.role, clientId }),
+    currentUser: (actor) => auth.getUser(actor.userId),
+    sessionCheck: createSessionCheck(db),
+    sessionLock: { minutes: () => 0, unlock: (input, actor) => auth.unlockSession(input, actor) },
+    invoke: createLanInvoker([TABLE], createAccessGate(db)),
+    tls: trustedTestTls().source,
+  });
+  const port = await server.start(0, '127.0.0.1');
+  t.after(() => server.stop());
+  const call = (cookie, path, body) => fetch(`https://127.0.0.1:${port}${path}`, { headers: { cookie }, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) });
+  assert.equal((await (await call('', '/api/health')).json()).data.version, '9.9.9');
+  const cookie = (await call('', '/api/auth/login', { data: { username: 'admin', password: PASSWORD } })).headers.get('set-cookie').split(';')[0];
+  const session = server.sessions.get(cookie.split('=')[1]);
+  const HOUR = 60 * MINUTE;
+  const age = (hours) => { session.signedInAt -= hours * HOUR; session.expiresAt -= hours * HOUR; };
+
+  age(7);
+  const touched = await call(cookie, '/api/session/touch', {});
+  assert.match(touched.headers.get('set-cookie') ?? '', /Max-Age=28800/, 'cookie được gia hạn cùng phiên');
+  age(7);
+  assert.equal((await call(cookie, '/api/session')).status, 200, '14 giờ sau khi đăng nhập vẫn làm tiếp được');
+  await call(cookie, '/api/session/touch', {});
+  age(7);
+  await call(cookie, '/api/session/touch', {});
+  assert.ok(server.sessions.remainingMs(session) <= 3 * HOUR, 'không vượt 24 giờ kể từ lần nhập mật khẩu');
+  assert.equal((await (await call(cookie, '/api/session/unlock', { data: { password: PASSWORD } })).json()).ok, true);
+  assert.ok(server.sessions.remainingMs(session) > 7 * HOUR, 'nhập lại mật khẩu thì tính lại từ đầu');
+
+  assert.equal((await call(cookie, '/api/auth/logout', {})).status, 200);
+  assert.equal((await call(cookie, '/api/session')).status, 401);
+  const logouts = () => listActivity(db).filter((row) => row.type === 'Đăng xuất');
+  assert.equal(logouts().length, 1);
+  assert.match(logouts()[0].detail, /máy trạm LAN 127\.0\.0\.1/);
+  await call(cookie, '/api/auth/logout', {});
+  assert.equal(logouts().length, 1, 'phiên đã kết thúc thì không ghi thêm');
 });

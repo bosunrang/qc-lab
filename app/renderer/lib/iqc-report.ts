@@ -1,4 +1,3 @@
-import { qcZText } from './westgard-view';
 // Dữ liệu và trang in nội kiểm. Chỉ nhóm/lọc để trình bày; Z, luật và kết
 // luận lấy nguyên từ main, không đánh giá lại Westgard trong renderer.
 import type { ReportNceRow, ReportPointRow } from '../../shared/qc-api';
@@ -7,6 +6,9 @@ import { compareQcPointOrder } from '../../main/domain/sort-order';
 import { ERROR_CLASS_LABEL } from '../../main/domain/westgard-rules';
 import { NCE_SOURCE_LABEL, NCE_STATUS_LABEL, NCE_TIER_LABEL } from '../../main/domain/nce/labels';
 import { vnDate } from './format';
+import { qcZText } from './westgard-view';
+import { qcLegendHtml } from './qc-legend';
+import QC_CHART_CSS from '../print/qc-chart.css?raw';
 import { DOCUMENT_CSS, documentHeader, escapeHtml as esc, signatureBlock, type PrintIdentity } from './print-document';
 
 export const NCE_HEADERS = ['Mã NCE', 'Ngày phát hiện', 'Nguồn', 'Mô tả', 'Loại sai số', 'Tầng xử lý', 'Hạn xử lý', 'Trạng thái'];
@@ -31,19 +33,25 @@ export function iqcLevelGroups(points: readonly ReportPointRow[], from = '', to 
   return [...groups].sort(([a], [b]) => a - b).map(([level, rows]) => ({ level, points: rows.sort(compareQcPointOrder) }));
 }
 
+// Ảnh và ghi chú phải cùng xác định điểm nào có Z để vẽ, kể cả Z bằng 0.
+function chartZ(point: ReportPointRow) {
+  return !point.voided && point.verdict !== 'none' && Number.isFinite(point.z) ? point.z : null;
+}
+
 /** Tách mức/lô để không nối hai lô khác nhau thành một đường QC. */
 export function iqcChartSeries(points: readonly ReportPointRow[], from = '', to = ''): QcMultiLevelSeries[] {
   const series: QcMultiLevelSeries[] = [];
   for (const group of iqcLevelGroups(points, from, to)) {
     const lots = new Map<string, QcMultiLevelSeries>();
     for (const point of group.points) {
-      if (point.voided || point.verdict === 'none' || point.z === null || !Number.isFinite(point.z)) continue;
+      const z = chartZ(point);
+      if (z === null) continue;
       let item = lots.get(point.lot);
       if (!item) {
         item = { level: group.level, lot: point.lot, label: `Mức ${group.level} · ${point.lot || 'Chưa rõ lô'}`, points: [] };
         lots.set(point.lot, item);
       }
-      item.points.push({ date: point.date, runId: point.run_id, val: point.val, z: point.z,
+      item.points.push({ date: point.date, runId: point.run_id, val: point.val, z,
         verdict: point.verdict, rules: point.rules, accepted: point.accepted, runRejectedBy: point.run_rejected_by });
     }
     series.push(...lots.values());
@@ -66,6 +74,7 @@ export function iqcRangeText(from: string, to: string) {
 export interface IqcReportInput {
   identity: PrintIdentity; label: string; from: string; to: string;
   points: readonly ReportPointRow[]; nce: ReportNceRow[] | null; charts: readonly string[];
+  other_lots?: { points: number; nce: number };
 }
 
 export function detailRow(point: ReportPointRow) {
@@ -79,27 +88,35 @@ export function levelSummary(points: readonly ReportPointRow[]) {
 }
 
 export const NO_POINTS = 'Không có dữ liệu QC trong khoảng ngày đã chọn.';
-export const NO_NCE = 'Không có hồ sơ khắc phục nào trong khoảng ngày này.';
+export const noNceText = ({ other_lots }: Pick<IqcReportInput, 'other_lots'>) =>
+  `Không có hồ sơ khắc phục nào${other_lots ? ' của nhóm lô này' : ''} trong khoảng ngày này.`;
 
 export function iqcReportContent(input: IqcReportInput) {
   const { from, to } = input;
   const groups = iqcLevelGroups(input.points, from, to);
-  const points = groups.flatMap((group) => group.points);
-  const unevaluated = points.filter((point) => !point.voided && (point.verdict === 'none' || point.z === null || !Number.isFinite(point.z))).length;
+  let hasVoided = false, unevaluated = 0;
+  for (const { points } of groups) {
+    for (const point of points) {
+      if (point.voided) hasVoided = true;
+      else if (chartZ(point) === null) unevaluated++;
+    }
+  }
   const charts = input.charts.filter((png) => png.startsWith('data:image/png;base64,'));
-  const chartNote = charts.length
-    ? 'Các mức quy về Z-score trên cùng trục. Tròn: đạt · tam giác: cảnh báo · vuông: loại bỏ theo luật Westgard · hình rỗng: lần chạy bị loại, không vào thống kê. Điểm đã huỷ chỉ lưu ở bảng chi tiết.'
-    : 'Không có điểm QC còn hiệu lực và đủ Mean/SD để vẽ biểu đồ trong khoảng ngày này.';
-  const missingNote = unevaluated ? `Có ${unevaluated} điểm chưa đủ dữ liệu đánh giá, không vẽ trên biểu đồ; xem bảng chi tiết.` : '';
-  return { groups, charts, chartNote, missingNote };
+  const notes: string[] = [];
+  if (!charts.length) notes.push('Không có điểm QC còn hiệu lực và đủ Mean/SD để vẽ biểu đồ trong khoảng ngày này.');
+  if (hasVoided) notes.push('Điểm đã huỷ chỉ hiển thị trong bảng chi tiết.');
+  if (unevaluated) notes.push(`Có ${unevaluated} điểm chưa đủ dữ liệu đánh giá, chỉ hiển thị trong bảng chi tiết.`);
+  // Báo cáo một nhóm lô phải nói rõ phần cùng khoảng ngày không nằm trong đó.
+  const { points = 0, nce = 0 } = input.other_lots ?? {};
+  const other = [points && `${points} điểm QC`, nce && `${nce} hồ sơ NCE`].filter(Boolean).join(' và ');
+  if (other) notes.push(`Ngoài nhóm lô này còn ${other} trong cùng khoảng ngày.`);
+  return { groups, charts, notes };
 }
 
 export function buildIqcPrintHtml(input: IqcReportInput): string {
   const { identity, label, from, to, nce } = input;
-  const { groups, charts, chartNote, missingNote } = iqcReportContent(input);
-  const graph = charts.length ? charts.map((png) => `<figure class="lj"><img src="${esc(png)}" alt="Biểu đồ Levey-Jennings tổng hợp trong khoảng ngày báo cáo"></figure>`).join('')
-    : '';
-  const legend = `<p class="${charts.length ? 'chart-note' : 'meta'}">${chartNote}</p>`;
+  const { groups, charts, notes } = iqcReportContent(input);
+  const graph = charts.map((png) => `<figure class="lj"><img src="${esc(png)}" alt="Biểu đồ Levey-Jennings tổng hợp trong khoảng ngày báo cáo">${qcLegendHtml()}</figure>`).join('');
   const details = groups.length ? groups.map((group) => {
     const rows = group.points.map((point) => {
       const cells = detailRow(point);
@@ -110,7 +127,7 @@ export function buildIqcPrintHtml(input: IqcReportInput): string {
   }).join('') : `<p class="meta">${NO_POINTS}</p>`;
   const appendix = nce ? `<section class="iqc-appendix${nce.length ? ' has-records' : ''}"><h2>Phụ lục NCE</h2>${nce.length
     ? `<table><thead><tr>${NCE_HEADERS.map((header) => `<th scope="col">${esc(header)}</th>`).join('')}</tr></thead><tbody>${nce.map((row) => `<tr>${nceRow(row).map((cell) => `<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
-    : `<p class="meta">${NO_NCE}</p>`}</section>` : '';
+    : `<p class="meta">${noNceText(input)}</p>`}</section>` : '';
   const range = iqcRangeText(from, to);
   return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Báo cáo nội kiểm</title><style>
   @page{size:A4 landscape;margin:10mm}*{box-sizing:border-box}body{color:var(--report-body-text);margin:0}
@@ -120,9 +137,8 @@ export function buildIqcPrintHtml(input: IqcReportInput): string {
   .iqc-level{margin-top:14px}.iqc-level th.level-heading{background:var(--report-table-group);padding:7px 8px;text-align:left}.level-heading h2{display:inline;margin:0 14px 0 0}.level-heading span{font-weight:400;color:var(--report-muted-text)}
   .iqc-level tbody td:nth-child(4),.iqc-level tbody td:nth-child(5){white-space:nowrap}
   tr.voided td{color:var(--report-muted-text);text-decoration:line-through}tr.voided td:last-child{text-decoration:none}
-  figure.lj{margin:0 0 8px;break-inside:avoid}figure.lj img{display:block;width:100%;height:auto}.chart-note{font-size:var(--report-size-note);color:var(--report-muted-text);margin:4px 0 10px;line-height:1.5}
   .iqc-appendix.has-records{break-before:page}.iqc-appendix h2{margin-top:16px}
-  ${DOCUMENT_CSS}</style></head><body>${documentHeader(identity, 'Báo cáo nội kiểm', label, [range])}
-  ${graph}${legend}${missingNote ? `<p class="meta">${missingNote}</p>` : ''}
+  ${DOCUMENT_CSS}${QC_CHART_CSS}</style></head><body>${documentHeader(identity, 'Báo cáo nội kiểm', label, [range])}
+  ${graph}${notes.map(note => `<p class="meta">${esc(note)}</p>`).join('')}
   ${details}${appendix}${signatureBlock()}</body></html>`;
 }

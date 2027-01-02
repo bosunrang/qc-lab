@@ -148,38 +148,27 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     const instruments = await page.evaluate(() => window.qcApi.listInstruments());
     assert.deepEqual(instruments.map((i) => i.name), ['Máy E2E'], 'máy chính không nhận thao tác quản trị từ LAN');
 
-    // Quản trị viên trên LAN vẫn bị chặn lưu cấu hình. Lỗi phải nổi trên form
-    // đang cuộn xuống cuối, không nằm khuất ở đầu và không làm mất dữ liệu nháp.
+    // Quản trị viên trên máy trạm xem được cấu hình nhưng các nút ghi bị khoá, và
+    // không có thẻ Người dùng, Nhật ký. Máy chính vẫn đủ.
     await station.getByRole('button', { name: 'Đăng xuất' }).first().click();
     await login(station, ADMIN);
+    for (const label of ['Người dùng', 'Nhật ký hoạt động']) assert.equal(await nav.getByRole('link', { name: label }).count(), 0, label);
     await openPage(station, 'Cấu hình chung');
-    await station.locator('.config-shell-tabs').getByRole('button', { name: /Danh mục xét nghiệm/ }).click();
-    await station.locator('[data-toast-kind="ok"]', { hasText: 'Mức 1' }).waitFor({ state: 'hidden' });
-    await station.getByRole('button', { name: 'Sửa Glucose E2E trên Máy E2E', exact: true }).click();
-    const testModal = station.locator('.modal[role=dialog]', { hasText: 'Sửa xét nghiệm' });
-    await testModal.waitFor();
-    await testModal.locator('[name=unit]').fill('mmol/L nháp');
-    const scrollTop = await testModal.locator('.modal-b').evaluate((body) => { body.scrollTop = body.scrollHeight; return body.scrollTop; });
-    assert.ok(scrollTop > 0, 'biểu mẫu đã cuộn xuống dưới');
-    await testModal.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
-    const failure = station.getByRole('alertdialog');
-    await failure.waitFor();
-    assert.match(await failure.innerText(), /Thao tác không được mở qua mạng nội bộ/);
-    assert.equal(await testModal.locator('.field-error, [aria-invalid=true]').count(), 0, 'lỗi quyền không đánh dấu sai ô nhập');
-    assert.ok(await failure.evaluate((box) => { const r = box.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }), 'hộp thoại nằm trọn trong màn hình');
-    await failure.getByRole('button', { name: 'Đã hiểu' }).click();
-    await failure.waitFor({ state: 'detached' });
-    assert.equal(await testModal.isVisible(), true);
-    assert.equal(await testModal.locator('[name=unit]').inputValue(), 'mmol/L nháp');
-    assert.ok(await testModal.locator('.modal-b').evaluate((body) => body.scrollTop > 0), 'đóng thông báo giữ vị trí đang cuộn');
-    await testModal.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
-    await failure.waitFor();
-    assert.equal(await station.getByRole('alertdialog').count(), 1, 'thử lại không chồng thông báo');
-    await station.keyboard.press('Escape');
-    await failure.waitFor({ state: 'detached' });
-    assert.equal(await testModal.isVisible(), true, 'Esc chỉ đóng thông báo lỗi');
-    const unchanged = await page.evaluate(async (id) => (await window.qcApi.listTests()).find((item) => item.id === id), seeded.testId);
-    assert.equal(unchanged.unit, 'mmol/L', 'máy chủ không nhận thay đổi bị chặn');
+    await openPage(page, 'Cấu hình chung');
+    for (const view of [station, page]) await view.locator('.config-shell-tabs').getByRole('button', { name: /Danh mục xét nghiệm/ }).click();
+    const editTest = view => view.getByRole('button', { name: 'Sửa Glucose E2E trên Máy E2E', exact: true });
+    await station.locator('.config-shell-main').getByText(seeded.testName).first().waitFor();
+    await editTest(page).waitFor();
+    assert.deepEqual([await editTest(station).isDisabled(), await editTest(page).isDisabled()], [true, false], 'nút sửa chỉ bấm được trên máy chính');
+    const unsaved = await station.evaluate(id => window.qcApi.saveTest({ data: { id, unit: 'mmol/L nháp' } }), seeded.testId);
+    assert.equal(unsaved.error.code, 'unknown-operation');
+
+    // Phiếu đang gõ dở để kiểm màn khoá ở cuối.
+    await openPage(station, 'Kho vật tư & hoá chất');
+    await station.getByRole('button', { name: 'Nhập xuất', exact: true }).click();
+    await station.getByRole('button', { name: 'Nhập kho', exact: true }).click();
+    const draftNote = station.locator('input[name=note]');
+    await draftNote.fill('Ghi chú đang gõ dở');
 
     // Ngay trên máy chính, KTV cũng không đổi được luật xét nghiệm: chỉ quản trị viên.
     await page.getByRole('button', { name: 'Đăng xuất' }).first().click();
@@ -190,9 +179,9 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     assert.equal(await page.getByRole('button', { name: 'Bỏ thiết lập riêng' }).count(), 0);
     await page.locator('.wg-rules', { hasText: 'Chỉ quản trị viên đổi được.' }).waitFor();
 
-    // Hết giờ không thao tác: máy trạm khoá theo đồng hồ máy chủ, mở lại thì biểu
-    // mẫu đang sửa còn nguyên.
-    await app.evaluate(() => { const real = Date.now; Date.now = () => real() + 16 * 60_000; });
+    // Hết giờ không thao tác: máy trạm khoá theo đồng hồ máy chủ, mở lại thì phiếu
+    // đang gõ còn nguyên.
+    await app.evaluate(() => { const real = performance.now.bind(performance); performance.now = () => real() + 16 * 60_000; });
     const blocked = await station.evaluate(() => window.qcApi.listTests().catch((error) => error.code));
     assert.equal(blocked, 'session-locked');
     const lock = station.locator('.session-lock');
@@ -200,7 +189,7 @@ test('máy trạm LAN đăng nhập, nhập điểm, không làm được thao t
     await station.fill('#unlock-password', ADMIN.password);
     await station.keyboard.press('Enter');
     await lock.waitFor({ state: 'detached' });
-    assert.equal(await testModal.locator('[name=unit]').inputValue(), 'mmol/L nháp');
+    assert.equal(await draftNote.inputValue(), 'Ghi chú đang gõ dở');
     assert.ok((await station.evaluate(() => window.qcApi.listTests())).length > 0);
 
     assert.deepEqual(stationErrors, []);

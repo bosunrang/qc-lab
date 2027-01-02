@@ -86,6 +86,8 @@ export function reagentMedian(values: readonly number[]): number {
 }
 export function reagentPassingBablok(x: readonly number[], y: readonly number[]) {
   const slopes: number[] = [], count = x.length;
+  // Theo Passing và Bablok (1983): chỉ bỏ cặp trùng cả x lẫn y và cặp có độ dốc
+  // −1. Cặp cùng x khác y có độ dốc ±vô cực, vẫn giữ chỗ trong dãy xếp hạng.
   // Độ dốc bằng −1 khi hai tổng x+y bằng nhau. So sánh ở cùng thang
   // thập phân trước phép chia để không sinh đường giả cho 0,8 và 2,6.
   if (x.length !== y.length || x.some(v => !Number.isFinite(v)) || y.some(v => !Number.isFinite(v))) return null;
@@ -96,13 +98,13 @@ export function reagentPassingBablok(x: readonly number[], y: readonly number[])
   for (let left = 0; left < count; left++) {
     for (let right = left + 1; right < count; right++) {
       const dx = x[right] - x[left], dy = y[right] - y[left];
-      if (dx === 0 || scaled[right] === scaled[left]) continue;
-      if ((scaled[right] < scaled[left]) === (dx > 0)) k++;
+      if (scaled[right] === scaled[left]) continue;
+      if (dx === 0 ? dy < 0 : (scaled[right] < scaled[left]) === (dx > 0)) k++;
       slopes.push(dy / dx);
     }
   }
   if (!slopes.length) return null;
-  slopes.sort((left, right) => left - right);
+  slopes.sort((left, right) => left < right ? -1 : left > right ? 1 : 0);
   const countSlopes = slopes.length;
   if (Math.floor(countSlopes / 2) + k >= countSlopes) return null;
   const b = countSlopes % 2

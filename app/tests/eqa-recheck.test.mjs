@@ -53,6 +53,13 @@ function setup(t, now = '2027-01-02T03:00:00Z') {
   const audits = type => db.prepare('SELECT detail FROM activity WHERE type=? ORDER BY seq').all(type).map(r => r.detail);
   return { db, c, eqa, machines, file, add, scopeOf, sign, createNce, tryNce, schedule, audits };
 }
+function reviewInput(eqa, scope, kind) {
+  const report = eqa.getEqaReport(scope);
+  return { scope: report.scope, expectedFingerprint: report.fingerprint, expectedEvidence: report.evidence_key, expectedReviewId: report.reviews[0]?.id ?? '', kind,
+    conclusion: 'Đã đối chiếu toàn bộ báo cáo.', communication: 'Đã truyền đạt cho tổ chuyên môn.', warningNote: 'Đã xem xét cảnh báo của đợt.',
+    receivedDate: scope.roundId ? '2027-01-02' : '', nextReviewDate: kind === 'system_review' ? '2027-12-01' : '', assessment: 'appropriate',
+    alternatives: report.coverage.missing.map(m => ({ testId: m.test_id, method: 'Mẫu chia đôi', reason: 'Không có chương trình', result: 'Đạt yêu cầu' })) };
+}
 const bySample = view => Object.fromEntries(view.results.map(r => [r.sample, r]));
 
 test('một mẫu |z| ≥ 3 không kéo mẫu đạt cùng đợt vào diện bắt buộc điều tra', t => {
@@ -128,6 +135,82 @@ test('hồ sơ đã lập riêng cho từng mẫu trước khi gộp vẫn giữ
   db.prepare("UPDATE nce_records SET status='open' WHERE id=?").run(first.id);
   assert.deepEqual(eqa.listEqaCorrective(scope).map(r => [r.result.sample, r.covered_samples, !!r.record]).sort(), [['M1', [], true], ['M2', [], true]]);
   assert.equal(eqa.getEqaReport(scope).investigation.required, 2);
+});
+
+test('hồ sơ đã lập không tự bao mẫu xuất hiện sau khi lập', t => {
+  const f = setup(t), { db, eqa, add, scopeOf, createNce } = f;
+  const scope = scopeOf(sixRounds(f, { M1: 0.4, M2: 0.9 }));
+  const first = createNce(bySample(eqa.getEqaRound(scope.roundId)).M2.id).record;
+  db.prepare("UPDATE nce_records SET cause_category='eqa_program',cause_status='identified' WHERE id=?").run(first.id);
+  add({ M3: 1.1 }, { n: 6, hash: '7' });
+  const rows = () => eqa.listEqaCorrective(scope).map(r => [r.result.sample, r.covered_samples, r.record?.nce_id ?? null]);
+  assert.deepEqual(rows(), [['M3', [], null], ['M2', ['M1'], first.nce_id]]);
+  assert.deepEqual(eqa.getEqaReport(scope).investigation.unlinked, ['Glucose · Máy A · ĐỢT 06 · M3']);
+  const { M3 } = bySample(eqa.getEqaRound(scope.roundId));
+  const bias = createSigmaHandlers(db).eqaBias(M3.test_id, '2026-06', 1, 12);
+  assert.deepEqual(bias.included.filter(s => s.label.includes('ĐỢT 06')).map(s => s.label.slice(-2)), ['M3'], 'M3 chưa ai điều tra nên vẫn được dùng');
+  const second = createNce(M3.id).record;
+  assert.deepEqual(rows().map(r => r[2]).sort(), [first.nce_id, second.nce_id].sort());
+  assert.deepEqual(eqa.getEqaReport(scope).investigation, { required: 2, unlinked: [], reference: `${first.nce_id}, ${second.nce_id}` });
+});
+
+test('đính chính mẫu đứng tên không làm mẫu đi cùng mất hồ sơ', t => {
+  const f = setup(t), { db, eqa, add, scopeOf, createNce, tryNce } = f;
+  const scope = scopeOf(sixRounds(f, { M1: 0.4, M2: 0.9, M3: 0.6 }));
+  const first = createNce(bySample(eqa.getEqaRound(scope.roundId)).M2.id).record;
+  db.prepare("UPDATE nce_records SET cause_category='eqa_program',cause_status='identified' WHERE id=?").run(first.id);
+  add({ M1: 0.4, M2: 0.8, M3: 0.6 }, { n: 6, hash: '8', replaceReason: 'Trung tâm phát hành bản đính chính.' });
+  const { M1, M2 } = bySample(eqa.getEqaRound(scope.roundId));
+  assert.deepEqual(eqa.listEqaCorrective(scope).map(r => [r.result.sample, r.current, r.record?.nce_id ?? null]), [['M2', true, null], ['M2', false, first.nce_id]]);
+  assert.equal(tryNce(M1.id).error.code, 'eqa-has-record');
+  const bias = createSigmaHandlers(db).eqaBias(M1.test_id, '2026-06', 1, 12);
+  assert.deepEqual(bias.included.filter(s => s.label.includes('ĐỢT 06')).map(s => s.label.slice(-2)), ['M2']);
+  const report = eqa.getEqaReport(scope);
+  assert.deepEqual(report.investigation.unlinked, ['Glucose · Máy A · ĐỢT 06 · M2']);
+  assert.deepEqual(report.paper_evidence.map(e => [e.nce?.code ?? null, e.covered_by ?? null]).sort(), [[first.nce_id, null], [null, first.nce_id], [null, null]].sort());
+  createNce(M2.id);
+  assert.deepEqual(eqa.getEqaReport(scope).investigation.unlinked, []);
+});
+
+test('sửa mã mẫu đi cùng thì hồ sơ chung vẫn bao mẫu đó', t => {
+  const f = setup(t), { eqa, file, scopeOf, createNce } = f;
+  for (let n = 1; n < 6; n++) f.add({ M1: 0.5 }, { n, hash: String(n) });
+  f.add({ M1: 0.4 }, { n: 6, hash: '6' });
+  const scope = scopeOf(f.add({ M2: 0.9 }, { n: 6, hash: '7' }));
+  createNce(bySample(eqa.getEqaRound(scope.roundId)).M2.id);
+  must(eqa.importEqaRound(file({ M9: 0.4 }, { n: 6, hash: '6', replaceReason: 'Chọn nhầm mã mẫu lúc nhập.' }), admin));
+  assert.deepEqual(eqa.listEqaCorrective(scope).map(r => [r.result.sample, r.covered_samples, !!r.record]), [['M2', ['M9'], true]]);
+});
+
+test('phiếu năm của một máy tính cả đợt đã ký bằng phiếu tất cả máy', t => {
+  const f = setup(t), { eqa, add, scopeOf, sign, machines: [a, b] } = f;
+  add({ M1: 0.1 }, { hash: 'b' });
+  const scope = scopeOf(add({ M1: 0.1 }, { m: b, hash: 'c' }));
+  const year = { programId: scope.programId, year: scope.year };
+  const unsigned = id => eqa.getEqaReport({ ...year, instrumentId: id }).unsigned_rounds;
+  assert.deepEqual(unsigned(a.id), ['ĐỢT 01']);
+  const ready = kind => must(eqa.reviewEqaReport({ data: { ...reviewInput(eqa, scope, kind), carDecision: 'not_required' } }, admin));
+  ready('preliminary_review');
+  assert.deepEqual(unsigned(a.id), ['ĐỢT 01']);
+  ready('analysis_review');
+  assert.deepEqual([unsigned(a.id), unsigned(b.id)], [[], []]);
+});
+
+test('huỷ hồ sơ khắc phục sau khi ký thì phiếu phân tích và phiếu năm phải xem xét lại', t => {
+  const f = setup(t), { db, eqa, add, scopeOf, createNce } = f;
+  const scope = scopeOf(add({ M1: 3.5 }));
+  const year = { programId: scope.programId, year: scope.year };
+  const { record } = createNce(eqa.getEqaRound(scope.roundId).results[0].id);
+  const ready = (at, kind) => must(eqa.reviewEqaReport({ data: { ...reviewInput(eqa, at, kind), carDecision: 'proposed', carReference: record.nce_id } }, admin));
+  ready(scope, 'preliminary_review'); ready(scope, 'analysis_review'); ready(year, 'system_review');
+  const current = at => eqa.getEqaReport(at).reviews.map(r => [r.kind, r.current]);
+  assert.deepEqual([current(scope), current(year)], [[['analysis_review', true], ['preliminary_review', true]], [['system_review', true]]]);
+  db.prepare("UPDATE nce_records SET status='cancelled'").run();
+  assert.deepEqual([current(scope), current(year)], [[['analysis_review', false], ['preliminary_review', true]], [['system_review', false]]]);
+  assert.equal(eqa.getEqaWorkload(year).rounds[0].state, 'preliminary');
+  assert.deepEqual(eqa.getEqaReport(year).unsigned_rounds, ['ĐỢT 01']);
+  createNce(eqa.getEqaRound(scope.roundId).results[0].id);
+  assert.equal(current(scope)[0][1], false, 'phiếu đang ghi mã hồ sơ đã huỷ nên vẫn phải ký lại');
 });
 
 test('điểm J có phần cộng dồn từ đợt trước thì mọi mẫu lệch cùng phía vẫn phải điều tra', t => {

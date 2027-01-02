@@ -7,6 +7,7 @@ import { useManageStore } from '../../store/manage-store';
 import { Modal } from '../../components/Modal';
 import { Dropdown } from '../../components/Dropdown';
 import { SearchClearButton } from '../../components/SearchSelect';
+import { HostOnly } from '../../components/HostOnly';
 import { RowActionButton } from '../../components/RowActionButton';
 import { reportFormError, confirmDialog, errorDialog, reauthDialog } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
@@ -19,6 +20,7 @@ import type { RuleScopeItem, Test } from '../../../shared/qc-api';
 import { useAsyncAction } from '../../components/AsyncButton';
 import { formError, formErrorFrom, type FieldErrorMap, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
+import { DecimalInput } from '../../components/DecimalInput';
 
 // Nhãn của hai ô "để trống" trong bảng luật nâng cao. Phải khớp từng chữ với
 // các <option> tường minh ngay bên dưới, để "Theo chuẩn — Cả hai phạm vi" và
@@ -49,7 +51,7 @@ function OperationalTeaCell({ tea, testName, onGoTeaRefs }: { tea: ReturnType<ty
 }
 
 export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTestId?: string; onNeedInstrument?: () => void; onGoTeaRefs?: () => void } = {}) {
-  const { tests, instruments, teaRefs, saveTest, removeTest, ruleScopesByTestId, loadRuleScopes } = useManageStore(useShallow((s) => ({ tests: s.tests, instruments: s.instruments, teaRefs: s.teaRefs, saveTest: s.saveTest, removeTest: s.removeTest, ruleScopesByTestId: s.ruleScopesByTestId, loadRuleScopes: s.loadRuleScopes })));
+  const { tests, loadTests, instruments, teaRefs, saveTest, removeTest, ruleScopesByTestId, loadRuleScopes } = useManageStore(useShallow((s) => ({ tests: s.tests, loadTests: s.loadTests, instruments: s.instruments, teaRefs: s.teaRefs, saveTest: s.saveTest, removeTest: s.removeTest, ruleScopesByTestId: s.ruleScopesByTestId, loadRuleScopes: s.loadRuleScopes })));
   // Gợi ý TEa: danh mục tích hợp đã phủ ghi đè của phòng xét nghiệm.
   const suggestions = useMemo(() => teaSuggestions(teaRefs), [teaRefs]);
 
@@ -74,6 +76,8 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
   const [editingSingleAssignment, setEditingSingleAssignment] = useState(false);
   const [assigningMachines, setAssigningMachines] = useState(false);
   const [selectedAssignmentIds, setSelectedAssignmentIds] = useState<Record<string, string>>({});
+  // Tăng để dựng lại biểu mẫu theo dữ liệu mới khi nơi khác vừa sửa.
+  const [formRevision, setFormRevision] = useState(0);
   const [err, setErr] = useState<FormError | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const errorId = useInvalidField(formRef, err);
@@ -255,7 +259,16 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
     const scopes = changed<RuleScopeItem['scope'] | ''>('ruleScope', ruleScopes);
     const rules = Object.keys(actions).length || Object.keys(scopes).length ? { actions, scopes,
       ...(editing && editing !== 'new' ? { expected: { actions: editing.rule_actions_json, scopes: editing.rule_scopes_json } } : {}) } : undefined;
-    const result = await saveTest(id, { ...data, rules });
+    const result = await saveTest(id, { ...data, rules,
+      ...(editing && editing !== 'new' && !assigningMachines ? { expectedTeaVersion: editing.tea_version } : {}) });
+    if (!result.ok && result.error.code === 'stale') {
+      await loadTests();
+      setErr(null);
+      setEditing(useManageStore.getState().tests.find(test => test.id === id) ?? null);
+      setFormRevision(value => value + 1);
+      await errorDialog(result.error.message, { title: 'Chưa lưu được' });
+      return;
+    }
     if (!result.ok) { await reportFormError(formErrorFrom(result.error, TEST_FIELD_ERRORS), setErr); return; }
     setAssigningMachines(false); setEditing(null);
   }
@@ -289,7 +302,7 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
         <TableTitle>Danh mục xét nghiệm</TableTitle>
         <input className="search-input" value={list.search.value} onChange={event => { list.search.onChange(event); setSelectedAssignmentIds({}); }}
           placeholder="Tìm xét nghiệm, máy, đơn vị, TEa…" title="Tìm theo tên xét nghiệm, máy, đơn vị, phương pháp, hoá chất hoặc TEa" aria-label="Tìm xét nghiệm" />
-        <button className="btn teal" onClick={openNew}>+ Thêm xét nghiệm</button>
+        <HostOnly><button className="btn teal" onClick={openNew}>+ Thêm xét nghiệm</button></HostOnly>
       </div>
       <div ref={list.scrollRef} className="panel rcfg-list">
         {!tests.length ? <EmptyState title="Chưa có xét nghiệm">{instruments.length ? 'Thêm xét nghiệm đầu tiên để tiếp tục cấu hình Panel QC, lô QC và Mean/SD.' : 'Thêm máy xét nghiệm trước, sau đó tạo danh mục xét nghiệm.'}</EmptyState>
@@ -321,10 +334,10 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
                 <td>{selected.reagent || '—'}</td>
                 <td className="num"><OperationalTeaCell tea={operationalTeaText(selected, teaRefs)} testName={selected.name} onGoTeaRefs={onGoTeaRefs} /></td>
                 <td><span className={`tag ${selected.active ? 'ok' : 'none'}`}>{selected.active ? 'Đang dùng' : 'Ngừng dùng'}</span></td>
-                <td><div className="manage-actions">
+                <td><HostOnly><div className="manage-actions">
                   <RowActionButton kind="edit" label={`Sửa ${selected.name} trên ${selectedInstrument?.name || 'máy đã chọn'}`} onClick={() => { setErr(null); setAssigningMachines(false); setEditingSingleAssignment(true); setEditing(selected); }} />
                   <RowActionButton kind="delete" label={`Xoá ${selected.name} khỏi ${selectedInstrument?.name || 'máy đã chọn'}`} onClick={() => removeTestRow(t, assignments, selected)} />
-                </div></td>
+                </div></HostOnly></td>
               </tr>
             } )}
             </tbody>
@@ -333,7 +346,7 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
         {editing && (
           <Modal busy={saving.busy} title={editing === 'new' ? 'Thêm xét nghiệm' : assigningMachines ? 'Gán thêm máy' : 'Sửa xét nghiệm'} onClose={() => setEditing(null)} size="xl" className="rcfg-modal rcfg-assay-modal"
             footer={<><button className="btn ghost" onClick={() => setEditing(null)}>Huỷ</button><button className="btn teal" type="submit" form="test-form" disabled={saving.busy}>{saving.busy ? 'Đang lưu…' : editing === 'new' ? 'Thêm xét nghiệm' : assigningMachines ? 'Gán thêm máy' : 'Lưu thay đổi'}</button></>}>
-            <form id="test-form" ref={formRef} onSubmit={(e) => { e.preventDefault(); void saving.run(e.currentTarget); }}>
+            <form key={formRevision} id="test-form" ref={formRef} onSubmit={(e) => { e.preventDefault(); void saving.run(e.currentTarget); }}>
               <FormErrorMessage rootRef={formRef} error={err} id={errorId} />
               <div className="assay-setup-layout">
                 <section className="assay-config-card assay-settings-column">
@@ -465,8 +478,8 @@ export function TestsTab({ openTestId, onNeedInstrument, onGoTeaRefs }: { openTe
                 <div className="assay-advanced-body">
                   <label className="rcfg-check"><input type="checkbox" name="cusumOn" defaultChecked={editing !== 'new' && editing.cusum_on === 1} /> Bật biểu đồ CUSUM cho xét nghiệm này</label>
                   <div className="assay-cusum-grid">
-                    <div className="field"><label htmlFor="test-cusum-k">Ngưỡng tích luỹ k (SD)</label><input id="test-cusum-k" name="cusumK" type="number" step="0.1" min="0.1" defaultValue={editing !== 'new' ? editing.cusum_k : 0.5} /></div>
-                    <div className="field"><label htmlFor="test-cusum-h">Ngưỡng cảnh báo h (SD)</label><input id="test-cusum-h" name="cusumH" type="number" step="0.5" min="0.5" defaultValue={editing !== 'new' ? editing.cusum_h : 4} /></div>
+                    <div className="field"><label htmlFor="test-cusum-k">Ngưỡng tích luỹ k (SD)</label><DecimalInput id="test-cusum-k" name="cusumK" min="0.1" defaultValue={editing !== 'new' ? editing.cusum_k : 0.5} /></div>
+                    <div className="field"><label htmlFor="test-cusum-h">Ngưỡng cảnh báo h (SD)</label><DecimalInput id="test-cusum-h" name="cusumH" min="0.5" defaultValue={editing !== 'new' ? editing.cusum_h : 4} /></div>
                   </div>
                 </div>
               </details>

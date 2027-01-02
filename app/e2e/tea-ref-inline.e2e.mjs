@@ -24,8 +24,8 @@ test('TEa tham chiếu: chỉ ghi khi sửa số, bỏ trạng thái sửa giả
     const row = page.locator('.tea-ref-table tbody tr').filter({ hasText: 'Albumin (ALB)' });
     await row.getByText('Mặc định', { exact: true }).waitFor();
     assert.equal(await row.getByRole('button', { name: 'Khôi phục', exact: true }).count(), 0);
-    const clia = row.getByRole('spinbutton', { name: 'TEa CLIA % cho Albumin (ALB)', exact: true });
-    const ricos = row.getByRole('spinbutton', { name: 'TEa Ricos % cho Albumin (ALB)', exact: true });
+    const clia = row.getByRole('textbox', { name: 'TEa CLIA % cho Albumin (ALB)', exact: true });
+    const ricos = row.getByRole('textbox', { name: 'TEa Ricos % cho Albumin (ALB)', exact: true });
     await clia.click();
     await ricos.click();
     await search.click();
@@ -46,8 +46,8 @@ test('TEa tham chiếu: chỉ ghi khi sửa số, bỏ trạng thái sửa giả
     assert.equal(await clia.inputValue(), '8');
     await search.fill('Alanine aminotransferase');
     const fresh = page.locator('.tea-ref-table tbody tr').filter({ hasText: 'Alanine aminotransferase (ALT)' });
-    await fresh.getByRole('spinbutton').first().click();
-    await fresh.getByRole('spinbutton').last().click();
+    await fresh.getByRole('textbox').first().click();
+    await fresh.getByRole('textbox').last().click();
     await search.click();
     assert.equal((await calls.read())['config:setTeaRefValue'], 1);
     await fresh.getByText('Mặc định', { exact: true }).waitFor();

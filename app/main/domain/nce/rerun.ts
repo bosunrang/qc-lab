@@ -146,6 +146,6 @@ export function checkNceRerun(input: NceRerunInput): NceRerunResult {
 /** Lần chạy khởi đầu phải thật sự bị loại (D-14: cảnh báo không mở NCE). */
 export function nceTriggerMissing(snapshot: NceRunSnapshot): NceMissing[] {
   if (!snapshot.points.length) return [{ code: 'trigger-empty', message: 'Không tìm thấy điểm QC nào trong lần chạy đã chọn.' }];
-  return snapshot.points.some((point) => point.verdict === 'rej') ? []
+  return snapshot.points.some((point) => point.verdict === 'rej' || point.voidRequiresRerun) ? []
     : [{ code: 'trigger-not-rejected', message: 'Lần chạy này không bị loại; cảnh báo không cần lập hồ sơ NCE.' }];
 }

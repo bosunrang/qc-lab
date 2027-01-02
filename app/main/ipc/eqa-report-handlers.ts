@@ -14,7 +14,7 @@ import { nowIso, requireWrite, type IpcResult } from './shared';
 import { writeCommand } from './write-command';
 import { publicEvidence, readPaperEvidence } from './eqa-paper-evidence';
 import { eqaCaseGroups } from '../domain/eqa/investigation';
-import { eqaNceSourceKey } from '../domain/eqa/source-key';
+import { readEqaRecordLinks, type EqaRecordLinks } from '../db/eqa-record-links';
 import type { EqaReadCache } from './eqa-handlers';
 
 const object = (v: unknown): Record<string, unknown> => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
@@ -100,11 +100,36 @@ function signedEvidenceKey(p: ReviewPayload) {
   return evidenceKeyOf(p.snapshot.paper_evidence, p.snapshot.rounds.flatMap(r => r.results));
 }
 
+/** Số hồ sơ NCE cần có (N-09), hồ sơ đang liên kết và kết quả chưa có hồ sơ. */
+function investigationOf(rounds: readonly EqaRoundView[], { linkOf }: EqaRecordLinks): NonNullable<EqaReportView['investigation']> {
+  const codes = new Set<string>(), unlinked: string[] = [];
+  let required = 0;
+  for (const { round, results } of rounds) {
+    for (const r of results) { const link = linkOf(round, r); if (link) codes.add(link.code); }
+    for (const { lead, covers, record } of eqaCaseGroups(results, r => linkOf(round, r))) {
+      required++;
+      if (!record) unlinked.push([lead.test_name, lead.instrument_name, round.round,
+        [lead, ...covers].map(r => r.sample).filter(Boolean).join(', ')].filter(Boolean).join(' · '));
+    }
+  }
+  const all = [...codes], reference = all.join(', ');
+  return { required, unlinked, reference: reference.length <= EQA_PAPER_LIMITS.carReference ? reference : `${all[0]} và ${all.length - 1} hồ sơ khác` };
+}
+
+/** Phiếu phân tích và phiếu năm chỉ ký được khi mọi kết quả phải điều tra đã có
+ * hồ sơ. Hồ sơ bị huỷ sau khi ký thì phải xem xét lại, kể cả khi đã lập hồ sơ
+ * khác: phiếu đang ghi mã của hồ sơ không còn hiệu lực.
+ * Phiếu ký trước khi lưu căn cứ này không bị mất hiệu lực vì nâng cấp. */
+function recordsHold(kind: string, p: ReviewPayload, records: EqaRecordLinks, unlinked: () => number) {
+  return kind === 'preliminary_review' || p.snapshot?.investigation?.unlinked.length !== 0
+    || (unlinked() === 0 && !records.unknownCode(p.draft.carReference || ''));
+}
+
 /** Tách chuỗi ký của từng máy và của phiếu tổng hợp (khoá rỗng).
  * Chỉ tính dấu vân tay cho phạm vi thực sự có chữ ký. */
-function roundReviewChains(view: EqaRoundView, instrumentId?: string) {
+function roundReviewChains(view: EqaRoundView, records: EqaRecordLinks, instrumentId?: string) {
   const { program_id: programId, year, id: roundId } = view.round;
-  const fingerprints = new Map<string, string>();
+  const scopes = new Map<string, { fingerprint: string; unlinked: () => number }>();
   const byScope = new Map<string, EqaReportReview[]>();
   for (const d of view.decisions) {
     if (d.type !== 'preliminary_review' && d.type !== 'analysis_review') continue;
@@ -114,10 +139,16 @@ function roundReviewChains(view: EqaRoundView, instrumentId?: string) {
     if (!saved?.scope || (instrumentId && machine && machine !== instrumentId)) continue;
     const scope = { programId, year, roundId, ...(machine ? { instrumentId: machine } : {}) };
     if (!sameScope(saved.scope, scope)) continue;
-    if (!fingerprints.has(machine)) fingerprints.set(machine, reportFingerprint(scope, [machine ? forMachine(view, machine) : view]));
+    let current = scopes.get(machine);
+    if (!current) {
+      const scoped = [machine ? forMachine(view, machine) : view];
+      let count: number | undefined;
+      scopes.set(machine, current = { fingerprint: reportFingerprint(scope, scoped), unlinked: () => count ??= investigationOf(scoped, records).unlinked.length });
+    }
     if (!saved.draft) continue;
     const reviews = byScope.get(machine) ?? [];
-    reviews.push(reviewView({ ...d, type: d.type }, saved, fingerprints.get(machine)!));
+    const review = reviewView({ ...d, type: d.type }, saved, current.fingerprint);
+    reviews.push({ ...review, current: review.current && recordsHold(d.type, saved, records, current.unlinked) });
     byScope.set(machine, reviews);
   }
   for (const [id, reviews] of byScope) byScope.set(id, currentReviewChain(reviews));
@@ -125,8 +156,8 @@ function roundReviewChains(view: EqaRoundView, instrumentId?: string) {
 }
 
 /** Đợt được bao phủ bởi phiếu đúng máy hoặc phiếu tất cả máy còn hiệu lực. */
-export function roundReviewState(view: EqaRoundView, instrumentId: string) {
-  const current = [...roundReviewChains(view, instrumentId).values()].flat().filter(r => r.current);
+export function roundReviewState(view: EqaRoundView, instrumentId: string, records: EqaRecordLinks) {
+  const current = [...roundReviewChains(view, records, instrumentId).values()].flat().filter(r => r.current);
   return current.some(r => r.kind === 'analysis_review') ? 'analysis' : current.length ? 'preliminary' : 'pending';
 }
 
@@ -139,7 +170,7 @@ export function createEqaReportHandlers(db: Db, list: () => EqaRoundRow[], get: 
     const view = typeof id === 'string' && cleanId(id) ? get(id) : null;
     if (!view) throw new Error('Không tìm thấy đợt ngoại kiểm.');
     const samples = roundSamples(view.results);
-    const chains = view.round.status === 'open' ? roundReviewChains(view) : null;
+    const chains = view.round.status === 'open' ? roundReviewChains(view, readEqaRecordLinks(db)) : null;
     const stage = (key: string) => chains ? eqaReviewStage(chains.get(key) ?? []) : null;
     return {
       review: stage(''),
@@ -188,17 +219,20 @@ export function createEqaReportHandlers(db: Db, list: () => EqaRoundRow[], get: 
     let rounds = list().filter((r) => r.program_id === scope.programId && r.year === scope.year && r.status === 'open' && (!scope.roundId || r.id === scope.roundId))
       .sort((a, b) => a.round_no - b.round_no).map((r) => get(r.id, scope.roundId ? 'source' : undefined, cache)!);
     if (scope.roundId && rounds.length !== 1) throw new Error('Đợt báo cáo đã bị huỷ hoặc không thuộc phạm vi đang chọn.');
+    const records = readEqaRecordLinks(db);
+    // Phiếu cả năm tổng hợp kết luận của từng đợt nên cần biết đợt nào chưa ký
+    // đủ hai bước. Xét trên cả đợt: đợt ký chung mọi máy cũng bao phủ phiếu một máy.
+    const unsigned = scope.roundId ? undefined : rounds.flatMap(view => {
+      const machines = view.instruments.filter(i => !scope.instrumentId || i.instrument_id === scope.instrumentId);
+      const open = machines.filter(i => roundReviewState(view, i.instrument_id, records) !== 'analysis');
+      return !open.length ? [] : [view.round.round + (open.length < machines.length ? ` (${open.map(i => i.instrument_name).join(', ')})` : '')];
+    });
     // Lọc tại main để bản xem trước, hồ sơ ký và tệp xuất cùng một phạm vi máy.
     // Phiếu một máy lấy mã/ngày báo cáo và tệp nguồn của chính máy đó: nhập máy
     // khác sau không đổi phiếu đã ký của máy này.
     if (scope.instrumentId) rounds = rounds.map(view => forMachine(view, scope.instrumentId!))
       .filter(r => !!scope.roundId || r.results.length > 0);
-    // Phiếu cả năm tổng hợp kết luận của từng đợt nên cần biết đợt nào chưa ký
-    // đủ hai bước. Các lần ký không đi vào phiếu và dấu số liệu.
-    const unsigned = scope.roundId ? undefined : rounds.flatMap(view => {
-      const open = view.instruments.filter(i => roundReviewState(view, i.instrument_id) !== 'analysis');
-      return !open.length ? [] : [view.round.round + (open.length < view.instruments.length ? ` (${open.map(i => i.instrument_name).join(', ')})` : '')];
-    });
+    // Các lần ký từng đợt không đi vào phiếu năm và dấu số liệu.
     if (!scope.roundId) rounds = rounds.map(view => ({ ...view, decisions: view.decisions.filter(d => !REVIEW_TYPES.includes(d.type)) }));
     const rows = rounds.flatMap((r) => r.results);
     const counts = eqaCounts(rows.map((r) => r.class));
@@ -235,6 +269,7 @@ export function createEqaReportHandlers(db: Db, list: () => EqaRoundRow[], get: 
         ?? index?.machines.get(e.instrument_id)?.reportDate ?? e.report_date) || e.created;
       if (day >= start && (day <= end || e.year === scope.year)) covered.add(e.test_id);
     }
+    const investigation = investigationOf(rounds, records);
     const coverage = { start_date: start, end_date: end, missing: missing.filter(t => !covered.has(t.test_id)) };
     const fingerprint = reportFingerprint(scope, rounds);
     // Phiếu cả năm đang chạy phải xem xét lại khi có thêm xét nghiệm chưa bao phủ
@@ -261,7 +296,7 @@ export function createEqaReportHandlers(db: Db, list: () => EqaRoundRow[], get: 
         const p = JSON.parse(d.payload_json) as ReviewPayload;
         if (!sameScope(p.scope, scope)) continue;
         const review = reviewView(d, p, fingerprint);
-        reviews.push({ ...review, current: review.current && covers(p) && roundsHold(p) });
+        reviews.push({ ...review, current: review.current && covers(p) && roundsHold(p) && recordsHold(d.type, p, records, () => investigation.unlinked.length) });
         signedEvidence.set(d.id, signedEvidenceKey(p));
       } catch { /* Hồ sơ cũ không có cấu trúc xem xét này vẫn giữ nguyên trong lịch sử đợt. */ }
     }
@@ -269,7 +304,6 @@ export function createEqaReportHandlers(db: Db, list: () => EqaRoundRow[], get: 
     const facts = scope.roundId ? readPaperEvidence(db, rounds[0], today) : undefined;
     const evidence = facts && !canReadNce ? publicEvidence(facts) : facts;
     const evidenceKey = evidenceKeyOf(facts, rows);
-    const investigation = investigationOf(rounds);
     const chain = currentReviewChain(reviews);
     const latest = chain.find(r => r.current);
     return { scope, program_name: program.name, fingerprint, rounds, paper_evidence: evidence, evidence_key: evidenceKey,
@@ -277,35 +311,6 @@ export function createEqaReportHandlers(db: Db, list: () => EqaRoundRow[], get: 
       totals: { total: counts.total, ok: counts.ok, warn: counts.warn, rej: counts.rej, accept_pct: counts.acceptPct },
       tests: [...tests.values()], requires_investigation: investigation.required > 0, investigation, unsigned_rounds: unsigned,
       coverage, reviews: chain };
-  }
-
-  /** Số hồ sơ NCE cần có (N-09) và hồ sơ đang liên kết trong phạm vi phiếu. */
-  function investigationOf(rounds: readonly EqaRoundView[]): NonNullable<EqaReportView['investigation']> {
-    const records = new Map((db.prepare("SELECT eqa_source_key,nce_id FROM nce_records WHERE source='eqa' AND eqa_source_key<>'' AND status<>'cancelled'")
-      .all() as { eqa_source_key: string; nce_id: string }[]).map(r => [r.eqa_source_key, r.nce_id]));
-    const codes = new Set<string>(), unlinked: string[] = [];
-    let required = 0;
-    for (const { round, results } of rounds) {
-      const linked = new Map(records.size ? results.flatMap(result => {
-        const code = records.get(eqaNceSourceKey({ round, result }));
-        return code ? [[result.id, code] as const] : [];
-      }) : []);
-      for (const code of linked.values()) codes.add(code);
-      for (const { lead, covers } of eqaCaseGroups(results, r => linked.has(r.id))) {
-        required++;
-        if (!linked.has(lead.id)) unlinked.push([lead.test_name, lead.instrument_name, round.round,
-          [lead, ...covers].map(r => r.sample).filter(Boolean).join(', ')].filter(Boolean).join(' · '));
-      }
-    }
-    const all = [...codes], reference = all.join(', ');
-    return { required, unlinked, reference: reference.length <= EQA_PAPER_LIMITS.carReference ? reference : `${all[0]} và ${all.length - 1} hồ sơ khác` };
-  }
-
-  /** Mã NCE ghi trên phiếu phải là hồ sơ có thật và chưa huỷ. Mã CAR của biểu
-   * mẫu giấy bên ngoài không có dạng này nên vẫn ghi được. */
-  function unknownNceCode(reference: string): string | undefined {
-    const find = db.prepare("SELECT 1 FROM nce_records WHERE nce_id=? AND status<>'cancelled'");
-    return (reference.toUpperCase().match(/NCE-[A-Z0-9-]+/g) ?? []).find(code => !find.get(code));
   }
 
   const reviewEqaReport = writeCommand(db, 'reviewEqaReport', (actor) => {
@@ -321,7 +326,7 @@ export function createEqaReportHandlers(db: Db, list: () => EqaRoundRow[], get: 
     const checked = parseEqaReview(report, data, isoLocalDate());
     if (!checked.ok) return checked;
     const { draft, preliminaryId } = checked.data;
-    const unknown = unknownNceCode(draft.carReference || '');
+    const unknown = readEqaRecordLinks(db).unknownCode(draft.carReference || '');
     if (unknown) return fail('carReference', `Không có hồ sơ ${unknown} đang hiệu lực. Kiểm tra lại mã hồ sơ.`);
     w.commit((tx) => {
       // Ảnh chụp là căn cứ của chữ ký, không bị thay bằng dữ liệu của lần nhập sau.

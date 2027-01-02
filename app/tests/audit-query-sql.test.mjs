@@ -90,7 +90,7 @@ test('lọc ngày theo ngày giờ Việt Nam mà bảng hiển thị, không th
   insert.run('dawn', 3, '2026-09-25T23:30:00.000Z'); // 06:30 ngày 26/09, ngày UTC vẫn là 25/09
   const audit = createAuditHandlers(db);
   const seqs = (from, to) => audit.query({ from, to, page: 1, pageSize: 25 }, admin).data.rows.map((r) => r.seq);
-  assert.equal(formatAuditDateTimeVN('2026-09-25T23:30:00.000Z'), '06:30 26/9/2026', 'bảng hiện 26/09');
+  assert.equal(formatAuditDateTimeVN('2026-09-25T23:30:00.000Z'), '06:30 26/09/2026', 'bảng hiện 26/09');
   assert.deepEqual(seqs('2026-09-26', '2026-09-26'), [3, 2]);
   assert.deepEqual(seqs('2026-09-25', '2026-09-25'), [1]);
   assert.deepEqual(seqs('', '2026-09-25'), [1]);
@@ -114,9 +114,10 @@ test('định dạng giờ nhật ký dùng bộ định dạng dựng sẵn cho
   const start = Date.parse('2025-12-31T16:59:00Z');
   for (let i = 0; i < 500; i++) {
     const date = new Date(start + i * 7_919_000);
-    const expected = `${date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })} ${date.toLocaleDateString('vi-VN')}`;
+    const expected = `${date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })} ${date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })}`;
     assert.equal(formatAuditDateTimeVN(date.toISOString()), expected);
   }
+  assert.equal(formatAuditDateTimeVN('2027-01-02T02:05:00.000Z'), '09:05 02/01/2027', 'dd/mm/yyyy như các trang khác');
   assert.equal(formatAuditDateTimeVN('không phải ngày'), '');
 });
 
@@ -217,6 +218,8 @@ test('sửa hạn dùng và huỷ nháp kiểm kê hiện mặt hàng, lô và n
       UPDATE activity SET type='inventory.cancelCountDraft', target='count-id', detail='Huỷ nháp kiểm kê · 2026-12-25 · nhập nhầm' WHERE seq=2;`);
     const audit = createAuditHandlers(db);
     assert.deepEqual(audit.query({}, admin).data.targetLabels, { a1: 'Điện cực · lô A01', a2: 'Kiểm kê 25/12/2026' });
+    db.exec("UPDATE activity SET type='inventory.correctLot', detail='Sửa số lô · Điện cực · lô a01 → A01' WHERE seq=1");
+    assert.equal(audit.query({}, admin).data.targetLabels.a1, 'Điện cực · lô a01');
     assert.equal(audit.query({ query: 'kiem ke 25/12/2026' }, admin).data.filteredCount, 1);
   } finally { db.close(); }
 });

@@ -6,6 +6,7 @@ import type { SigmaLevelResult } from '../../../shared/qc-api';
 import { AsyncButton } from '../../components/AsyncButton';
 import { ChevronDownIcon, InfoIcon } from '../../components/BtnIcons';
 import { errorDialog } from '../../state/dialog-store';
+import { DecimalInput } from '../../components/DecimalInput';
 
 export function MuModal({ level, onClose, onSubmit }: {
   level: SigmaLevelResult; onClose: () => void;
@@ -50,7 +51,7 @@ export function MuModal({ level, onClose, onSubmit }: {
   }
 
   async function submit() {
-    // Giá trị nhập dở cũng có value rỗng. Chỉ một ô thật sự trống mới được xoá dữ liệu.
+    // Chỉ một ô thật sự trống mới được xoá dữ liệu.
     for (const input of [crefInput.current, calInput.current]) {
       if (input && !input.reportValidity()) return;
     }
@@ -75,9 +76,9 @@ export function MuModal({ level, onClose, onSubmit }: {
             </tr>
             <tr>
               {componentCells('u(Cref)', 'Báo cáo EQA / chứng chỉ CRM', 'mu-ucref')}
-              <td><input id="mu-ucref" ref={crefInput} type="number" min="0" step="any" placeholder="Nhập giá trị"
+              <td><DecimalInput id="mu-ucref" ref={crefInput} min="0" placeholder="Nhập giá trị"
                 aria-label="u(Cref) (%)" aria-invalid={invalid === 'mu-ucref'} disabled={!includeBias}
-                value={uCref} onChange={e => setUCref(e.target.value)} onInput={checkInputs} /></td>
+                value={uCref} onChange={e => { setUCref(e.target.value); checkInputs(); }} /></td>
             </tr>
             <tr>
               {componentCells('u(bias)', 'Từ Bias và u(Cref)')}
@@ -85,9 +86,9 @@ export function MuModal({ level, onClose, onSubmit }: {
             </tr>
             <tr>
               {componentCells('u(cal)', 'Chứng chỉ hiệu chuẩn (CoA)', 'mu-ucal')}
-              <td><input id="mu-ucal" ref={calInput} type="number" min="0" step="any" placeholder="Nhập giá trị"
+              <td><DecimalInput id="mu-ucal" ref={calInput} min="0" placeholder="Nhập giá trị"
                 aria-label="u(cal) (%)" aria-invalid={invalid === 'mu-ucal'}
-                value={uCal} onChange={e => setUCal(e.target.value)} onInput={checkInputs} /></td>
+                value={uCal} onChange={e => { setUCal(e.target.value); checkInputs(); }} /></td>
             </tr>
           </tbody>
         </table>

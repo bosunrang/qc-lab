@@ -56,8 +56,9 @@ const CHANNEL_PAGES: Readonly<Record<string, readonly string[]>> = {
   // Tổng quan nhắc hạn nộp ngoại kiểm.
   'eqa:listSchedule': ['eqa', 'dash'],
   'settings:saveLabProfile': ['settings'], 'settings:enableOperationMode': ['settings'], 'settings:saveSessionLock': ['settings'],
-  'lis:saveSettings': ['settings'], 'lis:pullQueue': ['settings'], 'lis:importResult': ['settings'], 'lis:rejectResult': ['settings'],
-  'firebase:connect': ['settings'], 'firebase:sync': ['settings'], 'firebase:disconnect': ['settings'],
+  'settings:getStorageInfo': ['settings'], 'backup:status': ['settings'],
+  'lis:getSettings': ['settings'], 'lis:saveSettings': ['settings'], 'lis:pullQueue': ['settings'], 'lis:importResult': ['settings'], 'lis:rejectResult': ['settings'],
+  'firebase:getSettings': ['settings'], 'firebase:connect': ['settings'], 'firebase:sync': ['settings'], 'firebase:disconnect': ['settings'],
   'backup:export': ['settings'], 'backup:chooseFile': ['settings'], 'backup:import': ['settings'], 'backup:resetAll': ['settings'],
   'backup:autoStatus': ['settings'], 'backup:saveAuto': ['settings'], 'backup:chooseAutoFolder': ['settings'], 'backup:runAuto': ['settings'],
   'log:openFolder': ['settings'], 'log:exportBundle': ['settings'],

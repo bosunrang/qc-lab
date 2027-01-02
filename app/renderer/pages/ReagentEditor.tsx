@@ -19,6 +19,7 @@ import { useAuthStore } from '../store/auth-store';
 import { DateField } from '../components/DateField';
 import { Modal } from '../components/Modal';
 import { useAsyncAction } from '../components/AsyncButton';
+import { DecimalInput } from '../components/DecimalInput';
 
 function useOperatorNames() {
   const [names, setNames] = useState<string[]>([]);
@@ -244,10 +245,10 @@ export function ReagentEditor({ mode, source, today, onClose, onSave, onRemove, 
           </div>
           <div className="rc-form-row">
             <div className="field rc-field"><label htmlFor="rc-bias-target">Bias mong muốn (%)</label>
-              <input id="rc-bias-target" disabled={busy} type="number" step="any" value={draft.biasTarget} onChange={e => change({ biasTarget: e.target.value })} />
+              <DecimalInput id="rc-bias-target" disabled={busy} value={draft.biasTarget} onChange={e => change({ biasTarget: e.target.value })} />
             </div>
             <div className="field rc-field"><label htmlFor="rc-alpha">Mức ý nghĩa (α)</label>
-              <input id="rc-alpha" disabled={busy} type="number" step="any" value={draft.alpha} onChange={e => change({ alpha: e.target.value })} />
+              <DecimalInput id="rc-alpha" disabled={busy} value={draft.alpha} onChange={e => change({ alpha: e.target.value })} />
             </div>
           </div>
         </details>

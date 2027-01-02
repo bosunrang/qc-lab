@@ -10,12 +10,14 @@ import { cleanId, cleanText, uid, sameText } from '../domain/text-utils';
 import { validateTestLevel, validateLot, validateLotGroup, validateLotTransition, type LotInput, type LotGroupInput, type LotTransitionInput, type PreparedLotTransition } from '../domain/manage-validation';
 import { isPeriodLocked } from '../db/period-locks';
 import { targetVersion } from '../domain/target-version';
+import { lotUnavailable } from '../domain/lot-target';
+import { isoLocalDate } from '../domain/local-date';
 import { type IpcResult, nowIso } from './shared';
 import { writeCommand, type WriteTx } from './write-command';
 import { commitKeepingRejectedRuns } from './pending-runs-guard';
 import { ymOfDate } from '../domain/period-lock-validation';
 import { isLotGroupInUse } from '../db/lot-groups';
-import { activationCandidates, applyLotGroupActivation, replacedGroupsOf } from '../db/lot-activation';
+import { activationCandidates, applyLotGroupActivation, replacedGroupsOf, type GroupLot } from '../db/lot-activation';
 import { applyLotTransitionCascade } from '../db/lot-transition';
 import { listParallelColumns, parallelTransitionConflict } from './parallel-columns';
 import { parallelRunStats, parallelStatsText, PARALLEL_MIN_DAYS, PARALLEL_MIN_RESULTS } from '../domain/parallel-acceptance';
@@ -424,7 +426,8 @@ export function createLotConfigHandlers(db: Db) {
     }
 
     if (status === 'accepted' && finalChanged) {
-      if (toLot.depleted) return { ok: false, error: { code: 'depleted-lot', message: 'Lô mới đã hết dùng. Hãy chọn lại lô.' } };
+      const unavailable = lotUnavailable(toLot, isoLocalDate());
+      if (unavailable) return { ok: false, error: unavailable };
       const panelTests = db.prepare(`SELECT t.id, t.name FROM tests t
         JOIN qc_panel_tests pt ON pt.test_id=t.id WHERE pt.panel_id=?
         ORDER BY pt.position, pt.rowid`).all(panelId) as { id: string; name: string }[];
@@ -452,13 +455,6 @@ export function createLotConfigHandlers(db: Db) {
         return { ok: false, error: { code: 'missing-target', message: `Chưa thể chấp nhận lô mới: ${missing.map((row) => row.t.name).join(', ')} chưa có Mean/SD hợp lệ cho lô ${toLot.lot_no}. Hãy điền đủ ở bảng Mean/SD phía trên rồi lưu lại.` } };
       }
       if (criteria.length !== rows.length) return { ok: false, error: { code: 'invalid-criteria', message: 'Mỗi xét nghiệm chỉ được có một bộ Mean/SD hợp lệ.' } };
-      // Chuyển tiếp sẽ lưu trữ lô cũ cho toàn hệ thống, kể cả ngoài Panel này.
-      const otherTests = (db.prepare(`SELECT t.id, t.name, i.name AS machine FROM test_levels tl
-        JOIN tests t ON t.id=tl.test_id JOIN instruments i ON i.id=t.instrument_id
-        WHERE tl.qc_lot_id=?`).all(fromLotId) as { id: string; name: string; machine: string }[])
-        .filter(row => !eligible.has(row.id));
-      if (otherTests.length) return { ok: false, error: { code: 'shared-lot',
-        message: `Lô ${fromLot.lot_no} còn được dùng ngoài Panel bởi ${otherTests.map(row => row.name + ' (' + row.machine + ')').join(', ')}. Hãy kiểm tra các liên kết này trước khi chuyển lô.` } };
       // N12: đếm đúng các kết quả của cột song song ở Nhập QC, đánh giá theo
       // Mean/SD ứng viên đang lưu cùng lúc này.
       const parallelStats = rows.map((row) => {
@@ -500,10 +496,10 @@ export function createLotConfigHandlers(db: Db) {
         db.prepare(`INSERT INTO lot_transitions(id,panel_id,from_lot_id,to_lot_id,start_date,status,note,criteria_json,approved_at,approved_by)
           VALUES (?,?,?,?,?,?,?,?,?,?)`).run(savedId, panelId, fromLotId, toLotId, startDate, status, note, criteriaJson, approvedAt, approvedBy);
       }
-      if (cascade) applyLotTransitionCascade(db, { fromLot, toLot, startDate, criteria, at });
+      const retired = cascade && applyLotTransitionCascade(db, { fromLot, toLot, startDate, criteria, at }).retired;
       const detail = `${panel.name}: ${fromLot.lot_no} → ${toLot.lot_no} · ${LOT_TRANSITION_STATUS_TEXT[status]}`;
       tx.audit(existing ? 'Sửa hồ sơ chuyển lô' : 'Thêm hồ sơ chuyển lô', detail, panel.name);
-      if (cascade) tx.audit('Áp dụng chuyển tiếp lô', `${panel.name} · ${fromLot.lot_no} → ${toLot.lot_no} · ${criteria.length} xét nghiệm · Dữ liệu song song: ${parallelSummary}`, panel.name);
+      if (cascade) tx.audit('Áp dụng chuyển tiếp lô', `${panel.name} · ${fromLot.lot_no} → ${toLot.lot_no} · ${criteria.length} xét nghiệm${retired ? '' : ` · Lô ${fromLot.lot_no} còn được xét nghiệm khác sử dụng`} · Dữ liệu song song: ${parallelSummary}`, panel.name);
       tx.changed(cascade ? ['lot_transitions', 'qc_lots', 'lot_groups', 'test_levels', 'tests', 'planned_targets'] : ['lot_transitions']);
       return savedId;
     });
@@ -511,8 +507,11 @@ export function createLotConfigHandlers(db: Db) {
     return { ok: true, data: db.prepare('SELECT * FROM lot_transitions WHERE id=?').get(saved.data) };
   });
 
+  // Hồ sơ không chấp nhận được mở lại vẫn giữ người và ngày đã kết luận.
+  const CONCLUDED = "(status IN ('accepted','rejected') OR approved_at<>'')";
+
   /** Chặn xoá lô đang được gán Mean/SD cho một mức QC, hoặc lô đã đi qua một
-   * hồ sơ chuyển tiếp ĐÃ KẾT LUẬN (`accepted`, tức đã áp vào cấu hình/Mean-SD)
+   * hồ sơ chuyển tiếp ĐÃ KẾT LUẬN (chấp nhận hoặc không chấp nhận)
    * — xoá thẳng sẽ để lại mức QC trỏ vào lô không còn tồn tại. Xoá được thì dọn luôn các hồ sơ chuyển lô còn dở dang trỏ tới nó. */
   const removeLot = writeCommand(db, 'removeLot', 'admin', (w, input: { id: unknown }): IpcResult<{ id: string }> => {
     const id = String(input.id || '');
@@ -522,9 +521,8 @@ export function createLotConfigHandlers(db: Db) {
     if (usedByLevel) {
       return { ok: false, error: { code: 'used-by-assay', message: 'Lô QC này đang được gắn với xét nghiệm. Hãy đổi lô trong xét nghiệm trước.' } };
     }
-    const accepted = (db.prepare("SELECT COUNT(*) as c FROM lot_transitions WHERE (from_lot_id=? OR to_lot_id=?) AND status='accepted'").get(id, id) as { c: number }).c;
-    if (accepted) {
-      return { ok: false, error: { code: 'used-by-accepted-transition', message: 'Lô QC này có hồ sơ chuyển tiếp đã kết luận (đã áp vào cấu hình/Mean-SD). Không thể xoá lô trực tiếp — nếu thực sự cần, hãy xử lý hồ sơ chuyển tiếp đó trước.' } };
+    if (db.prepare(`SELECT 1 FROM lot_transitions WHERE (from_lot_id=? OR to_lot_id=?) AND ${CONCLUDED} LIMIT 1`).get(id, id)) {
+      return { ok: false, error: { code: 'used-by-accepted-transition', message: 'Lô QC này có hồ sơ chuyển lô đã có kết luận nên không thể xoá. Hãy đánh dấu lô hết dùng.' } };
     }
     if (hasLotPoints(existing.level, existing.lot_no)) {
       return { ok: false, error: { code: 'lot-has-points', message: 'Lô đã có điểm QC. Cần giữ lô để truy xuất lịch sử, kể cả khi điểm đã huỷ.' } };
@@ -590,8 +588,7 @@ export function createLotConfigHandlers(db: Db) {
     const group = db.prepare('SELECT id, name, active FROM lot_groups WHERE id=?').get(id) as { id: string; name: string; active: number } | undefined;
     if (!group) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy nhóm lô QC.' } };
     if (!group.active) return { ok: false, error: { code: 'archived-group', message: 'Không thể kích hoạt nhóm đã lưu trữ.' } };
-    const available = db.prepare('SELECT id, lot_no, level, opened FROM qc_lots WHERE group_id=? AND depleted=0').all(id) as
-      { id: string; lot_no: string; level: number; opened: string }[];
+    const available = db.prepare('SELECT id, lot_no, level, opened, exp, depleted FROM qc_lots WHERE group_id=? AND depleted=0').all(id) as unknown as GroupLot[];
     if (!available.length) return { ok: false, error: { code: 'empty-group', message: 'Nhóm này không có lô QC còn sử dụng.' } };
     const selection = input.selectedLotIds;
     const lots = Array.isArray(selection) ? available.filter(lot => selection.includes(lot.id)) : available;
@@ -607,6 +604,10 @@ export function createLotConfigHandlers(db: Db) {
         return { ok: false, error: { code: 'ambiguous-target', message: `Một xét nghiệm có nhiều lô đích ở Mức ${candidate.level}. Hãy chọn một lô trước khi kích hoạt.` } };
       }
       destinations.add(candidate.levelId);
+    }
+    for (const lot of lots) {
+      const unavailable = candidates.some(candidate => candidate.lotId === lot.id) && lotUnavailable(lot, isoLocalDate());
+      if (unavailable) return { ok: false, error: unavailable };
     }
 
     if (!candidates.length) {
@@ -646,8 +647,8 @@ export function createLotConfigHandlers(db: Db) {
     return { ok: true, data: { status: 'applied', applied: candidates.length, stoppedGroups: [...saved.data] } };
   });
 
-  /** Xoá hồ sơ chuyển lô. Hồ sơ ĐÃ KẾT LUẬN không xoá được: kết luận là bản
-   * ghi đã áp vào cấu hình, xoá đi thì mất dấu vết vì sao Mean/SD đổi. */
+  /** Xoá hồ sơ chuyển lô. Hồ sơ ĐÃ KẾT LUẬN không xoá được, kể cả kết luận
+   * không chấp nhận: đó là bằng chứng vì sao đổi hoặc không đổi lô. */
 
   function lotLabel(lotId: string): string {
     const lot = db.prepare('SELECT lot_no, level FROM qc_lots WHERE id=?').get(lotId) as { lot_no: string; level: number } | undefined;
@@ -656,11 +657,11 @@ export function createLotConfigHandlers(db: Db) {
 
   const removeLotTransition = writeCommand(db, 'removeLotTransition', 'admin', (w, input: { id: unknown }): IpcResult<{ id: string }> => {
     const id = String(input.id || '');
-    const existing = db.prepare('SELECT id, status, from_lot_id, to_lot_id FROM lot_transitions WHERE id=?').get(id) as
-      { id: string; status: string; from_lot_id: string; to_lot_id: string } | undefined;
+    const existing = db.prepare(`SELECT id, from_lot_id, to_lot_id, ${CONCLUDED} AS concluded FROM lot_transitions WHERE id=?`).get(id) as
+      { id: string; from_lot_id: string; to_lot_id: string; concluded: number } | undefined;
     if (!existing) return { ok: false, error: { code: 'not-found', message: 'Không tìm thấy hồ sơ chuyển lô.' } };
-    if (existing.status === 'accepted') {
-      return { ok: false, error: { code: 'accepted-applied', message: 'Hồ sơ đã chấp nhận lô mới và đã áp dụng vào nhóm lô/Mean-SD, không nên xoá trực tiếp. Nếu nhập sai, hãy tạo hồ sơ chuyển tiếp mới hoặc chỉnh nhóm lô/Mean-SD thủ công.' } };
+    if (existing.concluded) {
+      return { ok: false, error: { code: 'concluded', message: 'Hồ sơ chuyển lô đã có kết luận nên phải giữ lại, không thể xoá.' } };
     }
     const detail = `${lotLabel(existing.from_lot_id)} → ${lotLabel(existing.to_lot_id)}`;
     w.commit((tx) => {

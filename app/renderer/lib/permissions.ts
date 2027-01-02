@@ -12,5 +12,13 @@ export {
   canWriteRole as canWrite, isAdminRole as isAdmin,
   type Role, type PageDef,
 } from '../../main/domain/page-roles';
+import { pageById, userPageIds } from '../../main/domain/page-roles';
+import { isLanStation } from './runtime';
+
+/** Các trang tài khoản mở được ở cửa sổ NÀY: máy trạm không có trang mà dữ
+ * liệu chỉ đọc được trên máy chính. Phân quyền cho người khác dùng `userPageIds`. */
+export function openPageIds(user: Parameters<typeof userPageIds>[0]): string[] {
+  return userPageIds(user).filter(id => !isLanStation() || pageById(id)?.lan !== false);
+}
 
 

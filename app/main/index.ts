@@ -435,6 +435,8 @@ async function createWindow(): Promise<void> {
   const lanTls = startLanTls(userDataDir);
   const lan = new LanHttpServer<PublicUser>({
     login: (input, clientId) => auth.login(input as { data: { username: string; password: string } }, clientId),
+    onLogout: auth.recordLogout,
+    appVersion: APP_VERSION,
     getLoginBrand: () => settings.getLoginBrand(),
     getLicenseStatus: () => ({ ...license.status(), runtime: 'lan' }),
     licenseAllowed: license.allowed,

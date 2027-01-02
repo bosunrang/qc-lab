@@ -79,14 +79,14 @@ test('Sigma: kỳ đã lưu Ricos tự tính lại Tình trạng và bảng khi 
     await source.selectOption('clia');
     await page.waitForFunction(() => [...document.querySelectorAll('#sgStatus .v')].map(element => element.textContent).join(',') === '1.54,5.21');
     assert.deepEqual(await page.locator('.sg-level-sigma b').allTextContents(), ['1.54', '5.21']);
-    assert.equal(await page.getByRole('spinbutton', { name: 'CV IQC mức 1', exact: true }).inputValue(), '1.85');
-    assert.equal(await page.getByRole('spinbutton', { name: 'CV IQC mức 2', exact: true }).inputValue(), '0.38');
+    assert.equal(await page.getByRole('textbox', { name: 'CV IQC mức 1', exact: true }).inputValue(), '1.85');
+    assert.equal(await page.getByRole('textbox', { name: 'CV IQC mức 2', exact: true }).inputValue(), '0.38');
     assert.match(await page.locator('.sg-level-identity').first().innerText(), /TEa% quy đổi: 2.86%/);
     await page.screenshot({ path: path.join(userDataDir, 'sigma-ricos-to-clia-live.png') });
     const original = (await page.evaluate(id => window.qcApi.listSigmaPeriods(id), assay.id))[0];
     assert.equal(original.teaSource, 'ricos');
     assert.deepEqual(original.levels.map(level => level.teaSnapshot), [0.73, 0.73]);
-    const cv = page.getByRole('spinbutton', { name: 'CV IQC mức 1', exact: true });
+    const cv = page.getByRole('textbox', { name: 'CV IQC mức 1', exact: true });
     await cv.fill('2');
     await cv.blur();
     await page.waitForFunction(() => document.querySelector('#sgStatus .v')?.textContent === '1.42');
@@ -169,10 +169,10 @@ test('đổi TEa tại danh mục: Sigma tự cập nhật khi đang mở và kh
       assert.equal(await source.inputValue(), nextSource);
       assert.deepEqual(await status.allTextContents(), expected);
       assert.deepEqual(await page.locator('.sg-level-sigma b').allTextContents(), expected);
-      assert.equal(await page.getByRole('spinbutton', { name: 'CV IQC mức 1', exact: true }).inputValue(), '1.85');
-      assert.equal(await page.getByRole('spinbutton', { name: 'CV IQC mức 2', exact: true }).inputValue(), '0.38');
-      assert.equal(await page.getByRole('spinbutton', { name: 'Bias EQA mức 1', exact: true }).inputValue(), '0.01');
-      assert.equal(await page.getByRole('spinbutton', { name: 'Bias EQA mức 2', exact: true }).inputValue(), '0.02');
+      assert.equal(await page.getByRole('textbox', { name: 'CV IQC mức 1', exact: true }).inputValue(), '1.85');
+      assert.equal(await page.getByRole('textbox', { name: 'CV IQC mức 2', exact: true }).inputValue(), '0.38');
+      assert.equal(await page.getByRole('textbox', { name: 'Bias EQA mức 1', exact: true }).inputValue(), '0.01');
+      assert.equal(await page.getByRole('textbox', { name: 'Bias EQA mức 2', exact: true }).inputValue(), '0.02');
       if (nextSource === 'lab') assert.equal(await page.locator('#sg-tea-value').inputValue(), 'Chưa có');
       assert.deepEqual(await mdcPoints(), nextSource === 'lab' ? [] : nextSource === 'clia' ? cliaPoints : ricosPoints, 'MDC dùng đúng nguồn như Tình trạng và bảng');
     }

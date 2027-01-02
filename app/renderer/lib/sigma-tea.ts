@@ -1,6 +1,6 @@
 import type { TeaRef, Test } from '../../shared/qc-api';
 import { TEA_CATALOG_WITH_CLIA_ABSOLUTE, type TeaCatalogItem } from '../../main/domain/tea-catalog';
-import { labLevelTeas, operationalTeaSource, operationalTeaSummary, resolveTea, type ResolvedTeaCore, type SigmaTeaSourceCore } from '../../main/domain/sigma-tea-core';
+import { labLevelTeas, labTeaRef, operationalTeaSource, operationalTeaSummary, resolveTea, type ResolvedTeaCore, type SigmaTeaSourceCore } from '../../main/domain/sigma-tea-core';
 
 export { teaCriterionText } from '../../main/domain/sigma-tea-core';
 
@@ -23,6 +23,17 @@ export function resolveSigmaTea(test: Test, refs: TeaRef[], source: SigmaTeaSour
 /** TEa PXN khai riêng theo mức QC của đúng hồ sơ khớp xét nghiệm này. */
 export function sigmaLabLevelTeas(test: Test, refs: TeaRef[]) {
   return labLevelTeas(test, refs, TEA_CATALOG_WITH_CLIA_ABSOLUTE);
+}
+
+/** Hồ sơ TEa PXN áp cho một dòng của danh mục, đúng hồ sơ app dùng để tính. */
+export function catalogLabRef(item: Pick<TeaCatalogItem, 'id' | 'name'>, refs: TeaRef[]) {
+  return labTeaRef({ name: item.name, tea_ref_key: item.id }, refs, TEA_CATALOG_WITH_CLIA_ABSOLUTE) ?? undefined;
+}
+
+/** Xét nghiệm đổi TEa vận hành nếu xoá một dòng của Bảng TEa tham chiếu. */
+export function testsUsingTeaRef(tests: readonly Test[], refs: TeaRef[], id: string): string[] {
+  const rest = refs.filter(ref => ref.id !== id);
+  return [...new Set(tests.filter(test => operationalTeaText(test, refs).text !== operationalTeaText(test, rest).text).map(test => test.name))];
 }
 
 export function sigmaOperationalTeaSource(test: Test, refs: TeaRef[]) {

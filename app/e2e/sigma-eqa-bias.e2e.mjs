@@ -112,7 +112,7 @@ test('Bias ngoại kiểm: cảnh báo u/σp vẫn tính mẫu, chặn NCE thay 
     assert.ok(Math.abs(saved.levels[1].biasEqa - 1) < 1e-10);
     assert.ok(Math.abs(saved.levels[1].sigma.sigma - 3) < 1e-10);
     assert(saved.levels[0].eqaRounds.every(r => r.eqaResultId && r.label.includes('Chương trình Bias')));
-    const cv = page.getByRole('spinbutton', { name: 'CV IQC mức 1', exact: true });
+    const cv = page.getByRole('textbox', { name: 'CV IQC mức 1', exact: true });
     await cv.fill('2.5'); await cv.blur();
     await page.waitForFunction(async id => (await window.qcApi.listSigmaPeriods(id))[0].levels[0].cv === 2.5, seed.assay.id);
     const afterCv = (await page.evaluate(id => window.qcApi.listSigmaPeriods(id), seed.assay.id))[0];

@@ -28,7 +28,7 @@ function numberText(value: number | null, decimals: number, delta = false) {
 }
 
 function Comparison({ event, today, test }: { event: InstrumentEventRow; today: string; test: Test }) {
-  const [history, setHistory] = useState<HistoryQcPointView[]>();
+  const [loaded, setLoaded] = useState<{ history: HistoryQcPointView[]; dayRuns?: string[] }>();
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const reload = () => setRevision(n => n + 1);
@@ -36,15 +36,19 @@ function Comparison({ event, today, test }: { event: InstrumentEventRow; today: 
   useEffect(() => {
     let current = true;
     setError('');
-    setHistory(undefined);
-    void window.qcApi.listEntryHistoryPoints(test.id).then(points => {
-      if (current) setHistory(points);
+    setLoaded(undefined);
+    // Lịch sử chỉ có điểm còn hiệu lực; thứ tự lần chạy phải đếm cả lần đã huỷ.
+    void Promise.all([
+      window.qcApi.listEntryHistoryPoints(test.id),
+      window.qcApi.listInstrumentEvents({ testId: test.id, from: event.event_date, to: event.event_date }),
+    ]).then(([history, events]) => {
+      if (current) setLoaded({ history, dayRuns: events.find(item => item.id === event.id)?.day_runs });
     }).catch(err => {
       if (current) setError(err instanceof Error ? err.message : String(err));
     });
     return () => { current = false; };
-  }, [test.id, revision]);
-  const groups = useMemo(() => history && compareEventQc(history, event, today), [history, event, today]);
+  }, [test.id, event.id, event.event_date, revision]);
+  const groups = useMemo(() => loaded && compareEventQc(loaded.history, { ...event, day_runs: loaded.dayRuns }, today), [loaded, event, today]);
   if (!groups) return <LoadNotice state={error ? 'error' : 'loading'} what="điểm QC" error={error} onRetry={reload} />;
   if (!groups.length) return <EmptyState title="Chưa có điểm QC trong khoảng này" />;
   const decimals = test.decimal_places;

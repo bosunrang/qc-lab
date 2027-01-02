@@ -11,7 +11,7 @@ type TableData = Record<string, Rows | undefined>;
 export const MACHINE_LOCAL_META_KEYS: readonly string[] = [
   'auditCheckpointId',
   'firebaseConfig', 'firebaseEmail', 'firebaseLabCode', 'firebaseLastStatus', 'firebaseConflictPending',
-  'firebasePendingRevision', 'firebasePendingMerge', 'lastBackupAt', 'lastBackupBytes', 'autoBackup', 'autoBackupState', 'lisGatewaySettings', 'lisGatewayOwner', 'softwareLicense',
+  'firebasePendingRevision', 'firebasePendingMerge', 'firebaseKnownVersions', 'lastBackupAt', 'lastBackupBytes', 'autoBackup', 'autoBackupState', 'lisGatewaySettings', 'lisGatewayOwner', 'softwareLicense',
 ];
 
 /** Dữ liệu đưa lên đám mây: bỏ các khoá riêng của máy (token LIS, kết nối

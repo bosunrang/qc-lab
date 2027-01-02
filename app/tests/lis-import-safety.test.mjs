@@ -1,3 +1,4 @@
+import './helpers/renderer-imports.mjs';
 import { confirmLock } from './helpers/confirm-lock.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -9,6 +10,8 @@ import { makeOperationalQc } from './helpers/operational-fixture.mjs';
 import { nextSharedRunId } from '../renderer/lib/entry-run-id.ts';
 
 const require = createRequire(import.meta.url);
+const { showPointSaved } = await import('../renderer/lib/entry-dialogs.ts');
+const { clearToasts, toastStore } = await import('../renderer/state/toast-store.ts');
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { createConfigHandlers } = require('../../app-dist/main/ipc/config-handlers.js');
 const { createLisHandlers } = require('../../app-dist/main/ipc/lis-handlers.js');
@@ -45,7 +48,7 @@ function fixture(t, file = ':memory:') {
       value, measuredAt: '2026-08-05T07:00:00+07:00', runId: id },
     resolved: { ok: true, code: 'RESOLVED', qclabTestId: assay.id, level: 1, lot: 'CURRENT', displayName: 'Glucose' } });
   return { db, config, lis, actor, assay, operational, state, record,
-    receive: (item) => { state.queue = [item]; return lis.importResult({ data: { record: item } }, actor); },
+    receive: (item, answers) => { state.queue = [item]; return lis.importResult({ data: { record: item, ...answers } }, actor); },
     count: (table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n };
 }
 
@@ -72,8 +75,8 @@ test('LIS: không ép giá trị thiếu, trống, boolean hoặc sai định d�
 
 test('LIS: số 0 thật và chuỗi số hợp lệ vẫn được nhận', async (t) => {
   const f = fixture(t);
-  for (const [id, value, expected] of [['zero', 0, 0], ['numeric', '1e2', 100]]) {
-    const saved = must(await f.receive(f.record(id, value)));
+  for (const [id, value, expected, confirmedDeviation] of [['zero', 0, 0, -50], ['numeric', '1e2', 100]]) {
+    const saved = must(await f.receive(f.record(id, value), { confirmedDeviation }));
     assert.equal(f.db.prepare('SELECT val FROM qc_points WHERE id=?').get(saved.pointId).val, expected);
   }
 });
@@ -391,4 +394,64 @@ test('LIS: các mức của một lần chạy về cùng mã đã xếp, kể c
     assert.notEqual(rows[0].run_id, runId);
     assert.equal(runsOf(f).ids.at(-1), rows[0].run_id);
   }
+});
+
+test('LIS: giá trị vượt ±5SD chỉ được ghi khi đã xác nhận đúng độ lệch, trả kết luận như nhập tay', async (t) => {
+  const f = fixture(t), record = f.record('extreme', 111);
+  const held = await f.receive(record);
+  assert.deepEqual([held.ok, held.error.code, held.error.deviation], [false, 'extreme-value', 5.5]);
+  assert.equal(f.count('qc_points'), 0); assert.equal(f.count('lis_imports'), 0); assert.equal(f.state.calls.length, 0);
+  assert.equal((await f.receive(record, { confirmedDeviation: 6 })).error.code, 'extreme-value', 'xác nhận cho giá trị khác không dùng lại');
+  const saved = must(await f.receive(record, { confirmedDeviation: 5.5 }));
+  assert.deepEqual([saved.point.id, saved.point.verdict, saved.point.level, saved.point.date, saved.point.retroChanges], [saved.pointId, 'rej', 1, '2026-08-05', []]);
+  assert.ok(saved.point.rules.includes('1-3s'));
+  // Đúng ±5SD vẫn nhận thẳng, như nhập tay.
+  assert.equal(must(await f.receive(f.record('edge', 110))).point.verdict, 'rej');
+  // Nhận lại bản tin đã lưu chỉ gửi xác nhận, không báo kết luận lần nữa.
+  assert.equal(must(await f.receive(record)).point, undefined);
+});
+
+test('LIS: điểm lùi ngày đổi kết luận lần sau thì ghi lý do rồi nhận tiếp được', async (t) => {
+  const f = fixture(t), entry = createEntryHandlers(f.db);
+  must(entry.addPoint({ data: { testId: f.assay.id, level: 1, date: '2026-08-06', val: 105 } }, f.actor));
+  const record = f.record('late', 105);
+  const asked = await f.receive(record);
+  assert.equal(asked.error.code, 'retro-reason-required');
+  assert.equal(f.count('qc_points'), 1);
+  const saved = must(await f.receive(record, { retroReason: 'Máy gửi muộn kết quả ngày 05/08' }));
+  assert.equal(saved.point.retroChanges.length, 1);
+  assert.match(f.db.prepare("SELECT detail FROM activity WHERE type='Nhập QC' ORDER BY rowid DESC LIMIT 1").get().detail, /Lý do: Máy gửi muộn/);
+});
+
+test('LIS: lô đã thay vẫn không nhận tự động, câu báo chỉ cách nhập tay đúng lô', async (t) => {
+  const f = fixture(t);
+  const next = must(f.config.saveLot({ data: { lotNo: 'NEXT', level: 1, opened: '2026-08-10' } }, f.actor)).id;
+  f.db.prepare('UPDATE qc_lots SET group_id=(SELECT group_id FROM qc_lots WHERE id=?) WHERE id=?').run(f.operational.lotIds[0], next);
+  must(f.config.saveTestLevel({ testId: f.assay.id, data: { level: 1, mean: 110, sd: 2, qcLotId: next } }, f.actor));
+  const refused = await f.receive(f.record('old-lot', 100));
+  assert.equal(refused.error.code, 'lis-lot-mismatch');
+  assert.match(refused.error.message, /còn dùng vào ngày 05\/08\/2026: nhập kết quả ở thẻ Nhập QC.*chọn lô CURRENT/);
+  const other = f.record('other-lot', 100); other.resolved.lot = 'OTHER';
+  assert.match((await f.receive(other)).error.message, /Kiểm tra ánh xạ lô/);
+  // Làm theo câu báo thì ghi được vào đúng lô và dải cũ.
+  const manual = must(createEntryHandlers(f.db).addPoint({ data: { testId: f.assay.id, level: 1, date: '2026-08-05', val: 100, lotNo: 'CURRENT' } }, f.actor));
+  assert.deepEqual([manual.lot, manual.qc_mean], ['CURRENT', 100]);
+});
+
+test('LIS: mức nhập tay sau mặc định ghép vào cùng lần chạy LIS', async (t) => {
+  const f = fixture(t), entry = createEntryHandlers(f.db);
+  f.db.prepare("INSERT INTO qc_lots(id,group_id,lot_no,level) VALUES ('l2',(SELECT group_id FROM qc_lots WHERE id=?),'CUR-2',2)").run(f.operational.lotIds[0]);
+  must(f.config.saveTestLevel({ testId: f.assay.id, data: { level: 2, mean: 200, sd: 4, qcLotId: 'l2' } }, f.actor));
+  must(await f.receive(f.record('57', 105)));
+  const ids = f.db.prepare('SELECT run_id FROM qc_points').all().map(row => row.run_id);
+  const second = must(entry.addPoint({ data: { testId: f.assay.id, level: 2, date: '2026-08-05', val: 210, runId: nextSharedRunId('2026-08-05', [], ids) } }, f.actor));
+  assert.equal(second.verdict, 'rej', '2-2s liên mức chỉ thấy khi hai mức cùng lần chạy');
+});
+
+test('LIS: lời báo sau khi nhận cùng cách nói và màu với nhập tay', () => {
+  const say = (point, ...rest) => { clearToasts(); showPointSaved({ level: 1, date: '2026-08-05', rules: [], retroChanges: [], ...point }, ...rest); const [{ message, kind }] = toastStore.getState().toasts; return [message, kind]; };
+  assert.deepEqual(say({ verdict: 'ok' }), ['Đã lưu Mức 1 ngày 05/08/2026.', 'ok']);
+  assert.deepEqual(say({ verdict: 'ok' }, '', 'Glucose '), ['Đã lưu Glucose mức 1 ngày 05/08/2026.', 'ok']);
+  assert.deepEqual(say({ verdict: 'warn', rules: ['1-2s'] }, ' · lô cũ A'), ['Mức 1 · lô cũ A cảnh báo — 1-2s.', 'warn']);
+  assert.deepEqual(say({ verdict: 'rej', rules: ['1-3s'] }, '', 'Glucose '), ['Glucose mức 1 vi phạm — 1-3s', 'rej']);
 });

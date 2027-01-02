@@ -5,6 +5,7 @@ import { useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useManageStore } from '../../store/manage-store';
 import { Modal } from '../../components/Modal';
+import { HostOnly } from '../../components/HostOnly';
 import { RowActionButton } from '../../components/RowActionButton';
 import { reportFormError, confirmDialog, infoDialog, errorDialog } from '../../state/dialog-store';
 import { TableTitle } from '../../components/TableTitle';
@@ -90,7 +91,7 @@ export function PanelsTab({ onGoTests, onGoInstruments }: { onGoTests?: () => vo
         <TableTitle>Panel QC</TableTitle>
         <input className="search-input" value={list.search.value} onChange={event => { list.search.onChange(event); setShownTestId({}); }}
           placeholder="Tìm panel QC, máy hoặc xét nghiệm…" aria-label="Tìm Panel QC" />
-        <button className="btn teal" onClick={openNew}>+ Thêm Panel QC</button>
+        <HostOnly><button className="btn teal" onClick={openNew}>+ Thêm Panel QC</button></HostOnly>
       </div>
       <div ref={list.scrollRef} className="panel rcfg-list">
         {!panels.length ? <EmptyState title="Chưa có Panel QC">Tạo Panel QC sau khi đã có máy và xét nghiệm để bắt đầu thiết lập lô QC.</EmptyState>
@@ -113,7 +114,7 @@ export function PanelsTab({ onGoTests, onGoInstruments }: { onGoTests?: () => vo
                   })()}</td>
                   <td className="num">{p.testIds.length}</td>
                   <td><span className={`tag ${p.active ? 'ok' : 'none'}`}>{p.active ? 'Đang dùng' : 'Ngừng'}</span></td>
-                  <td><div className="manage-actions"><RowActionButton kind="edit" label={`Sửa Panel QC ${p.name}`} onClick={() => openEdit(p)} /><RowActionButton kind="delete" label={`Xoá Panel QC ${p.name}`} onClick={() => removePanelRow(p)} /></div></td>
+                  <td><HostOnly><div className="manage-actions"><RowActionButton kind="edit" label={`Sửa Panel QC ${p.name}`} onClick={() => openEdit(p)} /><RowActionButton kind="delete" label={`Xoá Panel QC ${p.name}`} onClick={() => removePanelRow(p)} /></div></HostOnly></td>
                 </tr>
               ))}
             </tbody>

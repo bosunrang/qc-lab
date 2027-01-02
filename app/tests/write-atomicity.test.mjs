@@ -190,9 +190,9 @@ test('chuyển lô: hồ sơ, cascade và nhật ký là một đơn vị', () =
   const instrument = config.saveInstrument({ data: { name: 'Máy A' } }, admin).data;
   const assay = config.saveTest({ data: { name: 'Glucose', instrumentId: instrument.id } }, admin).data;
   const panel = config.savePanel({ data: { name: 'Panel A', instrumentId: instrument.id, testIds: [assay.id] } }, admin).data;
-  const running = config.saveLot({ data: { lotNo: 'RUN-1', level: 1, opened: '2026-02-10', exp: '2026-08-31' } }, admin).data;
+  const running = config.saveLot({ data: { lotNo: 'RUN-1', level: 1, opened: '2026-02-10', exp: '2099-08-31' } }, admin).data;
   config.saveTestLevel({ testId: assay.id, data: { level: 1, mean: 200, sd: 5, qcLotId: running.id } }, admin);
-  const candidate = config.saveLot({ data: { lotNo: 'CAND-1', level: 1, opened: '2026-04-02', exp: '2027-01-31' } }, admin).data;
+  const candidate = config.saveLot({ data: { lotNo: 'CAND-1', level: 1, opened: '2026-04-02', exp: '2099-12-31' } }, admin).data;
   const data = { panelId: panel.id, fromLotId: running.id, toLotId: candidate.id, startDate: '2026-04-05', note: '', criteria: [{ testId: assay.id, level: 1, mean: 212, sd: 4.2 }] };
   const tables = ['lot_transitions', 'qc_lots', 'lot_groups', 'test_levels', 'tests'];
   assertAtomic(db, tables, 'createLotTransition (dự kiến)', () => config.createLotTransition({ data }, admin));

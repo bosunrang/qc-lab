@@ -455,11 +455,17 @@ test('Ghi sự kiện máy, hiện vạch trên biểu đồ và trong hồ sơ 
       assert.match(await tip.innerText(), /Sau lần chạy QC 1\s+Calibrator lô CAL-01\s+Thực hiện: Quản trị E2E/);
     }
     await page.locator('.qc-legend').getByText('Sự kiện máy').waitFor();
+    const pointLabels = page.locator('.qc-legend li[title]:has(.qc-mark:not(.event))');
+    const expectedLabels = ['Đạt', 'Cảnh báo', 'Loại bỏ', 'Không tính thống kê'];
+    assert.deepEqual(await pointLabels.allTextContents(), expectedLabels);
+    assert.match(await pointLabels.last().getAttribute('title'), /lần chạy bị loại/);
     await hoverMark(page.locator('canvas.entryLJStack').first());
     await page.screenshot({ path: path.join(userDataDir, 'events-entry.png') });
 
     await openPage(page, 'Phân tích Westgard');
+    await page.locator('canvas.wgLJMulti').waitFor();
     await page.locator('.qc-legend').getByText('Sự kiện máy').waitFor();
+    assert.deepEqual(await pointLabels.allTextContents(), expectedLabels);
     await hoverMark(page.locator('canvas.wgLJMulti'));
     await page.screenshot({ path: path.join(userDataDir, 'events-westgard.png') });
 

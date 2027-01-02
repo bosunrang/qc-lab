@@ -8,9 +8,10 @@ import { useManageStore } from '../store/manage-store';
 import { useSigmaStore, type SigmaSaveInput } from '../store/sigma-store';
 import { useStoreInvalidation } from '../lib/useStoreInvalidation';
 import { useAuthStore } from '../store/auth-store';
-import { canWrite, isAdmin } from '../lib/permissions';
+import { canWrite } from '../lib/permissions';
 import { hasUserCapability } from '../../main/domain/capabilities';
 import { ChevronDownIcon, InfoIcon } from '../components/BtnIcons';
+import { useCanManage } from '../components/HostOnly';
 import { PageHeader } from '../components/PageHeader';
 import { LoadNotice, RefreshNotice } from '../components/LoadNotice';
 import { EmptyState } from '../components/EmptyState';
@@ -103,7 +104,7 @@ export function SigmaPage() {
     () => test ? resolveSigmaTea(test, teaRefs, teaSource, sourceTargetMean) : null,
     [test, teaRefs, teaSource, sourceTargetMean],
   );
-  const admin = isAdmin(currentUser?.role);
+  const canManage = useCanManage();
   // Chỉ xét hồ sơ TEa PXN khớp ĐÚNG xét nghiệm đang xem, không phải cả bảng.
   const labTeaByLevel = useMemo(() => test ? sigmaLabLevelTeas(test, teaRefs) : [], [test, teaRefs]);
   const teaSourceValueText = (source: string): string => {
@@ -263,8 +264,8 @@ export function SigmaPage() {
     return <>{header}
       <div className="panel"><EmptyState
         title="Chưa có xét nghiệm nào để đánh giá Six Sigma"
-        action={admin && <button className="btn teal" onClick={() => navigate('/manage', { state: { tab: 'tests' } })}>Mở Cấu hình chung</button>}
-      >{admin ? 'Hãy thêm xét nghiệm trong Cấu hình chung để bắt đầu đánh giá.' : 'Liên hệ quản trị viên để thêm xét nghiệm từ Cấu hình chung.'}</EmptyState></div>
+        action={canManage && <button className="btn teal" onClick={() => navigate('/manage', { state: { tab: 'tests' } })}>Mở Cấu hình chung</button>}
+      >{canManage ? 'Hãy thêm xét nghiệm trong Cấu hình chung để bắt đầu đánh giá.' : 'Liên hệ quản trị viên để thêm xét nghiệm từ Cấu hình chung.'}</EmptyState></div>
     </>;
   }
 
@@ -287,7 +288,7 @@ export function SigmaPage() {
       <div className="panel sg-no-level-panel has-popover">
         {testPicker}
         <div className="alert warn sg-no-level-alert">Xét nghiệm này chưa có mức QC hoặc dữ liệu IQC lịch sử để tính Sigma. Hãy kiểm tra Panel QC, nhóm lô QC, Mean/SD và dữ liệu QC trong Cấu hình chung.
-          {admin && <button className="btn teal sm" onClick={() => navigate('/manage', { state: { tab: 'targets' } })}>Cấu hình Mean/SD</button>}
+          {canManage && <button className="btn teal sm" onClick={() => navigate('/manage', { state: { tab: 'targets' } })}>Cấu hình Mean/SD</button>}
         </div>
       </div>
     </>;
@@ -337,13 +338,13 @@ export function SigmaPage() {
         <SigmaPeriodHeader history={history} stale={stale}
           onFilter={change => void afterViewing(() => history.filterBy(change))}
           onAdd={openAddPeriod && (() => void afterViewing(openAddPeriod))}
-          onRemove={admin ? () => afterEdit(removePeriodRow) : undefined}
+          onRemove={canManage ? () => afterEdit(removePeriodRow) : undefined}
           onPrint={() => afterEdit(printPeriod)} onExport={() => afterEdit(exportPeriod)}
           onPrintAll={() => afterAllEdits(printAllPeriods)} onExportAll={() => afterAllEdits(exportAllPeriods)} />
         {operationalLevels.length === 0 && (
           <div className="alert warn sg-historical-level-note">
             Chỉ còn dữ liệu Sigma lịch sử; xét nghiệm hiện không có mức QC đang vận hành. Không thể tạo kỳ mới để tránh sinh mức QC giả.
-            {admin && <button className="btn teal sm" onClick={() => navigate('/manage', { state: { tab: 'targets' } })}>Cấu hình Mean/SD</button>}
+            {canManage && <button className="btn teal sm" onClick={() => navigate('/manage', { state: { tab: 'targets' } })}>Cấu hình Mean/SD</button>}
           </div>
         )}
         {displayPeriod ? <SigmaPeriodTable periods={history.visible} selected={displayPeriod} writable={writable} unit={test.unit}

@@ -40,7 +40,7 @@ interface EntryState {
   setDayNote: (testId: string, date: string, note: string, expectedNote: string, expectedNotes?: string[]) => Promise<IpcResult<{ note: string; updated: number }>>;
   voidPoint: (
     pointId: string, reason: string, kind: 'analytical' | 'data-entry' | 'other', openNce: boolean,
-  ) => Promise<IpcResult<{ id: string; nceId: string | null; reusedAction: boolean; retroChanges: QcRunConclusionChange[] }>>;
+  ) => Promise<IpcResult<{ id: string; nceId: string | null; reusedAction: boolean; closedNce?: boolean; retroChanges: QcRunConclusionChange[] }>>;
   loadRangeCandidate: (testId: string, level: number) => Promise<void>;
   applyLabRange: (data: ApplyRangeChange) => Promise<IpcResult<RangeCandidateView>>;
   revertManufacturerRange: (data: RangeChange) => Promise<IpcResult<RangeCandidateView>>;

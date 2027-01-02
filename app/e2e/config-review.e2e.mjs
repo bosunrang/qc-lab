@@ -21,6 +21,10 @@ test('Mean/SD giữ giới hạn đã lưu, không dùng số cũ khi xoá SD v�
       level: 1, qcLotId: old.qc_lot_id, mean: 5, sd: 0.2, low: 4.4123, high: 5.65,
     } });
     if (!result.ok) throw new Error(result.error.message);
+    // Lô đã có điểm QC thì đổi số mới tạo thêm mốc trong lịch sử.
+    const { today } = await api.getBusinessClock();
+    const point = await api.addPoint({ data: { testId: id, date: today, level: 1, val: 5 } });
+    if (!point.ok) throw new Error(point.error.message);
   }, testId);
   await openPage(page, 'Cấu hình chung');
   await tab('targets');
@@ -40,6 +44,7 @@ test('Mean/SD giữ giới hạn đã lưu, không dùng số cũ khi xoá SD v�
   assert.equal(Number(await input('low').inputValue()), 4.998);
   assert.equal(Number(await input('high').inputValue()), 5.002);
   await save.click();
+  await page.getByRole('button', { name: 'Đổi dải từ hôm nay', exact: true }).click();
   await page.fill('#reauth-password', ADMIN.password);
   await page.getByRole('button', { name: 'Xác thực', exact: true }).click();
   await page.getByText('Đã lưu Mean/SD mức 1 cho 1 xét nghiệm.', { exact: true }).waitFor();
@@ -132,6 +137,9 @@ test('Lịch sử giữ cả ba mốc khi Mean quay lại số cũ và dùng ng�
     const level = (await api.listTestLevels(id))[0];
     const lot = await api.saveLot({ id: level.qc_lot_id, data: { level: 1, lotNo: 'E2E-1A', opened: '2020-01-01' } });
     if (!lot.ok) throw new Error(lot.error.message);
+    const { today } = await api.getBusinessClock();
+    const point = await api.addPoint({ data: { testId: id, date: today, level: 1, val: 5 } });
+    if (!point.ok) throw new Error(point.error.message);
     for (const mean of [6, 5]) {
       const save = await api.saveTestLevel({ testId: id, data: { level: 1, qcLotId: level.qc_lot_id, mean, sd: 0.2 } });
       if (!save.ok) throw new Error(save.error.message);
@@ -346,7 +354,7 @@ test('TEa mặc định hiện đúng sau khi xoá nội dung ô và sau lần g
   await tab('tearefs');
   const search = page.getByLabel('Tìm trong bảng TEa tham chiếu');
   await search.fill('Albumin');
-  const cell = page.getByRole('spinbutton', { name: 'TEa CLIA % cho Albumin (ALB)' });
+  const cell = page.getByRole('textbox', { name: 'TEa CLIA % cho Albumin (ALB)' });
   assert.equal(await cell.inputValue(), '8');
   await cell.clear();
   await search.click();

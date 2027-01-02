@@ -529,7 +529,7 @@ test('actual MU modal renders the edited draft, not stored MU, and marks incompl
   function render(drafts) {
     const MuModal = vm.runInNewContext(transformed.code + '\nMuModal', {
       React, uncertaintyBudget, useRef: React.useRef, useState: () => [drafts.shift(), () => {}],
-      InfoIcon: () => null, ChevronDownIcon: () => null,
+      InfoIcon: () => null, ChevronDownIcon: () => null, DecimalInput: () => null,
       Modal: ({ children }) => React.createElement('section', null, children),
       AsyncButton: ({ children }) => React.createElement('button', null, children),
     });

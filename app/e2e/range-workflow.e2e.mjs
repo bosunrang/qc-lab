@@ -32,7 +32,7 @@ test('Q07–Q08 · thống kê một điểm và bảo vệ dải PXN trên bả
     await page.locator('#config-label-targets').click();
     const row = page.locator('.target-row').filter({ hasText: 'Dải PXN' });
     await row.waitFor();
-    assert.equal(await row.locator('input[type=number]:disabled').count(), 4);
+    assert.equal(await row.locator('input[inputmode=decimal]:disabled').count(), 4);
     assert.deepEqual(errors, []);
   } finally { await app.close(); }
 });

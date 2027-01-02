@@ -57,27 +57,28 @@ test('Danh mục Excel giữ mẫu nhập, mã hàng dạng chữ, nhà cung c�
 test('Báo cáo có huỷ và điều chỉnh giữ đúng cột tồn cuối, trạng thái và ngày còn lại', async () => {
   const blob = await buildStockExcel({
     title:'Tồn kho',subtitle:'Tháng 01/2026',adjusted:true,disposed:true,
-    headers:['Tên sản phẩm','Nhóm','LOT','HSD','Tồn đầu','Nhập','Xuất','Huỷ','Điều chỉnh','Tồn cuối','Trạng thái','Số ngày'],
-    rows:[['Vật tư','Nhóm A','007','2026-02-01',10,4,3,1,-2.5,7.5,'Còn 1 ngày',1]],
+    headers:['Tên sản phẩm','ĐVT','Mã hàng','Nhóm','LOT','HSD','Tồn đầu','Nhập','Xuất','Huỷ','Điều chỉnh','Tồn cuối','Trạng thái','Số ngày'],
+    rows:[['Vật tư','Hộp','00125','Nhóm A','007','2026-02-01',10,4,3,1,-2.5,7.5,'Còn 1 ngày',1]],
   }, {name:'Đơn vị thử',dept:'Khoa xét nghiệm'});
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(Buffer.from(await blob.arrayBuffer()));
   const sheet = book.getWorksheet('Tồn kho theo lô');
-  assert.equal(sheet.autoFilter,'A4:M5');
-  assert.equal(sheet.getCell('I4').value,'Huỷ');
-  assert.equal(sheet.getCell('J4').value,'Điều chỉnh');
-  assert.deepEqual(sheet.getRow(5).values.slice(6),[10,4,3,1,-2.5,7.5,'Còn 1 ngày',1]);
-  assert.ok(sheet.getCell('K5').numFmt);
-  checkAlignment(sheet,4,5,13);
+  assert.equal(sheet.autoFilter,'A4:O5');
+  assert.equal(sheet.getCell('K4').value,'Huỷ');
+  assert.equal(sheet.getCell('L4').value,'Điều chỉnh');
+  assert.deepEqual(sheet.getRow(5).values.slice(8),[10,4,3,1,-2.5,7.5,'Còn 1 ngày',1]);
+  assert.equal(sheet.getCell('L5').numFmt,'#,##0.###');
+  assert.equal(sheet.getCell('M5').numFmt,'#,##0.###');
+  checkAlignment(sheet,4,5,15);
 });
 
 test('Báo cáo tồn kho giữ số 0 đầu của lô, ngày Excel và số lượng lẻ, không tự điền hạn dùng', async () => {
   const blob = await buildStockExcel({
     title: 'Báo cáo tồn kho / HSD', subtitle: 'Đến 31/01/2026 · Tất cả lô', adjusted:false, disposed:false,
-    headers: ['Tên sản phẩm','Nhóm','LOT','HSD','Tồn đầu','Nhập','Xuất','Tồn cuối','Trạng thái','Số ngày'],
+    headers: ['Tên sản phẩm','ĐVT','Mã hàng','Nhóm','LOT','HSD','Tồn đầu','Nhập','Xuất','Tồn cuối','Trạng thái','Số ngày'],
     rows: [
-      ['=1+1','Nhóm A','00017','2026-01-30',1.125,2.5,0.25,3.375,'Đã hết hạn',-1],
-      ['Vật tư','Nhóm B','00018','',0,3,3,0,'Hết hàng',''],
+      ['=1+1','Kg','00125','Nhóm A','00017','2026-01-30',1.125,2.5,0.25,3.375,'Đã hết hạn',-1],
+      ['Vật tư','Hộp','VT-00002','Nhóm B · Ngừng dùng','00018','',0,3,3,0,'Hết hàng',''],
     ],
   }, { name: 'Đơn vị thử', dept: 'Khoa xét nghiệm' });
   const book = new ExcelJS.Workbook();
@@ -86,17 +87,18 @@ test('Báo cáo tồn kho giữ số 0 đầu của lô, ngày Excel và số l�
   assert.equal(sheet.views[0].ySplit, 4);
   assert.equal(sheet.pageSetup.orientation, 'landscape');
   assert.equal(sheet.pageSetup.printTitlesRow, '1:4');
-  assert.equal(sheet.autoFilter, 'A4:K6');
+  assert.equal(sheet.autoFilter, 'A4:M6');
   assert.match(sheet.getCell('A3').value, /Đơn vị thử/);
   assert.equal(sheet.getCell('B4').value, 'Tên sản phẩm');
-  checkAlignment(sheet, 4, 6, 11);
+  checkAlignment(sheet, 4, 6, 13);
   assert.equal(sheet.getCell('B5').value, '=1+1');
-  assert.equal(sheet.getCell('D5').value, '00017');
-  assert.equal(sheet.getCell('E5').numFmt, 'dd/mm/yyyy');
-  assert.equal(sheet.getCell('E5').value.toISOString().slice(0,10), '2026-01-30');
-  assert.deepEqual(sheet.getRow(5).values.slice(6), [1.125,2.5,0.25,3.375,'Đã hết hạn',-1]);
-  assert.equal(sheet.getCell('I6').value, 0);
-  assert.ok(!sheet.getCell('E6').value && !sheet.getCell('K6').value);
+  assert.deepEqual(sheet.getRow(5).values.slice(3,6), ['Kg','00125','Nhóm A']);
+  assert.equal(sheet.getCell('F5').value, '00017');
+  assert.equal(sheet.getCell('G5').numFmt, 'dd/mm/yyyy');
+  assert.equal(sheet.getCell('G5').value.toISOString().slice(0,10), '2026-01-30');
+  assert.deepEqual(sheet.getRow(5).values.slice(8), [1.125,2.5,0.25,3.375,'Đã hết hạn',-1]);
+  assert.equal(sheet.getCell('K6').value, 0);
+  assert.ok(!sheet.getCell('G6').value && !sheet.getCell('M6').value);
 });
 
 function movement(id, kind, quantity, unit = 'Hộp', status = '') {

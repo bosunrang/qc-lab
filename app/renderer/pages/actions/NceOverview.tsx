@@ -17,7 +17,7 @@ import { filterNceRecords, nceFilterCounts, nceRunLabel, nceRunText, NCE_LIST_FI
 import { CreateNceModal, type NceCreatePrefill } from './CreateNceModal';
 import { dateText, eqaReportOf } from './shared';
 import { nceSearchText, NEXT_STEP_TEXT } from './workflow';
-import { QUEUE_PAGE_SIZE, queuePage, selectQueue, type QueueStatus } from './queue-groups';
+import { QUEUE_PAGE_SIZE, queuePage, selectQueue, withMachineNames, type QueueStatus } from './queue-groups';
 import { Pagination, pageBounds, type PaginationProps } from '../../components/Pagination';
 import { assertDossier } from './dossier-data';
 
@@ -245,8 +245,10 @@ export function NceOverview(props: OverviewProps) {
   const [creating, setCreating] = useState<{ prefill: NceCreatePrefill | null } | null>(null);
   const untrackedCount = useMemo(() => queue.filter(row => !row.record).length, [queue]);
   const showQueue = view.tab === 'queue';
-  const selection = useMemo(() => showQueue ? selectQueue(queue, view.queueTest, view.queueStatus) : null,
-    [showQueue, queue, view.queueTest, view.queueStatus]);
+  const tests = useManageStore(s => s.tests);
+  const instruments = useManageStore(s => s.instruments);
+  const selection = useMemo(() => showQueue ? selectQueue(withMachineNames(queue, tests, instruments), view.queueTest, view.queueStatus) : null,
+    [showQueue, queue, tests, instruments, view.queueTest, view.queueStatus]);
   const userId = user?.id ?? '';
   const sourceRows = useMemo(() => view.source === 'all' ? records : records.filter(r => r.source === view.source), [records, view.source]);
 

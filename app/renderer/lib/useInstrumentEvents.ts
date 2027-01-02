@@ -5,6 +5,7 @@ import type { InstrumentEventRow } from '../../shared/qc-api';
 import { useStoreInvalidation } from './useStoreInvalidation';
 
 const NONE: InstrumentEventRow[] = [];
+const NO_TABLES: string[] = [];
 
 interface Loaded { key: string; rows: InstrumentEventRow[]; ready: boolean; error: string }
 
@@ -30,6 +31,8 @@ export function useInstrumentEvents(testId?: string) {
   // Gỡ trang giữa chừng thì kết quả đang về không ghi vào state nữa.
   useEffect(() => () => { request.current++; }, []);
   useStoreInvalidation(['instrument_events', 'instruments', 'tests'], undefined, () => { void reload(); });
+  // Vạch đặt theo các lần chạy trong ngày, nên nhập hoặc huỷ điểm phải đọc lại.
+  useStoreInvalidation(testId ? ['qc_points'] : NO_TABLES, testId, () => { void reload(); });
   const current = loaded.key === key;
   return { events: current ? loaded.rows : NONE, ready: current && loaded.ready, error: current ? loaded.error : '', reload };
 }

@@ -5,7 +5,7 @@ import { createServer as createTcpServer, type Server as TcpServer, type Socket 
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 import type { Actor, IpcResult } from '../ipc/shared';
-import { LanSessionStore } from './session-store';
+import { LanSessionStore, type LanSession } from './session-store';
 import { SessionLock } from '../domain/session-lock';
 import { describeError, logEvent } from '../logging/log-sink';
 import { DEFAULT_LOGIN_THROTTLE, LoginThrottle, type LoginThrottleOptions } from './login-throttle';
@@ -23,6 +23,10 @@ export interface LanServerDeps<User> {
   /** `clientId` = `lan:<ip>` của máy trạm, để nhật ký đăng nhập (kể cả lần
    * sai) ghi đúng máy đã thử. */
   login(input: unknown, clientId: string): Promise<LoginResult<User>> | LoginResult<User>;
+  /** Ghi nhật ký khi máy trạm đăng xuất. */
+  onLogout?(actor: Actor): void;
+  /** Phiên bản của máy chủ, để máy trạm còn giữ trang cũ biết mà tải lại. */
+  appVersion?: string;
   /** Nhận diện công khai cho màn hình đăng nhập; không có cài đặt nội bộ. */
   getLoginBrand?(): Promise<unknown> | unknown;
   getLicenseStatus?(): unknown;
@@ -209,6 +213,10 @@ export class LanHttpServer<User> {
     session.actor = actor;
     return session;
   }
+  /** Gửi lại cookie với hạn hiện tại của phiên. */
+  private setSessionCookie(res: ServerResponse, session: LanSession): void {
+    res.setHeader('set-cookie', `qclab_session=${session.token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${Math.round(this.sessions.remainingMs(session) / 1000)}`);
+  }
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
       const url = new URL(req.url || '/', 'https://lan.local');
@@ -217,7 +225,7 @@ export class LanHttpServer<User> {
         const served = await this.staticFile(url.pathname);
         if (served) { res.writeHead(200, { 'content-type': served.type, 'cache-control': served.html ? 'no-store' : 'public, max-age=3600', 'x-content-type-options': 'nosniff' }); res.end(served.content); return; }
       }
-      if (req.method === 'GET' && url.pathname === '/api/health') return send(res, 200, { ok: true, data: { service: 'qc-lab-lan' } });
+      if (req.method === 'GET' && url.pathname === '/api/health') return send(res, 200, { ok: true, data: { service: 'qc-lab-lan', version: this.deps.appVersion } });
       if (req.method === 'GET' && url.pathname === '/api/license') return send(res, 200, this.deps.getLicenseStatus?.() ?? null);
       if (req.method === 'GET' && url.pathname === '/api/brand') {
         if (!this.deps.getLoginBrand) return send(res, 404, { ok: false, error: { code: 'not-found', message: 'Chưa có thông tin thương hiệu.' } });
@@ -229,8 +237,15 @@ export class LanHttpServer<User> {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
         res.write(`id: ${this.revision}\nevent: store-version\ndata: ${this.revision}\n\n`);
         this.eventClients.set(res, session.token);
-        const expiry = setTimeout(() => this.sessions.purge(), Math.max(0, session.expiresAt - Date.now()));
-        expiry.unref();
+        // Phiên được kéo dài khi còn thao tác, nên tới hạn cũ thì hẹn lại.
+        let expiry: NodeJS.Timeout;
+        const watchExpiry = () => {
+          this.sessions.purge();
+          if (!this.eventClients.has(res)) return;
+          expiry = setTimeout(watchExpiry, this.sessions.remainingMs(session) + 1);
+          expiry.unref();
+        };
+        watchExpiry();
         res.once('close', () => { clearTimeout(expiry); this.eventClients.delete(res); });
         return;
       }
@@ -251,19 +266,28 @@ export class LanHttpServer<User> {
         const actor = this.deps.actorOf(result.data, clientId);
         const session = this.sessions.create(actor, this.deps.sessionCheck?.stampOf(actor.userId) ?? undefined,
           this.deps.sessionLock && new SessionLock(this.deps.sessionLock.minutes));
-        res.setHeader('set-cookie', `qclab_session=${session.token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=28800`);
+        this.setSessionCookie(res, session);
         return send(res, 200, { ok: true, data: result.data });
       }
-      if (req.method === 'POST' && url.pathname === '/api/auth/logout') { const token = cookies(req).qclab_session; this.sessions.revoke(token); res.setHeader('set-cookie', 'qclab_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'); return send(res, 200, { ok: true, data: null }); }
+      if (req.method === 'POST' && url.pathname === '/api/auth/logout') {
+        const ending = this.session(req);
+        if (ending) { this.sessions.revoke(ending.token); this.deps.onLogout?.(ending.actor); }
+        res.setHeader('set-cookie', 'qclab_session=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0');
+        return send(res, 200, { ok: true, data: null });
+      }
       const session = this.session(req);
       if (!session) return send(res, 401, { ok: false, error: { code: 'unauthenticated', message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.' } });
       if (req.method === 'GET' && url.pathname === '/api/session') return send(res, 200, { ok: true, data: this.deps.currentUser(session.actor) });
       const lock = session.lock;
       if (lock && req.method === 'GET' && url.pathname === '/api/session/lock') return send(res, 200, { ok: true, data: lock.check() });
-      if (lock && req.method === 'POST' && url.pathname === '/api/session/touch') return send(res, 200, { ok: true, data: lock.touch() });
+      if (lock && req.method === 'POST' && url.pathname === '/api/session/touch') {
+        const state = lock.touch();
+        if (!state.locked) { this.sessions.extend(session); this.setSessionCookie(res, session); }
+        return send(res, 200, { ok: true, data: state });
+      }
       if (lock && this.deps.sessionLock && req.method === 'POST' && url.pathname === '/api/session/unlock') {
         const result = await this.deps.sessionLock.unlock(await body(req), session.actor);
-        if (result.ok) { lock.open(); this.refreshVersion(session.token); }
+        if (result.ok) { lock.open(); this.sessions.extend(session, true); this.setSessionCookie(res, session); this.refreshVersion(session.token); }
         else if (result.error?.code === 'unauthenticated') { this.sessions.revoke(session.token); return send(res, 401, result); }
         return send(res, 200, result);
       }

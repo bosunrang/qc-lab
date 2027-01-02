@@ -1,0 +1,13 @@
+/* PDF nội kiểm và Westgard giữ chú giải trên cùng trang với từng biểu đồ. */
+p.note{margin:0 0 8px;color:var(--report-muted-text)}
+figure.lj{margin:0 0 8px;break-inside:avoid}
+figure.lj img{display:block;width:100%;height:auto}
+.lj figcaption{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;margin-top:4px;color:var(--report-muted-text);font-size:var(--report-size-note);print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.lj figcaption span{display:inline-flex;align-items:center;gap:6px}
+.lj figcaption span::before{content:"";display:block;box-sizing:border-box;width:9px;height:9px}
+.lj .ok::before{border-radius:50%;background:var(--report-chart-reg)}
+.lj figcaption .warn::before{width:0;height:0;border:solid transparent;border-width:0 5px 9px;border-bottom-color:var(--report-chart-bias)}
+.lj .rej::before{background:var(--report-chart-limit)}
+.lj .excluded::before{border-radius:50%;border:2px solid var(--report-chart-reg)}
+.lj figcaption .event::before{width:0;height:14px;border-left:1.5px dashed var(--report-body-text)}
+p.event-detail{break-inside:avoid;overflow-wrap:anywhere;white-space:pre-line}

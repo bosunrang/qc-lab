@@ -88,7 +88,7 @@ export function createDesktopOperations(h: DesktopHandlers, host: DesktopHost): 
       run: () => {
         pendingRestore = null;
         const actor = session.get();
-        if (actor) writeAudit(db, actor, 'Đăng xuất', 'Đăng xuất khỏi ứng dụng', actor.username);
+        if (actor) auth.recordLogout(actor);
         session.set(null);
         return { ok: true as const, data: null };
       },

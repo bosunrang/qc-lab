@@ -6,7 +6,7 @@ import type { Db } from '../db/sqlite-like';
 import { createEqaCorrectiveReader } from './eqa-corrective-reader';
 import type {
   EqaAttentionRow, EqaDecisionRow, EqaImportInput, EqaImportPreview, EqaInstrumentGridRow, EqaInstrumentSummary, EqaResultRow, EqaRoundRow,
-  EqaRoundView, EqaSeriesView, EqaProgramOption, EqaScheduleInstrument, EqaScheduleRow, EqaAssigneeOption, EqaWorkload, EqaReportScope,
+  EqaNceEvidence, EqaRoundView, EqaSeriesView, EqaProgramOption, EqaScheduleInstrument, EqaScheduleRow, EqaAssigneeOption, EqaWorkload, EqaReportScope,
 } from '../../shared/qc-api';
 import { daysBetween, eqaScheduleLocked, eqaScheduleStatus, eqaSubmittedDate, needsLoginReminder, validateEqaSchedule } from '../domain/eqa/schedule';
 import { isAdminRole } from '../domain/page-roles';
@@ -27,6 +27,7 @@ import { eqaAssignedUncertainty, eqaSeries, EQA_SERIES_DEFAULTS, EQA_SIGNAL_ORDE
 import { type IpcResult, nowIso } from './shared';
 import { checkEditVersion, writeCommand } from './write-command';
 import { eqaNceSourceKey } from '../domain/eqa/source-key';
+import { readEqaRecordLinks } from '../db/eqa-record-links';
 import { operationalTeaResolver } from '../db/operational-tea';
 import { createEqaReportHandlers, roundReviewState } from './eqa-report-handlers';
 import { withoutPaperEvidence } from './eqa-paper-evidence';
@@ -380,12 +381,17 @@ export function createEqaHandlers(db: Db) {
   function moveNceSourceKeys(roundId: string, renames: readonly EqaSampleRename[]): boolean {
     const view = getEqaRound(roundId)!;
     const moves: { id: string; key: string }[] = [];
+    const { links } = readEqaRecordLinks(db);
+    const covered = new Map<string, Map<string, string>>();
     for (const { from, to } of renames.filter(r => !r.fromInstrumentIds.length)) for (const result of view.results) {
       if (!to.some(({ slot }) => slot === slotKey(result.instrument_id, result.sample))) continue;
       for (const { sample } of from) {
-        const record = db.prepare("SELECT id FROM nce_records WHERE eqa_source_key=? AND status<>'cancelled'")
-          .get(eqaNceSourceKey({ round: view.round, result: { ...result, sample } })) as { id: string } | undefined;
-        if (record) moves.push({ id: record.id, key: eqaNceSourceKey({ round: view.round, result }) });
+        const old = eqaNceSourceKey({ round: view.round, result: { ...result, sample } });
+        const record = links.get(old);
+        if (!record) continue;
+        const key = eqaNceSourceKey({ round: view.round, result });
+        if (record.own) moves.push({ id: record.id, key });
+        else covered.set(record.id, (covered.get(record.id) ?? new Map()).set(old, key));
       }
     }
     const taken = db.prepare("SELECT 1 FROM nce_records WHERE eqa_source_key=? AND status<>'cancelled'");
@@ -393,6 +399,14 @@ export function createEqaHandlers(db: Db) {
     for (const { id, key } of moves) {
       if (taken.get(key)) continue;
       db.prepare('UPDATE nce_records SET eqa_source_key=? WHERE id=?').run(key, id);
+      moved = true;
+    }
+    // Mẫu đi cùng đổi mã thì hồ sơ vẫn bao nó. Chỉ đổi khoá tra, không đổi số liệu đã chụp.
+    for (const [id, keys] of covered) {
+      const row = db.prepare('SELECT eqa_snapshot_json FROM nce_records WHERE id=?').get(id) as { eqa_snapshot_json: string };
+      const snapshot = JSON.parse(row.eqa_snapshot_json) as EqaNceEvidence;
+      const covered_keys = snapshot.covered_keys?.map(key => keys.get(key) ?? key);
+      db.prepare('UPDATE nce_records SET eqa_snapshot_json=? WHERE id=?').run(JSON.stringify({ ...snapshot, covered_keys }), id);
       moved = true;
     }
     return moved;
@@ -1217,10 +1231,11 @@ export function createEqaHandlers(db: Db) {
       return view;
     });
     const rows = reader.listEqaCorrective(raw);
+    const records = readEqaRecordLinks(db);
     const { instrumentId } = raw as EqaReportScope;
     const rounds = views.filter(view => !instrumentId || view.instruments.some(i => i.instrument_id === instrumentId))
       .map(view => {
-        const states = (instrumentId ? [instrumentId] : view.instruments.map(i => i.instrument_id)).map(id => roundReviewState(view, id));
+        const states = (instrumentId ? [instrumentId] : view.instruments.map(i => i.instrument_id)).map(id => roundReviewState(view, id, records));
         const state = states.includes('pending') ? 'pending' : states.includes('preliminary') ? 'preliminary' : 'analysis';
         return { round_id: view.round.id, state } as const;
       });

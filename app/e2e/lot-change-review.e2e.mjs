@@ -61,9 +61,9 @@ test('Đổi lô một mức: bảng nhập giữ kết luận ngày cũ, Westga
   const input = row.locator('.qc-inline-input').first();
   await input.fill('5');
   await input.press('Tab');
-  const ask = page.getByRole('dialog', { name: 'Ngày này đã có QC của lô cũ' });
+  const ask = page.getByRole('dialog', { name: 'Chọn lô của kết quả này' });
   await ask.waitFor();
-  assert.match(await ask.innerText(), /đã có kết quả của lô E2E-1A[\s\S]*ghi cho lô E2E-1B/);
+  assert.match(await ask.innerText(), /còn dùng lô E2E-1A/);
   await ask.getByRole('button', { name: 'Kiểm tra lại' }).click();
   await ask.waitFor({ state: 'detached' });
   assert.equal((await page.evaluate(async id => (await window.qcApi.queryPoints(id, 1)).length, testId)), 1);

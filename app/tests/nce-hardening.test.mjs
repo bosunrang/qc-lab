@@ -328,3 +328,181 @@ test('NCE-H12: luật 6x kéo khoảng nghi ngờ về đầu chuỗi, không d�
   assert.deepEqual(view.suspect_window.last_accepted, { date: '2026-09-03', runId: '1' }, 'năm lần chạy từng đạt trong chuỗi cũng phải rà soát');
   assert.equal(view.suspect_window.runs.length, 6);
 });
+
+// Đổi lô QC sau sự cố: nhóm mới, gán đủ hai mức, không đụng điểm đã nhập.
+function swapLot({ db, config, testId }) {
+  db.prepare("INSERT INTO lot_groups(id,name,active,status) VALUES ('G2','Nhóm mới',1,'')").run();
+  for (const level of [1, 2]) {
+    db.prepare("INSERT INTO qc_lots(id,group_id,lot_no,level) VALUES (?,'G2',?,?)").run('N' + level, 'NEW-' + level, level);
+    must(config.saveTestLevel({ testId, data: { level, qcLotId: 'N' + level, mean: 100, sd: 2 } }, admin), 'đổi lô');
+  }
+}
+const day = n => `2026-09-${String(n).padStart(2, '0')}`;
+const effective = (reviewedAt, extra = {}) => ({ review: { result: 'effective', evidence: 'Không tái diễn trong thời gian theo dõi', reviewedAt,
+  residualSeverity: 2, residualProbability: 1, residualLevel: 'low', residualBasis: 'SOP-QC-07', ...extra } });
+
+/** CAPA đã xong hành động và cho hoạt động trở lại, chờ đánh giá hiệu lực. */
+function capaReady(f, source) {
+  const attempt = (key, d, data = {}, actor = admin) => f.nce[key]({ data: { ...ref(d), ...data } }, actor);
+  const write = (key, d, data, actor) => must(attempt(key, d, data, actor), key);
+  let d;
+  if (source === 'iqc') d = releaseWith(f.nce, admin, f.create(), rerun);
+  else {
+    f.db.prepare('UPDATE qc_points SET val=100 WHERE date=?').run(trigger.date);
+    f.addRun(day(10), 0, 0);
+    d = must(f.nce.createNce({ data: { source, testId: f.testId, testIds: [f.testId], detectedAt: day(5), ownerUserId: admin.userId,
+      description: 'Tắc đường hút máy xét nghiệm', correction: 'Vệ sinh đường hút', holdResults: true } }, admin), 'tạo hồ sơ ' + source);
+  }
+  const keys = checklistKeys(source);
+  d = write('updateNce', d, { patch: { ...(keys.length && source !== 'iqc' ? { checklist: Object.fromEntries(keys.map(key => [key, { status: 'ok', note: '' }])) } : {}),
+    tier: 'capa', riskSeverity: 3, riskProbability: 2, riskLevel: 'medium', riskBasis: 'SOP-QC-07', causeStatus: 'identified',
+    causeCategory: 'instrument', causeText: 'Kim hút bị tắc do cặn protein', effectivenessCriteria: 'Không tái diễn trong 10 lần chạy' } });
+  if (source !== 'iqc') d = write('recordNcePatientImpact', d, { impactScopeKey: d.impact_scope_key,
+    impact: { outcome: 'not_reported', heldCount: 0, resultCount: 0, description: 'Đã giữ kết quả và đối chiếu LIS' } });
+  d = write('addNceAction', d, { action: { kind: 'corrective', description: 'Bổ sung lịch vệ sinh kim hút', ownerUserId: admin.userId, dueDate: day(20) } });
+  d = write('completeNceAction', d, { actionId: d.actions[0].id, doneAt: day(source === 'iqc' ? 4 : 6), evidence: 'Phiếu BT-12' });
+  if (source !== 'iqc') {
+    const release = { reason: 'QC đạt sau xử lý' };
+    if (d.instrument_review) Object.assign(release, { confirmInstrument: d.instrument_review.fingerprint, repairLog: { completed_at: day(9) + 'T10:00', runs: [] } });
+    else Object.assign(release, { rerun: { date: day(10), runId: '1' },
+      evidenceKey: must(f.nce.previewNceRelease({ data: { id: d.record.id, rerun: { date: day(10), runId: '1' } } }), 'xem QC').evidence_key });
+    d = write('releaseNce', d, { release });
+  }
+  return { d, attempt, write };
+}
+const observed = d => d.observation.tests.map(t => [t.runs.length, t.runs.filter(r => r.rejected).length]);
+
+test('Đổi lô QC không làm mất lần bị loại trong thời gian theo dõi CAPA', t => {
+  const f = fixture(); t.after(() => f.db.close());
+  const { d: ready, attempt } = capaReady(f, 'instrument');
+  for (let i = 11; i <= 24; i++) f.addRun(day(i), i % 2 ? 0.3 : -0.3, i === 15 ? 3.6 : 0);
+  const before = f.nce.getNce(ready.record.id, admin);
+  assert.deepEqual(observed(before), [[15, 1]]);
+  must(f.nce.createNce({ data: { source: 'iqc', testId: f.testId, trigger: { date: day(15), runId: '1' }, detectedAt: day(15),
+    description: 'QC bị loại cần xử lý', correction: 'Giữ kết quả', holdResults: true, ownerUserId: admin.userId } }, admin), 'hồ sơ lần bị loại');
+  swapLot(f);
+  assert.deepEqual(f.nce.getNce(ready.record.id, admin).observation, before.observation, 'đổi lô không đổi dữ liệu theo dõi');
+  f.addRun(day(25), 0, 0);
+  const d = f.nce.getNce(ready.record.id, admin);
+  assert.deepEqual(observed(d), [[16, 1]]);
+  assert.equal(attempt('reviewNceEffectiveness', d, effective(day(25))).error.code, 'observation-reason');
+});
+
+test('Lần chạy song song của lô mới không tính vào theo dõi CAPA, kể cả sau khi đổi lô', t => {
+  const f = fixture(); t.after(() => f.db.close());
+  const { d } = capaReady(f, 'instrument');
+  f.addRun(day(11), 0, 0); f.addRun(day(12), 0, 0);
+  const insert = f.db.prepare(`INSERT INTO qc_points(id,test_id,level,date,run_id,lot,val,qc_mean,qc_sd,run_context,run_level_count)
+    VALUES (?,?,?,?,?,?,?,100,2,'["parallel","N1","N2"]',2)`);
+  for (const level of [1, 2]) {
+    insert.run('S' + level, f.testId, level, day(12), '1', 'NEW-' + level, 100);
+    insert.run('T' + level, f.testId, level, day(13), '9', 'NEW-' + level, 100);
+  }
+  const before = f.nce.getNce(d.record.id, admin).observation;
+  assert.equal(before.tests[0].runs.filter(r => r.date > day(10)).length, 2);
+  swapLot(f);
+  assert.deepEqual(f.nce.getNce(d.record.id, admin).observation, before);
+});
+
+test('Đánh giá hiệu lực đã ký vẫn duyệt được sau khi đổi lô, kể cả bản ký theo cách đọc cũ', t => {
+  for (const legacy of [false, true]) {
+    const f = fixture(); t.after(() => f.db.close());
+    const { d: ready, write, attempt } = capaReady(f, 'iqc');
+    for (let i = 5; i <= 20; i++) f.addRun(day(i), i % 2 ? 0.3 : -0.3, 0);
+    if (legacy) { swapLot(f); f.addRun(day(21), 0, 0); }
+    let d = write('reviewNceEffectiveness', f.nce.getNce(ready.record.id, admin), effective(day(legacy ? 21 : 20)));
+    if (legacy) {
+      const row = d.decisions.findLast(x => x.type === 'effectiveness');
+      const { qcByLot, ...payload } = JSON.parse(row.payload_json);
+      assert.equal(qcByLot, true);
+      f.db.prepare('UPDATE nce_decisions SET payload_json=? WHERE id=?').run(JSON.stringify(payload), row.id);
+      // Lần loại ở lô cũ từng bị ẩn khi ký, chỉ lộ ra do cách đọc mới.
+      f.db.prepare("UPDATE qc_points SET val=107.2 WHERE test_id=? AND date=? AND level=2").run(f.testId, day(10));
+      const shown = f.nce.getNce(d.record.id, admin);
+      assert.equal(observed(shown)[0][1], 1);
+      assert.ok(!shown.missing.some(m => m.code === 'effectiveness-observation'), JSON.stringify(shown.missing));
+      continue;
+    }
+    d = write('submitNce', d);
+    swapLot(f);
+    d = f.nce.getNce(d.record.id, approver);
+    assert.deepEqual(observed(d), [[16, 0]]);
+    assert.equal(must(attempt('approveNce', d, {}, approver), 'duyệt').record.status, 'closed');
+  }
+});
+
+test('Nguồn ngoài nội kiểm: không kết luận hiệu quả trước ngày sửa xong và QC xác minh', () => {
+  for (const source of ['instrument', 'reagent', 'calibration', 'other']) {
+    const f = fixture();
+    try {
+      const { d, attempt } = capaReady(f, source);
+      const reason = { observationReason: 'Theo SOP của khoa xét nghiệm' };
+      for (const date of [6, 9]) assert.equal(attempt('reviewNceEffectiveness', d, effective(day(date), reason)).error?.code, 'effectiveness-before-verification', source);
+      must(attempt('reviewNceEffectiveness', d, effective(day(10), reason)), source);
+    } finally { f.db.close(); }
+  }
+});
+
+test('Huỷ hồ sơ tự mở: lần chạy có điểm huỷ vì sự cố phân tích quay lại hàng chờ và lập lại được', () => {
+  const { createReportHandlers } = require('../../app-dist/main/ipc/report-handlers.js');
+  for (const rejected of [true, false]) {
+    const f = fixture();
+    try {
+      const run = rejected ? trigger : { date: '2026-09-01', runId: '1' };
+      if (!rejected) f.db.prepare('UPDATE qc_points SET val=100 WHERE date=?').run(trigger.date);
+      const point = f.db.prepare('SELECT id FROM qc_points WHERE date=? AND level=1').get(run.date);
+      const cancel = () => {
+        const row = f.db.prepare("SELECT id,row_version FROM nce_records WHERE status='open'").get();
+        must(f.nce.cancelNce({ data: { id: row.id, expectedVersion: row.row_version, reason: 'Hồ sơ không cần thiết nữa' } }, admin), 'huỷ hồ sơ');
+      };
+      const waiting = () => f.nce.listNceQueue().filter(r => !r.record).map(r => [r.date, r.rejected_levels.map(l => l.level)]);
+      const voided = must(f.entry.voidPoint({ data: { pointId: point.id, kind: 'analytical', reason: 'Máy báo lỗi hút mẫu QC' } }, admin), 'huỷ điểm');
+      assert.ok(voided.nceId);
+      assert.deepEqual(waiting(), []);
+      cancel();
+      assert.deepEqual(waiting(), [[run.date, [1]]]);
+      assert.match(createReportHandlers(f.db).getQcMonthlyReview('2026-09').open_items, /1 lần chạy bị loại chưa có hồ sơ NCE/);
+      const again = must(f.nce.createNce({ data: { source: 'iqc', testId: f.testId, trigger: run, detectedAt: trigger.date, description: 'QC bị loại cần xử lý',
+        correction: 'Giữ kết quả', holdResults: true, ownerUserId: admin.userId } }, admin), 'lập lại');
+      assert.deepEqual(waiting(), []);
+      assert.deepEqual(again.runs.map(r => r.role), ['trigger']);
+      assert.equal(again.record.status, 'open');
+    } finally { f.db.close(); }
+  }
+});
+
+test('Huỷ điểm do nhập sai sau khi huỷ hồ sơ không đưa lần chạy về hàng chờ', () => {
+  const f = fixture();
+  try {
+    const d = f.create();
+    must(f.nce.cancelNce({ data: { ...ref(d), reason: 'Hồ sơ không cần thiết nữa' } }, admin), 'huỷ hồ sơ');
+    assert.equal(f.nce.listNceQueue().length, 1);
+    const point = f.db.prepare('SELECT id FROM qc_points WHERE date=? AND level=1').get(trigger.date);
+    must(f.entry.voidPoint({ data: { pointId: point.id, kind: 'data-entry', reason: 'Gõ nhầm giá trị khi nhập' } }, admin), 'huỷ điểm');
+    assert.equal(f.nce.listNceQueue().length, 0);
+  } finally { f.db.close(); }
+});
+
+test('Huỷ điểm của lần chạy đã có hồ sơ đóng: liên kết hồ sơ cũ, điểm chưa xét thì vẫn mở hồ sơ', () => {
+  for (const replaced of [false, true]) {
+    const f = fixture();
+    let d = must(f.nce.submitNce({ data: ref(f.readyLow()) }, admin), 'nộp');
+    d = must(f.nce.approveNce({ data: ref(d) }, approver), 'duyệt');
+    let point = f.db.prepare('SELECT id FROM qc_points WHERE date=? AND level=1').get(trigger.date);
+    const cancelPoint = kind => must(f.entry.voidPoint({ data: { pointId: point.id, kind, reason: 'Máy báo lỗi hút mẫu QC' } }, admin), 'huỷ điểm');
+    if (replaced) {
+      cancelPoint('data-entry');
+      point = must(f.entry.addPoint({ data: { testId: f.testId, level: 1, ...trigger, val: 107.4, lateReason: 'Nhập lại đúng bản in máy', retroReason: 'Nhập lại đúng bản in máy' } }, admin), 'điểm thay');
+      const result = cancelPoint('analytical');
+      assert.ok(!result.closedNce && result.nceId !== d.record.nce_id, 'điểm nhập sau khi đóng chưa được xét');
+      f.db.close();
+      continue;
+    }
+    const first = cancelPoint('analytical');
+    assert.deepEqual([first.nceId, first.closedNce], [d.record.nce_id, true]);
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM nce_records').get().n, 1);
+    assert.equal(f.nce.getNce(d.record.id, admin).record.row_version, d.record.row_version, 'hồ sơ đã đóng giữ nguyên');
+    assert.equal(f.nce.listNceQueue().length, 0);
+    f.db.close();
+  }
+});

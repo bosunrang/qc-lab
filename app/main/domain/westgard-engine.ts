@@ -335,18 +335,17 @@ function evaluateAcross<T extends QcPointLike>(
     }
   }
   let epoch = 0;
-  const targetByLevel = new Map<number, string>();
+  // Chỉ cắt khi đợt hiện tại đã có điểm theo đích cũ của chính mức đó. Mức vắng
+  // mặt đúng lần đổi đích rồi nhập sau vẫn thuộc đợt vừa mở, không cắt lần hai.
+  const lastByLevel = new Map<number, Item>();
   const seq: Item[] = [];
   for (const run of orderedRuns) {
     const items = runs.get(run)!.sort((a, b) => a.level - b.level);
-    let changedTarget = false;
-    for (const item of items) {
-      const prior = targetByLevel.get(item.level);
-      if (prior !== undefined && prior !== item.targetKey) changedTarget = true;
-      targetByLevel.set(item.level, item.targetKey);
-    }
-    if (changedTarget) epoch++;
-    for (const item of items) { item.epoch = epoch; seq.push(item); }
+    if (items.some((item) => {
+      const prior = lastByLevel.get(item.level);
+      return prior?.epoch === epoch && prior.targetKey !== item.targetKey;
+    })) epoch++;
+    for (const item of items) { item.epoch = epoch; lastByLevel.set(item.level, item); seq.push(item); }
   }
   runs.clear();
   const scanRules = at ? ACROSS_RUN_RULES : ACROSS_RUN_RULES.filter(([id]) => isOn(id));

@@ -5,16 +5,16 @@ import { REVIEW_CONCLUSION_LABELS } from '../../main/domain/monthly-review';
 import { groupReviewRows } from './monthly-review-groups';
 import { DOCUMENT_CSS, documentHeader, escapeHtml, signatureBlock } from './print-document';
 import {
-  conclusionTitle, dateTimeText, fixed, reviewSubtitle, nceStatusText, totalsText, type MonthlyReviewDocument,
+  conclusionTitle, dateTimeText, errorClassText, fixed, reviewSubtitle, nceStatusText, totalsText, type MonthlyReviewDocument,
   MISSING_REVIEW_IDENTITY, MISSING_MACHINE_DETAILS, NO_REVIEW_CONCLUSION, NO_REVIEW_NCE, NO_REVIEW_RESULTS,
-  pendingRunDetails, reviewDetail, REVIEW_HEADERS, REVIEW_NOTE, REVIEW_TITLE, REVIEW_REJECTED_INDEX, REVIEW_VOIDED_INDEX,
+  pendingRunDetails, reviewDetail, REVIEW_HEADERS, REVIEW_NOTE, REVIEW_TITLE, REVIEW_POINTS_INDEX, REVIEW_REJECTED_INDEX, REVIEW_VOIDED_INDEX,
 } from './monthly-review-document';
 
 /** Một dòng số liệu chi tiết trên bản in. */
 export function reviewRowCells(row: QcMonthlyReviewRow): string[] {
   const { prefix, values } = reviewDetail(row);
   return [
-    ...prefix.map(String),
+    ...prefix.map((value, i) => i === REVIEW_POINTS_INDEX && row.unevaluated ? `${value} (${row.unevaluated} chưa đánh giá)` : String(value)),
     ...values.map(({ value, digits, changed }) => fixed(value, digits) + (changed ? ' *' : '')),
     String(row.rejected), row.voided_rejected ? `${row.voided} (${row.voided_rejected} lần chạy loại)` : String(row.voided),
   ];
@@ -49,7 +49,7 @@ function reviewPrintBody(rows: QcMonthlyReviewRow[]): string {
 export function buildMonthlyReviewPrintHtml({ identity, data: review, signature }: MonthlyReviewDocument): string {
   const rows = reviewPrintBody(review.rows);
   const nce = review.nce.length
-    ? `<table><thead><tr><th>Hồ sơ</th><th>Xét nghiệm</th><th>Loại sai số</th><th>Trạng thái</th></tr></thead><tbody>${review.nce.map((row) => `<tr><td>${escapeHtml(row.nce_id)}</td><td>${escapeHtml([row.instrument_name, row.test_name].filter(Boolean).join(' · '))}</td><td>${escapeHtml(row.error_class || '—')}</td><td>${escapeHtml(nceStatusText(row.status))}</td></tr>`).join('')}</tbody></table>`
+    ? `<table><thead><tr><th>Hồ sơ</th><th>Xét nghiệm</th><th>Loại sai số</th><th>Trạng thái</th></tr></thead><tbody>${review.nce.map((row) => `<tr><td>${escapeHtml(row.nce_id)}</td><td>${escapeHtml([row.instrument_name, row.test_name].filter(Boolean).join(' · '))}</td><td>${escapeHtml(errorClassText(row.error_class))}</td><td>${escapeHtml(nceStatusText(row.status))}</td></tr>`).join('')}</tbody></table>`
     : `<p class="meta">${NO_REVIEW_NCE}</p>`;
   const conclusion = signature
     ? `<p><b>Kết luận:</b> ${escapeHtml(REVIEW_CONCLUSION_LABELS[signature.conclusion])}${signature.note ? ` — ${escapeHtml(signature.note)}` : ''}</p><p class="meta">Người xem xét: ${escapeHtml(signature.reviewer_name)} · ${escapeHtml(dateTimeText(signature.reviewed_at))}</p>`

@@ -100,6 +100,10 @@ test('nội kiểm theo ngày tách lô song song, lô lưu trữ và NCE cùng 
   assert.match(options[2].label, /A \/ B.*Đã lưu trữ/);
   const query = lotGroupId => report.queryIqcReport({ testId, from: '2026-10-03', to: '2026-10-04', withNce: true, lotGroupId });
   const [active, parallel, old, all] = options.map(group => query(group.id));
+  // Báo cáo một nhóm lô nêu phần cùng khoảng ngày nằm ngoài nhóm đó.
+  assert.deepEqual([active, parallel, old, all].map(r => r.other_lots),
+    [{ points: 3, nce: 1 }, { points: 5, nce: 2 }, { points: 4, nce: 2 }, undefined]);
+  assert.deepEqual(report.queryIqcReport({ testId, from: '2026-10-03', to: '2026-10-04', withNce: false, lotGroupId: options[0].id }).other_lots, { points: 3, nce: 0 });
   const westgard = createWestgardHandlers(db);
   const currentGroup = westgard.getWestgardLotScope(testId, '');
   assert.equal(currentGroup.selectedId, options[0].id);
@@ -125,6 +129,43 @@ test('nội kiểm theo ngày tách lô song song, lô lưu trữ và NCE cùng 
   assert.deepEqual(query(options[1].id).nce, []);
   assert.equal(query('all').nce.length, 2);
   assert.throws(() => query('stale'), /Nhóm lô QC/);
+  db.close();
+});
+
+test('tắt, xoá Panel hoặc gỡ xét nghiệm không xoá kết luận trong báo cáo, biên bản đã ký và Sigma', () => {
+  const { createSigmaHandlers } = require('../../app-dist/main/ipc/sigma-handlers.js');
+  for (const change of ['UPDATE qc_panels SET active=0', 'DELETE FROM qc_panel_tests', 'DELETE FROM qc_panel_tests; DELETE FROM qc_panels']) {
+    const { db, report, testId } = scenario();
+    const ym = '2026-10', westgard = createWestgardHandlers(db), sigma = createSigmaHandlers(db);
+    const read = () => [
+      report.queryReport({ testId, from: '', to: '' }).map(p => [p.id, p.verdict, p.rules]),
+      report.getQcMonthlyReview(ym).rows, sigma.listCohorts(testId, ym, [1]),
+    ];
+    const before = read();
+    assert.equal(before[0].find(([id]) => id === 'c')[1], 'rej');
+    assert.ok(westgard.analyzeLevel(testId, 1).points.length);
+    must(report.signQcMonthlyReview({ data: { ym, conclusion: 'ok', expectedReview: currentReviewKey(report, ym) } }, admin), 'ký');
+    db.exec(change);
+    // Xen kẽ màn hình vận hành để chắc hai cách đọc không lẫn bộ nhớ đệm.
+    assert.equal(westgard.analyzeLevel(testId, 1).points.length, 0, 'màn hình vận hành vẫn ẩn điểm');
+    assert.deepEqual(read(), before, change);
+    assert.equal(westgard.analyzeLevel(testId, 1).points.length, 0);
+    assert.equal(report.getQcMonthlyReview(ym).signature_stale, false);
+    db.close();
+  }
+});
+
+test('gỡ xét nghiệm khỏi Panel đang chạy song song vẫn giữ kết luận của lô mới trong báo cáo', () => {
+  const { db, report, testId } = scenario();
+  const { panel_id, qc_lot_id } = db.prepare('SELECT pt.panel_id,tl.qc_lot_id FROM qc_panel_tests pt JOIN test_levels tl ON tl.test_id=pt.test_id WHERE pt.test_id=?').get(testId);
+  db.exec("INSERT INTO qc_lots(id,lot_no,level,group_id) VALUES ('next','C',1,NULL)");
+  db.prepare(`INSERT INTO lot_transitions(id,panel_id,from_lot_id,to_lot_id,status,criteria_json) VALUES ('tr',?,?,'next','active',?)`)
+    .run(panel_id, qc_lot_id, JSON.stringify([{ testId, level: 1, mean: 5, sd: .2 }]));
+  db.prepare("INSERT INTO qc_points(id,test_id,level,date,run_id,val,lot,qc_mean,qc_sd) VALUES ('p',?,1,'2026-10-05','2026-10-05-1',5.8,'C',5,.2)").run(testId);
+  const verdict = () => report.queryReport({ testId, from: '', to: '' }).find(p => p.id === 'p').verdict;
+  assert.equal(verdict(), 'rej');
+  db.exec('DELETE FROM qc_panel_tests');
+  assert.equal(verdict(), 'rej');
   db.close();
 });
 

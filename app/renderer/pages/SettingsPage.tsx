@@ -1,6 +1,7 @@
 // Cài đặt: hồ sơ đơn vị, sao lưu/phục hồi, LIS Gateway và đồng bộ Firebase.
 import { backupStatusText } from '../lib/backup-status';
 import { lisDetails } from '../lib/lis-details';
+import { askRetroReason, confirmExtremeValue, showPointSaved } from '../lib/entry-dialogs';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useSettingsStore } from '../store/settings-store';
@@ -10,11 +11,12 @@ import { choiceDialog, confirmDialog, infoDialog, errorDialog, reauthDialog } fr
 import { showToast } from '../state/toast-store';
 import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/PageHeader';
+import { HostOnly } from '../components/HostOnly';
 import { LoadNotice } from '../components/LoadNotice';
 import { EmptyState } from '../components/EmptyState';
 import { BrandIdentity } from '../components/BrandIdentity';
 import { ImagePlusIcon } from '../components/BtnIcons';
-import type { LisQueueRecord } from '../../shared/qc-api';
+import type { LisImportAnswers, LisQueueRecord } from '../../shared/qc-api';
 import { NceConfigPanel } from './settings/NceConfigPanel';
 import { AutoBackupPanel } from './settings/AutoBackupPanel';
 import { SessionLockPanel } from './settings/SessionLockPanel';
@@ -356,8 +358,22 @@ export function SettingsPage() {
   async function importLisRecord(record: LisQueueRecord) {
     // `importLisResult` của store tự làm mới hàng chờ TỪ NGUỒN THẬT sau khi
     // ghi thành công (không tự suy đoán trạng thái mới) — xem settings-store.
-    const result = await importLisResult(record);
-    if (!result.ok) { await errorDialog(result.error.message); return; }
+    let answers: LisImportAnswers = {};
+    let result = await importLisResult(record);
+    // Máy chủ chưa ghi gì khi còn điều phải hỏi; hỏi như nhập tay rồi nhận tiếp.
+    while (!result.ok) {
+      const { code, message, deviation } = result.error;
+      if (code === 'extreme-value' && deviation != null) {
+        if (!await confirmExtremeValue(record.resolved.displayName || 'QC', Number(record.resolved.level), `${record.message.value} ${record.message.unit || ''}`.trim(), deviation)) return;
+        answers = { ...answers, confirmedDeviation: deviation };
+      } else if (code === 'retro-reason-required') {
+        const retroReason = await askRetroReason(message);
+        if (retroReason == null) return;
+        answers = { ...answers, retroReason };
+      } else { await errorDialog(message); return; }
+      result = await importLisResult(record, answers);
+    }
+    if (result.data.point) showPointSaved(result.data.point, '', `${record.resolved.displayName || 'Kết quả LIS'} `);
     if (result.data.gatewayWarning) await infoDialog(result.data.gatewayWarning, { type: 'warn' });
   }
 
@@ -407,7 +423,7 @@ export function SettingsPage() {
     <>
       <PageHeader title="Cài đặt & Kết nối" />
       {loadError && <div className="alert rej" role="alert">{loadError} <button className="btn ghost sm" onClick={refresh}>Thử lại</button></div>}
-      <div className="settings-profile-grid" inert={restoring || fbBusy || !seeded}>
+      <HostOnly><div className="settings-profile-grid" inert={restoring || fbBusy || !seeded}>
         <div className="panel">
           <h2 className="panel-title">Thông tin đơn vị</h2>
           <div className="settings-unit-fields">
@@ -457,12 +473,12 @@ export function SettingsPage() {
             <button className="btn ghost" onClick={clearLogo}>Bỏ ảnh logo</button>
           </div>
         </div>
-      </div>
+      </div></HostOnly>
 
       <div className="panel settings-admin-panel">
         <h2 className="panel-title">Quản trị dữ liệu</h2>
         {auditWarning && <div className="alert warn" role="status">{auditWarning} Mở trang Nhật ký hoạt động để lưu trữ.</div>}
-        <div className="admin-tools">
+        <HostOnly><div className="admin-tools">
           <div className="admin-tool">
             <b>Xuất bản sao lưu</b>
             <span>Lưu toàn bộ dữ liệu ra một tệp .sqlite. {backupStatusText(backupInfo?.lastBackupAt)} {backupCapacityText()}</span>
@@ -500,7 +516,7 @@ export function SettingsPage() {
               </div>
             </>
           )}
-        </div>
+        </div></HostOnly>
       </div>
 
       {!isLanStation() && <div className="settings-operations" inert={restoring || fbBusy}>
@@ -511,10 +527,10 @@ export function SettingsPage() {
         </div>
       </div>}
 
-      <NceConfigPanel />
+      <HostOnly><NceConfigPanel /></HostOnly>
 
       <div className="settings-cloud-grid">
-        <div className="panel firebase-sync-panel">
+        <HostOnly><div className="panel firebase-sync-panel">
           <h2 className="panel-title">Đồng bộ đám mây (Firebase Realtime Database)</h2>
           <div className="firebase-body">
             <div className="firebase-auth-grid">
@@ -542,23 +558,23 @@ export function SettingsPage() {
             </button>}
             <button className="btn ghost" disabled={fbBusy} onClick={disconnectFirebase}>Ngắt đám mây</button>
           </div>
-        </div>
+        </div></HostOnly>
 
         <div className="panel">
           <h2 className="panel-title">LIS Gateway</h2>
           <div className="lis-gateway-body">
-            <div className="lis-gateway-grid">
+            <HostOnly><div className="lis-gateway-grid">
               <div className="field"><label htmlFor="lisGatewayUrl">Địa chỉ Gateway cục bộ</label><input id="lisGatewayUrl" value={lisUrl} aria-invalid={!!lisUrlErr || undefined} aria-describedby={lisUrlErr ? 'lis-url-error' : undefined} onChange={(e) => { setLisUrl(e.target.value); setLisUrlErr(null); }} placeholder="http://127.0.0.1:8787" />{lisUrlErr && <p id="lis-url-error" className="field-error" role="alert">{lisUrlErr}</p>}</div>
               <div className="field"><label htmlFor="lisGatewayToken">Bearer token{lisToken ? ' (đã lưu)' : ''}</label><input id="lisGatewayToken" type="password" autoComplete="off" value={lisToken} onChange={(e) => setLisToken(e.target.value)} placeholder="Nhập token kết nối QC Lab do quản trị Gateway cấp" /></div>
               <label className="lis-gateway-toggle"><input id="lisGatewayEnabled" type="checkbox" checked={lisEnabled} onChange={(e) => setLisEnabled(e.target.checked)} /><span>Tự động kiểm tra hàng chờ mỗi 5 phút khi mở Cài đặt</span></label>
-            </div>
+            </div></HostOnly>
             <div id="lisGatewayStatus" role="status" className={`lis-gateway-status${lisStatus.kind === 'ok' ? ' ok' : lisStatus.kind === 'error' ? ' rej' : ''}`}>
               {LIS_STATUS_LABEL[lisStatus.kind]}{lisStatus.detail ? ` · ${lisStatus.detail}` : ''}
             </div>
             <div className="hint">Chỉ tiếp nhận kết quả QC. Kết quả được ghi nhận sau khi xác nhận trong hàng chờ.</div>
           </div>
           <div className="settings-panel-actions">
-            <button className="btn teal" onClick={saveLisSettings}>Lưu &amp; kiểm tra</button>
+            <HostOnly><button className="btn teal" onClick={saveLisSettings}>Lưu &amp; kiểm tra</button></HostOnly>
             <button className="btn ghost" onClick={openLisQueue}>Xem hàng chờ QC</button>
           </div>
         </div>

@@ -33,6 +33,9 @@ const STATUS_KEY = 'firebaseLastStatus';
 const CONFLICT_KEY = 'firebaseConflictPending';
 const REVISION_KEY = 'firebasePendingRevision';
 const MERGE_KEY = 'firebasePendingMerge';
+/** Mốc `_ts` của bản đám mây mà máy này đã gửi hoặc đã khớp. Lúc đang gửi có
+ * thêm mốc của gói đó, vì máy chủ có thể nhận rồi mà máy này mất phản hồi. */
+const KNOWN_KEY = 'firebaseKnownVersions';
 const CONFLICT_STATUS = 'Cần chọn hướng đồng bộ';
 const TOO_LARGE_PREFIX = 'Không đẩy lên';
 
@@ -97,7 +100,7 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
     setMeta(STATUS_KEY, value);
   };
   /** Trạng thái lỗi chung, trừ khi `pushNow()` vừa ghi lý do cụ thể (gói quá cỡ). */
-  const setFailureStatus = (value: string) => { const current = meta(STATUS_KEY); if (!current.startsWith(TOO_LARGE_PREFIX) && current !== SESSION_EXPIRED_STATUS) setStatus(value); };
+  const setFailureStatus = (value: string) => { const current = meta(STATUS_KEY); if (!current.startsWith(TOO_LARGE_PREFIX) && current !== SESSION_EXPIRED_STATUS && current !== CONFLICT_STATUS) setStatus(value); };
 
   function storedConfig(): FirebaseConfig | null {
     try { return meta(CONFIG_KEY) ? parseFirebaseConfig(meta(CONFIG_KEY)) : null; } catch { return null; }
@@ -166,16 +169,30 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
     const key = protectionOf(db);
     // Cả tự đẩy sau khi mở lại cũng phải từ chối gói không đọc được.
     // Bản cục bộ chưa mã hoá không được ghi đè bản v3 của máy khác.
-    if (target && uploadToken && !ifMatch) {
-      const remote = await client.read(target, code, uploadToken, etag => { ifMatch = etag; });
-      if ((key && !ifMatch) || (remote != null && !parsePayload(remote).ok)) {
-        throw new Error('Không xác minh được phiên bản hoặc khoá của bản sao Firebase. Đã dừng ghi.');
+    const ts = Date.now();
+    if (target && uploadToken) {
+      const known = meta(KNOWN_KEY).split(',').filter(Boolean);
+      if (!ifMatch) {
+        const remote = await client.read(target, code, uploadToken, etag => { ifMatch = etag; });
+        const parsed = remote == null ? null : parsePayload(remote);
+        if ((key && !ifMatch) || (parsed && !parsed.ok)) {
+          throw new Error('Không xác minh được phiên bản hoặc khoá của bản sao Firebase. Đã dừng ghi.');
+        }
+        // Máy khác đã ghi sau lần gửi của máy này: không đè lên. Máy nâng cấp từ
+        // bản chưa nhớ mốc thì nhận bản đang có một lần rồi nhớ từ lần gửi này.
+        if (parsed?.ok && known.length && !known.includes(String(parsed.data._ts)) && !conflictPending()) {
+          setMeta(CONFLICT_KEY, '1');
+          setStatus(CONFLICT_STATUS);
+          throw new Error('Máy khác đã đưa bản mới lên Firebase. Hãy chọn hướng đồng bộ.');
+        }
+        known.splice(0, known.length, ...(parsed?.ok ? [String(parsed.data._ts)] : []));
       }
+      setMeta(KNOWN_KEY, [...known, ts].join(','));
     }
     if (options.dbPath && options.pushRunner) {
-      return options.pushRunner({ dbPath: options.dbPath, protectionKey: key, uploadUrl: target && uploadToken ? client.uploadUrl(target, code, uploadToken) : null, ifMatch });
+      return options.pushRunner({ dbPath: options.dbPath, protectionKey: key, uploadUrl: target && uploadToken ? client.uploadUrl(target, code, uploadToken) : null, ifMatch, ts });
     }
-    const payload = buildFirebasePayload(db);
+    const payload = buildFirebasePayload(db, new Date(ts));
     const json = key ? encodeFirebasePayload(payload, key) : client.encode?.(payload) ?? JSON.stringify(payload);
     const size = sizeVerdict(Buffer.byteLength(json));
     if (size.kind === 'too-large') return { ok: false, code: 'too-large', message: 'Gói đồng bộ vượt giới hạn một lần ghi của Firebase.', bytes: size.bytes, ratio: size.ratio };
@@ -246,6 +263,7 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
       }
       throw new Error(result.message);
     }
+    setMeta(KNOWN_KEY, String(result.ts));
     db.prepare('DELETE FROM app_meta WHERE key=? AND value=?').run(REVISION_KEY, revision);
     if (meta(REVISION_KEY) && dirtySince == null) dirtySince = Date.now();
     const warn = sizeVerdict(result.bytes).kind === 'warn'
@@ -382,6 +400,7 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
       const local = await runPush(false);
       if (local.ok && local.checksum === parsed.data.backup.checksum) {
         commitConnection(`Kết nối ${nextCode}; dữ liệu đã khớp`, 'Đã kết nối · dữ liệu đã đồng bộ');
+        setMeta(KNOWN_KEY, String(parsed.data._ts));
         return { ok: true, data: { state: 'in-sync', remoteUpdatedAt: remoteTime(parsed.data) } };
       }
       if (localHasOperationalData()) {
@@ -443,7 +462,7 @@ export function createFirebaseHandlers(db: Db, userDataDir: string, client: Fire
     w.commit((tx) => {
       writeConnection({ config: '', email: '', code: '' }); finishResolution(); setStatus('Đã ngắt kết nối');
       tx.audit('Ngắt Firebase', 'Ngắt đồng bộ đám mây; dữ liệu cục bộ được giữ nguyên', '');
-      setMeta(REVISION_KEY, '');
+      setMeta(REVISION_KEY, ''); setMeta(KNOWN_KEY, '');
       tx.changed(['app_meta']);
     });
     forgetSession(); config = null; labCode = '';

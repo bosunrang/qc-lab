@@ -9,7 +9,7 @@ import { ADMIN, bootstrapAndLogin, launchApp, openPage } from './helpers.mjs';
 
 /** Đẩy đồng hồ của main tới trước rồi báo cửa sổ vừa được mở lại. */
 async function idle(app, page, minutes) {
-  await app.evaluate((_electron, ms) => { const real = Date.now; Date.now = () => real() + ms; }, minutes * 60_000);
+  await app.evaluate((_electron, ms) => { const real = performance.now.bind(performance); performance.now = () => real() + ms; }, minutes * 60_000);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
 }
 

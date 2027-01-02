@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type {
-  LabProfile, IpcResult, LisGatewaySettings, LisQueueRecord, LisQueue, FirebaseSettings,
+  LabProfile, IpcResult, LisGatewaySettings, LisImportAnswers, LisImportOutcome, LisQueueRecord, LisQueue, FirebaseSettings,
   FirebaseConnectResult, FirebaseSyncResult, StorageInfo, BackupFileSummary,
   BackupStatus, OperationModeState, AutoBackupStatus,
 } from '../../shared/qc-api';
@@ -55,7 +55,7 @@ interface SettingsState {
   loadLis: () => Promise<void>;
   saveLis: (data: { enabled: boolean; url: string; token: string }) => Promise<IpcResult<LisGatewaySettings>>;
   pullLisQueue: () => Promise<IpcResult<LisQueue>>;
-  importLisResult: (record: LisQueueRecord) => Promise<IpcResult<{ pointId: string; gatewayWarning?: string }>>;
+  importLisResult: (record: LisQueueRecord, answers?: LisImportAnswers) => Promise<IpcResult<LisImportOutcome>>;
   rejectLisResult: (messageId: string) => Promise<IpcResult<{ messageId: string }>>;
 
   loadFirebase: () => Promise<void>;
@@ -184,8 +184,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ lisQueue: result.ok ? result.data : null, lisError: result.ok ? '' : result.error.message });
     return result;
   },
-  importLisResult: async (record) => {
-    const result = await window.qcApi.importLisResult({ data: { record } });
+  importLisResult: async (record, answers) => {
+    const result = await window.qcApi.importLisResult({ data: { record, ...answers } });
     // Làm mới hàng chờ TỪ NGUỒN THẬT thay vì tự suy đoán trạng thái mới.
     if (result.ok || result.error.code === 'lis-target-changed' || result.error.code === 'lis-decision-conflict') await get().pullLisQueue();
     return result;

@@ -19,8 +19,7 @@ import { resolvePeriodTea } from '../domain/sigma-period-tea';
 import { preserveSigmaTeaHistory } from '../db/sigma-tea-history';
 import { selectSigmaEqaBias, resolveSigmaEqaWindow, SIGMA_EQA_EXCLUSION_LABEL, type SigmaEqaBiasSelection, type SigmaEqaSample } from '../domain/sigma-eqa-bias';
 import { createEqaHandlers } from './eqa-handlers';
-import { eqaNceSourceKey } from './eqa-corrective-reader';
-import { eqaCaseGroups } from '../domain/eqa/investigation';
+import { readEqaRecordLinks } from '../db/eqa-record-links';
 import { createEqaSourceLookup, repeatedEqaPdfResults } from '../domain/eqa/report-source';
 
 const PERIOD_RE = /^\d{4}-\d{2}$/;
@@ -729,10 +728,11 @@ export function createSigmaHandlers(db: Db) {
    * Hồ sơ chung của tín hiệu chuỗi kết luận cho mọi mẫu đi cùng. Hồ sơ của một mẫu bị
    * loại chỉ kết luận cho chính mẫu đó. */
   function eqaSamples(testId: string): SigmaEqaSample[] {
-    const causes = new Map((db.prepare(`SELECT eqa_source_key, CASE WHEN cause_category IN ('eqa_administrative','eqa_program')
+    const { linkOf } = readEqaRecordLinks(db);
+    const causes = new Map((db.prepare(`SELECT id, CASE WHEN cause_category IN ('eqa_administrative','eqa_program')
         AND cause_status IN ('identified','suspected') THEN cause_category ELSE '' END AS cause_category FROM nce_records
       WHERE source='eqa' AND status<>'cancelled' AND eqa_source_key<>''`)
-      .all() as { eqa_source_key: string; cause_category: string }[]).map(r => [r.eqa_source_key, r.cause_category]));
+      .all() as { id: string; cause_category: string }[]).map(r => [r.id, r.cause_category]));
     const rounds = db.prepare(`SELECT DISTINCT r.id FROM eqa_rounds r JOIN eqa_results e ON e.round_id=r.id AND e.version=r.version
       WHERE e.test_id=? AND r.status='open'`).all(testId) as { id: string }[];
     const views = rounds.flatMap(({ id }) => eqa.getEqaRound(id) ?? []);
@@ -740,15 +740,16 @@ export function createSigmaHandlers(db: Db) {
     return views.flatMap((view) => {
       const sourceOf = createEqaSourceLookup(view);
       const results = view.results.filter(r => r.test_id === testId);
-      const causeOf = (result: typeof results[number]) => causes.get(eqaNceSourceKey({ round: view.round, result }));
-      const shared = new Map(eqaCaseGroups(results, r => causeOf(r) !== undefined)
-        .flatMap(({ lead, covers }) => lead.class === 'rej' ? [] : covers.map(r => [r.id, causeOf(lead) ?? ''] as const)));
+      const causeOf = (result: typeof results[number]) => {
+        const link = linkOf(view.round, result);
+        return link && (link.own || !link.leadRejected) ? causes.get(link.id) ?? '' : '';
+      };
       return results.map(result => ({
         ...(repeated.has(result.id) ? { repeatedPdf: true } : {}),
         resultId: result.id, label: `${view.round.program_name} · ${view.round.round}/${view.round.year}${result.sample ? ` · mẫu ${result.sample}` : ''}`,
         reportDate: sourceOf(result.instrument_id, result.sample).report_date || view.round.created_at.slice(0, 10), result: result.result, assigned: result.assigned,
         assignedUncertain: !!result.assigned_check?.uncertain,
-        ncCauseCategory: causeOf(result) ?? shared.get(result.id) ?? '',
+        ncCauseCategory: causeOf(result),
       }));
     });
   }

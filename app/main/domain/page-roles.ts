@@ -21,6 +21,9 @@ export interface PageDef {
   path: string;
   label: string;
   roles: readonly Role[];
+  /** `false`: dữ liệu của trang không mở qua mạng nội bộ (thao tác `lan: false`),
+   * nên máy trạm không có trang này. */
+  lan?: false;
 }
 
 const ALL: readonly Role[] = ['admin', 'technician', 'viewer'];
@@ -40,8 +43,8 @@ export const PAGE_DEFS: readonly PageDef[] = [
   { id: 'actions', path: '/actions', label: 'Khắc phục sự cố', roles: STAFF },
   { id: 'report', path: '/report', label: 'Báo cáo & Biểu mẫu', roles: ALL },
   { id: 'manage', path: '/manage', label: 'Cấu hình chung', roles: ADMIN_ONLY },
-  { id: 'users', path: '/users', label: 'Người dùng', roles: ADMIN_ONLY },
-  { id: 'audit', path: '/audit', label: 'Nhật ký hoạt động', roles: ADMIN_ONLY },
+  { id: 'users', path: '/users', label: 'Người dùng', roles: ADMIN_ONLY, lan: false },
+  { id: 'audit', path: '/audit', label: 'Nhật ký hoạt động', roles: ADMIN_ONLY, lan: false },
   { id: 'settings', path: '/settings', label: 'Cài đặt & Kết nối', roles: ADMIN_ONLY },
 ];
 
@@ -105,8 +108,8 @@ export function canUserAccessPage(id: string, user: { role?: string | null; page
 }
 
 
-export function firstAccessPath(user: { role?: string | null; pagePerms?: unknown } | null | undefined): string | null {
-  const allowed = new Set(userPageIds(user));
+export function firstAccessPath(user: { role?: string | null; pagePerms?: unknown } | null | undefined, pageIds: readonly string[] = userPageIds(user)): string | null {
+  const allowed = new Set(pageIds);
   const page = PAGE_DEFS.find((def) => allowed.has(def.id));
   return page?.path ?? null;
 }

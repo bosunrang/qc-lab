@@ -4,6 +4,7 @@ import type { Test } from '../../../shared/qc-api';
 import { DateField } from '../../components/DateField';
 import { TEA_SOURCES, type SigmaTeaSource } from '../../lib/sigma-tea';
 import { isKnownTeaSource } from './shared';
+import { DecimalInput } from '../../components/DecimalInput';
 
 export interface TeaConfigPatch {
   source?: SigmaTeaSource;
@@ -49,15 +50,13 @@ export function SigmaTeaFields({ test, source, valueText, writable, editable, sa
       </div>
       <div className="field sg-tea-input" title={isEflm ? undefined : valueText}>
         <label htmlFor="sg-tea-value">{valueLabel}</label>
-        <input id="sg-tea-value" key={source + ':' + eflmTea} type={isEflm ? 'number' : 'text'} step="any"
-          aria-label={valueLabel} defaultValue={isEflm ? eflmTea : valueText} disabled={!isEflm || disabled}
-          readOnly={!isEflm} placeholder={isEflm ? 'Chưa có' : undefined}
+        {isEflm ? <DecimalInput id="sg-tea-value" key={source + ':' + eflmTea}
+          aria-label={valueLabel} defaultValue={eflmTea} disabled={disabled} placeholder="Chưa có"
           onFocus={startEdit}
           onBlur={({ currentTarget }) => {
-            if (isEflm && (currentTarget.validity.badInput || currentTarget.value !== eflmTea)) {
-              void onSave({ tea: currentTarget.value }, version.current);
-            }
+            if (currentTarget.value !== eflmTea) void onSave({ tea: currentTarget.value }, version.current);
           }} />
+          : <input id="sg-tea-value" key={source} type="text" aria-label={valueLabel} defaultValue={valueText} disabled readOnly />}
       </div>
     </div>
     {isEflm && <div className="sg-eflm-box">

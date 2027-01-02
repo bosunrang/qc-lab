@@ -230,11 +230,9 @@ label.rc-scope-row:has(:checked) { background:var(--accent-surface-tint); color:
 .rc-pair-panel .rc-pair-row input {
   inline-size:min(100%,150px); min-width:0; justify-self:center; height:var(--control-h); border-radius:var(--radius-md);
   background:var(--surface); color:var(--text-primary); font-size:var(--text-base); font-weight:var(--weight-normal);
-  text-align:center; font-variant-numeric:tabular-nums; appearance:textfield;
+  text-align:center; font-variant-numeric:tabular-nums;
 }
 /* Bỏ chỗ dành cho nút tăng giảm để số và dấu gạch nằm giữa cột. */
-.rc-pair-row input[type=number]::-webkit-inner-spin-button,
-.rc-pair-row input[type=number]::-webkit-outer-spin-button { margin:0; -webkit-appearance:none; }
 .rc-pair-panel .rc-pair-row input:not(:focus,:hover) { box-shadow:none; border-color:transparent; background:var(--surface-page); }
 .rc-pair-panel .rc-pair-row input:disabled { background:transparent; opacity:1; }
 .rc-pair-panel .rc-calc { color:var(--text-primary); }

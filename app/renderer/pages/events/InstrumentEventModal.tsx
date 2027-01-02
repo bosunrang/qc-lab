@@ -23,7 +23,7 @@ import { FieldRow, RequiredMark } from '../manage/shared';
 
 const FIELD_ERRORS: FieldErrorMap = {
   'missing-instrument': 'instrumentId', 'invalid-kind': 'kind', 'invalid-date': 'date', 'future-date': 'date', 'period-locked': 'date', 'invalid-after-run': 'afterRun',
-  'invalid-tests': 'testIds', 'missing-lot': 'lotNew', 'same-lot': 'lotNew', 'missing-note': 'note', 'missing-performer': 'performedBy',
+  'invalid-tests': 'testIds', 'missing-lot': 'lotNew', 'same-lot': 'lotNew', 'missing-note': 'note', 'note-too-long': 'note', 'missing-performer': 'performedBy',
 };
 type Scope = 'machine' | 'tests';
 // Hiệu chuẩn và lô hoá chất thuộc từng xét nghiệm; bảo trì, sửa chữa thường chạm cả máy.

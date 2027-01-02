@@ -12,6 +12,7 @@ import { type IpcResult, nowIso } from './shared';
 import { writeCommand } from './write-command';
 import { quoteIdent } from '../db/sql-ident';
 import { TEA_CATALOG } from '../domain/tea-catalog';
+import { existingTeaRow } from '../domain/sigma-tea-core';
 
 export function createTeaRefHandlers(db: Db) {
 
@@ -195,25 +196,28 @@ export function createTeaRefHandlers(db: Db) {
   const addTeaAnalyte = writeCommand(db, 'addTeaAnalyte', 'admin', (w, input: { name: unknown; abbreviation?: unknown; matrix?: unknown; unit?: unknown; section?: unknown; clia?: unknown; ricos?: unknown; cliaRule?: unknown; cliaAbsolute?: unknown; cliaAbsoluteUnit?: unknown }): IpcResult<{ analyteId: string }> => {
     const name = cleanText(input.name, 120).trim();
     if (!name) return { ok: false, error: { code: 'missing-name', message: 'Nhập tên xét nghiệm.' } };
-    const num = (value: unknown): number | null => {
-      const raw = String(value ?? '').trim();
-      if (raw === '') return null;
-      const parsed = Number(raw);
-      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-    };
     // Khoá analyte suy từ tên (bỏ dấu, gạch nối) — dùng chung một quy ước để
     // hồ sơ PXN và ghi đè CLIA/Ricos khớp nhau.
     const analyteId = cleanId(name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || uid());
-    const existing = db.prepare('SELECT id FROM tea_refs WHERE analyte_id=?').get(analyteId) as { id: string } | undefined;
-    if (existing) return { ok: false, error: { code: 'duplicate', message: `Đã có xét nghiệm tham chiếu "${name}".` } };
+    const refs = listTeaRefs();
+    const existing = existingTeaRow(name, refs, TEA_CATALOG) ?? refs.find(ref => ref.analyte_id === analyteId)?.name;
+    if (existing) return { ok: false, error: { code: 'duplicate', message: `Đã có “${existing}” trong Bảng TEa tham chiếu. Hãy sửa TEa ở dòng đó.` } };
+    const numbers: Record<'clia' | 'ricos' | 'cliaAbsolute', number | null> = { clia: null, ricos: null, cliaAbsolute: null };
+    for (const [field, code, label] of [['clia', 'invalid-clia', 'TEa CLIA'], ['ricos', 'invalid-ricos', 'TEa Ricos'], ['cliaAbsolute', 'invalid-clia-absolute', 'Giới hạn CLIA tuyệt đối']] as const) {
+      const raw = String(input[field] ?? '').trim();
+      if (!raw) continue;
+      const parsed = Number(raw);
+      if (!Number.isFinite(parsed) || parsed <= 0) return { ok: false, error: { code, message: `${label} phải là số lớn hơn 0.` } };
+      numbers[field] = parsed;
+    }
+    const { cliaAbsolute } = numbers;
     const cliaRule = ['percent', 'absolute', 'greater-of'].includes(String(input.cliaRule || '')) ? String(input.cliaRule) : '';
-    const cliaAbsolute = num(input.cliaAbsolute);
     if (cliaRule === 'absolute' && cliaAbsolute == null) return { ok: false, error: { code: 'missing-clia-absolute', message: 'Nhập giới hạn CLIA tuyệt đối khi chọn quy tắc tuyệt đối.' } };
     w.commit((tx) => {
       db.prepare(`INSERT INTO tea_refs(id,analyte_id,name,abbreviation,matrix,unit,section,clia,ricos,clia_rule,clia_absolute,clia_absolute_unit)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         cleanId(uid()), analyteId, name, cleanText(input.abbreviation, 40).trim(), cleanText(input.matrix, 80).trim(),
-        cleanText(input.unit, 40).trim(), cleanText(input.section, 80).trim(), num(input.clia), num(input.ricos), cliaRule, cliaAbsolute,
+        cleanText(input.unit, 40).trim(), cleanText(input.section, 80).trim(), numbers.clia, numbers.ricos, cliaRule, cliaAbsolute,
         cleanText(input.cliaAbsoluteUnit, 40).trim() || cleanText(input.unit, 40).trim(),
       );
       tx.audit('Thêm xét nghiệm tham chiếu', `Thêm "${name}" vào bảng TEa tham chiếu`, name);

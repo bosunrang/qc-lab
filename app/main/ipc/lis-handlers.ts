@@ -1,5 +1,6 @@
 import type { Db } from '../db/sqlite-like';
-import type { LisQueue, QcApi } from '../../shared/qc-api';
+import type { LisImportAnswers, LisImportOutcome as ImportOutcome, LisQueue } from '../../shared/qc-api';
+import { extremeQcPointDeviation } from '../domain/entry-validation';
 import { createEntryHandlers } from './entry-handlers';
 import {
   DEFAULT_LIS_GATEWAY_SETTINGS, normalizeGatewayUrl, resultToPointInput,
@@ -11,6 +12,8 @@ import { writeCommand, writeCommandAsync } from './write-command';
 import { uid } from '../domain/text-utils';
 import { listParallelColumns } from './parallel-columns';
 import { lisRunId } from '../db/lis-run-order';
+import { replacedLotOnDate } from '../domain/manage-validation';
+import { viDate } from '../domain/local-date';
 
 const APP_META_KEY = 'lisGatewaySettings';
 const OWNER_KEY = 'lisGatewayOwner';
@@ -32,7 +35,6 @@ interface LisImportReceipt {
   id: string; gateway_origin: string; message_id: string; point_id: string;
   record_json: string; imported_by: string; acknowledged_at: string;
 }
-type ImportOutcome = Extract<Awaited<ReturnType<QcApi['importLisResult']>>, { ok: true }>['data'];
 
 function readSettings(db: Db): LisGatewaySettings {
   const row = db.prepare("SELECT value FROM app_meta WHERE key=?").get(APP_META_KEY) as { value: string } | undefined;
@@ -171,10 +173,13 @@ export function createLisHandlers(db: Db) {
     if (!lisText(test.unit) || lisText(test.unit) !== point.unit) {
       return { ok: false, error: { code: 'lis-unit-mismatch', message: `Đơn vị LIS (${point.unit}) không khớp đơn vị xét nghiệm (${test.unit || 'chưa khai'}). Kiểm tra ánh xạ; phần mềm không tự quy đổi giá trị.` } };
     }
-    const current = db.prepare(`SELECT q.lot_no FROM test_levels l JOIN qc_lots q ON q.id=l.qc_lot_id
-      WHERE l.test_id=? AND l.level=?`).get(point.testId, point.level) as { lot_no: string } | undefined;
+    const current = db.prepare(`SELECT q.lot_no,l.qc_lot_id,l.mean_sd_history_json FROM test_levels l JOIN qc_lots q ON q.id=l.qc_lot_id
+      WHERE l.test_id=? AND l.level=?`).get(point.testId, point.level) as { lot_no: string; qc_lot_id: string; mean_sd_history_json: string } | undefined;
     if (current?.lot_no !== point.lotNo && !listParallelColumns(db, point.testId).some((column) => column.level === point.level && column.lot === point.lotNo)) {
-      return { ok: false, error: { code: 'lis-lot-mismatch', message: `Lô LIS (${point.lotNo}) không phải lô đang dùng hoặc lô song song hợp lệ của mức QC này. Kiểm tra ánh xạ lô trước khi nhận.` } };
+      const replaced = replacedLotOnDate(current?.mean_sd_history_json, current?.qc_lot_id || '', point.date);
+      const wasUsed = replaced && (db.prepare('SELECT lot_no FROM qc_lots WHERE id=?').get(replaced.lotId) as { lot_no: string } | undefined)?.lot_no === point.lotNo;
+      return { ok: false, error: { code: 'lis-lot-mismatch', message: `Lô LIS (${point.lotNo}) không phải lô đang dùng hoặc lô song song hợp lệ của mức QC này. ${wasUsed
+        ? `Lô này còn dùng vào ngày ${viDate(point.date)}: nhập kết quả ở thẻ Nhập QC đúng ngày đó, chọn lô ${point.lotNo}, rồi Bỏ bản tin này.` : 'Kiểm tra ánh xạ lô trước khi nhận.'}` } };
     }
     return { ok: true, data: point };
   }
@@ -305,7 +310,7 @@ export function createLisHandlers(db: Db) {
   }
 
   /** Điểm QC và dấu vết nguồn cùng commit; mọi lượt nhận lại chỉ gửi xác nhận. */
-  async function importResult(input: { data: { record: LisQueueRecord } }, actor: Actor): Promise<IpcResult<ImportOutcome>> {
+  async function importResult(input: { data: { record: LisQueueRecord } & LisImportAnswers }, actor: Actor): Promise<IpcResult<ImportOutcome>> {
     const denied = requireWrite(actor);
     if (denied) return denied;
     // Bản người dùng xem chỉ dùng để đối chiếu. Mọi giá trị ghi vào điểm
@@ -315,12 +320,12 @@ export function createLisHandlers(db: Db) {
     if (rejecting.has(messageId) || reconciling.has(messageId)) return busy();
     const running = accepting.get(messageId);
     if (running) return running;
-    const operation = acceptRecord(input.data.record, messageId, actor);
+    const operation = acceptRecord(input.data.record, messageId, actor, input.data);
     accepting.set(messageId, operation);
     try { return await operation; } finally { accepting.delete(messageId); }
   }
 
-  async function acceptRecord(seen: LisQueueRecord, messageId: string, actor: Actor): Promise<IpcResult<ImportOutcome>> {
+  async function acceptRecord(seen: LisQueueRecord, messageId: string, actor: Actor, answers: LisImportAnswers): Promise<IpcResult<ImportOutcome>> {
     const settings = readSettings(db);
     if (!settings.enabled) return { ok: false, error: { code: 'disabled', message: 'LIS Gateway chưa được bật.' } };
     let receipt = receiptOf(settings, messageId);
@@ -373,11 +378,16 @@ export function createLisHandlers(db: Db) {
           VALUES (?,?,?,?,?,?,?)`).run(uid(), lisGatewayKey(settings.url), messageId, pointId, JSON.stringify(sourceRecord), nowIso(), actor.name);
         tx.audit('Nhận QC từ LIS', `Bản tin ${messageId} · lô ${pointInput.lotNo} · đơn vị ${pointInput.unit}${moved ? ` · lần chạy ${prepared.data.runId} lưu là ${pointInput.runId} theo giờ đo` : ''}`, pointId);
         tx.changed(['lis_imports'], [pointInput.testId]);
+      }, beforePointAdded({ val, mean, sd }) {
+        const deviation = extremeQcPointDeviation(val, mean, sd);
+        return deviation == null || deviation === answers.confirmedDeviation ? null
+          : { code: 'extreme-value', message: 'Giá trị QC vượt ngưỡng ±5 SD. Kiểm tra lại rồi xác nhận trước khi nhận.', deviation };
       } });
-      const saved = entry.addPoint({ data: pointInput }, actor);
+      const saved = entry.addPoint({ data: { ...pointInput, retroReason: answers.retroReason } }, actor);
       if (!saved.ok) return { ok: false, error: saved.error };
       committed = true;
-      return acknowledge(settings, receiptOf(settings, messageId)!, actor);
+      const acknowledged = await acknowledge(settings, receiptOf(settings, messageId)!, actor);
+      return acknowledged.ok ? { ok: true, data: { ...acknowledged.data, point: saved.data } } : acknowledged;
     } finally {
       if (locked && !committed && !receiptOf(settings, messageId)) {
         try { await hold(settings, record, true); }

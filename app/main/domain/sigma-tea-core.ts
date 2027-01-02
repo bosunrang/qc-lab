@@ -72,6 +72,20 @@ function catalogAliases(item: TeaCatalogCore): string[] {
   return names;
 }
 
+/** So tên khi thêm chất mới: bỏ thêm dấu tiếng Việt để "Glucôzơ" và "glucozo" là một. */
+function plainKey(value: string): string { return key(value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd')); }
+
+/** Tên dòng đã có trong bảng TEa trùng với tên định thêm, null khi chưa có.
+ * Hai dòng cùng tên làm app lấy TEa khác với số người dùng đang xem. */
+export function existingTeaRow(name: string, refs: readonly (TeaRefCore & { abbreviation?: string })[], catalogRows: readonly TeaCatalogCore[]): string | null {
+  const wanted = plainKey(name);
+  const same = (values: readonly string[]) => values.some(value => plainKey(value) === wanted);
+  const item = catalogRows.find(row => same(catalogAliases(row)));
+  if (item) return item.abbr && key(item.abbr) !== key(item.name) ? `${item.name} (${item.abbr})` : item.name;
+  const ref = refs.find(row => same([row.name, ...aliasesOf(row), ...(row.abbreviation ? [row.abbreviation, `${row.name} (${row.abbreviation})`] : [])]));
+  return ref?.name ?? null;
+}
+
 export function findCatalog<T extends TeaCatalogCore>(test: Pick<TeaTestCore, 'name' | 'tea_ref_key'>, catalog: readonly T[]): T | null {
   // Ưu tiên khoá đã gán; nếu khoá của dữ liệu cũ không còn hợp lệ thì thử
   // lại bằng tên hiển thị. Cả hai nhánh vẫn khớp TUYỆT ĐỐI với alias catalog,
@@ -87,41 +101,49 @@ export function findCatalog<T extends TeaCatalogCore>(test: Pick<TeaTestCore, 'n
 /** `catalogId` là dòng danh mục đã tra được cho xét nghiệm này. Cần nó vì hồ
  * sơ TEa PXN của một analyte CÓ SẴN được lưu với `analyte_id` của danh mục và
  * `name` là tên danh mục ("Sodium"), trong khi xét nghiệm mang tên app tự sinh
- * ("Sodium (Na)") — so tên trần thì không bao giờ gặp nhau. */
-function findRefs(test: Pick<TeaTestCore, 'name' | 'tea_ref_key'>, refs: readonly TeaRefCore[], catalog?: TeaCatalogCore | null): TeaRefCore[] {
+ * ("Sodium (Na)") — so tên trần thì không bao giờ gặp nhau.
+ *
+ * Bảng cũ có thể chứa dòng tự thêm trùng tên danh mục. Dòng xét nghiệm đã liên
+ * kết đứng trước, rồi tới dòng của chính mã danh mục, sau cùng là dòng khớp tên. */
+function findRefs<R extends TeaRefCore>(test: Pick<TeaTestCore, 'name' | 'tea_ref_key'>, refs: readonly R[], catalog?: TeaCatalogCore | null): R[] {
   // Hồ sơ tạo bởi các bản cũ chưa có `analyte_id`, chỉ lưu tên danh mục.
   // Khi đã tra được catalog, nhận mọi alias CHÍNH XÁC của đúng dòng đó để
   // tương thích dữ liệu cũ; vẫn không ghép tiền tố hay đoán tên gần giống.
   const keys = new Set([test.tea_ref_key, test.name, ...(catalog ? catalogAliases(catalog) : [])].map(key).filter(Boolean));
-  return refs.filter((ref) => [ref.analyte_id || '', ref.name, ...aliasesOf(ref)].some((value) => keys.has(key(value))));
+  return refs.filter((ref) => [ref.analyte_id || '', ref.name, ...aliasesOf(ref)].some((value) => keys.has(key(value))))
+    .sort((left, right) => refRank(left, test, catalog) - refRank(right, test, catalog));
+}
+function refRank(ref: TeaRefCore, test: Pick<TeaTestCore, 'tea_ref_key'>, catalog?: TeaCatalogCore | null): number {
+  if (!ref.analyte_id) return 2;
+  return ref.analyte_id === test.tea_ref_key ? 0 : ref.analyte_id === catalog?.id ? 1 : 2;
 }
 
 /** Hồ sơ TEa PXN có dữ liệu (TEa chung hoặc theo mức) trong các hồ sơ khớp. */
-function pickLabRef(refs: readonly TeaRefCore[]): TeaRefCore | null {
+function pickLabRef<R extends TeaRefCore>(refs: readonly R[]): R | null {
   return refs.find((item) => item.lab != null || !!item.lab_level_defaults?.length) || null;
+}
+
+/** Hồ sơ TEa PXN mà xét nghiệm đang dùng. Bảng TEa tham chiếu đọc cùng hàm này
+ * nên số trên bảng luôn là số app dùng. */
+export function labTeaRef<R extends TeaRefCore>(test: Pick<TeaTestCore, 'name' | 'tea_ref_key'>, refs: readonly R[], catalogRows: readonly TeaCatalogCore[]): R | null {
+  return pickLabRef(findRefs(test, refs, findCatalog(test, catalogRows)));
 }
 
 /** Xét nghiệm có hồ sơ TEa của PXN (TEa chung hoặc theo mức) không. Có thì TEa
  * PXN là TEa vận hành và là nguồn mặc định ở trang Six Sigma. */
 export function hasLabTea(test: Pick<TeaTestCore, 'name' | 'tea_ref_key'>, refs: readonly TeaRefCore[], catalogRows: readonly TeaCatalogCore[]): boolean {
-  return !!pickLabRef(findRefs(test, refs, findCatalog(test, catalogRows)));
+  return !!labTeaRef(test, refs, catalogRows);
 }
 
 /** TEa PXN khai riêng theo số mức QC của analyte mà xét nghiệm này khớp. Lớp
  * trình bày dùng để nói rõ "theo mức QC" thay vì chỉ in TEa chung. */
 export function labLevelTeas(test: Pick<TeaTestCore, 'name' | 'tea_ref_key'>, refs: readonly TeaRefCore[], catalogRows: readonly TeaCatalogCore[]): readonly TeaRefLevelDefaultCore[] {
-  const catalog = findCatalog(test, catalogRows);
-  return pickLabRef(findRefs(test, refs, catalog))?.lab_level_defaults || [];
-}
-
-function findRef(test: Pick<TeaTestCore, 'name' | 'tea_ref_key'>, refs: readonly TeaRefCore[], catalog?: TeaCatalogCore | null): TeaRefCore | null {
-  return findRefs(test, refs, catalog)[0] || null;
+  return labTeaRef(test, refs, catalogRows)?.lab_level_defaults || [];
 }
 
 export function resolveTea<T extends TeaCatalogCore>(test: TeaTestCore, refs: readonly TeaRefCore[], catalogRows: readonly T[], source: SigmaTeaSourceCore, targetMean?: number | null, level?: number | null): ResolvedTeaCore<T> {
   const catalog = findCatalog(test, catalogRows);
   const matchingRefs = findRefs(test, refs, catalog);
-  let ref = findRef(test, refs, catalog);
   if (source === 'eflm') {
     // Truy vết tối thiểu là NGÀY TRA: database biến thiên sinh học EFLM được
     // cập nhật theo thời gian, thiếu ngày thì không biết TEa lấy từ phiên bản
@@ -139,15 +161,18 @@ export function resolveTea<T extends TeaCatalogCore>(test: TeaTestCore, refs: re
     };
   }
   if (source === 'lab') {
-    ref = pickLabRef(matchingRefs) || ref;
+    const ref = pickLabRef(matchingRefs);
     // TEa riêng của đúng số mức QC thắng TEa chung; mức chưa khai riêng mới
     // rơi về TEa chung, không bao giờ mượn giá trị của mức khác.
     const levelTea = Number.isInteger(level) ? ref?.lab_level_defaults?.find((item) => item.level === level) : undefined;
     const value = Number(levelTea?.tea ?? ref?.lab);
     return { value: Number.isFinite(value) && value > 0 ? value : null, criterion: ref?.lab_source || 'Hồ sơ TEa chuẩn hoá của phòng xét nghiệm', catalog, note: null, criterionDetail: null };
   }
-  if (source === 'ricos') ref = matchingRefs.find((item) => item.ricos != null) || ref;
-  if (source === 'clia') ref = matchingRefs.find((item) => item.clia != null || item.clia_absolute != null || !!item.clia_rule) || ref;
+  // Ghi đè CLIA/Ricos của chất có trong danh mục phải nằm đúng dòng đó. Dòng tự
+  // thêm trùng tên có số riêng, chỉ áp cho xét nghiệm đã liên kết với nó.
+  const overrides = catalog ? matchingRefs.filter((item) => !item.analyte_id || refRank(item, test, catalog) < 2) : matchingRefs;
+  const ref = source === 'ricos' ? overrides.find((item) => item.ricos != null)
+    : overrides.find((item) => item.clia != null || item.clia_absolute != null || !!item.clia_rule);
   const percent = Number(source === 'clia' ? (ref?.clia ?? catalog?.clia) : (ref?.ricos ?? catalog?.ricos));
   if (source === 'ricos') return { value: Number.isFinite(percent) && percent > 0 ? percent : null, criterion: 'Ricos / Westgard biological variation', catalog, note: null, criterionDetail: null };
   // Hồ sơ PXN có thể ghi đè cả quy tắc/giới hạn tuyệt đối CLIA. Catalog tích

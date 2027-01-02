@@ -6,7 +6,7 @@ import { createReadStream } from 'node:fs';
 import { copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { abandonedPartials, autoBackupsToRemove } from '../domain/auto-backup';
+import { abandonedPartials, autoBackupsToRemove, backupAheadOf } from '../domain/auto-backup';
 import { openExistingDatabase } from './open-database';
 import { writeSqliteBackup } from './sqlite-backup';
 
@@ -20,7 +20,7 @@ export interface AutoBackupRequest {
   fileName: string;
   keep: number;
 }
-export type AutoBackupResponse = { ok: true; path: string; bytes: number } | { ok: false; message: string };
+export type AutoBackupResponse = { ok: true; path: string; bytes: number; aheadName?: string } | { ok: false; message: string };
 export type AutoBackupRunner = (request: AutoBackupRequest) => Promise<AutoBackupResponse>;
 
 async function digest(filePath: string): Promise<string> {
@@ -66,10 +66,12 @@ export async function createAutoBackupFile(request: AutoBackupRequest): Promise<
     await copyFile(local, partial);
     if (await digest(partial) !== await digest(local)) return { ok: false, message: 'Tệp chép sang thư mục lưu bản sao không khớp bản gốc.' };
     await rename(partial, target);
-    const { size } = await stat(target);
+    const names = await readdir(folder);
     // Không dọn được bản cũ (đang mở ở nơi khác) không làm hỏng bản mới.
-    for (const name of autoBackupsToRemove(await readdir(folder), prefix, keep)) await rm(join(folder, name), { force: true }).catch(() => {});
-    return { ok: true, path: target, bytes: size };
+    for (const name of autoBackupsToRemove(names, prefix, keep, fileName)) await rm(join(folder, name), { force: true }).catch(() => {});
+    // Đọc lại sau khi dọn: chỉ báo thành công khi tệp vừa tạo còn nằm trên đĩa.
+    const { size } = await stat(target);
+    return { ok: true, path: target, bytes: size, aheadName: backupAheadOf(names, prefix, fileName) ?? undefined };
   } catch (error) {
     return { ok: false, message: backupErrorMessage(error) };
   } finally {

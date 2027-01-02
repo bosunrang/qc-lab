@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useManageStore } from '../../store/manage-store';
 import { Modal } from '../../components/Modal';
+import { HostOnly } from '../../components/HostOnly';
 import { RowActionButton } from '../../components/RowActionButton';
 import { reportFormError, confirmDialog, errorDialog } from '../../state/dialog-store';
 import { TableTitle } from '../../components/TableTitle';
@@ -62,7 +63,7 @@ export function InstrumentsTab({ createRequest = 0, onCreateRequestHandled }: { 
       <div className="rcfg-toolbar">
         <TableTitle>Danh sách máy</TableTitle>
         <input className="search-input" {...list.search} placeholder="Tìm theo tên máy, hãng, số sê-ri…" aria-label="Tìm máy xét nghiệm" />
-        <button className="btn teal" onClick={openNew}>+ Thêm máy xét nghiệm</button>
+        <HostOnly><button className="btn teal" onClick={openNew}>+ Thêm máy xét nghiệm</button></HostOnly>
       </div>
       <div ref={list.scrollRef} className="panel rcfg-list">
         {!instruments.length ? <EmptyState title="Chưa có máy xét nghiệm" />
@@ -80,7 +81,7 @@ export function InstrumentsTab({ createRequest = 0, onCreateRequestHandled }: { 
                   <td className="num">{testCountOf(i.id)}</td>
                   <td className="num">{panelCountOf(i.id)}</td>
                   <td><span className={`tag instrument-status ${i.active ? 'ok' : 'none'}`}>{i.active ? 'Đang hoạt động' : 'Ngừng hoạt động'}</span></td>
-                  <td><div className="manage-actions"><RowActionButton kind="edit" label={`Sửa máy ${i.name}`} onClick={() => { setErr(null); setEditing(i); }} /><RowActionButton kind="delete" label={`Xoá máy ${i.name}`} onClick={() => remove(i)} /></div></td>
+                  <td><HostOnly><div className="manage-actions"><RowActionButton kind="edit" label={`Sửa máy ${i.name}`} onClick={() => { setErr(null); setEditing(i); }} /><RowActionButton kind="delete" label={`Xoá máy ${i.name}`} onClick={() => remove(i)} /></div></HostOnly></td>
                 </tr>
               ))}
             </tbody>

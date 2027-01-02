@@ -6,10 +6,29 @@ import { compareRun, localDateOf, runKeyOf } from '../domain/nce/format';
 import type { NceRunOutcome } from '../domain/nce/patient-impact';
 import { nceRunMembers } from '../domain/nce/rerun';
 import type { NceDossier, NceRunKey, NceRunSnapshot } from '../domain/nce/types';
-import { nceRunOutcomes } from './nce-evaluation';
+import { nceRunOutcomes, nceRunOutcomesByLot } from './nce-evaluation';
 import type { Db } from './sqlite-like';
 
-export function loadObservation(db: Db, dossier: NceDossier, row: NceRecordRow): NceObservation | undefined {
+/** Một bộ đọc cho một lượt, mỗi xét nghiệm chỉ đánh giá một lần. */
+export function createObservationReader(db: Db) {
+  const byLot = new Map<string, NceRunOutcome[]>(), currentLots = new Map<string, NceRunOutcome[]>();
+  const cached = (cache: typeof byLot, read: (db: Db, testId: string) => NceRunOutcome[]) => (id: string) => {
+    const runs = cache.get(id) ?? read(db, id);
+    cache.set(id, runs);
+    return runs;
+  };
+  return (dossier: NceDossier, row: NceRecordRow): Pick<NceDossier, 'observation' | 'signedObservation'> => {
+    const last = dossier.effectivenessReviews.at(-1);
+    return {
+      observation: loadObservation(dossier, row, cached(byLot, nceRunOutcomesByLot)),
+      // Đánh giá ký trước khi đọc theo lô được đối chiếu thêm bằng cách đọc lúc ký.
+      signedObservation: last?.result === 'effective' && !last.qcByLot
+        ? loadObservation(dossier, row, cached(currentLots, nceRunOutcomes)) : undefined,
+    };
+  };
+}
+
+function loadObservation(dossier: NceDossier, row: NceRecordRow, outcomes: (testId: string) => readonly NceRunOutcome[]): NceObservation | undefined {
   const from = latestActionDoneDate(dossier.actions);
   if (!from) return;
   const tests = new Map<string, string>();
@@ -21,7 +40,7 @@ export function loadObservation(db: Db, dossier: NceDossier, row: NceRecordRow):
     } catch { /* Phạm vi hỏng đã bị chặn khi kiểm tra bằng chứng xác minh. */ }
   }
   return { from, tests: [...tests].map(([id, name]) => ({
-    id, name, runs: nceRunOutcomes(db, id).filter(run => run.date > from)
+    id, name, runs: outcomes(id).filter(run => run.date > from)
       .map(run => ({ date: run.date, run_id: run.runId, rejected: run.rejected, complete: run.complete,
         point_ids: (run.marks ?? []).map(m => m.pointId ?? '').sort() })),
   })) };

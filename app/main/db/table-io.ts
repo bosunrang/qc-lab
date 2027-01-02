@@ -170,17 +170,50 @@ function recordRowsLost(db: Db, source: RestoreSource, table: string, version: s
   }).length;
 }
 
+type Row = Record<string, unknown>;
+const sourceRows = (db: Db, source: RestoreSource, table: string): Row[] => source.kind === 'json' ? source.data[table] ?? []
+  : db.prepare(`SELECT * FROM backup_src.${quoteIdent(table)}`).all() as Row[];
+
+/** Hồ sơ không có số phiên bản nên phải so nội dung. `activity` nhận ra các dòng
+ * nhật ký ghi cùng lúc với mỗi lần sửa bảng đó. */
+const CONTENT_RECORD_TABLES: readonly { table: string; label: string; activity: RegExp }[] = [
+  { table: 'sigma_data', label: 'kỳ Six Sigma', activity: /Six Sigma/ },
+  { table: 'reagent_tests', label: 'phép so sánh hoá chất', activity: /so sánh hoá chất|Liên kết lô kho|Bias theo vùng/ },
+  { table: 'lot_transitions', label: 'hồ sơ chuyển lô', activity: /chuyển lô|chuyển tiếp lô/ },
+];
+
+/** Phép so sánh trống do ứng dụng tạo sẵn, mỗi máy một mã ngẫu nhiên. */
+const blankReagentTest = (row: Row) => !row.lot_old && !row.lot_new && !row.date && !/[^[\]",\s]/.test(String(row.rows_json ?? ''));
+
+/** Số dòng đang có mà nguồn thiếu hoặc mang nội dung khác. Nội dung khác chưa
+ * chắc là cũ hơn (máy này có thể đang đi sau), nên chỉ tính khi nhật ký của máy
+ * có lần sửa mà nguồn chưa biết. Nguồn không có dòng nhật ký đầu tiên của máy
+ * thì không suy được thứ tự: coi như có. */
+function contentRowsLost(db: Db, source: RestoreSource, { table, activity }: typeof CONTENT_RECORD_TABLES[number], sourceTables: Set<string>): number {
+  const current = (db.prepare(`SELECT * FROM main.${quoteIdent(table)}`).all() as Row[])
+    .filter((row) => table !== 'reagent_tests' || !blankReagentTest(row));
+  if (!current.length || !sourceTables.has(table)) return current.length;
+  // Cột nguồn chưa có và cột còn giá trị mặc định rỗng là như nhau.
+  const text = (value: unknown) => value == null || value === '{}' ? '' : String(value);
+  const incoming = new Map(sourceRows(db, source, table).map((row) => [row.id, row]));
+  const changed = current.filter((row) => {
+    const other = incoming.get(row.id);
+    return !other || Object.keys(row).some((column) => text(row[column]) !== text(other[column]));
+  }).length;
+  if (!changed || !sourceTables.has('activity')) return changed;
+  const known = new Set(sourceRows(db, source, 'activity').map((row) => row.id));
+  const local = db.prepare('SELECT id, type FROM main.activity ORDER BY seq').all() as { id: string; type: string }[];
+  return !local.length || local.some((row, index) => !known.has(row.id) && (index === 0 || activity.test(row.type))) ? changed : 0;
+}
+
 /** Dấu nộp có thể nằm ở lịch chung hoặc trên từng máy. Không thay dấu đã
  * ghi bằng dấu của người khác, kể cả khi lịch nguồn vừa được chỉnh sửa. */
 function scheduleRowsLost(db: Db, source: RestoreSource, table: string, sourceTables: Set<string>): number {
   const perInstrument = table === 'eqa_schedule_instruments';
-  type Row = Record<string, unknown>;
   const key = (r: Row) => perInstrument ? JSON.stringify([r.schedule_id, r.instrument_id]) : r.id;
   const current = db.prepare(`SELECT * FROM main.${quoteIdent(table)}`).all() as Row[];
   if (!current.length || !sourceTables.has(table)) return current.length;
-  const rows = source.kind === 'json' ? source.data[table] ?? []
-    : db.prepare(`SELECT * FROM backup_src.${quoteIdent(table)}`).all() as Row[];
-  const incoming = new Map(rows.map(row => [key(row), row]));
+  const incoming = new Map(sourceRows(db, source, table).map(row => [key(row), row]));
   return current.filter(row => {
     const other = incoming.get(key(row));
     if (!other || String(other.updated_at ?? '') < String(row.updated_at ?? '')) return true;
@@ -190,8 +223,8 @@ function scheduleRowsLost(db: Db, source: RestoreSource, table: string, sourceTa
 }
 
 /** Mọi hồ sơ đang có sẽ mất nếu thay toàn bộ dữ liệu bằng `source` — điểm QC
- * (kể cả mất dấu huỷ) và các bảng hồ sơ ở `PROTECTED_RECORD_TABLES`. Chỉ
- * liệt kê bảng có mất mát. Với tệp SQLite phải gọi bên trong `withRestoreSource()`. */
+ * (kể cả mất dấu huỷ) và các bảng hồ sơ ở `PROTECTED_RECORD_TABLES`,
+ * `CONTENT_RECORD_TABLES`. Chỉ liệt kê bảng có mất mát. Với tệp SQLite phải gọi bên trong `withRestoreSource()`. */
 export function recordsLostByRestore(db: Db, source: RestoreSource): RestoreLoss[] {
   const out: RestoreLoss[] = [];
   const points = qcPointsLostByRestore(db, source);
@@ -207,6 +240,11 @@ export function recordsLostByRestore(db: Db, source: RestoreSource): RestoreLoss
     if (!localTables.has(table)) continue;
     const count = recordRowsLost(db, source, table, version, sourceTables);
     if (count > 0) out.push({ table, label, count });
+  }
+  for (const entry of CONTENT_RECORD_TABLES) {
+    if (!localTables.has(entry.table)) continue;
+    const count = contentRowsLost(db, source, entry, sourceTables);
+    if (count > 0) out.push({ table: entry.table, label: entry.label, count });
   }
   return out;
 }

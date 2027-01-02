@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import { qcRunKey, compareQcRunKey } from '../main/domain/sort-order.ts';
 import { vnDayMonth } from '../renderer/lib/format.ts';
 import { createRequire } from 'node:module';
-import { qcMeasurement, qcZText, displayedWestgardBlocks, statText, westgardExportRows, escapeHtml } from '../renderer/lib/westgard-view.ts';
+import { qcMeasurement, qcZText, displayedWestgardBlocks, statText, westgardExportRows } from '../renderer/lib/westgard-view.ts';
 import { readWestgardPageSources } from './helpers/page-source.mjs';
 import * as colors from '../renderer/lib/chart-colors.ts';
 import * as qcMarker from '../renderer/lib/qc-marker.ts';
@@ -25,7 +25,6 @@ test('WG10/14: displayed historical lot is also exported with targets, run and e
   assert.equal(displayed[0].analysis.points[0].id, 'old');
   assert.deepEqual(westgardExportRows(displayed)[0], ['Mức 1', 'OLD', '01/09/2026', 'run2', 107, 100, 2, 3.5, 'Loại bỏ', 'Có', 'Không', '1-3s', '2-2s']);
   assert.equal(displayedWestgardBlocks(levels, current, old, () => false)[0].analysis.points[0].id, 'new');
-  assert.equal(escapeHtml('<script>"&'), '&lt;script&gt;&quot;&amp;');
 });
 
 test('WG14: actual sample size, small SD, single point and zero mean are explicit', () => {
@@ -131,7 +130,7 @@ function loadMultiCharts() {
     source.slice(source.indexOf('function isRunCollateral('), source.indexOf('export interface QcChartCusum')),
     source.slice(source.indexOf('function geometry('), source.indexOf('function comparisonScale(')),
     source.slice(source.indexOf('function drawEventMarks('), source.indexOf('/** Vạch gần con trỏ nhất')),
-    source.slice(source.indexOf('function drawMulti('), source.indexOf('export interface QcMultiCusumSeries')),
+    source.slice(source.indexOf('function renderQcMultiChartPng('), source.indexOf('export interface QcMultiCusumSeries')),
     source.slice(source.indexOf('function drawMultiCusum(')),
   ].join('\n');
   const context = vm.createContext({ ...chartDocument, eventMarks, qcRunKey, compareQcRunKey, vnDayMonth,
@@ -250,10 +249,11 @@ test('LJ tổng hợp căn giữa tiêu đề, căn trái chú thích mức và 
   const { drawMulti, multiLegend } = loadMultiCharts();
   const title = 'Levey-Jennings tổng hợp';
   for (const [width, longLabels, extra] of [[460, true, 60], [1100, true, 20], [1100, false, 0]]) {
-    const labels = [], stack = [];
+    const labels = [], stack = [], rings = [];
     let dx = 0, dy = 0;
     const ctx = new Proxy({
       measureText(text) { return { width: text.length * 8 }; },
+      arc(x, y, r) { if (r === 8) rings.push([x, y]); },
       save() { stack.push([dx, dy]); },
       restore() { [dx, dy] = stack.pop(); },
       translate(x, y) { dx += x; dy += y; },
@@ -263,9 +263,11 @@ test('LJ tổng hợp căn giữa tiêu đề, căn trái chú thích mức và 
       level, label: 'Mức ' + level + (longLabels ? ' · Lô ' + 'A'.repeat(14) : ''),
       points: [{ date: '2026-01-01', runId: '1', z: level, val: 12, verdict: 'ok', rules: [] }],
     }));
-    const layout = multiLegend(ctx, width, series, true, title);
+    const layout = multiLegend(ctx, width, series, title);
     assert.equal(layout.extra, extra);
-    assert.equal(drawMulti(ctx, width, 320, series, layout).overlap, false);
+    drawMulti(ctx, width, 320, series, layout);
+    assert.deepEqual(rings, [], 'điểm tách biệt không có vòng màu');
+    assert.deepEqual([dx, dy, stack.length], [0, 0, 0], 'trả lại hệ toạ độ sau khi vẽ');
     const titles = labels.filter(l => l.text === title);
     assert.equal(titles.length, 1);
     assert.equal(titles[0].x, (width + 56 - 78) / 2);
@@ -282,15 +284,51 @@ test('LJ tổng hợp căn giữa tiêu đề, căn trái chú thích mức và 
     }
     assert.equal(labels.find(l => l.text === '0SD').y, 34 + layout.extra + (320 - 34 - 48) / 2);
     labels.length = 0;
-    drawMulti(ctx, width, 320, series, multiLegend(ctx, width, series, true));
+    drawMulti(ctx, width, 320, series, multiLegend(ctx, width, series));
     assert.ok(!labels.some(l => l.text === title), 'không lặp tiêu đề khi đã có ở thanh công cụ');
+    drawMulti(ctx, width, 320, series.map(s => ({ ...s, points: [] })), layout);
+    assert.deepEqual([dx, dy, stack.length], [0, 0, 0], 'khoảng rỗng cũng trả lại hệ toạ độ');
+  }
+});
+
+test('Bản xuất Westgard và nội kiểm đặt mức góc trái, không vẽ vòng hay ghi chú trùng điểm và không cắt ngày', () => {
+  const chart = loadMultiCharts();
+  const labels = [], rings = [];
+  let offset = 0;
+  const ctx = new Proxy({
+    measureText(text) { return { width: text.length * 8 }; },
+    translate(_x, y) { offset += y; },
+    fillText(text, x, y) { labels.push({ text, x, y: y + offset }); },
+    arc(x, y, r) { if (r === 8) rings.push([x, y]); },
+  }, { get: (target, key) => target[key] ?? (() => {}) });
+  const canvas = { getContext: () => ctx, toDataURL: () => 'png' };
+  chart.document = { ...chart.document, createElement: () => canvas };
+  for (const suffix of ['', ' · Lô ' + 'A'.repeat(28)]) {
+    labels.length = rings.length = offset = 0;
+    const series = [1, 2, 3].map(level => ({
+      level, label: 'Mức ' + level + suffix,
+      points: [{ date: '2026-12-29', runId: '1', z: 0, val: 1, verdict: 'ok', rules: [] }],
+    }));
+    assert.equal(chart.renderQcMultiChartPng(series), 'png');
+    const title = labels.find(l => l.text === 'Levey-Jennings tổng hợp');
+    const levels = labels.filter(l => l.text.startsWith('Mức'));
+    assert.equal(title.x, (1100 + 56 - 78) / 2);
+    assert.equal(levels[0].x - 29, 56);
+    assert.equal(levels[0].y - title.y, suffix ? 20 : 0);
+    assert.equal(levels.length, 3);
+    assert.ok(levels.every(l => l.y < labels.find(v => v.text === '+3SD').y));
+    assert.ok(labels.find(l => l.text === '29/12').y + 16 <= canvas.height / 3);
+    assert.equal(rings.length, 0);
+    assert.ok(!labels.some(l => l.text.includes('Vòng nhiều màu')));
   }
 });
 
 test('LJ dùng đúng điểm đã vẽ khi rê chuột qua các mức trùng và các lần chạy cùng ngày', () => {
   const { drawMulti, multiLegend, multiReadingAt } = loadMultiCharts();
+  const rings = [];
   const ctx = new Proxy({
     measureText(text) { return { width: text.length * 8 }; },
+    arc(x, y, r) { if (r === 8) rings.push([x, y]); },
   }, { get: (target, key) => target[key] ?? (() => {}) });
   const series = [1, 2, 3].map(level => ({
     level, lot: 'L' + level, label: 'Mức ' + level + ' · ' + 'X'.repeat(30),
@@ -298,9 +336,9 @@ test('LJ dùng đúng điểm đã vẽ khi rê chuột qua các mức trùng v�
       date: '2026-01-01', runId, z: level === 3 ? 0 : 1, val: level, verdict: level === 1 ? 'warn' : 'ok', rules: [],
     })),
   }));
-  const layout = multiLegend(ctx, 460, series, true);
-  const { marks, overlap } = drawMulti(ctx, 460, 320, series, layout);
-  assert.equal(overlap, true);
+  const layout = multiLegend(ctx, 460, series);
+  const { marks } = drawMulti(ctx, 460, 320, series, layout);
+  assert.equal(rings.length, 4, 'hai lần chạy, mỗi vòng có hai mức trùng');
   assert.equal(marks.length, 6);
   const { x, y } = marks[1];
   const { hit, readings } = multiReadingAt(marks, x, y);
@@ -308,7 +346,7 @@ test('LJ dùng đúng điểm đã vẽ khi rê chuột qua các mức trùng v�
   assert.deepEqual(Array.from(readings, m => [m.lot, m.point.runId]), [['L1', '10'], ['L2', '10']]);
   assert.equal(multiReadingAt(marks, x - 15, y), null);
   assert.equal(multiReadingAt(marks, x, y + 14).hit.level, 1);
-  const empty = drawMulti(ctx, 460, 320, [], multiLegend(ctx, 460, [], true));
+  const empty = drawMulti(ctx, 460, 320, [], multiLegend(ctx, 460, []));
   assert.equal(multiReadingAt(empty.marks, x, y), null);
 });
 
@@ -330,11 +368,11 @@ test('LJ tổng hợp xuống dòng tên lô dài và giữ đủ vòng màu ở
     drawMulti(ctx, width, 320, series);
     assert.deepEqual(rings.map(r => r[2]), series.map(s => colors.chartLevelColor(s.level)));
     assert.equal(new Set(rings.map(r => r.slice(0, 2).join())).size, 1);
-    const legend = labels.filter(l => l.y > 310);
+    const legend = labels.slice(0, layout.items.reduce((sum, item) => sum + item.lines.length, 0));
     assert.equal(legend.map(l => l.text).join(''), series.map(s => s.label).join(''));
     for (const { text, x, y } of legend) {
       assert.ok(x + ctx.measureText(text).width <= width - 16);
-      assert.ok(y + 10 <= 320 + layout.extra);
+      assert.ok(y + 10 <= 34 + layout.extra);
     }
     rings.length = 0;
     labels.length = 0;

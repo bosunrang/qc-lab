@@ -12,11 +12,13 @@ import { eventsWithin, eventSummaryText } from '../../main/domain/instrument-eve
 import { useAuthStore } from '../store/auth-store';
 import { canUserAccessPage, canWrite, isAdmin } from '../lib/permissions';
 import { QcChart, QcChartLegend, QcMultiChart, QcMultiCusumChart, renderQcMultiChartPng, type QcMultiLevelSeries, type QcMultiCusumSeries } from '../components/QcChart';
+import { qcLegendHtml } from '../lib/qc-legend';
 import { PageHeader } from '../components/PageHeader';
 import { EmptyState } from '../components/EmptyState';
 import { downloadWorkbook, printHtmlToPdf } from '../lib/export';
 import { analysisScope, reportFilenames } from '../lib/report-filenames';
-import { DOCUMENT_CSS, documentHeader, LANDSCAPE_TABLE_CSS, loadPrintIdentity, signatureBlock } from '../lib/print-document';
+import { DOCUMENT_CSS, documentHeader, escapeHtml, LANDSCAPE_TABLE_CSS, loadPrintIdentity, signatureBlock } from '../lib/print-document';
+import QC_CHART_CSS from '../print/qc-chart.css?raw';
 import { errorDialog } from '../state/dialog-store';
 import { NOT_RUNNABLE_TEXT, TestRuleEditor, actionLabels } from './westgard/TestRuleEditor';
 import { Modal } from '../components/Modal';
@@ -24,7 +26,7 @@ import { InfoIcon, SpreadsheetIcon } from '../components/BtnIcons';
 import { PrintIcon } from '../components/PrintIcon';
 import { RowActionButton } from '../components/RowActionButton';
 import { observedStats } from '../../main/domain/observed-stats';
-import { displayedWestgardBlocks, statText, westgardExportRows, WESTGARD_EXPORT_HEADERS, escapeHtml } from '../lib/westgard-view';
+import { displayedWestgardBlocks, statText, westgardExportRows, WESTGARD_EXPORT_HEADERS } from '../lib/westgard-view';
 import { WestgardPointTable } from './westgard/shared';
 import { MachineFilter, useMachineFilter } from '../components/MachineFilter';
 import { useWestgardLotScope } from './westgard/useWestgardLotScope';
@@ -237,12 +239,11 @@ export function WestgardPage() {
       const note = `Khoảng hiển thị: ${rangeText}. Kết luận Westgard giữ theo toàn bộ chuỗi dữ liệu; Mean/SD đích giữ nguyên. Thống kê chỉ dùng các lần chạy được chấp nhận trong khoảng.`;
       // Cả hai định dạng dùng cùng biểu đồ, kể cả đường lô cũ khi đang đối chiếu.
       const chartPng = renderQcMultiChartPng(multiSeries, shownEvents);
-      const chartNote = 'Các mức quy về Z-score trên cùng trục. Tròn: đạt · tam giác: cảnh báo · vuông: loại bỏ theo luật Westgard · hình rỗng: lần chạy bị loại, không vào thống kê.';
       // Bản xuất không rê chuột được nên ghi nội dung từng vạch bằng chữ.
-      const eventNotes = shownEvents.length ? ['Vạch đứt là sự kiện máy:', ...[...shownEvents].reverse().map(eventSummaryText)] : [];
+      const eventNotes = [...shownEvents].reverse().map(eventSummaryText);
       if (format === 'xlsx') {
         const { buildWestgardWorkbook } = await import('../lib/westgard-workbook');
-        const workbook = await buildWestgardWorkbook({ identity, title, label, note, chartPng, chartNote, eventNotes, blocks: displayBlocks });
+        const workbook = await buildWestgardWorkbook({ identity, title, label, note, chartPng, eventNotes, blocks: displayBlocks });
         await downloadWorkbook(workbook, filename);
         return;
       }
@@ -250,12 +251,10 @@ export function WestgardPage() {
       const rows = westgardExportRows(displayBlocks, 'pdf');
       const body = rows.map(row => '<tr>' + row.map(cell => '<td>' + escapeHtml(cell) + '</td>').join('') + '</tr>').join('');
       const chart = chartPng ? `<figure class="lj"><img src="${chartPng}" alt="Biểu đồ Levey-Jennings tổng hợp">
-        <figcaption>${escapeHtml(chartNote)}</figcaption></figure>` : '';
-      const events = eventNotes.length ? `<p class="note events">${escapeHtml(eventNotes.join('\n'))}</p>` : '';
+        ${qcLegendHtml(eventNotes.length > 0)}</figure>` : '';
+      const events = eventNotes.map(text => `<p class="note event-detail">${escapeHtml(text)}</p>`).join('');
       const html = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>${escapeHtml(`${title} — ${label}`)}</title>
-      <style>${LANDSCAPE_TABLE_CSS}
-      p.note{margin:0 0 8px;color:var(--report-muted-text)}p.events{white-space:pre-line}figure.lj{margin:0 0 10px;break-inside:avoid}figure.lj img{display:block;width:100%;height:auto}
-      figure.lj figcaption{margin-top:4px;color:var(--report-muted-text);font-size:var(--report-size-note);text-align:center}${DOCUMENT_CSS}</style></head>
+      <style>${LANDSCAPE_TABLE_CSS}${DOCUMENT_CSS}${QC_CHART_CSS}</style></head>
       <body>${documentHeader(identity, title, label, [])}<p class="note">${escapeHtml(note)}</p>
       ${chart}${events}<table><thead><tr>${WESTGARD_EXPORT_HEADERS.map(header => '<th>' + escapeHtml(header) + '</th>').join('')}</tr></thead><tbody>${body}</tbody></table>${signatureBlock()}</body></html>`;
       const error = await printHtmlToPdf(html, filename, { pageNumbers: true });
@@ -431,7 +430,7 @@ export function WestgardPage() {
             <RefreshNotice error={eventError} what="sự kiện máy trên biểu đồ" onRetry={() => { void reloadEvents(); }} />
             <div className="chart-scroll"><QcMultiChart className="wgLJMulti" chartTitle={operating && showMultiChart ? ljTitle : undefined}
               series={multiSeries} events={shownEvents} height={300} responsiveHeight decimals={currentSummary?.decimalPlaces ?? 2} /></div>
-            <QcChartLegend events={shownEvents} ruleNames={false} />
+            <QcChartLegend events={shownEvents} />
           </> : <EmptyChartRange range={ljRange} />}
         </div>
       )}

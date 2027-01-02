@@ -2,8 +2,8 @@
 import type { EqaDecisionRow, EqaNceEvidence, EqaPaperEvidence, EqaRoundView } from '../../shared/qc-api';
 import type { Db } from '../db/sqlite-like';
 import { loadNce, readNceConfig } from '../db/nce-repository';
-import { nceRunOutcomes } from '../db/nce-evaluation';
-import { eqaNceSourceKey } from '../domain/eqa/source-key';
+import { nceRunOutcomesByLot } from '../db/nce-evaluation';
+import { readEqaRecordLinks } from '../db/eqa-record-links';
 import { NCE_CAUSE_CATEGORY_LABEL, NCE_CAUSE_STATUS_LABEL, NCE_EFFECTIVENESS_RESULT_LABEL, NCE_PATIENT_OUTCOME_LABEL } from '../domain/nce/labels';
 import { uncorrectedPatientImpacts } from '../domain/nce/tier';
 import { scheduledEqaDate } from './eqa-corrective-reader';
@@ -58,13 +58,17 @@ function nceLink(loaded: NonNullable<ReturnType<typeof loadNce>>): Link {
 
 export function readPaperEvidence(db: Db, view: EqaRoundView, today: string): EqaPaperEvidence[] {
   const { round, results } = view;
-  const find = db.prepare("SELECT id FROM nce_records WHERE source='eqa' AND eqa_source_key=? AND status<>'cancelled'");
+  const { linkOf } = readEqaRecordLinks(db);
+  const links = new Map(results.map(result => [result.id, linkOf(round, result)]));
+  // Mẫu đứng tên đã được đính chính thì mẫu đi cùng đầu tiên mang căn cứ của hồ sơ.
+  const holders = new Map<string, string>();
+  for (const [id, link] of links) if (link && (link.own || !holders.has(link.id))) holders.set(link.id, id);
   const dates = new Map<string, string>();
-  const runs = new Map<string, ReturnType<typeof nceRunOutcomes>>();
+  const runs = new Map<string, ReturnType<typeof nceRunOutcomesByLot>>();
   const windowDays = readNceConfig(db).recurrenceWindowDays;
   return results.map(result => {
-    const link = find.get(eqaNceSourceKey({ round, result })) as { id: string } | undefined;
-    const linked = link ? loadNce(db, link.id, today, windowDays) : null;
+    const link = links.get(result.id);
+    const linked = link && holders.get(link.id) === result.id ? loadNce(db, link.id, today, windowDays) : null;
     let recorded = '';
     if (linked) {
       try {
@@ -77,10 +81,10 @@ export function readPaperEvidence(db: Db, view: EqaRoundView, today: string): Eq
     const date = recorded || dates.get(machine) || '';
     let iqc: EqaPaperEvidence['iqc'] = null;
     if (date && date <= today) {
-      if (!runs.has(result.test_id)) runs.set(result.test_id, nceRunOutcomes(db, result.test_id));
+      if (!runs.has(result.test_id)) runs.set(result.test_id, nceRunOutcomesByLot(db, result.test_id));
       const day = runs.get(result.test_id)!.filter(r => r.date === date);
       iqc = { total: day.length, rejected: day.filter(r => r.rejected).length, incomplete: day.filter(r => !r.complete).length };
     }
-    return { result_id: result.id, run_date: date, run_source: recorded ? 'nce' : date ? 'schedule' : '', iqc, nce: linked && nceLink(linked) };
+    return { result_id: result.id, ...(link && !linked && { covered_by: link.code }), run_date: date, run_source: recorded ? 'nce' : date ? 'schedule' : '', iqc, nce: linked && nceLink(linked) };
   });
 }

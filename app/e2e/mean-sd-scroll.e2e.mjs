@@ -89,10 +89,10 @@ test('Mean/SD: bảng giữ căn cột khi cuộn ngang, đồng bộ và lưu �
 
     const row = table.locator('.target-row').first();
     const use = row.getByRole('checkbox');
-    const mean = row.getByRole('spinbutton', { name: /^Trung bình mục tiêu/ });
-    const sd = row.getByRole('spinbutton', { name: /^Độ lệch chuẩn/ });
-    const low = row.getByRole('spinbutton', { name: /^Giới hạn dưới/ });
-    const high = row.getByRole('spinbutton', { name: /^Giới hạn trên/ });
+    const mean = row.getByRole('textbox', { name: /^Trung bình mục tiêu/ });
+    const sd = row.getByRole('textbox', { name: /^Độ lệch chuẩn/ });
+    const low = row.getByRole('textbox', { name: /^Giới hạn dưới/ });
+    const high = row.getByRole('textbox', { name: /^Giới hạn trên/ });
     await page.getByRole('button', { name: 'Bỏ chọn tất cả', exact: true }).click();
     assert.equal(await use.isChecked(), false);
     for (const input of [mean, sd, low, high]) assert.equal(await input.isDisabled(), true);

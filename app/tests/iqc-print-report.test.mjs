@@ -1,18 +1,31 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { contrastRatio } from './helpers/design-tokens.mjs';
 import { registerHooks } from 'node:module';
 
-registerHooks({ resolve(specifier, context, next) {
+registerHooks({ load(url, context, next) {
+  if (url.endsWith('.css?raw')) {
+    const css = readFileSync(new URL(url), 'utf8');
+    return { format: 'module', source: 'export default ' + JSON.stringify(css), shortCircuit: true };
+  }
+  return next(url, context);
+}, resolve(specifier, context, next) {
+  if (specifier.endsWith('.css?raw')) return next(specifier, context);
   if (/^\.\.?\//.test(specifier) && !/\.[cm]?[jt]sx?$/.test(specifier)) {
     try { return next(`${specifier}.ts`, context); } catch { /* Vite tự nối đuôi khi chạy trong app. */ }
   }
   return next(specifier, context);
 } });
-const { DETAIL_HEADERS, detailRow, iqcLevelGroups, iqcChartSeries, buildIqcPrintHtml } = await import('../renderer/lib/iqc-report.ts');
+const { DETAIL_HEADERS, detailRow, iqcLevelGroups, iqcChartSeries, iqcReportContent, buildIqcPrintHtml } = await import('../renderer/lib/iqc-report.ts');
+const { escapeHtml } = await import('../renderer/lib/print-document.ts');
 const { buildIqcWorkbook, iqcSheetNames } = await import('../renderer/lib/iqc-workbook.ts');
 const identity = { labName: 'Phòng xét nghiệm', labDept: '', labAddress: '', logoData: '', form: { formCode: 'BM-NK-01', version: '1.0', effectiveDate: '' } };
 const row = (over = {}) => ({ id: 'p1', test_id: 't1', level: 1, date: '2026-11-02', run_id: '1', val: 10, lot: 'A', note: '', operator_name: 'KTV', voided: 0, void_reason: '', target_mean: 10, target_sd: 1, z: 0, verdict: 'ok', rules: [], accepted: true, run_rejected_by: [], ...over });
+
+test('Văn bản trong các bản in được mã hoá cả dấu ngoặc và dấu nháy', () => {
+  assert.equal(escapeHtml('<script>"&\''), '&lt;script&gt;&quot;&amp;&#39;');
+});
 
 test('dòng Excel và PDF cùng ghi kết luận liên mức, không coi điểm đã huỷ là đạt', () => {
   const points = [row({ z: 0.001, accepted: false, run_rejected_by: [2] }), row({ voided: 1, void_reason: 'Nhập nhầm' })];
@@ -58,9 +71,32 @@ test('trang in: bảng riêng từng mức, có điểm huỷ/lý do, chú giả
   assert.ok(muted && contrastRatio(muted, '#ffffff') >= 4.5, 'cả lý do huỷ và dữ liệu gạch ngang phải đủ đậm');
   assert.match(html, /Chloride &lt;Cl&gt;/);
   assert.match(html, /Có 1 điểm chưa đủ dữ liệu đánh giá/);
+  assert.match(html, /Điểm đã huỷ chỉ hiển thị trong bảng chi tiết/);
   assert.match(html, /alt="Biểu đồ Levey-Jennings tổng hợp trong khoảng ngày báo cáo"/);
   assert.match(html, /NGƯỜI LẬP BÁO CÁO/);
   assert.doesNotMatch(html, /Phụ lục NCE|NaN|Infinity/);
+});
+
+test('IQC vẽ Z bằng 0, tách điểm huỷ khỏi số điểm chưa đánh giá trên cả hai bản xuất', () => {
+  const points = [row({ z: 0 }), row({ z: null }), row({ z: NaN }), row({ z: Infinity }),
+    row({ z: 1, verdict: 'none' }), row({ z: null, voided: 1 })];
+  assert.deepEqual(iqcChartSeries(points).flatMap(s => s.points.map(p => p.z)), [0]);
+  const { notes } = iqcReportContent({ identity, label: 'Na', from: '', to: '', points, nce: null, charts: ['data:image/png;base64,aGVsbG8='] });
+  assert.equal(notes.length, 2);
+  assert.match(notes[0], /Điểm đã huỷ/);
+  assert.match(notes[1], /Có 4 điểm chưa đủ dữ liệu/);
+});
+
+test('PDF nội kiểm gắn chú giải gọn với từng biểu đồ, chỉ nhắc điểm huỷ trong khoảng chọn', () => {
+  const png = 'data:image/png;base64,aGVsbG8=';
+  const html = buildIqcPrintHtml({ identity, label: 'Na', from: '2026-11-01', to: '2026-11-10', nce: null,
+    points: [row(), row({ voided: 1, date: '2026-10-30' })], charts: [png, png] });
+  const figures = html.match(/<figure class="lj">.*?<\/figure>/g);
+  assert.equal(figures.length, 2);
+  for (const figure of figures) {
+    assert.match(figure, /<figcaption><span class="ok">Đạt<\/span><span class="warn">Cảnh báo<\/span><span class="rej">Loại bỏ<\/span><span class="excluded">Không tính thống kê<\/span><\/figcaption>/);
+  }
+  assert.doesNotMatch(html, /Điểm đã huỷ|Tròn: đạt|Vòng nhiều màu|Sự kiện máy/);
 });
 
 test('trang in: khoảng rỗng và chỉ có dữ liệu chưa đánh giá không tạo biểu đồ giả', () => {
@@ -68,7 +104,21 @@ test('trang in: khoảng rỗng và chỉ có dữ liệu chưa đánh giá khô
   assert.match(html, /Không có dữ liệu QC trong khoảng ngày đã chọn/);
   assert.match(html, /Không có điểm QC còn hiệu lực và đủ Mean\/SD/);
   assert.doesNotMatch(html, /<figure/);
-  assert.match(html, /Không có hồ sơ khắc phục nào/);
+  assert.match(html, /Không có hồ sơ khắc phục nào trong khoảng ngày này/);
+});
+
+test('báo cáo một nhóm lô nói rõ phần của nhóm lô khác trong cùng khoảng ngày', async () => {
+  const input = { identity, label: 'Na', from: '2026-11-01', to: '2026-11-10', points: [row()], nce: [], charts: [] };
+  const build = async other_lots => {
+    const book = await buildIqcWorkbook([{ ...input, sheetName: 'Na', other_lots }]);
+    return [buildIqcPrintHtml({ ...input, other_lots }), book.worksheets[0].getSheetValues().flat().join(' ')];
+  };
+  for (const out of await build({ points: 40, nce: 12 })) {
+    assert.match(out, /Không có hồ sơ khắc phục nào của nhóm lô này trong khoảng ngày này/);
+    assert.match(out, /Ngoài nhóm lô này còn 40 điểm QC và 12 hồ sơ NCE trong cùng khoảng ngày/);
+  }
+  for (const out of await build({ points: 40, nce: 0 })) assert.match(out, /còn 40 điểm QC trong cùng khoảng ngày/);
+  for (const out of await build({ points: 0, nce: 0 })) assert.doesNotMatch(out, /Ngoài nhóm lô này/);
 });
 
 test('PDF nội kiểm giữ phía ngưỡng Z và màu chữ phụ của mẫu in', () => {
@@ -76,7 +126,7 @@ test('PDF nội kiểm giữ phía ngưỡng Z và màu chữ phụ của mẫu 
     points: [row({ z: 3.002 }), row({ id: 'p2', z: -2.00000001 })], charts: [] });
   assert.match(html, /<td>3\.002<\/td>/);
   assert.match(html, /<td>&lt;-2\.00<\/td>/);
-  for (const selector of ['p.meta', '.level-heading span', '.chart-note']) {
+  for (const selector of ['p.meta', '.level-heading span', '.lj figcaption']) {
     assert.ok(html.split(selector + '{')[1].split('}')[0].includes('color:var(--report-muted-text)'));
   }
 });

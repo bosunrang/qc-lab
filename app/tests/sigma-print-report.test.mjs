@@ -264,3 +264,18 @@ test('PDF Sigma tách bảng tổng hợp tối đa 2 mức để giữ cỡ ch�
   assert.equal(three.match(/<table class="sum">/g)?.length, 2);
   assert.match(three, /<th colspan="7" class="lv-start">Mức 3<\/th>/);
 });
+
+test('phụ lục MU có U tại Mean kèm đơn vị và ghi % cho các thành phần tương đối', async () => {
+  const { buildSigmaComparisonPrintHtml, buildSigmaPeriodPrintHtml } = await import('../renderer/lib/sigma-print-report.ts');
+  const period = fakePeriod('2026-11', [4, 5]);
+  const mu = { uRw: 1, uCref: 0.5, uBias: 0.6, uCal: 0, uc: 1.2, U: 2.4, ratio: 0.3, status: 'ok', missing: [], complete: true, absoluteU: 3.36 };
+  period.levels[0].mu = mu;
+  period.levels[1].mu = { ...mu, complete: false, missing: ['u(Cref)'] };
+  const input = { ...IDENTITY, title: 'MU', testName: 'Na', unit: 'mmol/L', instrumentName: '', teaSource: 'CLIA', teaCriterion: '' };
+  for (const html of [buildSigmaPeriodPrintHtml({ ...input, period }), buildSigmaComparisonPrintHtml({ ...input, periods: [period] })]) {
+    const appendix = html.slice(html.indexOf('Phụ lục C.'));
+    assert.match(appendix, /<th>u\(Rw\) \(%\)<\/th>.*<th>u_c \(%\)<\/th><th>U \(k=2\) \(%\)<\/th><th>U tại Mean<\/th><th>U \/ TEa<\/th>/);
+    assert.match(appendix, /<td>2,4000<\/td><td>3,3600 mmol\/L<\/td>/);
+    assert.equal(appendix.match(/mmol\/L/g).length, 1, 'mức thiếu thành phần không in U tại Mean');
+  }
+});

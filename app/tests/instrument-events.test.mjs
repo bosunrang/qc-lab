@@ -155,6 +155,15 @@ test('Đổi lô đối chiếu đúng mã kho, cặp lô và hồ sơ đã ch�
   assert.equal(f.saveEvent({data:{...f.change, exemptionReason:'Không cần theo SOP'}},admin).ok,false);
 });
 
+test('Kho sửa hoa thường của số lô sau khi chốt thì hồ sơ vẫn làm căn cứ ghi đổi lô', t => {
+  const f = linkedLot(t);
+  const closed = f.close(must(f.make()), 0.1);
+  f.db.prepare("UPDATE inventory_lots SET lot='l2' WHERE id='lot-A'").run();
+  assert.equal(f.save({...f.change, comparisonId:closed.id}).ok, false, 'sự kiện phải ghi đúng cách viết đang có trong kho');
+  assert.equal(must(f.save({...f.change, comparisonId:closed.id, lotNew:'l2'})).lot_new, 'l2');
+  assert.equal(f.db.prepare('SELECT lot_new FROM reagent_tests WHERE id=?').get(closed.id).lot_new, 'L2');
+});
+
 test('F03 · Hồ sơ chỉ làm căn cứ cho đúng máy và xét nghiệm đã chốt', t => {
   const f = linkedLot(t);
   const save = (over, extra) => f.save({...f.change, ...over}, extra);
@@ -295,6 +304,7 @@ test('Ghi, sửa, huỷ sự kiện: có nhật ký, chặn bản cũ và không
 
   assert.equal(f.voidEvent({ id: created.id, expectedVersion: 1, reason: 'Ghi nhầm máy' }, tech).error.code, 'stale');
   assert.equal(f.voidEvent({ id: created.id, expectedVersion: edited.row_version, reason: 'x' }, tech).error.code, 'missing-reason');
+  assert.equal(f.voidEvent({ id: created.id, expectedVersion: edited.row_version, reason: 'Ghi nhầm máy. '.repeat(40) }, tech).error.code, 'reason-too-long', 'không cắt bớt lý do');
   const voided = must(f.voidEvent({ id: created.id, expectedVersion: edited.row_version, reason: 'Ghi nhầm máy' }, tech), 'huỷ');
   assert.deepEqual([voided.voided, voided.void_reason, voided.voided_by_name], [1, 'Ghi nhầm máy', 'Kỹ thuật viên']);
   assert.equal(f.listEvents().length, 1, 'sự kiện đã huỷ vẫn còn trong sổ');
@@ -395,4 +405,42 @@ test('Lời nhắc của hồ sơ ngoại kiểm đếm theo ngày chạy mẫu 
   assert.deepEqual(Object.keys(hints).sort(), ['instrument', 'reagent']);
   assert.equal(hints.instrument, 'Sửa chữa ngày 10/09/2026 (cùng ngày chạy mẫu ngoại kiểm).', 'sự kiện sau ngày chạy không nhắc');
   assert.equal(hints.reagent, 'Đổi lô hoá chất ngày 01/09/2026 (9 ngày trước khi chạy mẫu ngoại kiểm) · Lô HC1. Hiệu chuẩn ngày 05/09/2026 (5 ngày trước khi chạy mẫu ngoại kiểm) · Calibrator lô CAL1.');
+});
+
+test('Nội dung dài quá giới hạn bị báo lỗi, không tự cắt phần cuối', () => {
+  const check = note => events.validateInstrumentEvent({ ...DRAFT, kind: 'repair', note }, '2026-09-10');
+  assert.equal(check('a'.repeat(2000)).data.note.length, 2000);
+  const long = check('a'.repeat(1995) + ' Đạt');
+  assert.equal(check('a'.repeat(1995) + ' Đạt.').ok, true);
+  assert.equal(long.ok, true);
+  const over = check('a'.repeat(1998) + ' Đạt');
+  assert.equal(over.ok, false);
+  assert.equal(over.error.code, 'note-too-long');
+  assert.match(over.error.message, /2\.000/);
+});
+
+test('Huỷ lần 1 không làm lần 2 thành lần 1: vạch, sổ và hồ sơ đếm như nhau cho mã nhập tay lẫn LIS', t => {
+  for (const ids of [['LIS-1', 'LIS-2', 'LIS-3'], ['2026-09-20-1', '2026-09-20-2', '2026-09-20-3']]) {
+    const db = openDatabase(':memory:');
+    t.after(() => db.close());
+    ensureUser(db, admin);
+    const config = createConfigHandlers(db), entry = createEntryHandlers(db), book = createInstrumentEventHandlers(db);
+    const instrumentId = must(config.saveInstrument({ data: { name: 'Máy A' } }, admin), 'máy').id;
+    const testId = must(config.saveTest({ data: { name: 'Glucose', instrumentId } }, admin), 'xét nghiệm').id;
+    const { lotIds } = makeOperationalQc(db, { testId, instrumentId, assignments: [1, 2].map(level => ({ level, lotNo: 'L' + level })) });
+    lotIds.forEach((qcLotId, i) => must(config.saveTestLevel({ testId, data: { level: i + 1, mean: 100, sd: 2, qcLotId } }, admin), 'Mean/SD'));
+    const add = (level, runId) => must(entry.addPoint({ data: { testId, level, date: '2026-09-20', runId, val: 100 } }, admin), 'điểm');
+    const first = add(1, ids[0]);
+    // Mức 2 không có lần 1: thứ tự vẫn lấy theo cả ngày của xét nghiệm.
+    for (const runId of ids.slice(1)) { add(1, runId); add(2, runId); }
+    must(entry.voidPoint({ data: { pointId: first.id, kind: 'data-entry', reason: 'Gõ nhầm kết quả của mẫu khác' } }, admin), 'huỷ');
+    must(book.saveEvent({ data: { ...DRAFT, instrumentId, date: '2026-09-20', afterRun: 1 } }, admin), 'sự kiện');
+    const [event] = book.listEvents({ testId });
+    assert.deepEqual(ids.map(runId => runOrdinalInDay(db, testId, { date: '2026-09-20', runId })), [1, 2, 3]);
+    for (const level of [1, 2]) {
+      const shown = entry.queryPoints(testId, level).map(point => ({ date: point.date, runId: point.run_id }));
+      assert.equal(shown.length, 2);
+      assert.equal(events.eventSplitIndex(shown, event), 0, `${ids[0]} mức ${level}: cả lần 2 và lần 3 đều sau sự kiện`);
+    }
+  }
 });

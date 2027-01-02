@@ -131,7 +131,7 @@ export function createHistoricalWestgard(db: Db, cutoff?: string) {
     });
   }
 
-  return { listArchivedBlocks, listArchivedGroupTests, listPreviousLotBlocks, analyzeLotBlocks };
+  return { lotMeanSd, listArchivedBlocks, listArchivedGroupTests, listPreviousLotBlocks, analyzeLotBlocks };
 }
 
 

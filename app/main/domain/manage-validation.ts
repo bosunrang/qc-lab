@@ -1,5 +1,5 @@
 import { cleanId, cleanText, finiteNumber, sameText } from './text-utils';
-import { validLocalDate } from './local-date';
+import { isoLocalDate, validLocalDate } from './local-date';
 import { cusumParameters } from './cusum-parameters';
 import type { TestDraft } from '../../shared/qc-api';
 
@@ -66,6 +66,7 @@ export interface TestInput {
   cusumH?: unknown;
   active?: unknown;
   rules?: TestDraft['rules'];
+  expectedTeaVersion?: unknown;
 }
 export interface PreparedTest {
   name: string;
@@ -141,6 +142,7 @@ export interface TestLevelInput {
   low?: unknown;
   high?: unknown;
   qcLotId?: unknown;
+  correctionReason?: unknown;
 }
 export interface PreparedTestLevel {
   level: number;
@@ -243,6 +245,26 @@ export function meanSdOnDate(
   return latest ? { mean: Number(latest.mean), sd: Number(latest.sd), fromHistory: true } : now;
 }
 
+/** Lô đang vận hành vào ngày `date` nếu đã được thay bằng lô khác, kèm Mean/SD
+ * của ngày đó. Lấy theo lúc đổi lô thật trên ứng dụng (`at`): `effectiveTo` có
+ * thể lùi về ngày mở lô mới, khi lô cũ vẫn còn chạy. Chính ngày đổi lô vẫn trả
+ * lô cũ, vì QC buổi sáng có thể đã chạy trước lúc đổi. */
+export function replacedLotOnDate(historyJson: string | null | undefined, currentLotId: string, date: string):
+  { lotId: string; replacedOn: string; mean: number; sd: number } | null {
+  let history: MeanSdHistoryEntry[];
+  try { history = JSON.parse(historyJson || '[]'); if (!Array.isArray(history)) return null; } catch { return null; }
+  for (const entry of history) {
+    const replacedOn = (entry?.at && validLocalDate(isoLocalDate(new Date(entry.at)))) || entry?.effectiveTo || '';
+    if (!replacedOn || replacedOn < date) continue;
+    if (!entry.qcLotId || entry.qcLotId === currentLotId) return null;
+    // Ngày trước mọi mốc dùng dải sau cùng của lô, như khi lô còn đang dùng.
+    const last = history.filter((item) => item?.qcLotId === entry.qcLotId && usableRange(item)).at(-1);
+    const { mean, sd } = meanSdOnDate(historyJson, entry.qcLotId, date, { mean: last?.mean ?? null, sd: last?.sd ?? null, effectiveFrom: '\uffff' });
+    return mean == null || sd == null ? null : { lotId: entry.qcLotId, replacedOn, mean, sd };
+  }
+  return null;
+}
+
 function usableRange(entry: MeanSdHistoryEntry): boolean {
   return entry.mean != null && Number.isFinite(Number(entry.mean)) && Number(entry.sd) > 0;
 }
@@ -254,14 +276,36 @@ function usableRange(entry: MeanSdHistoryEntry): boolean {
 export function rangeStartForLot(
   historyJson: string | null | undefined, lot: { id: string; opened?: string | null },
   target: { mean: number | null; sd: number | null }, fallback: string, today: string,
-): { from: string; returning: boolean } {
+): string {
+  const last = lastLotRange(historyJson, lot.id);
+  if (!last) return fallback;
+  return last.mean === target.mean && last.sd === target.sd ? last.effectiveFrom || fallback : today;
+}
+
+/** Dải gần nhất của lô trong lịch sử Mean/SD, null khi lô chưa từng dùng. */
+export function lastLotRange(historyJson: string | null | undefined, lotId: string): { mean: number; sd: number; effectiveFrom: string } | null {
   let history: unknown;
   try { history = JSON.parse(historyJson || '[]'); } catch { history = []; }
   const last = (Array.isArray(history) ? history as MeanSdHistoryEntry[] : [])
-    .filter(entry => entry?.qcLotId === lot.id && usableRange(entry)).at(-1);
-  if (!last) return { from: fallback, returning: false };
-  const same = Number(last.mean) === target.mean && Number(last.sd) === target.sd;
-  return { from: same ? last.effectiveFrom || fallback : today, returning: true };
+    .filter(entry => entry?.qcLotId === lotId && usableRange(entry)).at(-1);
+  return last ? { mean: Number(last.mean), sd: Number(last.sd), effectiveFrom: last.effectiveFrom || '' } : null;
+}
+
+/** Ngày bắt đầu sớm nhất của lô trong lịch sử Mean/SD, rỗng khi chưa có mốc. */
+export function firstRangeStart(historyJson: string | null | undefined, lotId: string): string {
+  try {
+    const history: unknown = JSON.parse(historyJson || '[]');
+    return (Array.isArray(history) ? history as MeanSdHistoryEntry[] : [])
+      .flatMap(entry => entry?.qcLotId === lotId && entry.effectiveFrom ? [entry.effectiveFrom] : []).sort()[0] ?? '';
+  } catch { return ''; }
+}
+
+/** Bỏ các mốc của một lô khỏi lịch sử Mean/SD. Giữ nguyên chuỗi không đọc được. */
+export function withoutLotHistory(historyJson: string | null | undefined, lotId: string): string {
+  try {
+    const history: unknown = JSON.parse(historyJson || '[]');
+    return Array.isArray(history) ? JSON.stringify(history.filter(entry => entry?.qcLotId !== lotId)) : historyJson || '[]';
+  } catch { return historyJson || '[]'; }
 }
 
 export function appendMeanSdHistory(

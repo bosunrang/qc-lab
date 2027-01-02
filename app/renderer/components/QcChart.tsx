@@ -4,6 +4,7 @@ import { qcRunKey, compareQcRunKey } from '../../main/domain/sort-order';
 // ±1/±2/±3SD, nhãn bậc SD bên trái, giá trị thật bên phải và nhãn ngày trục X.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { vnDate, vnDayMonth } from '../lib/format';
+import { qcLegendItems } from '../lib/qc-legend';
 import { afterRunText, eventLotText, eventMarks, INSTRUMENT_EVENT_LABEL } from '../../main/domain/instrument-events';
 import type { InstrumentEventRow } from '../../shared/qc-api';
 import {
@@ -183,26 +184,17 @@ const LJ = {
   ink: CHART_INK, label: CHART_MUTED_TEXT, neutral: CHART_NEUTRAL,
 } as const;
 
-/** Chú giải hình điểm dưới biểu đồ Levey-Jennings, viết bằng HTML để trình
- * đọc màn hình đọc được (canvas thì không). Hình trùng `drawPoint()`.
- * Nhãn nói theo LUẬT chứ không theo khoảng SD: kết luận do bộ luật Westgard
- * đang bật của xét nghiệm quyết định (`westgard-engine.ts`). Một điểm trong
- * ±3SD vẫn bị loại theo 2-2s hay R-4s; 1-2s có thể cấu hình thành luật loại
- * hoặc tắt hẳn. Trước 02/11/2026 nhãn ghi "Trong ±2SD", "Cảnh báo 2–3SD",
- * "Loại bỏ ngoài 3SD". */
-export function QcChartLegend({ events = [], ruleNames = true }: {
-  /** Biểu đồ tổng hợp nhiều mức không ghi tên luật cạnh điểm. */
-  ruleNames?: boolean;
+export function QcChartLegend({ events = [] }: {
   /** Sự kiện máy đang có vạch trên biểu đồ. Canvas không đọc được nên liệt kê lại cho trình đọc màn hình. */
   events?: readonly InstrumentEventRow[];
 }) {
   return <ul className="qc-legend" aria-label="Chú giải biểu đồ Levey-Jennings">
-    <li><span className="qc-mark ok" aria-hidden="true" />Đạt · không vi phạm luật đang bật</li>
-    <li><span className="qc-mark warn" aria-hidden="true" />Cảnh báo · vi phạm luật chỉ cảnh báo (thường là 1-2s)</li>
-    <li><span className="qc-mark rej" aria-hidden="true" />Loại bỏ theo luật Westgard{ruleNames && ' · kèm tên luật'}</li>
-    <li><span className="qc-mark excluded" aria-hidden="true" />Hình rỗng · lần chạy bị loại, không vào thống kê</li>
-    {events.length > 0 && <li><span className="qc-mark event" aria-hidden="true" />Sự kiện máy
-      <span className="sr-only">: {events.map((event) => [INSTRUMENT_EVENT_LABEL[event.kind], vnDate(event.event_date), afterRunText(event.after_run), eventLotText(event)].filter(Boolean).join(', ')).join('; ')}</span></li>}
+    {qcLegendItems(events.length > 0).map(({ mark, label, detail }) => <li key={mark} title={detail} aria-label={mark === 'event' ? undefined : detail}>
+      <span className={`qc-mark ${mark}`} aria-hidden="true" />{label}
+      {mark === 'event' && <span className="sr-only">: {events.map((event) => [
+        INSTRUMENT_EVENT_LABEL[event.kind], vnDate(event.event_date), afterRunText(event.after_run), eventLotText(event),
+      ].filter(Boolean).join(', ')).join('; ')}</span>}
+    </li>)}
   </ul>;
 }
 
@@ -764,7 +756,7 @@ export function QcMultiChart({ series, height = 220, responsiveHeight = false, c
     setEventHover(null);
     setLjHover(null);
   }, [series, events, chartTitle], (ctx, width) => {
-    legend.current = multiLegend(ctx, width, series, true, chartTitle);
+    legend.current = multiLegend(ctx, width, series, chartTitle);
     // Giữ chiều cao vùng dữ liệu, chỉ bỏ phần dưới ngày từng dùng để vẽ chú thích mức.
     return legend.current.extra - 22;
   });
@@ -793,26 +785,28 @@ export function QcMultiChart({ series, height = 220, responsiveHeight = false, c
   );
 }
 
-/** Vẽ "Levey-Jennings tổng hợp" ra ảnh PNG (data URL) để chèn vào bản in PDF.
+/** Vẽ "Levey-Jennings tổng hợp" ra ảnh PNG để chèn vào PDF và Excel.
  * Dùng đúng `drawMulti()` của biểu đồ trên màn hình, vẽ ở độ phân giải gấp
  * `scale` lần để bản in không nhoè: 1100 × 3 = 3300 điểm ảnh trải trên khoảng
  * 277 mm bề ngang A4 nằm ngang, tức khoảng 300 DPI, ngưỡng in sắc nét. Bảng
  * màu cố định nên ảnh luôn nền sáng, kể cả khi ứng dụng đang ở chế độ tối. */
-export function renderQcMultiChartPng(series: QcMultiLevelSeries[], events: readonly InstrumentEventRow[] = [], width = 1100, height = 320, scale = 3): string | null {
+export function renderQcMultiChartPng(series: QcMultiLevelSeries[], events: readonly InstrumentEventRow[] = []): string | null {
+  const width = 1100, height = 320, scale = 3;
   const canvas = document.createElement('canvas');
   canvas.width = width * scale;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  const legend = multiLegend(ctx, width, series);
-  canvas.height = (height + legend.extra) * scale;
+  const legend = multiLegend(ctx, width, series, 'Levey-Jennings tổng hợp');
+  // Khi các mức nằm ở đầu hình, chỉ chừa lề cho nhãn ngày dưới trục.
+  canvas.height = (height + legend.extra - 16) * scale;
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  drawMulti(ctx, width, height, series, legend, events);
+  drawMulti(ctx, width, height, series, legend, events, false);
   return canvas.toDataURL('image/png');
 }
 
 function drawMulti(ctx: CanvasRenderingContext2D, width: number, height: number, series: QcMultiLevelSeries[],
-  legend = multiLegend(ctx, width, series), events: readonly InstrumentEventRow[] = []) {
-  const fonts = chartFonts();
+  legend = multiLegend(ctx, width, series), events: readonly InstrumentEventRow[] = [], showOverlapRings = true) {
+  const { fonts } = legend;
   const marks: LjMark[] = [];
   let eventHits: EventHit[] = [];
   const dashes = series.map(({ level }, i) => levelDash(level - 1 + series.slice(0, i).filter(s => s.level === level).length));
@@ -821,22 +815,19 @@ function drawMulti(ctx: CanvasRenderingContext2D, width: number, height: number,
   const dateIndex = new Map(dates.map((d, i) => [d, i]));
   const { padL, padT, cw, ch, markPad, y, clampY, x } = geometry(width, height, n, 0, 1);
 
+  ctx.save();
   ctx.fillStyle = CHART_SURFACE; ctx.fillRect(0, 0, width, height + legend.extra);
-  if (legend.above) {
-    // Căn chú thích theo mép trái vùng dữ liệu. Chỉ các hàng bổ sung mới đẩy biểu đồ xuống.
-    ctx.save();
-    ctx.font = fonts.title;
-    const titleY = padT - legend.gap - legend.halfFont;
-    if (legend.title) {
-      ctx.fillStyle = LJ.ink;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(legend.title, padL + cw / 2, titleY);
-    }
-    drawLevelLegend(ctx, series, dashes, legend, titleY + legend.offset);
-    ctx.restore();
-    ctx.translate(0, legend.extra);
+  // Căn chú thích theo mép trái vùng dữ liệu. Chỉ các hàng bổ sung mới đẩy biểu đồ xuống.
+  ctx.font = fonts.title;
+  const titleY = padT - legend.gap - legend.halfFont;
+  if (legend.title) {
+    ctx.fillStyle = LJ.ink;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(legend.title, padL + cw / 2, titleY);
   }
+  drawLevelLegend(ctx, series, dashes, legend, titleY + legend.offset);
+  ctx.translate(0, legend.extra);
   ctx.fillStyle = LJ.okBand; ctx.fillRect(padL, padT, cw, ch);
   ctx.save();
   ctx.beginPath(); ctx.rect(padL - markPad, padT, cw + markPad * 2, ch); ctx.clip();
@@ -858,12 +849,6 @@ function drawMulti(ctx: CanvasRenderingContext2D, width: number, height: number,
   }
   ctx.restore();
 
-  if (!legend.above) {
-    ctx.font = fonts.title;
-    ctx.fillStyle = LJ.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-    ctx.fillText('Levey-Jennings tổng hợp', padL + cw / 2, padT - 8);
-  }
-
   ctx.font = fonts.label; ctx.textBaseline = 'middle';
   for (const z of [3, 2, 1, 0, -1, -2, -3]) {
     const yy = y(z);
@@ -876,7 +861,8 @@ function drawMulti(ctx: CanvasRenderingContext2D, width: number, height: number,
   if (!n) {
     ctx.fillStyle = CHART_MUTED_TEXT; ctx.font = fonts.message;
     ctx.textAlign = 'center'; ctx.fillText('Chưa có điểm QC trong khoảng xem', padL + cw / 2, padT + ch / 2);
-    return { overlap: false, marks, eventHits };
+    ctx.restore();
+    return { marks, eventHits };
   }
 
   ctx.save();
@@ -902,7 +888,7 @@ function drawMulti(ctx: CanvasRenderingContext2D, width: number, height: number,
   const paintOrder = marks.slice().sort((a, b) => rank(a.point) - rank(b.point));
   for (const { point, x, y, level } of paintOrder) drawPoint(ctx, point, x, y, verdictColor(point.verdict, chartLevelColor(level)));
   ctx.restore();
-  const overlap = markSharedLevels(ctx, marks);
+  if (showOverlapRings) markSharedLevels(ctx, marks);
 
   ctx.fillStyle = LJ.label; ctx.font = fonts.label;
   ctx.textAlign = 'center'; ctx.textBaseline = 'top';
@@ -910,14 +896,8 @@ function drawMulti(ctx: CanvasRenderingContext2D, width: number, height: number,
   const tickIdx = total === 1 ? [0] : [...new Set(Array.from({ length: total }, (_, i) => Math.round((i * (n - 1)) / (total - 1))))];
   for (const i of tickIdx) { const raw = dates[i].split('\u0000')[0]; ctx.fillText(vnDayMonth(raw, raw.slice(0, 5)), x(i), padT + ch + 10); }
 
-  if (legend.above) return { overlap, marks, eventHits };
-  if (overlap) {
-    ctx.textBaseline = 'middle';
-    ctx.fillText('Vòng nhiều màu: các mức trùng vị trí', width / 2, height - 10);
-  }
-  ctx.font = fonts.title;
-  drawLevelLegend(ctx, series, dashes, legend, height - 10 + (overlap ? 20 : 0));
-  return { overlap, marks, eventHits };
+  ctx.restore();
+  return { marks, eventHits };
 }
 
 // Dùng lại toạ độ đã vẽ. Các điểm cùng hoành độ thuộc đúng một lần chạy.
@@ -940,16 +920,20 @@ function multiReadingAt(marks: LjMark[], px: number, py: number) {
   return { hit, readings };
 }
 
+// Đo và vẽ phải dùng cùng chiều cao dòng và khoảng cách từ đầu nét đến chữ.
+const LJ_LEGEND_ROW = 20;
+const LJ_LEGEND_TEXT_OFFSET = 29;
+
 function drawLevelLegend(ctx: CanvasRenderingContext2D, series: QcMultiLevelSeries[], dashes: number[][],
   legend: ReturnType<typeof multiLegend>, firstY: number) {
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   for (const { lx, row, lines, li } of legend.items) {
-    const ly = firstY + row * 20;
+    const ly = firstY + row * LJ_LEGEND_ROW;
     ctx.strokeStyle = chartLevelColor(series[li].level); ctx.lineWidth = 2.6; ctx.lineCap = 'butt'; ctx.setLineDash(dashes[li]);
     ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + 22, ly); ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = LJ.ink;
-    lines.forEach((line, i) => ctx.fillText(line, lx + 29, ly + 20 * i));
+    lines.forEach((line, i) => ctx.fillText(line, lx + LJ_LEGEND_TEXT_OFFSET, ly + LJ_LEGEND_ROW * i));
   }
 }
 
@@ -959,16 +943,17 @@ function multiPointY(point: QcChartPoint, { padT, ch, clampY }: Pick<ReturnType<
 }
 
 // Đo bằng phông thật trước khi đặt chiều cao bitmap, kể cả khi in ở 300 DPI.
-function multiLegend(ctx: CanvasRenderingContext2D, width: number, series: QcMultiLevelSeries[], above = false, title = '') {
+function multiLegend(ctx: CanvasRenderingContext2D, width: number, series: QcMultiLevelSeries[], title = '') {
   const fonts = chartFonts();
   ctx.font = fonts.title;
-  const left = above ? LJ_PAD_LEFT : 16;
-  const maxLabelWidth = width - left - 29 - 16;
+  const left = LJ_PAD_LEFT;
+  const right = width - 16;
+  const maxLabelWidth = right - left - LJ_LEGEND_TEXT_OFFSET;
   let lx = left, row = 0;
   const items = series.map((s, li) => {
     const label = s.label || `Mức ${s.level}`;
     const length = ctx.measureText(label).width;
-    if (lx > left && lx + 29 + length > width - 16) { lx = left; row++; }
+    if (lx > left && lx + LJ_LEGEND_TEXT_OFFSET + length > right) { lx = left; row++; }
     const lines = [''];
     if (length <= maxLabelWidth) lines[0] = label;
     else for (const char of label) {
@@ -977,7 +962,7 @@ function multiLegend(ctx: CanvasRenderingContext2D, width: number, series: QcMul
     }
     const item = { lx, row, lines, li };
     row += lines.length - 1;
-    lx += 29 + length + 18;
+    lx += LJ_LEGEND_TEXT_OFFSET + length + 18;
     return item;
   });
   const root = getComputedStyle(document.documentElement);
@@ -985,9 +970,8 @@ function multiLegend(ctx: CanvasRenderingContext2D, width: number, series: QcMul
   const halfFont = Math.ceil(parseFloat(root.getPropertyValue('--text-sm')) / 2);
   // Nếu chú thích chạm tiêu đề, đưa cả nhóm mức xuống một dòng và giữ nguyên chiều cao vùng vẽ.
   const center = (width + LJ_PAD_LEFT - LJ_PAD_RIGHT) / 2;
-  const offset = above && title && (row > 0 || lx > center - ctx.measureText(title).width / 2) ? 20 : 0;
-  // Bản in cần thêm một dòng dưới trục ngày cho ghi chú khi các mức trùng nhau.
-  return { items, above, title, offset, gap, halfFont, extra: offset + (row + (!above && series.length > 1 ? 1 : 0)) * 20 };
+  const offset = title && (row > 0 || lx > center - ctx.measureText(title).width / 2) ? LJ_LEGEND_ROW : 0;
+  return { items, title, fonts, offset, gap, halfFont, extra: offset + row * LJ_LEGEND_ROW };
 }
 
 type LevelMark = { x: number; y: number; level: number };
@@ -1001,16 +985,13 @@ function markSharedLevels(ctx: CanvasRenderingContext2D, marks: LevelMark[]) {
     group.levels.add(level);
     groups.set(key, group);
   }
-  let overlap = false;
   ctx.save();
   ctx.setLineDash([]); ctx.lineCap = 'butt'; ctx.lineWidth = 2.5;
   for (const { x, y, levels } of groups.values()) {
     if (levels.size < 2) continue;
-    overlap = true;
     strokeLevelRing(ctx, x, y, [...levels].sort((a, b) => a - b).map(chartLevelColor));
   }
   ctx.restore();
-  return overlap;
 }
 
 const EMPTY_CUSUM: QcChartCusum = { cPos: [], cNeg: [], flags: [] };

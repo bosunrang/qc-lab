@@ -98,7 +98,10 @@ export function roundSheets(report: EqaReportView, m: ReturnType<typeof eqaPaper
   }
   const lookup = createEqaSourceLookup(view);
   const annexes: RoundSheet[] = [];
-  const cases = new Map(eqaCaseGroups(results, r => !!facts.get(r.id)?.nce).map(g => [g.lead.id, g.covers]));
+  const cases = new Map(eqaCaseGroups(results, r => {
+    const fact = facts.get(r.id), code = fact?.nce?.code ?? fact?.covered_by;
+    return code ? { id: code, code, own: !!fact?.nce, leadRejected: false } : undefined;
+  }).map(g => [g.lead.id, g.covers]));
   const tables = [...bySample.values()].map(group => {
     const [first] = group;
     const src = lookup(first.instrument_id, first.sample);

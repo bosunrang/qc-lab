@@ -84,7 +84,7 @@ export function InventoryOverview({ today, ledger, activeCount, emptyItems, hasI
               {attention.slice(from-1,to).map(({ item,lot }) => <tr key={lot ? 'lot-' + lot.id : 'item-' + item.id}>
                 <td><button className="stock-link" onClick={() => lot ? openLot(lot) : inspect(item.id)}>{item.name}</button>
                   <div className="hint">{item.category}{!item.active && ' · Ngừng dùng'}</div></td>
-                <td>{lot?.lot || '—'}</td><td>{date(lot?.expiry ?? '')}</td><td>{qty(lot?.end ?? 0)} {item.unit}</td>
+                <td><span className="stock-code">{lot?.lot || '—'}</span></td><td>{date(lot?.expiry ?? '')}</td><td>{qty(lot?.end ?? 0)} {item.unit}</td>
                 <td>{lot ? <Status lot={lot} day={today} /> : <span className="tag rej">Hết tồn</span>}</td>
               </tr>)}
             </tbody>
@@ -105,7 +105,7 @@ export function InventoryOverview({ today, ledger, activeCount, emptyItems, hasI
               <tbody>{recent.map(({ first:{ voucher:v,line,lot },count }) => {
                 const origin = ledger.origins.get(v.id) ?? v;
                 return <tr key={v.id}>
-                  <td><button className="stock-link" onClick={() => detail(v.id)}>{v.number}</button>
+                  <td><button className="stock-link stock-code" onClick={() => detail(v.id)}>{v.number}</button>
                     <div className="hint">{date(v.day)}</div></td>
                   <td><MovementTag kind={v.kind} /></td>
                   <td>{line.item_name}<div className="hint">{count === 1 ? qty(Math.abs(line.delta)) + ' ' + lot.item.unit : '+' + (count-1) + ' dòng khác'}</div></td>

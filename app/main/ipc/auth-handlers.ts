@@ -91,6 +91,9 @@ function forbidden(message = 'Chỉ quản trị viên mới được thực hi�
 export function createAuthHandlers(db: Db, now: () => number = () => Date.now()) {
   const localLogin = new LoginThrottle(DEFAULT_LOGIN_THROTTLE, now);
   const reauthThrottle = new LoginThrottle(REAUTH_THROTTLE, now);
+  // Tên đăng nhập không phân biệt hoa thường, cùng quy tắc chống trùng khi tạo.
+  // Dữ liệu cũ lỡ có hai tên chỉ khác hoa thường thì lấy đúng tên đã gõ.
+  const findLogin = db.prepare('SELECT * FROM users WHERE username=? COLLATE NOCASE ORDER BY username=? DESC LIMIT 1');
   /** Kiểm mật khẩu của chính tài khoản đang đăng nhập, có đếm lần sai. */
   async function checkOwnPassword(row: UserRow, password: string): Promise<'ok' | 'wrong' | { retryAfterMs: number }> {
     const gate = reauthThrottle.begin(`reauth:${row.id}`, row.id);
@@ -192,12 +195,12 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     // trước giữ bộ đếm riêng, kể cả khi có nhiều yêu cầu cùng lúc.
     const gate = clientId.startsWith('lan:') ? null : localLogin.begin('desktop', username);
     if (gate && 'retryAfterMs' in gate) return tooManyAttempts(gate);
-    const stored = db.prepare('SELECT pass_hash FROM users WHERE username=?').get(username) as { pass_hash: string } | undefined;
+    const stored = findLogin.get(username, username) as UserRow | undefined;
     // Tên không tồn tại vẫn băm đủ vòng để thời gian trả lời như sai mật khẩu.
     const passwordOk = await verifyPasswordAsync(password, stored?.pass_hash ?? MISSING_USER_HASH) && !!stored;
     // Đọc lại SAU khi chờ băm: trong lúc đó admin có thể vừa khoá tài khoản
     // hoặc đổi mật khẩu, nên kết luận phải dựa trên hàng hiện tại.
-    const row = db.prepare('SELECT * FROM users WHERE username=?').get(username) as UserRow | undefined;
+    const row = findLogin.get(username, username) as UserRow | undefined;
     const failed = (reason: string) => {
       // Không có phiên: người thực hiện là tài khoản bị thử (hoặc chỉ tên đã
       // gõ khi tài khoản không tồn tại). Không bao giờ ghi mật khẩu.
@@ -225,6 +228,12 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     writeAudit(db, { userId: row.id, username: row.username, name: row.name, role: row.role, clientId }, 'Đăng nhập', `Đăng nhập thành công · ${clientLabel(clientId)}`, row.username);
     gate?.attempt.succeed();
     return { ok: true, data: user };
+  }
+
+  /** Dòng nhật ký đăng xuất, dùng chung cho cửa sổ máy chính và máy trạm LAN. */
+  function recordLogout(actor: Actor): void {
+    // eslint-disable-next-line no-restricted-syntax -- phiên đang kết thúc, không có dữ liệu nào để ghi cùng
+    writeAudit(db, actor, 'Đăng xuất', `Đăng xuất khỏi ứng dụng · ${clientLabel(actor.clientId)}`, actor.username);
   }
 
   // Ghi quyền trong cùng giao dịch với thông tin tài khoản, giữ nhật ký cấp/thu riêng.
@@ -459,7 +468,7 @@ export function createAuthHandlers(db: Db, now: () => number = () => Date.now())
     return { ok: true, data: { id } };
   });
 
-  return { hasAnyUsers, getUser, listUsers, bootstrapAdmin, login, createUser, updateUser, deleteUser, resetPassword, setNceCapabilities, changeOwnPassword, verifyOwnPassword, unlockSession, setAvatar, clearAvatar };
+  return { hasAnyUsers, getUser, listUsers, bootstrapAdmin, login, recordLogout, createUser, updateUser, deleteUser, resetPassword, setNceCapabilities, changeOwnPassword, verifyOwnPassword, unlockSession, setAvatar, clearAvatar };
 }
 
 export type AuthHandlers = ReturnType<typeof createAuthHandlers>;

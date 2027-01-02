@@ -397,7 +397,8 @@ test('Westgard: lọc ngày LJ và CUSUM độc lập, giữ cộng dồn và kh
     const data = sheet.getSheetValues().filter(Boolean).map(row => row.slice(1));
     const text = data.flat().join(' ');
     assert.ok(text.includes(seeded.testName));
-    const eventText = /Vạch đứt là sự kiện máy:\s+Hiệu chuẩn ngày [\d/]+ · Sau lần chạy QC 1 · Glucose E2E · Calibrator lô CAL-IN · Thực hiện: KTV E2E/;
+    const eventText = /Hiệu chuẩn ngày [\d/]+ · Sau lần chạy QC 1 · Glucose E2E · Calibrator lô CAL-IN · Thực hiện: KTV E2E/;
+    assert.match(text, /● Đạt\s+▲ Cảnh báo\s+■ Loại bỏ\s+○ Không tính thống kê\s+┆ Sự kiện máy/);
     assert.match(text, eventText);
     assert.match(text, /Mã biểu mẫu:.*Phiên bản:.*Phân tích Westgard.*Khoảng hiển thị:.*Z-score.*Bằng chứng lịch sử.*NGƯỜI LẬP BÁO CÁO.*PHÊ DUYỆT/);
     assert.equal(data.filter(row => row[0] === 'Mức').length, 1);
@@ -416,6 +417,9 @@ test('Westgard: lọc ngày LJ và CUSUM độc lập, giữ cộng dồn và kh
     writeFileSync(path.join(userDataDir, 'westgard-report.html'), pdf.html, 'utf8');
     assert.match(pdf.html, /Khoảng hiển thị:/);
     assert.match(pdf.html, eventText);
+    assert.doesNotMatch(pdf.html, /Vạch đứt là sự kiện máy/);
+    assert.deepEqual([...pdf.html.matchAll(/<span class="(?:ok|warn|rej|excluded|event)">([^<]+)<\/span>/g)].map(m => m[1]),
+      ['Đạt', 'Cảnh báo', 'Loại bỏ', 'Không tính thống kê', 'Sự kiện máy']);
     assert.ok(pdf.html.includes(baseline.first.split('-').reverse().join('/')));
     assert.ok(!pdf.html.includes(baseline.previous.split('-').reverse().join('/')));
     assert.match(pdf.html, /data:image\/png;base64/);

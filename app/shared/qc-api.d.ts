@@ -37,6 +37,8 @@ export interface LisQueueRecord {
   measuredLocal?: string;
   destination?: { instrumentId: string; instrumentName: string; testName: string };
 }
+export interface LisImportAnswers { confirmedDeviation?: number; retroReason?: string }
+export interface LisImportOutcome { pointId: string; gatewayWarning?: string; point?: SavedQcPoint }
 export interface LisQueue { pending: LisQueueRecord[]; unresolved: LisQueueRecord[]; warnings?: string[] }
 
 export interface Instrument {
@@ -65,6 +67,8 @@ export interface InstrumentEventRow {
   note: string; performed_by: string;
   created_at: string; created_by_name: string; row_version: number;
   voided: 0 | 1; void_reason: string; voided_at: string; voided_by_name: string;
+  /** Chỉ có khi đọc theo xét nghiệm: mã mọi lần chạy QC trong ngày, kể cả lần đã huỷ. */
+  day_runs?: string[];
 }
 /** Sự kiện máy trong hồ sơ NCE. Sự kiện sau sự cố là việc khắc phục, không phải nguyên nhân. */
 export interface NceInstrumentEvent extends InstrumentEventRow { after_incident: boolean }
@@ -226,6 +230,8 @@ export interface TestLevel {
    * (Six Sigma chọn bảng Westgard Sigma Rules) phải lọc theo cờ này thay vì
    * đếm cả danh sách. */
   operational: 0 | 1;
+  /** 1 = đã có điểm QC (kể cả điểm đã huỷ) của lô đang gắn. Trường dẫn xuất. */
+  has_points: 0 | 1;
 }
 
 /** Dữ liệu form dùng camelCase/boolean; các interface phía trên là hàng đã
@@ -242,6 +248,8 @@ export interface TestDraft {
   /** Luật đổi trong form, ghi cùng giao dịch với xét nghiệm. `expected` là cấu
    * hình lúc mở form, bỏ trống khi thêm mới. */
   rules?: TestRuleChanges & { expected?: { actions: string; scopes: string } };
+  /** `tea_version` lúc mở form sửa, để không ghi đè nguồn TEa vừa đổi ở nơi khác. */
+  expectedTeaVersion?: string;
 }
 /** Chuỗi rỗng bỏ thiết lập riêng để về mặc định. */
 export interface TestRuleChanges {
@@ -250,6 +258,9 @@ export interface TestRuleChanges {
 }
 export interface TestLevelDraft {
   level?: number; mean?: number | null; sd?: number | null; low?: number | null; high?: number | null; qcLotId?: string;
+  /** Có lý do nghĩa là đính chính số khai sai của lô đã có điểm QC, áp từ ngày
+   * bắt đầu của dải sai. Bỏ trống là đổi dải từ hôm nay. */
+  correctionReason?: string;
 }
 export interface TargetMatrixDraft {
   level: number;
@@ -257,6 +268,7 @@ export interface TargetMatrixDraft {
     testId: string; expectedLotId: string | null; qcLotId: string; planned: boolean;
     expectedLevelVersion: string | null; expectedPlanVersion: string | null;
     mean: number | null; sd: number | null; low: number | null; high: number | null;
+    correctionReason?: string;
   }[];
 }
 export interface QcLotDraft {
@@ -292,7 +304,9 @@ export interface ActivityEntry {
   hash: string;
 }
 
-export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string; reviewKey?: string } };
+/** `deviation`: độ lệch SD của giá trị chưa được xác nhận (mã `extreme-value`). */
+export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: { code: string; message: string; reviewKey?: string; deviation?: number } };
+export type SavedQcPoint = QcPointView & { retroChanges: QcRunConclusionChange[] };
 
 export interface ActivityQuery {
   query?: string; from?: string; to?: string; page?: number; pageSize?: number;
@@ -1215,8 +1229,9 @@ export interface EqaCorrectiveRow extends EqaNceSource {
 }
 export interface EqaNceEvidence extends EqaNceSource {
   run_date: string; captured_at: string;
-  /** Vắng ở hồ sơ lập trước 02/01/2027. */
-  covered_samples?: string[];
+  /** Vắng ở hồ sơ lập trước 02/01/2027. Khoá nguồn quyết định mẫu nào thuộc
+   * hồ sơ, mã mẫu chỉ để hiển thị. */
+  covered_samples?: string[]; covered_keys?: string[];
   last_accepted: { round_id: string; round: string; year: number; report_date: string } | null;
   related_results: EqaResultRow[];
   iqc_runs: { date: string; run_id: string; complete: boolean; points: { level: number; lot: string; value: number; z: number | null; verdict: string; rules: string[]; voided: boolean }[] }[];
@@ -1245,6 +1260,8 @@ export interface EqaReportReview {
 /** Chỉ lấy căn cứ của đúng mẫu và xét nghiệm trên phiếu, không đưa danh sách người bệnh vào báo cáo. */
 export interface EqaPaperEvidence {
   result_id: string;
+  /** Mã hồ sơ của mẫu đứng tên khi kết quả này là mẫu đi cùng. */
+  covered_by?: string;
   run_date: string;
   run_source: 'nce' | 'schedule' | '';
   iqc: { total: number; rejected: number; incomplete: number } | null;
@@ -1371,7 +1388,8 @@ export type InventoryAdminDraft = InventoryDraft | { kind: 'deleteItem'; id: str
   | { kind: 'exemptLegacyLot'; lotId: string; reason: string }
   | { kind: 'resolveRequest'; voucherId: string; outcome: 'rejected' | 'adjustment'; reason: string }
   | { kind: 'closeCount'; id: string }
-  | { kind: 'editMovement'; voucherId: string; lineId: string; day: string; note: string; line: InventoryLineDraft }
+  /** `leaveLinks`: đã xác nhận để hồ sơ so sánh và sự kiện đổi lô không đi theo được ở lại lô cũ. */
+  | { kind: 'editMovement'; voucherId: string; lineId: string; day: string; note: string; line: InventoryLineDraft; leaveLinks?: boolean }
   | { kind: 'deleteMovement'; voucherId: string; lineId: string };
 export interface InventoryRequest { requestId: string; revision: number }
 export interface InventoryImport {
@@ -1523,7 +1541,7 @@ export interface QcApi {
    * bắt buộc `reason` ≥5 ký tự (2 kind đầu không bắt buộc, chỉ khuyến nghị).
    * Huỷ điểm làm đổi trạng thái loại bỏ của lần chạy khác cũng cần `reason`
    * ≥10 ký tự (`reason-required-retro`); chạm kỳ đã khoá thì `retro-locked`. */
-  voidPoint(input: { data: { pointId: string; reason: string; kind?: 'analytical' | 'data-entry' | 'other'; openNce?: boolean } }): Promise<IpcResult<{ id: string; nceId: string | null; reusedAction: boolean; retroChanges: QcRunConclusionChange[] }>>;
+  voidPoint(input: { data: { pointId: string; reason: string; kind?: 'analytical' | 'data-entry' | 'other'; openNce?: boolean } }): Promise<IpcResult<{ id: string; nceId: string | null; reusedAction: boolean; closedNce?: boolean; retroChanges: QcRunConclusionChange[] }>>;
   setDayNote(input: { data: { testId: string; date: string; note: string; expectedNote: string; expectedNotes?: string[] } }): Promise<IpcResult<{ note: string; updated: number }>>;
   getBusinessClock(): Promise<{ today: string; untilMidnight: number }>;
   listTestSummaries(): Promise<TestSummary[]>;
@@ -1653,7 +1671,11 @@ export interface QcApi {
   unlockPeriod(input: { data: { ym: string; note: string } }): Promise<IpcResult<{ ym: string }>>;
   listIqcReportLotGroups(testId: string): Promise<IqcReportLotGroup[]>;
   listIqcReportLotGroupsBatch(testIds: string[]): Promise<IqcReportLotGroup[][]>;
-  queryIqcReport(input: { testId: string; from: string; to: string; withNce: boolean; lotGroupId?: string }): Promise<{ points: ReportPointRow[]; nce: ReportNceRow[] | null }>;
+  queryIqcReport(input: { testId: string; from: string; to: string; withNce: boolean; lotGroupId?: string }): Promise<{
+    points: ReportPointRow[]; nce: ReportNceRow[] | null;
+    /** Phần cùng khoảng ngày không thuộc nhóm lô đã chọn. Vắng khi xem tất cả các lô. */
+    other_lots?: { points: number; nce: number };
+  }>;
   queryReport(input: { testId: string; from?: string; to?: string }): Promise<ReportPointRow[]>;
   /** Excel thật qua `exceljs` (main process), trả base64 để
    * renderer tự tạo Blob + tải về, không cần hộp thoại lưu file native (nhẹ
@@ -1698,7 +1720,9 @@ export interface QcApi {
   getLisSettings(): Promise<LisGatewaySettings>;
   saveLisSettings(input: { data: { enabled: boolean; url: string; token: string } }): Promise<IpcResult<LisGatewaySettings>>;
   pullLisQueue(): Promise<IpcResult<LisQueue>>;
-  importLisResult(input: { data: { record: LisQueueRecord } }): Promise<IpcResult<{ pointId: string; gatewayWarning?: string }>>;
+  /** `confirmedDeviation` là độ lệch người dùng đã xem và xác nhận; khác độ lệch
+   * lúc ghi thì máy chủ hỏi lại. `point` chỉ có khi lượt này vừa lưu điểm. */
+  importLisResult(input: { data: { record: LisQueueRecord } & LisImportAnswers }): Promise<IpcResult<LisImportOutcome>>;
   rejectLisResult(input: { data: { messageId: string; note?: string } }): Promise<IpcResult<{ messageId: string }>>;
   /** Nhận phiên bản một lần khi bộ cài mở lại QC Lab trên máy chính. */
   onUpdateInstalled(callback: (version: string) => void): void;

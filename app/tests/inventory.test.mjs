@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 const { openDatabase } = require('../../app-dist/main/db/open-database.js');
 const { createInventoryHandlers } = require('../../app-dist/main/ipc/inventory-handlers.js');
 const { applySchema } = require('../../app-dist/main/db/schema.js');
-const { availableStock, catalogNames, movementBalances, outgoingLots, selectedLotOnDay, stockLedger, stockAmount, daysLeft } = require('../../app-dist/main/domain/inventory.js');
+const { ambiguousAmount, availableStock, catalogNames, itemNameKey, movementBalances, outgoingLots, selectedLotOnDay, stockLedger, stockAmount, daysLeft } = require('../../app-dist/main/domain/inventory.js');
 const { affectedCountDrafts, countIssue } = require('../../app-dist/main/domain/inventory-count.js');
 const { dumpAllTables, recordsLostByRestore, restoreAllTables, restoreAllTablesFromFile } = require('../../app-dist/main/db/table-io.js');
 const { writeSafetySnapshot } = require('../../app-dist/main/db/sqlite-backup.js');
@@ -1203,7 +1203,7 @@ test('kho K04 · đối chiếu tên, tên cũ và đơn vị NFC, nêu các mã
   save(voucher('in',[row(second,6)]));
   db.prepare('UPDATE inventory_items SET name=? WHERE id=?').run(name,second);
   const before = data();
-  const matches = catalogNames(before).get(product.name);
+  const matches = catalogNames(before).get(itemNameKey(product.name));
   assert.deepEqual(matches.map(i => i.code).sort(),['001','002']);
   const review = (await api.preview(input,admin)).data;
   assert.equal(review.ready,false);
@@ -1327,4 +1327,131 @@ test('F08 · mã lô chỉ khác hoa thường, khoảng trắng hoặc dạng U
   save(voucher('out',[row(id,1,'GL-012')]));
   const sum = lot => db.prepare('SELECT SUM(delta) AS n FROM inventory_lines WHERE lot_id=(SELECT id FROM inventory_lots WHERE item_id=? AND lot=?)').get(id,lot).n;
   assert.deepEqual([sum('GL-012'), sum('gl-012')], [4000, 2000]);
+});
+
+// Lô đã nhập, kèm hồ sơ so sánh và sự kiện đổi lô tuỳ từng ca.
+function lotWithLinks(t, code) {
+  const f = setup(t);
+  f.db.prepare("INSERT INTO users(id,username,name,role,active) VALUES ('admin','admin','Quản trị','admin',1)").run();
+  f.db.prepare("INSERT INTO instruments(id,name,active) VALUES ('m1','Máy A',1)").run();
+  f.itemId = f.save(product);
+  f.voucherId = f.save(voucher('in',[row(f.itemId,10,code)]));
+  f.lot = f.data().lots[0];
+  f.edit = (lot, extra = {}) => {
+    const line = f.data().lines.find(l => l.voucher_id === f.voucherId);
+    const { item = f.itemId, quantity = 10, ...rest } = extra;
+    return f.request({kind:'editMovement',voucherId:f.voucherId,lineId:line.id,day:'2025-01-02',note:'',line:row(item,quantity,lot),...rest});
+  };
+  f.record = (id, state) => f.db.prepare(`INSERT INTO reagent_tests(id,reagent,lot_old,lot_new,date,coverage_confirmed,inventory_lot_id,extra_json)
+    VALUES (?,'Glucose','L09',?,'2025-01-03',1,?,?)`).run(id, code, f.lot.id, state ? JSON.stringify({reagentReview:{state,at:'',by:'KTV',user_id:'k',reason:''}}) : '{}');
+  f.event = (id, day, voided = 0) => f.db.prepare(`INSERT INTO instrument_events(id,instrument_id,kind,event_date,tests_json,lot_old,lot_new,inventory_lot_id,exemption_reason,created_at,updated_at,voided)
+    VALUES (?,'m1','reagent_lot',?,'[]','L09',?,?,'SOP không yêu cầu','2025-01-04','2025-01-04',?)`).run(id, day, code, f.lot.id, voided);
+  f.comparison = id => f.db.prepare('SELECT * FROM reagent_tests WHERE id=?').get(id);
+  f.details = type => f.db.prepare('SELECT detail FROM activity WHERE type=? ORDER BY seq').all(type).map(r => r.detail);
+  return f;
+}
+
+test('kho · sửa hoa thường của số lô trên phiếu nhập giữ nguyên lô, hồ sơ đang nhập đi theo và hồ sơ đã chốt không đổi', t => {
+  const f = lotWithLinks(t, 'ab12');
+  f.record('open'); f.record('closed','closed');
+  f.event('live','2025-01-04'); f.event('void','2025-01-04',1); f.event('locked','2025-02-04');
+  f.db.prepare("INSERT INTO period_locks(id,ym) VALUES ('k','2025-02')").run();
+  const closed = f.comparison('closed');
+  f.save(voucher('out',[row(f.itemId,3,'ab12')],'2025-01-05'));
+  const command = f.edit('AB12');
+  const r = f.api.save(command, admin);
+  assert.ok(r.ok, r.error?.message);
+  assert.deepEqual(f.api.save(command, admin), r, 'gửi lặp không sửa hai lần');
+  assert.deepEqual(f.data().lots.map(l => ({ ...l })), [{ ...f.lot, lot:'AB12' }]);
+  assert.deepEqual(f.total(), [7000]);
+  assert.deepEqual([f.comparison('open').lot_new, f.comparison('open').coverage_confirmed], ['AB12', 1]);
+  assert.deepEqual(f.comparison('closed'), closed);
+  assert.deepEqual(f.db.prepare('SELECT id,lot_new FROM instrument_events ORDER BY id').all().map(e => e.id + ':' + e.lot_new),
+    ['live:AB12','locked:ab12','void:ab12']);
+  assert.deepEqual(f.details('inventory.correctLot'), ['Sửa số lô · Vật tư A · lô ab12 → AB12']);
+  assert.match(f.details('Sửa thông tin so sánh hoá chất')[0], /Lô mới "ab12" → "AB12"/);
+  assert.match(f.details('Sửa sự kiện máy')[0], /L09 → ab12[\s\S]*L09 → AB12/);
+  assert.match(f.api.save(f.request(voucher('in',[row(f.itemId,1,'aB12')])), admin).error.message, /đã có trong kho với mã “AB12”/);
+});
+
+test('kho · hai lô cũ chỉ khác hoa thường vẫn riêng khi sửa phiếu sang cách viết kia', t => {
+  const f = lotWithLinks(t, 'ab12');
+  f.db.prepare("INSERT INTO inventory_lots(id,item_id,lot,expiry) VALUES ('upper',?,'AB12','2099-12-31')").run(f.itemId);
+  const r = f.api.save(f.edit('AB12'), admin);
+  assert.ok(r.ok, r.error?.message);
+  assert.deepEqual(f.data().lots.map(l => l.lot).sort(), ['AB12','ab12']);
+  assert.equal(stockLedger(f.data(),'','2099-01-01').lots.find(l => l.end).id, 'upper');
+});
+
+test('kho · đổi hẳn số lô thì hồ sơ đang nhập đi theo và phải xác nhận lại độ bao phủ', t => {
+  const f = lotWithLinks(t, 'L10O');
+  f.record('open'); f.record('old','cancelled');
+  const r = f.api.save(f.edit('L100'), admin);
+  assert.ok(r.ok, r.error?.message);
+  const lot = f.data().lots.find(l => l.lot === 'L100');
+  const open = f.comparison('open');
+  assert.deepEqual([open.inventory_lot_id, open.lot_new, open.coverage_confirmed], [lot.id, 'L100', 0]);
+  assert.deepEqual([f.comparison('old').inventory_lot_id, f.comparison('old').lot_new], [f.lot.id, 'L10O']);
+  assert.match(f.details('Sửa thông tin so sánh hoá chất')[0], /Lô mới "L10O" → "L100"/);
+});
+
+test('kho · hồ sơ đã chốt, sự kiện đổi lô và hồ sơ trùng lô cũ phải được xác nhận trước khi rời lô', t => {
+  const f = lotWithLinks(t, 'L10O');
+  f.record('closed','closed'); f.event('live','2025-01-04');
+  const closed = f.comparison('closed'), before = f.data();
+  const denied = f.api.save(f.edit('L100'), admin);
+  assert.equal(denied.error.code, 'inventory.linkedLot');
+  assert.match(denied.error.message, /đã chốt Glucose · lô L09 → L10O ngày 03\/01\/2025; sự kiện đổi lô ngày 04\/01\/2025 trên Máy A/);
+  assert.deepEqual(f.data(), before, 'chưa xác nhận thì không để lại gì');
+  const r = f.api.save(f.edit('L100',{leaveLinks:true}), admin);
+  assert.ok(r.ok, r.error?.message);
+  assert.deepEqual(f.comparison('closed'), closed);
+  assert.match(f.details('inventory.correctLot')[0], /lô L10O → L100 · Giữ ở lô cũ: hồ sơ so sánh đã chốt Glucose/);
+
+  const same = lotWithLinks(t, 'L10O');
+  same.record('open');
+  assert.match(same.api.save(same.edit('L09'), admin).error.message, /đang nhập Glucose/, 'lô mới trùng lô cũ của hồ sơ');
+  const other = same.save({...product, code:'002', name:'Vật tư B'});
+  assert.equal(same.api.save(same.edit('L10O',{item:other}), admin).error.code, 'inventory.linkedLot');
+  // Lô còn phiếu nhập khác thì vẫn là lô thật trong kho, liên kết giữ nguyên.
+  same.save(voucher('in',[row(same.itemId,1,'L10O')]));
+  assert.ok(same.api.save(same.edit('L100'), admin).ok);
+  assert.equal(same.comparison('open').inventory_lot_id, same.lot.id);
+});
+
+test('kho · tên mặt hàng chỉ khác hoa thường hoặc khoảng trắng là trùng, kể cả khi nhập Excel', async t => {
+  const { db, data, save, api } = setup(t);
+  const id = save({...product,name:'Kim tiêm'});
+  for (const name of ['kim tiêm','Kim  tiêm',' KIM TIÊM ']) assert.throws(() => save({...product,code:'002',name}), /001/);
+  save({...product,id,name:'Kim Tiêm'});
+  assert.deepEqual([data().items[0].name, data().aliases], ['Kim Tiêm', []], 'sửa cách viết của chính mình không sinh tên cũ');
+  const ExcelJS = require('exceljs');
+  const preview = async names => {
+    const book = new ExcelJS.Workbook(), sheet = book.addWorksheet('Product_Master');
+    sheet.addRow(['STT','Tên sản phẩm','ĐVT','Mã hàng','Nhóm']);
+    names.forEach((name, i) => sheet.addRow([i + 1,name,'Hộp','N','Chung']));
+    const result = await api.preview({content:(await book.xlsx.writeBuffer()).toString('base64')},admin);
+    assert.ok(result.ok, result.error?.message);
+    return result.data;
+  };
+  const known = await preview(['kim  tiêm','Găng tay']);
+  assert.deepEqual([known.ready,known.duplicates,known.new_items], [true,1,1]);
+  const twice = await preview(['Găng tay','GĂNG  TAY']);
+  assert.deepEqual([twice.ready,twice.catalog_rows[1].error], [false,'Trùng tên trong tệp']);
+  // Kho đã có sẵn hai mặt hàng trùng kiểu này: vẫn sửa được, xuất rồi nhập lại danh mục không báo lỗi.
+  const second = save({...product,code:'002',name:'Tên tạm'});
+  db.prepare("UPDATE inventory_items SET name='kim tiêm' WHERE id=?").run(second);
+  save({...product,id:second,name:'kim tiêm',category:'Nhóm mới'});
+  assert.equal(data().items.find(i => i.id === second).category, 'Nhóm mới');
+  assert.throws(() => save({...product,id:second,name:'Kim Tiêm'}), /001/);
+  const legacy = await preview(['Kim Tiêm','kim tiêm']);
+  assert.deepEqual([legacy.ready,legacy.duplicates], [true,2]);
+  assert.match((await preview(['KIM TIÊM'])).catalog_rows[0].error, /Trùng tên trong kho/);
+});
+
+test('kho · nhận ra số lượng vừa có thể là số lẻ vừa có thể là hàng nghìn', () => {
+  for (const text of ['1.000','1,000','1,250','12.345','999.999']) assert.equal(ambiguousAmount(text,3), true, text);
+  for (const text of ['1.5','1,5','0,125','1000','1000,125','1.25','01.000','']) assert.equal(ambiguousAmount(text,3), false, text);
+  assert.equal(ambiguousAmount('1.000',2), false, 'mặt hàng ít số lẻ hơn đã bị từ chối sẵn');
+  assert.equal(stockAmount('1,250',3), 1250, 'xác nhận xong vẫn nhập được số cân thật');
 });

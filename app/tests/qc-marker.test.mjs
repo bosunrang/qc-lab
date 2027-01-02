@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { qcLegendHtml, qcLegendItems, qcLegendText } from '../renderer/lib/qc-legend.ts';
 import { levelDash, markerShape, markerSize, pickRejectLabels, rejectRuleLabel, traceMarker } from '../renderer/lib/qc-marker.ts';
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -64,11 +65,23 @@ test('QcChart vẽ mọi điểm qua traceMarker, không còn chấm tròn tự 
   assert.doesNotMatch(source, /ctx\.arc\(/);
   assert.equal(source.match(/setLineDash\(dashes\[li\]\)/g)?.length, 2, 'đường và chú giải nhiều mức dùng kiểu nét theo mức');
   // Kết luận do luật quyết định, không do khoảng SD: điểm trong ±3SD vẫn bị loại theo 2-2s/R-4s.
-  const legend = source.slice(source.indexOf('export function QcChartLegend('), source.indexOf('</ul>;', source.indexOf('export function QcChartLegend(')));
+  const legend = qcLegendItems().map(item => item.detail).join(' ');
+  assert.match(source, /qcLegendItems\(events.length > 0\)/);
   assert.doesNotMatch(legend, /ngoài 3SD|2–3SD|Trong ±2SD/, 'chú giải không gắn kết luận với khoảng SD');
   assert.match(legend, /Loại bỏ theo luật Westgard/);
   for (const file of ['pages/entry/EntryLjPanel.tsx', 'pages/WestgardPage.tsx']) {
-    assert.match(fs.readFileSync(path.join(APP, 'renderer', file), 'utf8'), /<QcChartLegend events=\{shownEvents\}( ruleNames=\{false\})? \/>/, `${file} có chú giải hình điểm và vạch sự kiện máy`);
+    assert.match(fs.readFileSync(path.join(APP, 'renderer', file), 'utf8'), /<QcChartLegend events=\{shownEvents\} \/>/, `${file} có chú giải hình điểm và vạch sự kiện máy`);
+  }
+});
+
+test('Chú giải trên màn hình, PDF và Excel dùng cùng nhãn, ẩn vạch khi không có sự kiện', () => {
+  for (const hasEvents of [false, true]) {
+    const labels = ['Đạt', 'Cảnh báo', 'Loại bỏ', 'Không tính thống kê'];
+    if (hasEvents) labels.push('Sự kiện máy');
+    assert.deepEqual(qcLegendItems(hasEvents).map(item => item.label), labels);
+    assert.deepEqual([...qcLegendHtml(hasEvents).matchAll(/<span class="[^"]+">([^<]+)<\/span>/g)].map(m => m[1]), labels);
+    const symbols = ['●', '▲', '■', '○', '┆'];
+    assert.equal(qcLegendText(hasEvents), 'Z-score  ·  ' + labels.map((label, i) => symbols[i] + ' ' + label).join('     '));
   }
 });
 
@@ -76,9 +89,15 @@ test('PDF Westgard có biểu đồ L-J tổng hợp đặt trên bảng số li
   const chart = fs.readFileSync(path.join(APP, 'renderer', 'components', 'QcChart.tsx'), 'utf8');
   const page = fs.readFileSync(path.join(APP, 'renderer', 'pages', 'WestgardPage.tsx'), 'utf8');
   // Ảnh in vẽ bằng chính `drawMulti()` của biểu đồ trên màn hình, không có bản vẽ thứ hai.
-  assert.match(chart, /export function renderQcMultiChartPng\([^)]*\)[^{]*\{[\s\S]*?drawMulti\(ctx, width, height, series, legend, events\);/);
+  assert.match(chart, /export function renderQcMultiChartPng\([\s\S]*?drawMulti\(ctx, width, height, series, legend, events, false\);/);
   const printPdf = page.slice(page.indexOf('async function exportReport('), page.indexOf('printHtmlToPdf(html'));
   assert.match(printPdf, /renderQcMultiChartPng\(multiSeries, shownEvents\)/, 'bản xuất dùng cùng các đường và vạch đang xem trên màn hình');
   assert.match(printPdf, /\$\{chart\}\$\{events\}<table>/, 'biểu đồ đứng ngay trên bảng số liệu');
-  assert.match(printPdf, /hình rỗng: lần chạy bị loại/, 'bản in có chú giải hình điểm bằng chữ');
+  assert.match(printPdf, /qcLegendHtml\(eventNotes\.length > 0\)/);
+  const westgardBook = fs.readFileSync(path.join(APP, 'renderer', 'lib', 'westgard-workbook.ts'), 'utf8');
+  assert.match(westgardBook, /qcLegendText\(report\.eventNotes\.length > 0\)/);
+  const iqc = fs.readFileSync(path.join(APP, 'renderer', 'lib', 'iqc-report.ts'), 'utf8');
+  const workbook = fs.readFileSync(path.join(APP, 'renderer', 'lib', 'iqc-workbook.ts'), 'utf8');
+  assert.match(iqc, /qcLegendHtml\(\)/);
+  assert.match(workbook, /qcLegendText\(\)/);
 });

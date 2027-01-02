@@ -1,10 +1,11 @@
 import type { Workbook } from 'exceljs';
 import type { TestSummary } from '../../shared/qc-api';
 import { createReportSheet, textHeight } from './report-sheet';
+import { qcLegendText } from './qc-legend';
 import { safeSheetName } from '../../main/domain/xlsx-sheet-name';
 import {
-  DETAIL_HEADERS, NCE_HEADERS, NO_NCE, NO_POINTS, detailRow,
-  iqcRangeText, iqcReportContent, levelSummary, nceRow, type IqcReportInput,
+  DETAIL_HEADERS, NCE_HEADERS, NO_POINTS, detailRow,
+  iqcRangeText, iqcReportContent, levelSummary, nceRow, noNceText, type IqcReportInput,
 } from './iqc-report';
 
 const appendixTitle = 'Phụ lục NCE';
@@ -56,14 +57,11 @@ async function addIqcSheet(book: Workbook, sheetName: string, input: IqcReportIn
     widths, labEnd: 5, controlStart: 7, signatureStarts: [1, 4, 7],
   });
   const { identity, label, from, to, nce } = input;
-  const { groups, charts, chartNote, missingNote } = iqcReportContent(input);
+  const { groups, charts, notes } = iqcReportContent(input);
   const nceRows = nce?.map(nceRow);
   header(identity, 'Báo cáo nội kiểm', label, iqcRangeText(from, to));
-  for (const [index, png] of charts.entries()) {
-    await chart(png, index === charts.length - 1 ? chartNote : '');
-  }
-  if (!charts.length) note(chartNote);
-  if (missingNote) note(missingNote);
+  for (const png of charts) await chart(png, qcLegendText());
+  for (const text of notes) note(text);
 
   if (!groups.length) note(NO_POINTS);
   for (const group of groups) {
@@ -81,7 +79,7 @@ async function addIqcSheet(book: Workbook, sheetName: string, input: IqcReportIn
       return { values, description };
     }), 36);
   } else if (nceRows) {
-    emptySection(appendixTitle, NO_NCE);
+    emptySection(appendixTitle, noNceText(input));
   }
   finish();
 }

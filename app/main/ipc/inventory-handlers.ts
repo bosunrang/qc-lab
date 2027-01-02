@@ -1,13 +1,19 @@
-import type { InventoryAdminDraft, InventoryData, InventoryImport, InventoryJournalQuery, InventoryRequest, InventoryReview } from '../../shared/qc-api';
+import type { InventoryAdminDraft, InventoryData, InventoryImport, InventoryJournalQuery, InventoryLot, InventoryRequest, InventoryReview } from '../../shared/qc-api';
 import { appendLastMovement, applyInventory, inventoryRevision, readInventory } from '../db/inventory';
 import { readInventoryView } from '../db/inventory-journal';
 import { prepareCatalogImport } from '../db/inventory-import';
+import { readInstrumentEvent } from '../db/instrument-events';
+import { isDateInLockedPeriod } from '../db/period-locks';
 import type { Db } from '../db/sqlite-like';
 import { checkRequest, checkStock, InventoryError, stockDay, validateDraft } from '../domain/inventory';
 import { readCatalogWorkbook } from '../domain/inventory-workbook';
-import { type Actor, type IpcResult, requireAdmin } from './shared';
+import { eventSummaryText } from '../domain/instrument-events';
+import { viDate } from '../domain/local-date';
+import { reagentLotIssue } from '../domain/reagent-validation';
+import { cleanText } from '../domain/text-utils';
+import { type Actor, type IpcResult, nowIso, requireAdmin } from './shared';
 import { checkInventoryLot } from './reagent-lot-access';
-import { reviewOf } from './reagent-handlers';
+import { moveOpenComparisons, reviewOf } from './reagent-handlers';
 import { type WriteSteps, type WriteTx, writeCommand, writeCommandAsync } from './write-command';
 
 function failure(error: unknown) {
@@ -78,6 +84,50 @@ function resetUnusedLotChoices(db: Db, tx: WriteTx, voucherId: string) {
   }
 }
 
+/** Lô còn phiếu có hiệu lực, không tính phiếu đã huỷ, đã đảo và phiếu đối ứng của chúng. */
+function hasActiveEntry(db: Db, lotId: string) {
+  return !!db.prepare(`SELECT 1 FROM inventory_lines l JOIN inventory_vouchers v ON v.id=l.voucher_id
+    WHERE l.lot_id=? AND v.reverse_of IS NULL
+      AND NOT EXISTS (SELECT 1 FROM inventory_vouchers r WHERE r.reverse_of=v.id) LIMIT 1`).get(lotId);
+}
+
+/** Sửa cách viết của số lô. Sự kiện đã huỷ hoặc thuộc kỳ đã khoá giữ nguyên như lúc ghi. */
+function respellLinks(db: Db, tx: WriteTx, lotId: string, code: string) {
+  moveOpenComparisons(db, tx, lotId, lotId, code);
+  const events = db.prepare('SELECT id,event_date FROM instrument_events WHERE inventory_lot_id=? AND voided=0 AND lot_new<>?').all(lotId, code);
+  for (const { id, event_date } of events) {
+    if (isDateInLockedPeriod(db, event_date)) continue;
+    const before = readInstrumentEvent(db, id)!;
+    db.prepare('UPDATE instrument_events SET lot_new=?,updated_at=?,row_version=row_version+1 WHERE id=?').run(code, nowIso(), id);
+    tx.audit('Sửa sự kiện máy', `Theo số lô sửa trong kho. Trước: ${eventSummaryText(before)}. Sau: ${eventSummaryText(readInstrumentEvent(db, id)!)}`, before.instrument_name);
+    tx.changed(['instrument_events']);
+  }
+}
+
+/** Phiếu nhập cuối cùng của một lô được sửa sang lô khác thì lô cũ không còn
+ * trong kho. Hồ sơ đang nhập đi theo lô mới. Hồ sơ đã chốt và sự kiện đổi lô
+ * không được đổi nội dung nên ở lại lô cũ, người sửa phải xác nhận. */
+function moveLinks(db: Db, tx: WriteTx, from: InventoryLot, to: InventoryLot, name: string, confirmed: boolean) {
+  if (hasActiveEntry(db, from.id)) return;
+  const left: string[] = [];
+  const following: string[] = [];
+  const records = db.prepare('SELECT id,lot_old,lot_new,date,reagent,extra_json FROM reagent_tests WHERE inventory_lot_id=?').all(from.id);
+  for (const r of records) {
+    const closed = reviewOf({ extra_json: r.extra_json });
+    if (closed?.state === 'cancelled') continue;
+    const follows = !closed && from.item_id === to.item_id && !!to.lot && cleanText(to.lot, 80).trim() === to.lot
+      && !(r.lot_old && reagentLotIssue(r.lot_old, to.lot));
+    if (follows) following.push(r.id);
+    else left.push(`hồ sơ so sánh ${closed ? 'đã chốt' : 'đang nhập'} ${r.reagent} · lô ${r.lot_old || '—'} → ${r.lot_new}` + (r.date ? ' ngày ' + viDate(r.date) : ''));
+  }
+  const events = db.prepare(`SELECT e.event_date,i.name FROM instrument_events e JOIN instruments i ON i.id=e.instrument_id
+    WHERE e.inventory_lot_id=? AND e.voided=0`).all(from.id);
+  for (const e of events) left.push(`sự kiện đổi lô ngày ${viDate(e.event_date)} trên ${e.name}`);
+  checkStock(!left.length || confirmed, `Lô ${from.lot} đang gắn với ${left.join('; ')}. Nếu đổi phiếu sang lô ${to.lot || 'khác'}, các mục này giữ nguyên lô cũ và lô mới cần căn cứ so sánh riêng.`, 'linkedLot');
+  if (left.length) tx.audit('inventory.correctLot', `Sửa số lô · ${name} · lô ${from.lot} → ${to.lot || '—'} · Giữ ở lô cũ: ${left.join('; ')}`, from.id);
+  moveOpenComparisons(db, tx, from.id, to.id, to.lot, following);
+}
+
 export function createInventoryHandlers(db: Db, backup?: () => string) {
   function execute<T>(w: WriteSteps, r: InventoryRequest, content: string, action: (tx: WriteTx) => T): IpcResult<T> {
     const old = db.prepare('SELECT actor_id,content,result FROM inventory_commands WHERE id=?').get(r.requestId);
@@ -118,7 +168,7 @@ export function createInventoryHandlers(db: Db, backup?: () => string) {
           return movement.id;
         }
         const data = readInventory(db);
-        const expiries = d.kind === 'in' || d.kind === 'editMovement' ? new Map(data.lots.map(l => [l.id,l.expiry])) : null;
+        const lotsBefore = d.kind === 'in' || d.kind === 'editMovement' ? new Map(data.lots.map(l => [l.id,{ ...l }])) : null;
         const original = 'voucherId' in d ? data.vouchers.find(v => v.id === d.voucherId) : undefined;
         const pending = original?.correction;
         const previousHistory = original?.correction_result ?? '';
@@ -126,8 +176,18 @@ export function createInventoryHandlers(db: Db, backup?: () => string) {
         if (original?.kind === 'out' && (d.kind === 'reverse' || d.kind === 'deleteMovement' || d.kind === 'editMovement')) {
           resetUnusedLotChoices(db, tx, original.id);
         }
-        if (expiries) for (const lot of data.lots) {
-          const previous = expiries.get(lot.id);
+        if (d.kind === 'editMovement' && original?.kind === 'in') {
+          const from = lotsBefore!.get(data.lines.find(l => l.id === d.lineId)!.lot_id)!;
+          const to = data.lots.find(l => l.item_id === d.line.itemId && l.lot === d.line.lot.trim())!;
+          const name = data.items.find(i => i.id === from.item_id)!.name;
+          if (to.id !== from.id) moveLinks(db, tx, from, to, name, d.leaveLinks === true);
+          else if (to.lot !== from.lot) {
+            tx.audit('inventory.correctLot', `Sửa số lô · ${name} · lô ${from.lot} → ${to.lot}`, to.id);
+            respellLinks(db, tx, to.id, to.lot);
+          }
+        }
+        if (lotsBefore) for (const lot of data.lots) {
+          const previous = lotsBefore.get(lot.id)?.expiry;
           if (previous !== undefined && previous !== lot.expiry && (d.kind === 'in' || d.kind === 'editMovement')) {
             const inputLine = 'line' in d ? d.line : d.lines.find(l => l.itemId === lot.item_id && l.lot.trim() === lot.lot);
             const reason = (inputLine?.expiryReason || d.note).trim();

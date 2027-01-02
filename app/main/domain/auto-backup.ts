@@ -59,13 +59,23 @@ export function autoBackupFileName(prefix: string, now: Date): string {
   return `${prefix}${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.sqlite`;
 }
 
-/** Các bản cũ cần dọn: chỉ xét đúng mẫu tên do sao lưu tự động của nguồn này
- * đặt, không bao giờ chạm vào tệp khác trong thư mục. */
-export function autoBackupsToRemove(names: readonly string[], prefix: string, keep: number): string[] {
-  return names
-    .filter((name) => name.startsWith(prefix) && /^\d{8}-\d{6}\.sqlite$/.test(name.slice(prefix.length)))
-    .sort()
-    .slice(0, -keep);
+/** Các bản của nguồn này, cũ trước mới sau. Chỉ nhận đúng mẫu tên do sao lưu tự
+ * động đặt, không bao giờ chạm vào tệp khác trong thư mục. */
+function ownBackups(names: readonly string[], prefix: string): string[] {
+  return names.filter((name) => name.startsWith(prefix) && /^\d{8}-\d{6}\.sqlite$/.test(name.slice(prefix.length))).sort();
+}
+
+/** Các bản cũ cần dọn sau khi vừa tạo `created`. Bản mang ngày sau `created` là
+ * do đồng hồ từng sai: không biết bản nào mới hơn nên để nguyên, và không tính
+ * vào số bản giữ lại để bản vừa tạo không bị dọn. */
+export function autoBackupsToRemove(names: readonly string[], prefix: string, keep: number, created: string): string[] {
+  return ownBackups(names, prefix).filter((name) => name <= created).slice(0, -keep);
+}
+
+/** Bản mới nhất mang ngày sau `created`; `null` khi đồng hồ không lùi. */
+export function backupAheadOf(names: readonly string[], prefix: string, created: string): string | null {
+  const latest = ownBackups(names, prefix).at(-1);
+  return latest && latest > created ? latest : null;
 }
 
 /** Tệp chép dở của lần chạy trước bị ngắt. Mỗi nguồn chỉ chạy một lượt tại một

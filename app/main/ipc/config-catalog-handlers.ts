@@ -11,11 +11,13 @@ import { targetVersion, teaConfigVersion } from '../domain/target-version';
 import { preparePlannedChanges } from './config-lot-handlers';
 import { parallelTransitionConflict } from './parallel-columns';
 import { cleanId, cleanText, uid, sameText } from '../domain/text-utils';
-import { validateInstrument, validateTest, validateTestLevel, appendMeanSdHistory, rangeStartForLot, validatePanel, type InstrumentInput, type TestInput, type PreparedTest, type TestLevelInput, type PanelInput } from '../domain/manage-validation';
+import { validateInstrument, validateTest, validateTestLevel, appendMeanSdHistory, firstRangeStart, rangeStartForLot, withoutLotHistory, validatePanel, type InstrumentInput, type TestInput, type PreparedTest, type TestLevelInput, type PanelInput } from '../domain/manage-validation';
 import { parseRuleScopes, parseRuleActions, effectiveRuleConfigList } from '../domain/rule-config';
 import type { RuleScope } from '../domain/westgard-rules';
 import { countOperationalLevels, listOperationalLevels } from '../db/operational-levels';
-import { isoLocalDate } from '../domain/local-date';
+import { isoLocalDate, viDate } from '../domain/local-date';
+import { lotUnavailable } from '../domain/lot-target';
+import { validateRangeReason } from '../domain/range-workflow';
 import { type IpcResult, nowIso } from './shared';
 import { sha256Hex } from '../domain/sha256';
 import { checkEditVersion, writeCommand, type WriteSteps, type WriteTx } from './write-command';
@@ -25,6 +27,7 @@ import { RuleChangeError, applyRuleChanges, planRuleChanges } from './rule-chang
 import { commitKeepingRejectedRuns } from './pending-runs-guard';
 import { nceRequiringLevel } from '../db/nce-evaluation';
 import { isLotGroupInUse } from '../db/lot-groups';
+import { hasLevelLotPoints, lockedPeriodWithin, usedLotHistory } from '../db/lot-correction';
 import { LostRejectedRunsError, assertNoLostRejectedRuns, unrecordedRejectedRuns } from '../db/nce-evaluation';
 import { preserveSigmaTeaHistory } from '../db/sigma-tea-history';
 
@@ -121,6 +124,9 @@ export function createCatalogConfigHandlers(db: Db) {
     if (panelCount > 0) return { ok: false, error: { code: 'in-use', message: `Máy đang gắn với ${panelCount} Panel QC. Hãy gỡ liên kết với các Panel QC này trước khi xoá.` } };
     if (db.prepare('SELECT 1 FROM instrument_events WHERE instrument_id=? LIMIT 1').get(id)) {
       return { ok: false, error: { code: 'in-use', message: 'Máy đã có ghi chép trong Sổ sự kiện máy nên không xoá được. Hãy bỏ chọn "Máy đang hoạt động" thay vì xoá.' } };
+    }
+    if (db.prepare('SELECT 1 FROM eqa_schedule_instruments WHERE instrument_id=? LIMIT 1').get(id)) {
+      return { ok: false, error: { code: 'in-use', message: 'Máy đang có trong lịch Ngoại kiểm nên không xoá được. Hãy bỏ chọn "Máy đang hoạt động" thay vì xoá.' } };
     }
     w.commit((tx) => {
       db.prepare('DELETE FROM instruments WHERE id=?').run(id);
@@ -286,6 +292,11 @@ export function createCatalogConfigHandlers(db: Db) {
         { rule_actions_json: string; rule_scopes_json: string } | undefined;
       if (row) checkEditVersion(JSON.stringify([expected?.actions, expected?.scopes]), JSON.stringify([row.rule_actions_json, row.rule_scopes_json]));
     }
+    if (input.id && input.data.expectedTeaVersion !== undefined) {
+      // Six Sigma và máy khác cùng sửa nguồn TEa: không ghi lại nguồn cũ của form.
+      const row = db.prepare('SELECT * FROM tests WHERE id=?').get(input.id) as Test | undefined;
+      if (row) checkEditVersion(input.data.expectedTeaVersion, teaConfigVersion(row));
+    }
     try {
       return saveTestWithRules(w, input);
     } catch (error) {
@@ -373,9 +384,11 @@ export function createCatalogConfigHandlers(db: Db) {
    * trả VỀ ĐỦ (Bảng Mean/SD và Lịch sử cần thấy cả mức đã dừng); chỗ nào cần
    * "thiết kế QC đang chạy" thì lọc theo cờ. */
   function listTestLevels(testId: string) {
-    const rows = db.prepare('SELECT * FROM test_levels WHERE test_id=? ORDER BY level').all(testId) as TestLevel[];
+    const rows = db.prepare('SELECT tl.*, l.lot_no FROM test_levels tl LEFT JOIN qc_lots l ON l.id=tl.qc_lot_id WHERE tl.test_id=? ORDER BY tl.level')
+      .all(testId) as (TestLevel & { lot_no: string | null })[];
     const operational = new Set(listOperationalLevels(db, testId).map((row) => row.level));
-    return rows.map((row): TestLevel => ({ ...row, edit_version: targetVersion(row)!, operational: operational.has(row.level) ? 1 : 0 }));
+    return rows.map(({ lot_no, ...row }): TestLevel => ({ ...row, edit_version: targetVersion(row)!, operational: operational.has(row.level) ? 1 : 0,
+      has_points: lot_no && hasLevelLotPoints(db, testId, row.level, lot_no) ? 1 : 0 }));
   }
 
 
@@ -418,8 +431,9 @@ export function createCatalogConfigHandlers(db: Db) {
     // Trang "Lịch sử dữ liệu" đọc `mean_sd_history_json` — chốt giá trị CŨ
     // vào lịch sử trước khi ghi đè, không âm thầm mất dấu vết thay đổi target.
     const today = isoLocalDate();
-    if (existing?.applied === 'lab' && qcLotId && existing.qc_lot_id === qcLotId
-      && (existing.mean !== mean || existing.sd !== sd || existing.low !== low || existing.high !== high)) {
+    const rangeChanged = !!existing && (existing.mean !== mean || existing.sd !== sd || existing.low !== low || existing.high !== high);
+    const sameLotEdit = rangeChanged && !!selectedLot && existing.qc_lot_id === selectedLot.id;
+    if (sameLotEdit && existing.applied === 'lab') {
       return { ok: false, error: { code: 'lab-range-protected', message: 'Lô đang dùng dải PXN. Vào Nhập QC & Biểu đồ để thiết lập lại dải hoặc hoàn dải trước khi sửa Mean/SD.' } };
     }
     // Đổi lô của một mức đưa lô cũ ra khỏi vận hành: giữ lần chạy bị loại chưa
@@ -430,27 +444,47 @@ export function createCatalogConfigHandlers(db: Db) {
       if (owner) return { ok: false, error: { code: 'nce-required-level',
         message: `Hồ sơ ${owner} cần M${level} để xác minh. Giữ mức này hoặc gán lô khác cùng mức trước khi cho hoạt động trở lại.` } };
     }
+    const unavailable = lotWillChange && selectedLot ? lotUnavailable(selectedLot, today) : null;
+    if (unavailable) return { ok: false, error: unavailable };
+    // Lô chưa có điểm QC thì sửa số là đính chính. Đã có điểm thì mặc định là
+    // đổi dải từ hôm nay, chỉ đính chính khi người dùng chọn và nêu lý do.
+    const unusedRange = sameLotEdit && !hasLevelLotPoints(db, testId, level, selectedLot!.lot_no);
+    const correctedFrom = sameLotEdit ? existing.mean_sd_effective_from || selectedLot!.opened : '';
+    let correctionReason = '';
+    if (sameLotEdit && !unusedRange && input.data.correctionReason !== undefined) {
+      const reason = validateRangeReason(input.data.correctionReason, 10);
+      if (!reason) return { ok: false, error: { code: 'missing-reason', message: 'Nhập lý do đính chính, ít nhất 10 ký tự.' } };
+      const locked = lockedPeriodWithin(db, correctedFrom, today);
+      if (locked) return { ok: false, error: { code: 'period-locked',
+        message: `Chưa đính chính được "${test.name}" mức ${level}: dải này áp dụng${correctedFrom ? ` từ ${viDate(correctedFrom)}` : ''}, trong đó kỳ ${locked.slice(5)}/${locked.slice(0, 4)} đã khoá. Hãy đổi dải từ hôm nay hoặc mở khoá kỳ trước.` } };
+      correctionReason = reason;
+    }
+    const valueText = (row: { mean: number | null; sd: number | null; low: number | null; high: number | null }) =>
+      `Mean=${row.mean ?? '—'} SD=${row.sd ?? '—'}${row.low != null || row.high != null ? ` giới hạn ${row.low ?? '—'} đến ${row.high ?? '—'}` : ''}`;
     const apply = (tx: WriteTx) => {
       if (existing) {
         const lotChanged = existing.qc_lot_id !== (qcLotId || null);
-        const changed = lotChanged || existing.mean !== mean || existing.sd !== sd || existing.low !== low || existing.high !== high;
+        const changed = lotChanged || rangeChanged;
         const oldLot = existing.qc_lot_id ? db.prepare('SELECT lot_no, opened, exp FROM qc_lots WHERE id=?').get(existing.qc_lot_id) as
           { lot_no: string; opened: string; exp: string } | undefined : undefined;
-        const start = lotChanged && selectedLot
-          ? rangeStartForLot(existing.mean_sd_history_json, selectedLot, { mean, sd }, selectedLot.opened || today, today) : undefined;
+        const history = lotChanged && selectedLot
+          ? usedLotHistory(db, testId, level, selectedLot, { mean, sd }, existing.mean_sd_history_json) : existing.mean_sd_history_json;
         const nextEffectiveFrom = lotChanged
-          ? start?.from ?? today
+          ? selectedLot ? rangeStartForLot(history, selectedLot, { mean, sd }, selectedLot.opened || today, today) : today
+          : unusedRange ? firstRangeStart(history, selectedLot!.id) || correctedFrom || today
+          : correctionReason ? correctedFrom
           : changed ? today : (existing.mean_sd_effective_from || selectedLot?.opened || today);
-        const historyJson = changed
-          ? appendMeanSdHistory(existing.mean_sd_history_json, {
+        // Đính chính không đưa số khai sai vào lịch sử. Nhật ký vẫn ghi số trước và sau.
+        const historyJson = unusedRange ? withoutLotHistory(history, selectedLot!.id)
+          : changed && !correctionReason
+          ? appendMeanSdHistory(history, {
             mean: existing.mean, sd: existing.sd, low: existing.low, high: existing.high,
             qcLotId: existing.qc_lot_id || '', lot: oldLot?.lot_no || '',
             effectiveFrom: existing.mean_sd_effective_from || oldLot?.opened || '',
-            // Lô cũ quay lại thì mốc hiệu lực có thể đã qua lâu, không phải ngày lô kia rời đi.
-            effectiveTo: lotChanged && !start?.returning ? nextEffectiveFrom : today,
+            effectiveTo: today,
             source: existing.applied,
           }, nowIso())
-          : existing.mean_sd_history_json;
+          : history;
         // Nếu đang dùng dải NSX, giá trị vừa lưu là mốc để quy trình
         // "Hoàn dải" phục hồi; dải PXN giữ nguyên mốc NSX dự phòng.
         const applied = lotChanged ? 'mfg' : existing.applied;
@@ -469,7 +503,9 @@ export function createCatalogConfigHandlers(db: Db) {
       if (qcLotId && existing?.qc_lot_id !== qcLotId) {
         syncLotGroupStatusAfterMove(existing?.qc_lot_id || '', qcLotId, today);
       }
-      tx.audit(existing ? 'Sửa mức QC' : 'Thêm mức QC', `Mức ${level} của xét nghiệm "${test.name}": Mean=${mean ?? '—'} SD=${sd ?? '—'}`, test.name);
+      tx.audit(existing ? 'Sửa mức QC' : 'Thêm mức QC', `Mức ${level} của xét nghiệm "${test.name}": ${rangeChanged ? `${valueText(existing)} → ` : ''}${valueText({ mean, sd, low, high })}`
+        + (unusedRange || correctionReason ? `; đính chính số khai sai của lô ${selectedLot!.lot_no}, giữ ngày bắt đầu hiệu lực` : '')
+        + (correctionReason ? `. Lý do: ${correctionReason}` : ''), test.name);
       const row = db.prepare('SELECT * FROM test_levels WHERE id=?').get(levelId) as TestLevel;
       return { ...row, edit_version: targetVersion(row)! };
     };
@@ -678,12 +714,16 @@ export function createCatalogConfigHandlers(db: Db) {
       OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(instrument_scope_json) THEN instrument_scope_json END, '$.tests') t
         WHERE t.type='object' AND json_extract(t.value,'$.id') IN (${existingPlaceholders}))) AS n`)
       .get(...existingIds, ...existingIds, ...existingIds) as { n: number }).n);
-    if (points.length || configuredLevels || sigmaCount || actionCount) {
+    const eqaCount = Number((db.prepare(`SELECT (SELECT COUNT(*) FROM eqa_results WHERE test_id IN (${existingPlaceholders}))
+      + (SELECT COUNT(*) FROM eqa_test_map WHERE test_id IN (${existingPlaceholders})) AS n`).get(...existingIds, ...existingIds) as { n: number }).n);
+    const usedBy = [points.length && 'Nhập QC', configuredLevels && 'Mean/SD', sigmaCount && 'Six Sigma', actionCount && 'hồ sơ khắc phục sự cố',
+      eqaCount && 'Ngoại kiểm'].filter(Boolean);
+    if (usedBy.length) {
       return {
         ok: false,
         error: {
           code: 'has-history',
-          message: `Không thể xoá "${existing.name}" vì đã có dữ liệu QC hoặc lịch sử cấu hình. Hãy chọn “Ngừng sử dụng” để giữ nguyên hồ sơ.`,
+          message: `Không thể xoá "${existing.name}" vì đã có dữ liệu ở: ${usedBy.join(', ')}. Hãy chọn “Ngừng sử dụng” để giữ nguyên hồ sơ.`,
         },
       };
     }

@@ -25,6 +25,7 @@ test('tiến trình phụ dựng và gửi gói sao lưu từ tệp CSDL', { tim
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { app, page, userDataDir } = await launchApp();
+  const ts = Date.now();
   try {
     await bootstrapAndLogin(page);
     await seedOperationalTest(page);
@@ -33,7 +34,7 @@ test('tiến trình phụ dựng và gửi gói sao lưu từ tệp CSDL', { tim
       const run = createUtilityPushRunner(args.worker);
       // Trong lúc tiến trình phụ làm việc, main vẫn trả lời ngay.
       const started = Date.now();
-      const pending = run({ dbPath: args.dbPath, uploadUrl: args.url });
+      const pending = run({ dbPath: args.dbPath, uploadUrl: args.url, ts: args.ts });
       const mainLatency = await new Promise((resolve) => setImmediate(() => resolve(Date.now() - started)));
       return { ...(await pending), mainLatency };
     }, {
@@ -41,6 +42,7 @@ test('tiến trình phụ dựng và gửi gói sao lưu từ tệp CSDL', { tim
       worker: path.join(MAIN_DIST, 'sync', 'firebase-push-worker.js'),
       dbPath: path.join(userDataDir, 'qclab.sqlite'),
       url: `http://127.0.0.1:${server.address().port}/qclab-shared/khoaXN.json?auth=token`,
+      ts,
     });
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.ok(result.mainLatency < 200, `main không bị chặn (${result.mainLatency} ms)`);
@@ -55,6 +57,7 @@ test('tiến trình phụ dựng và gửi gói sao lưu từ tệp CSDL', { tim
     assert.deepEqual(payload.backup, JSON.parse(wire.chunks.join('')));
     assert.equal(validateBackupEnvelope(payload.backup, SCHEMA_VERSION).ok, true, 'checksum hợp lệ');
     assert.equal(payload.backup.checksum, result.checksum);
+    assert.deepEqual([payload._ts, result.ts], [ts, ts], 'gói mang đúng mốc main đã nhớ trước khi gửi');
     assert.equal(Buffer.byteLength(received[0].body), result.bytes, 'số byte báo về đúng cỡ đã gửi');
     assert.deepEqual(payload.backup.data.instruments.map((row) => row.name), ['Máy E2E'], 'đọc được dữ liệu vừa ghi (qua WAL)');
     assert.ok(payload.backup.data.users.length >= 1);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { calculateReagentComparison, reagentValidPairs } = require('../../app-dist/main/domain/reagent-stats.js');
+const { calculateReagentComparison, reagentPassingBablok, reagentValidPairs } = require('../../app-dist/main/domain/reagent-stats.js');
 const values = [10, 20, 30, 40, 50, 60];
 const result = calculateReagentComparison({ rows: values.map(value => [value, value * 1.01]), test: { biasTarget: 6, alpha: .05, coverageConfirmed: true } }, 5);
 assert.equal(result.N, 6); assert.ok(Math.abs(result.bias - 1) < 1e-9); assert.equal(result.enoughN, false);
@@ -40,4 +40,37 @@ const failed = zoned(ramp.map(v => [v, v * 1.1]), 3);
 assert.equal(failed.passScreen, false); assert.equal(failed.needsReview, false);
 console.log('app reagent-stats tests passed');
 
-
+// Đường Passing–Bablok phải khớp bộ tính độc lập theo bài gốc 1983: giữ cặp cùng x ở ±vô cực,
+// chỉ bỏ cặp trùng cả x lẫn y và độ dốc −1. Dữ liệu số nguyên nên phép so bằng là chính xác.
+function referencePassingBablok(x, y) {
+  const slopes = [];
+  for (let i = 0; i < x.length; i++) for (let j = i + 1; j < x.length; j++) {
+    const dx = x[i] - x[j], dy = y[i] - y[j];
+    if ((dx || dy) && dy !== -dx) slopes.push(dx ? dy / dx : Math.sign(dy) * Infinity);
+  }
+  slopes.sort((a, b) => a === b ? 0 : a < b ? -1 : 1);
+  const n = slopes.length, k = slopes.filter(s => s < -1).length;
+  const at = rank => slopes[rank + k - 1] ?? Infinity;
+  const b = n % 2 ? at((n + 1) / 2) : (at(n / 2) + at(n / 2 + 1)) / 2;
+  if (!n || !Number.isFinite(b)) return null;
+  const residuals = x.map((v, i) => y[i] - b * v).sort((p, q) => p - q), m = residuals.length;
+  return { b, a: m % 2 ? residuals[(m - 1) / 2] : (residuals[m / 2 - 1] + residuals[m / 2]) / 2 };
+}
+let seed = 7;
+const random = max => (seed = seed * 48271 % 2147483647) % max;
+let finite = 0;
+for (let run = 0; run < 400; run++) {
+  const size = 3 + random(25), spread = 2 + random(12);
+  const x = Array.from({ length: size }, () => random(spread));
+  const y = x.map(v => v + random(7) - 3);
+  const want = referencePassingBablok(x, y), got = reagentPassingBablok(x, y);
+  if (!want) { assert.equal(got, null, JSON.stringify([x, y])); continue; }
+  finite++;
+  assert.ok(Math.abs(got.b - want.b) < 1e-9 && Math.abs(got.a - want.a) < 1e-9, JSON.stringify([x, y, got, want]));
+}
+assert.ok(finite > 300);
+// Gần như mọi cặp cùng x: độ dốc trung vị là vô cực nên không có số để hiện.
+assert.equal(reagentPassingBablok([5, 5, 5, 5, 6], [1, 2, 3, 4, 5]), null);
+// Đổi vai lô cũ và lô mới thì tích hai độ dốc bằng 1, kể cả khi có x trùng.
+const tiedX = [4, 4, 5, 5, 6, 7, 7, 8, 9, 10], tiedY = [4, 5, 5, 6, 6, 7, 8, 8, 10, 10];
+assert.ok(Math.abs(reagentPassingBablok(tiedX, tiedY).b * reagentPassingBablok(tiedY, tiedX).b - 1) < 1e-9);

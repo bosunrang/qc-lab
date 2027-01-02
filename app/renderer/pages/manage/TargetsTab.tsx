@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useManageStore } from '../../store/manage-store';
-import { infoDialog, errorDialog, reauthDialog, choiceDialog } from '../../state/dialog-store';
+import { infoDialog, errorDialog, reasonDialog, reauthDialog, choiceDialog } from '../../state/dialog-store';
 import { showToast } from '../../state/toast-store';
 import { readTarget, syncTargetRange, targetFieldSelector, targetInputText } from '../../lib/target-range';
 import { FormErrorMessage } from '../../components/FormErrorMessage';
 import { formError, type FormError } from '../../lib/field-error';
 import { useInvalidField } from '../../lib/useInvalidField';
 import { normalizeSearch } from '../../lib/useTestSelection';
+import { usePageDay } from '../../lib/useBusinessDay';
 import { EmptyState, panelLabels, RequiredMark } from './shared';
+import { DecimalInput } from '../../components/DecimalInput';
+import { HostOnly } from '../../components/HostOnly';
 
 // Giữ các ô nhập dở khi lọc, nhưng chỉ chọn và lưu những dòng đang hiện.
 const visibleTargetRows = '.target-row:not(.is-filtered-out)';
@@ -25,6 +28,7 @@ export function TargetsTab() {
   // quản lý/kích hoạt lại). "Dự kiến"/"Chưa dùng" vẫn hiện vì đây chính là
   // nơi gán Mean/SD lần đầu cho một nhóm mới.
   const lotGroups = allLotGroups.filter((group) => group.active !== 0 && group.status !== 'stopped');
+  const today = usePageDay();
   const [panelId, setPanelId] = useState('');
   const [groupId, setGroupId] = useState('');
   const [level, setLevel] = useState(1);
@@ -140,7 +144,9 @@ export function TargetsTab() {
     const future = picked.filter(item => !levelsByTestId[item.testId]?.some(r => r.level === level && r.qc_lot_id === item.qcLotId));
     const liveEdits = picked.length - future.length;
     let mode: 'switch' | 'planned' = 'switch';
-    if (switching.length || (future.length && selectedGroup?.status === 'planned')) {
+    // Lô chưa tới ngày mở chỉ khai trước được, chưa áp dụng ngay.
+    const notOpen = future.some(item => (lots.find(lot => lot.id === item.qcLotId)?.opened ?? '') > today);
+    if (switching.length || (future.length && (selectedGroup?.status === 'planned' || notOpen))) {
       const choice = await choiceDialog({
         title: `Áp dụng nhóm lô ${selectedGroup?.name || ''}?`,
         message: `Có ${switching.length} xét nghiệm đang dùng lô khác và ${future.length - switching.length} xét nghiệm chưa gán lô. Chọn cách lưu Mean/SD.`,
@@ -153,6 +159,32 @@ export function TargetsTab() {
       mode = choice === 'planned' ? 'planned' : 'switch';
     }
     const planning = mode === 'planned';
+    // Lô đã có kết quả QC thì số mới có thể là dải mới hoặc số khai lại cho đúng.
+    const withPoints = new Set<string>();
+    let correctionReason: string | null = null;
+    if (!planning) {
+      await Promise.all(picked.filter(item => !future.includes(item)).map(async item => {
+        const live = (await window.qcApi.listTestLevels(item.testId)).find(row => row.level === level);
+        if (live?.has_points && live.qc_lot_id === item.qcLotId) withPoints.add(item.testId);
+      }));
+    }
+    if (withPoints.size) {
+      const names = picked.filter(item => withPoints.has(item.testId)).map(item => item.name);
+      const choice = await choiceDialog({
+        title: 'Đổi dải hay đính chính?',
+        message: `Đã có kết quả QC với lô này: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ` và ${names.length - 5} xét nghiệm khác` : ''}. Chọn cách áp dụng Mean/SD mới.`,
+        options: [
+          { key: 'change', label: 'Đổi dải từ hôm nay', variant: 'teal', hint: 'Các ngày trước vẫn dùng dải cũ.' },
+          { key: 'correct', label: 'Đính chính số khai sai', variant: 'ghost', hint: 'Áp dụng từ ngày bắt đầu của dải sai. Kết quả đã nhập giữ nguyên Mean/SD lúc nhập.' },
+        ],
+      });
+      if (!choice) return;
+      if (choice === 'correct') {
+        correctionReason = await reasonDialog({ title: 'Đính chính Mean/SD', message: 'Số cũ không còn được dùng cho kết quả nhập sau này. Nhật ký vẫn ghi số trước và sau.',
+          label: 'Lý do đính chính', minLength: 10, confirmLabel: 'Đính chính' });
+        if (!correctionReason) return;
+      }
+    }
     const notice = planning
       ? `Lưu dự kiến ${future.length} dòng. Không áp dụng ngay hoặc gỡ lô.` + (liveEdits + unlink.length ? ` Có ${liveEdits + unlink.length} thay đổi trên lô hiện hành chưa được lưu.` : '')
       : `Áp dụng ngay ${picked.length} dòng và gỡ ${unlink.length} liên kết lô.`;
@@ -168,6 +200,7 @@ export function TargetsTab() {
         expectedLotId: levelsByTestId[testId]?.find(row => row.level === level)?.qc_lot_id ?? null,
         expectedLevelVersion: levelsByTestId[testId]?.find(row => row.level === level)?.edit_version ?? null,
         expectedPlanVersion: plannedFor(testId, qcLotId)?.edit_version ?? null,
+        ...(correctionReason && qcLotId && withPoints.has(testId) ? { correctionReason } : {}),
       }));
       const result = await saveTargetMatrix({ level, items });
       if (!result.ok) {
@@ -235,6 +268,7 @@ export function TargetsTab() {
             {groupLevels.map((item) => <button type="button" key={item} className={item === level ? 'on' : ''} aria-pressed={item === level} onClick={() => setLevel(item)}>Mức {item}</button>)}
           </div>
         </div>
+          <HostOnly>
           <div className="target-table" ref={tableRef}>
             <FormErrorMessage rootRef={tableRef} error={error} id={errorId} />
             <div className="target-head"><span>Dùng</span><span>Xét nghiệm</span><span>Trung bình mục tiêu</span><span>Giới hạn dưới</span><span>Giới hạn trên</span><span>Độ lệch chuẩn</span><span>Trạng thái</span></div>
@@ -278,10 +312,10 @@ export function TargetsTab() {
               return <div className={`target-row${matches ? '' : ' is-filtered-out'}`} key={key} data-test={test.id} data-lot={lotId} data-lab={lab} data-decimals={decimals} data-k={k}>
               <label className="lot-assay-check" title={locked ? 'Lô QC đã hết dùng' : ''}><input data-target-field="use" type="checkbox" disabled={locked} defaultChecked={checked} onChange={(e) => toggleTargetRow(e.currentTarget)} aria-label={`Dùng Mean/SD mức ${level} cho ${test.name}`} /><span /></label>
               <div className="lot-assay-name"><b title={test.name}>{test.name}</b><small>{test.unit || 'Chưa có đơn vị'}</small></div>
-              <input data-target-field="mean" data-field={`mean:${test.id}`} type="number" step="any" disabled={!checked || lab} defaultValue={targetInputText(shownMean, decimals)} placeholder="Trung bình" aria-label={`Trung bình mục tiêu mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'target')} />
-              <input data-target-field="low" data-field={`low:${test.id}`} type="number" step="any" disabled={!checked || lab} defaultValue={targetInputText(low, decimals)} placeholder="Giới hạn dưới" aria-label={`Giới hạn dưới mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'limits')} />
-              <input data-target-field="high" data-field={`high:${test.id}`} type="number" step="any" disabled={!checked || lab} defaultValue={targetInputText(high, decimals)} placeholder="Giới hạn trên" aria-label={`Giới hạn trên mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'limits')} />
-              <input data-target-field="sd" data-field={`sd:${test.id}`} type="number" step="any" disabled={!checked || lab} defaultValue={targetInputText(shownSd, decimals)} placeholder="Độ lệch chuẩn" aria-label={`Độ lệch chuẩn mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'target')} />
+              <DecimalInput data-target-field="mean" data-field={`mean:${test.id}`} disabled={!checked || lab} defaultValue={targetInputText(shownMean, decimals)} placeholder="Trung bình" aria-label={`Trung bình mục tiêu mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'target')} />
+              <DecimalInput data-target-field="low" data-field={`low:${test.id}`} disabled={!checked || lab} defaultValue={targetInputText(low, decimals)} placeholder="Giới hạn dưới" aria-label={`Giới hạn dưới mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'limits')} />
+              <DecimalInput data-target-field="high" data-field={`high:${test.id}`} disabled={!checked || lab} defaultValue={targetInputText(high, decimals)} placeholder="Giới hạn trên" aria-label={`Giới hạn trên mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'limits')} />
+              <DecimalInput data-target-field="sd" data-field={`sd:${test.id}`} disabled={!checked || lab} defaultValue={targetInputText(shownSd, decimals)} placeholder="Độ lệch chuẩn" aria-label={`Độ lệch chuẩn mức ${level} – ${test.name}`} onChange={(e) => syncTargetRange(e.currentTarget, 'target')} />
               <span>{status}</span>
             </div>;
             })}
@@ -291,6 +325,7 @@ export function TargetsTab() {
             <button type="button" className="btn ghost" onClick={() => targetCheckAll(true)}>Chọn tất cả</button>
             <button type="button" className="btn teal" disabled={saving || !loaded || !levelLots.some(lot => !lot.depleted)} onClick={saveLevel}>Lưu Mean/SD mức này</button>
           </div>
+          </HostOnly>
       </> : <EmptyState title="Chưa đủ cấu hình">Chọn Panel QC và nhóm lô QC để nhập Mean/SD hàng loạt.</EmptyState>}
       </>}
     </div>

@@ -330,3 +330,53 @@ test('phục hồi không rửa chuỗi hash: dòng nhật ký bị sửa tay v�
   assert.equal(rows[0].type, 'Phục hồi từ bản sao lưu');
   assert.match(rows[0].detail, /CẢNH BÁO: chuỗi hash nhật ký của máy này hỏng từ dòng số \d+/);
 });
+
+// Kỳ Six Sigma, phép so sánh hoá chất và hồ sơ chuyển lô không có số phiên bản:
+// phải so nội dung, nhưng không được chặn một máy đi sau nhận bản mới hơn.
+test('chế độ vận hành: chặn phục hồi làm mất hoặc đưa về bản cũ kỳ Six Sigma, so sánh hoá chất, hồ sơ chuyển lô', (t) => {
+  const { createSigmaHandlers } = require('../../app-dist/main/ipc/sigma-handlers.js');
+  const { createReagentHandlers } = require('../../app-dist/main/ipc/reagent-handlers.js');
+  const { dumpAllTables, recordsLostByRestore, restoreAllTables } = require('../../app-dist/main/db/table-io.js');
+  const { db, dir, backup, settings } = backupFixture(t);
+  const ok = (result) => { assert.equal(result.ok, true, JSON.stringify(result)); return result.data; };
+  const config = createConfigHandlers(db), sigma = createSigmaHandlers(db), reagent = createReagentHandlers(db);
+  const instrumentId = db.prepare('SELECT id FROM instruments').get().id;
+  const { id: testId } = ok(config.saveTest({ data: { name: 'Glucose', instrumentId, unit: 'mg/dL' } }, admin));
+  ok(config.saveTestLevel({ testId, data: { level: 1, mean: 100, sd: 2 } }, admin));
+  const saveSigma = (cv) => ok(sigma.savePeriod({ testId, period: '2026-08', expectedRevision: sigma.listPeriods(testId)[0]?.revision, tea: 15, teaSource: 'CLIA', levels: [{ level: 1, tea: 15, cv, biasEqa: 1 }] }, admin));
+  const lossesOf = (data) => Object.fromEntries(recordsLostByRestore(db, { kind: 'json', data }).map((loss) => [loss.table, loss.count]));
+  ok(settings.enableOperationMode(admin));
+
+  const empty = path.join(dir, 'chua-co-ho-so.sqlite');
+  ok(backup.exportBackupTo(empty, admin));
+  assert.deepEqual(lossesOf(dumpAllTables(openSeed(t))), {}, 'phép so sánh trống tạo sẵn trên mỗi máy không tính là mất');
+  saveSigma(3);
+  const comparison = ok(reagent.createComparison({ data: { reagent: 'Glucose', lotOld: 'L01', lotNew: 'L02', unit: 'mmol/L', sampleType: 'Huyết thanh', date: '2026-12-10', operator: 'KTV', biasTarget: 3, alpha: 0.05 } }, admin));
+  const blocked = backup.importBackupFrom(empty, admin);
+  assert.equal(blocked.error?.code, 'operation-mode', JSON.stringify(blocked));
+  assert.match(blocked.error.message, /1 kỳ Six Sigma, 1 phép so sánh hoá chất/);
+
+  const before = dumpAllTables(db);
+  assert.deepEqual(lossesOf(before), {});
+  saveSigma(4);
+  const version = reagent.listComparisons().find((row) => row.id === comparison.id).edit_version;
+  ok(reagent.saveRows({ id: comparison.id, expectedVersion: version, rows: [['5', '5.1'], ['6', '6.1']] }, admin));
+  const insertTransition = db.prepare("INSERT INTO lot_transitions(id,panel_id,from_lot_id,to_lot_id,status) VALUES ('ct1','p','a','b','accepted')");
+  db.exec('PRAGMA foreign_keys=OFF');
+  insertTransition.run();
+  db.prepare("INSERT INTO activity(id,seq,ts,type) SELECT 'nk-ct1', MAX(seq)+1, '2027-01-01T00:00:00Z', 'Thêm hồ sơ chuyển lô' FROM activity").run();
+  assert.deepEqual(lossesOf(before), { sigma_data: 1, reagent_tests: 1, lot_transitions: 1 }, 'đưa về bản cũ cũng là mất');
+
+  // Máy đi sau: bản nguồn có mọi lần sửa của máy này cùng các lần sửa mới hơn.
+  const newer = dumpAllTables(db);
+  const behind = openDatabase(':memory:');
+  t.after(() => behind.close());
+  restoreAllTables(behind, before);
+  assert.deepEqual(recordsLostByRestore(behind, { kind: 'json', data: newer }), []);
+});
+
+function openSeed(t) {
+  const seed = openDatabase(':memory:');
+  t.after(() => seed.close());
+  return seed;
+}

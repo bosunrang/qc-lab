@@ -15,6 +15,7 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
 /* Cùng kiểu nhấn với mục “Cấu hình chung” ở sidebar: đường viền trái 2px
    nằm trong chính thẻ active, thay vì vệt shadow 3px tách rời và thô hơn. */
 .config-shell-tabs button.on{padding-left:var(--space-3);border-left:2px solid var(--accent);background:var(--accent-surface);color:var(--text-accent);}
+.config-shell-tabs .count.is-pending{visibility:hidden;}
 .manage-page{container:manage / inline-size;}
 @container manage (max-width:1280px){
   .manage-page .config-shell-tabs-scroll{gap:var(--space-0-5);}
@@ -294,9 +295,7 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
 .target-row.is-filtered-out{display:none;}
 .target-row:last-child{border-bottom:0;}
 .target-head>*,.target-row>*{min-width:0;}
-.target-row input[type=number]{min-width:0;width:116px;max-width:100%;height:var(--control-h);margin:0;justify-self:center;background:var(--surface);color:var(--text-primary);text-align:center;font-variant-numeric:tabular-nums;appearance:textfield;-moz-appearance:textfield;}
-.target-row input[type=number]::-webkit-inner-spin-button,
-.target-row input[type=number]::-webkit-outer-spin-button{margin:0;-webkit-appearance:none;}
+.target-row input[inputmode=decimal]{min-width:0;width:116px;max-width:100%;height:var(--control-h);margin:0;justify-self:center;background:var(--surface);color:var(--text-primary);text-align:center;font-variant-numeric:tabular-nums;}
 .target-row input:disabled{border-color:var(--control-disabled-border);background:var(--surface-subtle);color:var(--text-disabled);}
 .target-table select,.target-table input{max-width:100%;}
 .target-level-toolbar{display:flex;align-items:center;justify-content:space-between;gap:var(--toolbar-gap);padding:var(--panel-header-py) var(--panel-header-px);border-bottom:1px solid var(--surface-divider);background:var(--table-title-bg);min-height:var(--toolbar-h);}
@@ -397,9 +396,7 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
 .tea-ref-table tbody tr{scroll-margin-top:var(--table-header-h);}
 .tea-ref-table .tea-inline-unit{display:none;}
 /* Ô TEa CLIA%/Ricos% dùng viền và màu lấy nét chung của ô nhập. */
-.tea-ref-table input.tea-ref-value{display:block;box-sizing:border-box;width:min(100%,88px);height:var(--control-h);min-height:var(--control-h);margin:0 auto;padding:var(--space-1) var(--space-2);box-shadow:none;text-align:center;cursor:text;appearance:textfield;-moz-appearance:textfield;}
-.tea-ref-table input.tea-ref-value::-webkit-inner-spin-button,
-.tea-ref-table input.tea-ref-value::-webkit-outer-spin-button{margin:0;-webkit-appearance:none;}
+.tea-ref-table input.tea-ref-value{display:block;box-sizing:border-box;width:min(100%,88px);height:var(--control-h);min-height:var(--control-h);margin:0 auto;padding:var(--space-1) var(--space-2);box-shadow:none;text-align:center;cursor:text;}
 .tea-lab-value b{font-size:var(--table-body-size);color:var(--text-primary);}
 .tea-profile-cell{display:flex;align-items:center;justify-content:center;min-width:0;white-space:nowrap;}
 .tea-profile-cell .btn{padding:var(--space-0-5) var(--space-2);}
@@ -425,7 +422,7 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
     padding-inline:var(--space-2);column-gap:var(--space-1);
   }
   .target-table .target-row .lot-assay-name b{white-space:normal;overflow-wrap:anywhere;}
-  .target-table .target-row input[type=number]{padding-inline:var(--space-1);}
+  .target-table .target-row input[inputmode=decimal]{padding-inline:var(--space-1);}
 }
 @container qc-table (max-width:960px){
   .assay-table th:nth-child(2){width:20%;}
@@ -476,15 +473,14 @@ main:has(.config-shell){padding-bottom:var(--space-4);}
 .tea-modes label:has(:focus-visible){outline:var(--focus-ring-width) solid var(--focus-ring);outline-offset:var(--focus-ring-offset-inset);}
 .tea-modes label:has(:checked:focus-visible){outline-color:var(--focus-ring-on-dark);}
 .tea-percent-input{position:relative;min-width:0;}
-.tea-percent-input input[type="number"]{min-width:0;padding-right:var(--space-7);appearance:textfield;}
-.tea-percent-input input::-webkit-inner-spin-button,.tea-percent-input input::-webkit-outer-spin-button{margin:0;-webkit-appearance:none;}
+.tea-percent-input input{min-width:0;padding-right:var(--space-7);}
 .tea-percent-input>span{position:absolute;right:var(--space-3);top:50%;transform:translateY(-50%);color:var(--text-tertiary);font-size:var(--text-sm);pointer-events:none;}
 .tea-generic-level-grid{grid-template-columns:repeat(6,minmax(0,1fr));}
 .tea-level-editor{min-width:0;}
 .tea-level-toggle{display:flex;align-items:center;gap:var(--space-2);margin:0 0 var(--field-label-gap);cursor:pointer;}
 .tea-level-toggle input{flex:none;width:var(--choice-control-size);height:var(--choice-control-size);margin:0;accent-color:var(--accent);}
 .tea-level-toggle:has(:disabled){cursor:default;}
-.tea-level-editor input[type="number"]:enabled:not(:focus-visible):not([aria-invalid=true]){border-color:var(--accent-border);}
+.tea-level-editor input[inputmode=decimal]:enabled:not(:focus-visible):not([aria-invalid=true]){border-color:var(--accent-border);}
 .tea-version-history{margin-top:var(--space-3);border-top:1px solid var(--surface-divider);overflow-x:auto;}
 .tea-version-history summary{padding-top:var(--space-3);font-size:var(--title-sub);font-weight:var(--title-sub-weight);cursor:pointer;}
 .tea-version-table{width:100%;margin-top:var(--space-2);overflow-wrap:anywhere;}

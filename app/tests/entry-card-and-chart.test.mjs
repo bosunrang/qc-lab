@@ -637,3 +637,7 @@ test('EN14: cây Nhập QC nạp lại trạng thái của mọi xét nghiệm s
   assert.match(catalog, /export const SUMMARY_TABLES = \[[^\]]*'qc_points'/, 'summaries phải nạp lại khi qc_points đổi');
   assert.doesNotMatch(catalog.slice(catalog.indexOf('export function useCatalog')), /testId/, 'không lọc theo xét nghiệm đang mở');
 });
+
+test('tiêu đề bảng nhập ghi tên máy trước số lô', () => {
+  assert.match(readEntryPageSources(), /className="qc-sheet-title">.*<small>\{instrument \? `\$\{instrument\.name\} · ` : ''\}Lô /);
+});

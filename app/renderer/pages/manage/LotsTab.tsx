@@ -7,6 +7,7 @@ import { useManageStore } from '../../store/manage-store';
 import { useWestgardStore } from '../../store/westgard-store';
 import { Modal } from '../../components/Modal';
 import { DateField, parseDateInput } from '../../components/DateField';
+import { HostOnly } from '../../components/HostOnly';
 import { RowActionButton, RowActionIcon } from '../../components/RowActionButton';
 import { MoreActions } from '../../components/MoreActions';
 import { SearchClearButton } from '../../components/SearchSelect';
@@ -294,7 +295,7 @@ export function LotsTab({ initialLotId }: { initialLotId?: string }) {
           <div className="lot-panel-head">
             <h3 id="lot-list-title">Lô QC</h3>
             <LotSearch label="Tìm lô QC" placeholder="Tìm theo số lô…" value={lotQuery} onChange={filterLots} />
-            <button className="btn teal" onClick={() => { setLotErr(null); setEditingLot('new'); }}>+ Thêm lô</button>
+            <HostOnly><button className="btn teal" onClick={() => { setLotErr(null); setEditingLot('new'); }}>+ Thêm lô</button></HostOnly>
           </div>
           <div ref={lotList.scrollRef} className="rcfg-list lot-config-left">
             {lots.length ? <table className="lot-table">
@@ -311,10 +312,10 @@ export function LotsTab({ initialLotId }: { initialLotId?: string }) {
                     <td>{l.exp ? vnDate(l.exp) : '—'}</td>
                     <td><span className={`tag ${status.cls}`}>{status.expiry && <ExpiryIcon name={status.expiry} />}{status.text}</span></td>
                     <td className="num" title={assigned.map((s) => `${s.testName} · ${s.instrumentName}`).join('\n')}>{assigned.length}</td>
-                    <td><div className="lot-row-actions">
+                    <td><HostOnly><div className="lot-row-actions">
                       <RowActionButton kind="edit" label={`Sửa lô QC ${l.lot_no}`} onClick={() => { setLotErr(null); setEditingLot(l); }} />
                       <RowActionButton kind="delete" label={`Xoá lô QC ${l.lot_no}`} onClick={() => removeLotRow(l)} />
-                    </div></td>
+                    </div></HostOnly></td>
                   </tr>;
                 })}
               </tbody>
@@ -330,7 +331,7 @@ export function LotsTab({ initialLotId }: { initialLotId?: string }) {
           <div className="lot-panel-head">
             <h3 id="lot-groups-title">Nhóm lô QC</h3>
             <LotSearch label="Tìm nhóm lô QC" placeholder="Tìm nhóm…" value={groupQuery} onChange={setGroupQuery} />
-            <button className="btn teal" onClick={() => openGroup('new')}>+ Thêm nhóm lô</button>
+            <HostOnly><button className="btn teal" onClick={() => openGroup('new')}>+ Thêm nhóm lô</button></HostOnly>
           </div>
           <div ref={groupList.scrollRef} className="rcfg-list lot-config-right">
             {lotGroups.length ? <div className="lot-group-list">{groupList.rows.map(({ group: g, status }) => {
@@ -352,13 +353,13 @@ export function LotsTab({ initialLotId }: { initialLotId?: string }) {
                   )) : <span className="hint">Chưa chọn lô QC</span>}
                 </div>
                 <span className={`tag ${status.cls}`}>{status.text}</span>
-                <MoreActions variant="row" label={`Thao tác với nhóm lô ${g.name}`} items={[
+                <HostOnly><MoreActions variant="row" label={`Thao tác với nhóm lô ${g.name}`} items={[
                   { label: 'Sửa nhóm lô', icon: <RowActionIcon kind="edit" />, run: () => openGroup(g) },
                   ...(status.action === 'stop' && plannedTargets.some(p => g.lotIds.includes(p.qc_lot_id))
                     ? [{ label: 'Áp dụng dự kiến', icon: <RowActionIcon kind="play" />, run: () => activateGroup(g, true) }] : []),
                   ...(status.action ? [statusAction] : []),
                   { label: 'Xoá nhóm lô', icon: <RowActionIcon kind="delete" />, danger: true, separate: true, run: () => removeGroup(g) },
-                ]} />
+                ]} /></HostOnly>
               </article>;
             })}</div> : groupQ ? noMatch(() => setGroupQuery('')) : <EmptyState title="Chưa có nhóm lô QC">Chọn ít nhất hai lô QC để tạo một nhóm lô dùng cho Mean/SD.</EmptyState>}
           </div>

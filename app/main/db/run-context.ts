@@ -1,6 +1,7 @@
 import type { Db } from './sqlite-like';
 import { evaluateQcSetsWithRules, ruleResolver } from './westgard-evaluation';
-import { countOperationalLevels } from './operational-levels';
+import { countOperationalLevels, listOperationalLevels } from './operational-levels';
+import { replacedLotOnDate } from '../domain/manage-validation';
 import type { QcCut } from '../domain/qc-cuts';
 import type { CombinedPointFlag, MultiLevelSet, QcPointLike } from '../domain/westgard-engine';
 import { compareQcPointOrder, compareQcRunKey, qcRunKey } from '../domain/sort-order';
@@ -20,6 +21,29 @@ export function contextForEntry(db: Db, testId: string, date: string, runId: str
     } catch { return false; }
   });
   return { context: same?.run_context ?? context, count: same?.run_level_count || levelCount };
+}
+
+/** Lô của từng mức đang vận hành trong một lần chạy chính, để nhập bù ngày cũ
+ * vẫn ghép đúng các mức đã chạy cùng nhau. `target` là mức và lô đang nhập. */
+export function mainRunLots(db: Db, testId: string, run: { date: string; runId: string }, target: { level: number; lotId: string | null; replaced: boolean }): (string | null)[] {
+  const levels = listOperationalLevels(db, testId);
+  const historyOf = db.prepare('SELECT mean_sd_history_json FROM test_levels WHERE test_id=? AND level=?');
+  const current = levels.map(row => row.level === target.level ? target.lotId : row.qc_lot_id);
+  let past = target.replaced, ownLotReplaced = false;
+  const dated = levels.map((row, index) => {
+    const { mean_sd_history_json } = historyOf.get(testId, row.level) as { mean_sd_history_json: string };
+    const old = replacedLotOnDate(mean_sd_history_json, row.qc_lot_id || '', run.date);
+    if (row.level === target.level) { ownLotReplaced = !!old; return current[index]; }
+    if (old && run.date < old.replacedOn) past = true;
+    return old?.lotId ?? row.qc_lot_id;
+  });
+  // Người nhập đã chọn lô mới cho ngày trước khi đổi: cả lần chạy theo lô mới.
+  if (ownLotReplaced && !target.replaced) return current;
+  const used = new Set((db.prepare("SELECT DISTINCT run_context FROM qc_points WHERE test_id=? AND date=? AND run_id=? AND run_context<>''")
+    .all(testId, run.date, run.runId) as { run_context: string }[]).map(row => row.run_context));
+  const has = (lots: (string | null)[]) => used.has(JSON.stringify(['main', ...lots]));
+  if (has(dated) !== has(current)) return has(dated) ? dated : current;
+  return past ? dated : current;
 }
 
 interface StoredRunPoint extends QcPointLike {
@@ -127,6 +151,20 @@ function storedSets(db: Db, testId: string, cutoff?: string) {
   }
   for (const set of grouped.values()) set.pts.sort(compareQcPointOrder);
   return [...grouped.values()];
+}
+
+/** Đánh giá mọi chuỗi còn điểm, kể cả lô đã thay. `targetOf` tra Mean/SD cho
+ * lô cũ có điểm chưa lưu ảnh chụp dải. */
+export function evaluateStored(db: Db, testId: string, targetOf: (level: number, lot: string) => { mean: number; sd: number } | null) {
+  const sets = storedSets(db, testId);
+  for (const set of sets) {
+    if (set.mean != null && set.sd != null) continue;
+    const target = targetOf(set.level, set.pts[0].lot);
+    if (target) ({ mean: set.mean, sd: set.sd } = target);
+  }
+  const levelCount = countOperationalLevels(db, testId) || new Set(sets.map(set => set.level)).size;
+  const byPoint = markRuns(db, testId, sets, evaluateQcSetsWithRules(db, testId, sets, ruleResolver(db, testId, levelCount)));
+  return { sets, byPoint, levelCount };
 }
 
 /** Chốt các mức làm loại cho từng điểm TRƯỚC khi lọc bớt mức đã thay lô.

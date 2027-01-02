@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAuthStore } from '../store/auth-store';
 import type { LoginBrand } from '../../shared/qc-api';
 import { useLoginBrand } from '../lib/useLoginBrand';
+import { reloadIfOutdated } from '../lan/reload-outdated';
 
 // Nhận diện dùng chung cho các màn xác thực. Trang đăng nhập đặt khung trắng
 // trên mẫu nền Naviva, giữ các ô nhập và tiêu đề rõ ràng khi đổi cỡ màn hình.
@@ -25,6 +26,7 @@ export function LoginPage() {
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const brand = useLoginBrand();
+  useEffect(() => { void reloadIfOutdated(); }, []);
   const bootstrapErrorField = error && ({
     'missing-username': 'bootstrap-username', 'invalid-username': 'bootstrap-username', 'duplicate-username': 'bootstrap-username',
     'missing-name': 'bootstrap-name', 'weak-password': 'bootstrap-password',

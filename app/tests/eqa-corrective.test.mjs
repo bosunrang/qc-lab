@@ -380,3 +380,39 @@ test('tín hiệu chuỗi ở kết quả đang chấp nhận vẫn vào hàng c
     assert(rows.some(r => r.result.class === 'ok' && r.required && r.reasons.some(s => s.includes('6 đợt') || s.includes('Điểm J'))));
   } finally { f.db.close(); }
 });
+
+test('đổi lô QC không làm mất nội kiểm cùng ngày chạy mẫu, cả khi báo cáo về sau và khi duyệt', () => {
+  for (const early of [true, false]) {
+    const f = setup();
+    try {
+      const other = { ...admin, userId: 'supervisor', name: 'Người duyệt' };
+      ensureUser(f.db, other);
+      const { d: ready, review } = prepareEqaReview(f);
+      must(f.c.saveTestLevel({ testId: f.assay.id, data: { level: 1, mean: 100, sd: 2 } }, admin));
+      makeOperationalQc(f.db, { testId: f.assay.id, instrumentId: f.machine.id, assignments: [{ level: 1, lotNo: 'CU' }] });
+      must(f.entry.addPoint({ data: { testId: f.assay.id, level: 1, date: '2026-09-03', runId: 'A', val: 100 } }, admin));
+      must(f.eqa.saveEqaSchedule({ data: { programId: f.scope.programId, year: 2026, round: 'ĐỢT 02', runDate: '2026-09-03', dueDate: '2026-09-04', instrumentIds: [f.machine.id] } }, admin));
+      const publish = () => must(f.eqa.importEqaRound({ data: { ...f.input, round: { ...f.input.round, round: 'ĐỢT 02', reportDate: '2026-09-03' }, rows: [{ ...f.input.rows[0], result: 5, zProvider: 0 }] } }, admin));
+      const swap = () => {
+        f.db.prepare("INSERT INTO lot_groups(id,name,active,status) VALUES ('G2','Nhóm mới',1,'')").run();
+        f.db.prepare("INSERT INTO qc_lots(id,group_id,lot_no,level) VALUES ('N1','G2','MOI',1)").run();
+        must(f.c.saveTestLevel({ testId: f.assay.id, data: { level: 1, qcLotId: 'N1', mean: 100, sd: 2 } }, admin));
+        must(f.entry.addPoint({ data: { testId: f.assay.id, level: 1, date: '2026-09-05', runId: 'A', val: 100 } }, admin));
+        // Lô mới chạy song song cùng ngày, trùng mã lần chạy.
+        f.db.prepare(`INSERT INTO qc_points(id,test_id,level,date,run_id,lot,val,qc_mean,qc_sd,run_context,run_level_count)
+          VALUES ('SS',?,1,'2026-09-03','A','MOI',100,100,2,'["parallel","N1"]',1)`).run(f.assay.id);
+      };
+      if (early) swap();
+      const round = publish();
+      const evidence = f.eqa.getEqaCorrectiveEvidence({ resultId: round.results[0].id });
+      assert.deepEqual(evidence.iqc_runs.map(r => [r.run_id, r.complete, r.points.map(p => [p.lot, p.verdict])]), [['A', true, [['CU', 'ok']]]]);
+      const paper = f.eqa.getEqaReport({ ...f.scope, roundId: round.round.id }, undefined, true).paper_evidence[0];
+      assert.deepEqual(paper.iqc, { total: 1, rejected: 0, incomplete: 0 });
+      let d = f.nce.getNce(ready.record.id, admin);
+      d = must(f.nce.reviewNceEffectiveness({ data: { ...ref(d), review } }, admin));
+      d = must(f.nce.submitNce({ data: ref(d) }, admin));
+      if (!early) swap();
+      assert.equal(must(f.nce.approveNce({ data: ref(d) }, other)).record.status, 'closed');
+    } finally { f.db.close(); }
+  }
+});

@@ -157,6 +157,8 @@ main{height:100vh;overflow-y:auto;width:100%;max-width:100%;min-width:0;padding:
 .row-action.is-danger{border-color:var(--danger-border-soft);color:var(--danger-text);}
 .row-action.is-danger:where(:enabled):hover{background:var(--danger-surface);border-color:var(--danger-accent);color:var(--danger-text);}
 .row-action:disabled{opacity:.45;cursor:not-allowed;}
+/* Nhóm điều khiển bị khoá ở máy trạm (HostOnly) không tạo khung riêng. */
+.host-only{display:contents;}
 /* Chỉ phần nội dung tạo khoảng cách dưới tiêu đề. Lề hai khối có
    thể gộp ở bố cục thường nhưng sẽ cộng dồn khi chuyển sang grid/flex. */
 .panel>.panel-head:first-child,

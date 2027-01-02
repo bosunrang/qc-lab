@@ -9,7 +9,7 @@ import type { ActivityPage } from '../../shared/qc-api';
 // bộ định dạng ở mỗi lần gọi, và tìm kiếm nhật ký gọi hàm này cho từng dòng
 // (tới 50.000 dòng). Cùng tuỳ chọn nên cùng kết quả — test đối chiếu.
 const TIME_VN = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false });
-const DATE_VN = new Intl.DateTimeFormat('vi-VN');
+const DATE_VN = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
 export function formatAuditDateTimeVN(value: unknown): string {
   const date = new Date(String(value || ''));
@@ -60,7 +60,7 @@ const inventoryActions: Record<string, string> = {
   'inventory.in': 'Nhập kho', 'inventory.out': 'Xuất kho', 'inventory.dispose': 'Xuất huỷ', 'inventory.item': 'Cập nhật mặt hàng',
   'inventory.deleteItem': 'Xoá mặt hàng', 'inventory.editMovement': 'Sửa phiếu', 'inventory.deleteMovement': 'Xoá phiếu',
   'inventory.opening': 'Chốt tồn đầu', 'inventory.count': 'Kiểm kê', 'inventory.import': 'Nhập Excel',
-  'inventory.resolveRequest': 'Xử lý đề nghị sửa phiếu', 'inventory.correctExpiry': 'Sửa hạn dùng', 'inventory.cancelCountDraft': 'Huỷ nháp kiểm kê',
+  'inventory.resolveRequest': 'Xử lý đề nghị sửa phiếu', 'inventory.correctExpiry': 'Sửa hạn dùng', 'inventory.correctLot': 'Sửa số lô', 'inventory.cancelCountDraft': 'Huỷ nháp kiểm kê',
   'inventory.countDraft': 'Lưu nháp kiểm kê', 'inventory.closeCount': 'Chốt kiểm kê', 'inventory.cancelCount': 'Huỷ chốt kiểm kê',
   'inventory.cancelDispose': 'Huỷ phiếu xuất huỷ',
   'inventory.comparison': 'Yêu cầu so sánh lô',
@@ -79,8 +79,8 @@ export function auditInventoryTarget(type: string, detail: string, reference: st
   if (reference) return reference;
   if (type === 'inventory.import') return 'Sổ kho Excel';
   if (type === 'inventory.comparison') return detail.replace(/^[^·]+ · /, '').trim();
-  if (type === 'inventory.correctExpiry') {
-    const match = /^Sửa hạn dùng · (.+? · lô .+?) · [^·]* → /.exec(detail);
+  if (type === 'inventory.correctExpiry' || type === 'inventory.correctLot') {
+    const match = /^Sửa (?:hạn dùng|số lô) · (.+? · lô .+?) (?:· [^·]* )?→ /.exec(detail);
     return match?.[1] || '';
   }
   if (type === 'inventory.cancelCountDraft') {

@@ -66,6 +66,8 @@ export interface PushRequest {
   /** URL ghi của RTDB (đã kèm token), do main dựng; `null` = chỉ dựng và đo. */
   uploadUrl: string | null;
   ifMatch?: string;
+  /** Mốc `_ts` của gói, do main đặt để nhớ trước khi gửi. */
+  ts: number;
 }
 export type PushResponse =
   | { ok: true; bytes: number; ts: number; checksum: string; ratio: number }

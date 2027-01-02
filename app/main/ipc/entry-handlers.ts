@@ -2,8 +2,8 @@
 // giá đa mức; lô mới trong chuyển tiếp được đánh giá riêng từng mức và không
 // làm thay đổi verdict chính cho tới khi hồ sơ được chấp nhận.
 import { dataVersion, type Db } from '../db/sqlite-like';
-import { listOperationalLevels, OPERATIONAL_LOT_GROUP_SQL } from '../db/operational-levels';
-import { contextForEntry, watchRunChanges } from '../db/run-context';
+import { countOperationalLevels, OPERATIONAL_LOT_GROUP_SQL } from '../db/operational-levels';
+import { contextForEntry, mainRunLots, watchRunChanges } from '../db/run-context';
 // Các kiểu dữ liệu trả về lấy từ HỢP ĐỒNG dùng chung thay vì khai lại: bản khai
 // cũ ở đây dùng `voided: number` trong khi hợp đồng khai `0 | 1`, và renderer
 // tin theo hợp đồng — hai khai báo song song cùng tên là đúng loại drift mà
@@ -20,7 +20,7 @@ import { evaluateRangeCandidate, needsStabilityReview, rangeDeviations, rangeEvi
 import type { RangeCandidateView, ApplyRangeChange, RangeChange } from '../../shared/qc-api';
 import { sha256Hex } from '../domain/sha256';
 import { qcEpochOf } from '../domain/qc-cuts';
-import { appendMeanSdHistory, meanSdOnDate } from '../domain/manage-validation';
+import { appendMeanSdHistory, meanSdOnDate, replacedLotOnDate } from '../domain/manage-validation';
 import { ymOfDate } from '../domain/period-lock-validation';
 import { isDateInLockedPeriod } from '../db/period-locks';
 import { compareQcPointOrder, qcRunKey } from '../domain/sort-order';
@@ -28,7 +28,7 @@ import { isoLocalDate, validLocalDate, viDate } from '../domain/local-date';
 import { observedStats } from '../domain/observed-stats';
 import { initialsFromName } from '../domain/name-initials';
 import { nextNceId } from '../db/nce-ids';
-import { extendNceTrigger, insertNceRecord, insertNceRun, openRecordOfRun, readNceConfig, updateNceRecord } from '../db/nce-repository';
+import { extendNceTrigger, insertNceRecord, insertNceRun, openRecordOfRun, readNceConfig, recordOfRun, updateNceRecord } from '../db/nce-repository';
 import { activeNceContaining, nceRunSnapshot } from '../db/nce-evaluation';
 import { nceErrorClass } from '../domain/nce/tier';
 import { nceRejectedRunMembers } from '../domain/nce/rerun';
@@ -83,6 +83,8 @@ export function createEntryHandlers(db: Db, options: {
   /** Tác vụ nội bộ ghi dấu vết nguồn trong chính transaction của điểm QC.
    * Không nhận callback này qua IPC hoặc dữ liệu từ renderer. */
   onPointAdded?: (pointId: string, tx: WriteTx) => void;
+  /** Chặn trước khi ghi, trên đúng Mean/SD sẽ chốt vào điểm. */
+  beforePointAdded?: (point: { val: number; mean: number | null; sd: number | null }) => { code: string; message: string; deviation?: number } | null;
 } = {}) {
 
 
@@ -501,14 +503,19 @@ export function createEntryHandlers(db: Db, options: {
     const lotRow = levelRow?.qc_lot_id ? db.prepare('SELECT lot_no, exp, opened, depleted FROM qc_lots WHERE id=?').get(levelRow.qc_lot_id) as { lot_no: string; exp: string; opened: string; depleted: number } | undefined : undefined;
     const currentLot = lotRow?.lot_no || '';
     const parallel = lotNo && lotNo !== currentLot ? listParallelColumns(testId).find((column) => column.level === level && column.lot === lotNo) : undefined;
-    if (lotNo && lotNo !== currentLot && !parallel) {
-      return { ok: false, error: { code: 'invalid-parallel-lot', message: 'Lô song song không còn ở trạng thái đang chạy hoặc chưa có Mean/SD ứng viên hợp lệ.' } };
+    // Nhập bù ngày mà lô cũ còn vận hành: ghi đúng lô đó với Mean/SD của ngày ấy.
+    const replaced = lotNo && lotNo !== currentLot && !parallel
+      ? replacedLotOnDate(levelRow?.mean_sd_history_json, levelRow?.qc_lot_id || '', date) : null;
+    const replacedLot = replaced ? db.prepare('SELECT lot_no,exp,opened FROM qc_lots WHERE id=?').get(replaced.lotId) as { lot_no: string; exp: string; opened: string } | undefined : undefined;
+    const old = replaced && replacedLot?.lot_no === lotNo ? { ...replaced, ...replacedLot, depleted: 0 } : null;
+    if (lotNo && lotNo !== currentLot && !parallel && !old) {
+      return { ok: false, error: { code: 'invalid-parallel-lot', message: `Ngày ${viDate(date)}, lô ${lotNo} không phải lô đang dùng hoặc lô chạy song song của mức ${level}.` } };
     }
-    const targetLot = parallel?.lot || currentLot;
+    const targetLot = parallel?.lot || old?.lot_no || currentLot;
     // Vật liệu QC quá hạn dùng không còn bảo đảm giá trị đích (N9).
     const material = parallel
       ? db.prepare('SELECT opened,depleted FROM qc_lots WHERE id=?').get(parallel.lotId) as { opened: string; depleted: number } | undefined
-      : lotRow;
+      : old ?? lotRow;
     if (material?.depleted) return { ok: false, error: { code: 'depleted-lot', message: `Lô ${targetLot} đã hết dùng, không thể nhập thêm điểm QC.` } };
     const opened = material?.opened;
     if (opened && date < opened) {
@@ -517,12 +524,12 @@ export function createEntryHandlers(db: Db, options: {
     if (parallel && date < parallel.startDate) {
       return { ok: false, error: { code: 'before-transition', message: `Lô ${targetLot} bắt đầu chạy song song từ ${viDate(parallel.startDate)}.` } };
     }
-    const lotExp = parallel ? parallel.exp : lotRow?.exp || '';
+    const lotExp = parallel ? parallel.exp : (old ?? lotRow)?.exp || '';
     if (lotExp && date > lotExp) {
       return { ok: false, error: { code: 'lot-expired', message: `Lô ${targetLot} hết hạn ngày ${viDate(lotExp)}: không nhập kết quả QC chạy sau hạn dùng.` } };
     }
     // Điểm nhập lùi ngày mang dải hiệu lực của chính ngày chạy (N9).
-    const datedTarget = parallel ? null : meanSdOnDate(levelRow?.mean_sd_history_json, levelRow?.qc_lot_id || '', date,
+    const datedTarget = parallel ? null : old ? { mean: old.mean, sd: old.sd, fromHistory: true } : meanSdOnDate(levelRow?.mean_sd_history_json, levelRow?.qc_lot_id || '', date,
       { mean: levelRow?.mean ?? null, sd: levelRow?.sd ?? null, effectiveFrom: levelRow?.mean_sd_effective_from || '' });
     const targetMean = parallel?.mean ?? datedTarget?.mean ?? null;
     const targetSd = parallel?.sd ?? datedTarget?.sd ?? null;
@@ -540,6 +547,8 @@ export function createEntryHandlers(db: Db, options: {
     if (duplicateRun) {
       return { ok: false, error: { code: 'duplicate-run', message: `Mức ${level}, lô ${targetLot || 'đang dùng'} đã có kết quả ở lần chạy ${runId}. Hãy tạo lần chạy bổ sung.` } };
     }
+    const held = options.beforePointAdded?.({ val, mean: targetMean, sd: targetSd });
+    if (held) return { ok: false, error: held };
     const id = uid();
     let view: (QcPointView & { retroChanges: QcRunConclusionChange[] }) | undefined;
     try {
@@ -547,9 +556,9 @@ export function createEntryHandlers(db: Db, options: {
         const readChanges = watchRunChanges(db, testId, date, runId);
         // Mã lần có thể trùng giữa hai luồng. Chốt thành viên khi nhập để
         // đổi lô sau này không ghép hoặc tách các mức của lần chạy cũ.
-        const operational = listOperationalLevels(db, testId);
         const { context, count } = contextForEntry(db, testId, date, runId, parallel ? 'parallel' : 'main',
-          parallel ? parallelLotTargets(db, testId).map(c => c.row.lot_id).sort() : operational.map(l => l.qc_lot_id), operational.length);
+          parallel ? parallelLotTargets(db, testId).map(c => c.row.lot_id).sort()
+            : mainRunLots(db, testId, { date, runId }, { level, lotId: old?.lotId ?? levelRow?.qc_lot_id ?? null, replaced: !!old }), countOperationalLevels(db, testId));
         const blocked = db.prepare(`SELECT 1 FROM qc_points WHERE test_id=? AND date=? AND run_id=?
           AND voided=1 AND void_requires_rerun=1 AND (run_context=? OR (level=? AND lot=?)) LIMIT 1`)
           .get(testId, date, runId, context, level, targetLot);
@@ -574,17 +583,20 @@ export function createEntryHandlers(db: Db, options: {
         // N27: luật nhiều lần chạy nhìn lại lần chạy trước, nên điểm nhập lùi
         // ngày đổi được kết luận của lần chạy SAU nó đã có. Lần chạy của chính
         // điểm này bỏ qua: nhập dần từng mức của một lần chạy là bình thường.
-        const active = parallel ? null : activeEvaluation(testId);
+        const active = parallel || old ? null : activeEvaluation(testId);
         const retroChanges = readChanges();
         const gate = retroChangeError(retroChanges, isPeriodLocked, retroReason, 'Nhập điểm này', 'retro-reason-required');
         if (gate) throw new EntryWriteBlocked(gate);
         const retroNote = retroChanges.length
           ? ` · Đổi kết luận lần chạy khác: ${describeRunChanges(retroChanges)}${retroReason ? ` · Lý do: ${retroReason}` : ''}`
           : '';
-        tx.audit('Nhập QC', `Điểm QC mức ${level}${parallel ? ` · lô song song ${targetLot}` : ''}, ngày ${date}, giá trị ${val}${datedTarget?.fromHistory ? ` · Mean/SD hiệu lực ngày chạy ${targetMean}/${targetSd}` : ''}${retroNote}`, test.name);
-        // Điểm mới chỉ vào đúng `targetLot`: bộ nhớ đệm lô cũ giữ nguyên.
-        tx.changed(['qc_points'], [testId], [targetLot]);
-        const pointView = active
+        tx.audit('Nhập QC', `Điểm QC mức ${level}${parallel ? ` · lô song song ${targetLot}` : old ? ` · nhập bù lô cũ ${targetLot}` : ''}, ngày ${date}, giá trị ${val}${datedTarget?.fromHistory ? ` · Mean/SD hiệu lực ngày chạy ${targetMean}/${targetSd}` : ''}${retroNote}`, test.name);
+        // Điểm mới chỉ vào đúng `targetLot`: bộ nhớ đệm lô cũ giữ nguyên, trừ khi
+        // nhập bù lô cũ (lô chưa có điểm nào thì bộ đệm chưa biết tới nó).
+        tx.changed(['qc_points'], [testId], old ? undefined : [targetLot]);
+        const pointView = old ? previousPointViews(previousLotPoints(db, testId, level, targetLot, date, date),
+          createHistoricalWestgard(db).analyzeLotBlocks(testId, [{ id: old.lotId, lot_no: targetLot, level, target: old }], count)[0]).find((point) => point.id === id)
+          : active
           ? pointViewsOf(active, level).find((point) => point.id === id)
           : listParallelColumns(testId).find((column) => column.level === level && column.lot === targetLot)?.points.find((point) => point.id === id);
         if (!pointView) throw new Error('point-view-missing');
@@ -645,7 +657,7 @@ export function createEntryHandlers(db: Db, options: {
     return { ok: true, data: { error_class: errorClass, rules, run_rejected: levels.length > 0, rejected_levels: levels } };
   }
 
-  const voidPoint = writeCommand(db, 'voidPoint', 'write', (w, input: { data: VoidPointInput }): IpcResult<{ id: string; nceId: string | null; reusedAction: boolean; retroChanges: QcRunConclusionChange[] }> => {
+  const voidPoint = writeCommand(db, 'voidPoint', 'write', (w, input: { data: VoidPointInput }): IpcResult<{ id: string; nceId: string | null; reusedAction: boolean; closedNce?: boolean; retroChanges: QcRunConclusionChange[] }> => {
     const actor = w.actor;
     const result = validateVoidInput(input.data);
     if (!result.ok) return { ok: false, error: { code: result.code, message: result.message } };
@@ -727,7 +739,12 @@ export function createEntryHandlers(db: Db, options: {
       snapshot = { ...taken, points: taken.points.map((p) => p.pointId === pointId && p.verdict === 'none' && view
         ? { ...p, verdict: view.verdict, rules: Array.from(new Set(view.rules)), rejectRules: rejectingRules(view.rules, testRuleActionOf(db, point.test_id, { ...point, runId: point.run_id })) } : p) };
     }
-    let mutation: { nceId: string | null; reusedAction: boolean; retroChanges: QcRunConclusionChange[] };
+    // Lần chạy đã xử lý xong trong hồ sơ đóng, kể cả điểm này, thì giữ liên kết
+    // với hồ sơ đó. Còn điểm bị loại chưa có trong ảnh chụp thì vẫn phải mở hồ sơ.
+    const failed = snapshot && !prior ? nceRejectedRunMembers(snapshot).map(({ point: p }) => p.pointId) : [];
+    const owner = failed.includes(pointId) ? recordOfRun(db, point.test_id, point.date, point.run_id, failed, true) : undefined;
+    const closedNce = owner?.status === 'closed' ? owner : undefined;
+    let mutation: { nceId: string | null; reusedAction: boolean; closedNce?: boolean; retroChanges: QcRunConclusionChange[] };
     try {
       mutation = w.commit((tx) => {
         if (readVersion !== null) checkEditVersion(String(readVersion), String(dataVersion(db)));
@@ -770,6 +787,10 @@ export function createEntryHandlers(db: Db, options: {
           reusedAction = true;
           tx.audit('Gắn lần chạy vào NCE', `Gắn lần QC ${point.run_id} ngày ${point.date} trước khi huỷ điểm vào ${nceId}`, test ? test.name : '');
         }
+        else if (closedNce) {
+          tx.audit('Liên kết điểm QC đã huỷ', `${closedNce.nce_id} · lần QC ${point.run_id} ngày ${point.date} · hồ sơ đã đóng`, test ? test.name : '');
+          nceId = closedNce.nce_id; reusedAction = true;
+        }
         else if (openNce && snapshot) {
           const id = uid(), now = nowIso(), today = isoLocalDate();
           nceId = nextNceId(db, today);
@@ -796,7 +817,7 @@ export function createEntryHandlers(db: Db, options: {
           createdAction = true;
         }
         tx.changed(createdAction || prior || additions.length ? ['qc_points', 'nce_records'] : ['qc_points'], [point.test_id]);
-        return { nceId, reusedAction, retroChanges };
+        return { nceId, reusedAction, ...(closedNce && { closedNce: true }), retroChanges };
       });
     } catch (error) {
       if (error instanceof EntryWriteBlocked) return { ok: false, error: error.error };

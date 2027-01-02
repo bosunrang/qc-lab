@@ -66,16 +66,18 @@ export function pointsForLot(db: Db, testId: string, level: number, lot: string,
  * vẫn đọc được cột đầu tiên, nhưng phải xử lý trùng trước khi duyệt.
  *
  * `override`: Mean/SD ứng viên đang được lưu cùng lúc với việc chấp nhận lô,
- * dùng thay cho bản đã lưu của đúng hồ sơ đó. */
-export function parallelLotTargets(db: Db, testId: string, override?: { transitionId: string; startDate?: string; criteria: readonly TransitionCriterion[] }) {
+ * dùng thay cho bản đã lưu của đúng hồ sơ đó.
+ * `ignorePanel`: báo cáo vẫn đọc được kết luận song song sau khi xét nghiệm bị
+ * gỡ khỏi Panel, `criteria` đã đủ xác định hồ sơ thuộc xét nghiệm nào. */
+export function parallelLotTargets(db: Db, testId: string, override?: { transitionId: string; startDate?: string; criteria: readonly TransitionCriterion[] }, ignorePanel = false) {
   const rows = db.prepare(`SELECT tr.id transition_id,tr.start_date,tr.criteria_json,tl.level,
       ql.id lot_id,ql.lot_no,ql.exp
     FROM lot_transitions tr
-    JOIN qc_panel_tests pt ON pt.panel_id=tr.panel_id AND pt.test_id=?
-    JOIN test_levels tl ON tl.test_id=pt.test_id AND tl.qc_lot_id=tr.from_lot_id
+    ${ignorePanel ? 'LEFT ' : ''}JOIN qc_panel_tests pt ON pt.panel_id=tr.panel_id AND pt.test_id=?
+    JOIN test_levels tl ON tl.test_id=? AND tl.qc_lot_id=tr.from_lot_id
     JOIN qc_lots ql ON ql.id=tr.to_lot_id AND ql.level=tl.level
-    WHERE tr.status='active' ORDER BY tr.rowid`)
-    .all(testId) as { transition_id: string; start_date: string; criteria_json: string; level: number; lot_id: string; lot_no: string; exp: string }[];
+    WHERE tr.status='active' ORDER BY pt.test_id IS NULL, tr.rowid`)
+    .all(testId, testId) as { transition_id: string; start_date: string; criteria_json: string; level: number; lot_id: string; lot_no: string; exp: string }[];
   const seen = new Set<number>();
   const columns: { row: typeof rows[number]; target: { mean: number; sd: number; low?: number | null; high?: number | null } }[] = [];
   for (const row of rows) {
@@ -89,10 +91,10 @@ export function parallelLotTargets(db: Db, testId: string, override?: { transiti
   return columns;
 }
 
-export function listParallelColumns(db: Db, testId: string, override?: { transitionId: string; startDate?: string; criteria: readonly TransitionCriterion[] }, cutoff?: string): ParallelEntryColumn[] {
+export function listParallelColumns(db: Db, testId: string, override?: { transitionId: string; startDate?: string; criteria: readonly TransitionCriterion[] }, cutoff?: string, ignorePanel = false): ParallelEntryColumn[] {
   const test = db.prepare('SELECT rule_actions_json,rule_scopes_json FROM tests WHERE id=?').get(testId) as { rule_actions_json: string; rule_scopes_json: string } | undefined;
   if (!test) return [];
-  const columns = parallelLotTargets(db, testId, override).map(({ row, target }) => {
+  const columns = parallelLotTargets(db, testId, override, ignorePanel).map(({ row, target }) => {
     const start = override?.transitionId === row.transition_id ? override.startDate ?? row.start_date : row.start_date;
     const history = pointsForLot(db, testId, row.level, row.lot_no, cutoff).filter(point => point.date >= start);
     // Westgard ưu tiên qcMean/qcSd đã chốt trên điểm. Thẩm định trên bản

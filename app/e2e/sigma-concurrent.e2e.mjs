@@ -47,8 +47,8 @@ test('Sigma: máy trạm không ghi đè kỳ đã đổi khi đang sửa MU ho�
     await openPage(page, 'Six Sigma & Sai số');
     await openPage(station, 'Six Sigma & Sai số');
 
-    const cv = page.getByRole('spinbutton', { name: 'CV IQC mức 1', exact: true });
-    const stationCv = station.getByRole('spinbutton', { name: 'CV IQC mức 1', exact: true });
+    const cv = page.getByRole('textbox', { name: 'CV IQC mức 1', exact: true });
+    const stationCv = station.getByRole('textbox', { name: 'CV IQC mức 1', exact: true });
     assert.equal(Number(await cv.inputValue()), 2);
     assert.equal(Number(await stationCv.inputValue()), 2);
     const month = period.split('-').reverse().join('/');
@@ -149,9 +149,9 @@ test('S07–S08 · giải thích Mean 0 và hiện đúng giới hạn CV cho m�
     await page.getByRole('button', { name: '+ Thêm kỳ', exact: true }).click();
     await page.getByRole('button', { name: 'Thêm kỳ', exact: true }).click();
     await page.locator('.sg-level-sigma').filter({ hasText: 'Mean mục tiêu bằng 0' }).waitFor();
-    assert.equal(await page.getByRole('spinbutton', { name: 'CV IQC mức 1', exact: true }).isDisabled(), true);
-    await page.getByRole('spinbutton', { name: 'CV IQC mức 2', exact: true }).fill('1.5');
-    const bias = page.getByRole('spinbutton', { name: 'Bias EQA mức 2', exact: true });
+    assert.equal(await page.getByRole('textbox', { name: 'CV IQC mức 1', exact: true }).isDisabled(), true);
+    await page.getByRole('textbox', { name: 'CV IQC mức 2', exact: true }).fill('1.5');
+    const bias = page.getByRole('textbox', { name: 'Bias EQA mức 2', exact: true });
     await bias.fill('4.01');
     await bias.blur();
     await page.getByText(/giảm CV ≤ 1\.4975%/).first().waitFor();
